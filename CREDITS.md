@@ -1,0 +1,25 @@
+# Credits and licences
+
+This repository's original code and scripts are under the [MIT License](LICENSE). `xnu/src/` modifies
+Apple's XNU and remains under the **Apple Public Source License 2.0 (APSL-2.0)**. Components derived from
+other projects keep their own licences as listed below.
+
+Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in this repository.
+
+## Upstream & Reference Projects
+
+- **Apple XNU** (Apple Inc., APSL-2.0): `xnu-12377.121.6` from
+  <https://github.com/apple-oss-distributions/xnu>.
+- **ios-redfin** (DenialOfGravity, <https://github.com/DenialOfGravity/ios-redfin>, MIT / APSL-2.0):
+  Pixel 5 SM7250 hardware drivers, shim, tooling, and `pa`/`ctx`/`state` agent workflow.
+- **ios-sweet** (dipa-studio, <https://github.com/dipa-studio/ios-sweet>, MIT) and **ios-flame**
+  (NWylynko / Yofuness, <https://github.com/NWylynko/ios-flame>, MIT): foundational XNU-on-Qualcomm port,
+  shim, `Sweet*` IOKit drivers, and Venus video stack.
+- **HakiOS** (OOSEX GANG, <https://github.com/oosexgang/hakios-xnu-kernel>, MIT / APSL-2.0) and
+  **Pixel 4a `sunfish-27`** (lopro104, <https://github.com/lopro104/hakios_kernel_google_sunfish> &
+  <https://github.com/lopro104/hakios_device_google_sunfish>, MIT / APSL-2.0): `pacstrip.c`, `fips26.py`,
+  `HakiosMetal` AIR 2.9 / Liquid Glass work, and Darwin 26/27 bring-up techniques.
+- **Project Relish / ios-guacamole** (coreycusick, <https://github.com/project-relish/ProjectRelish> &
+  <https://github.com/coreycusick/ios-guacamole>, MIT / APSL-2.0): SM8150 `xnu-12377` + `Sweet*` iOS 27
+  bridge design (`tb24`, `spawnattr27`, `pac-emul`, `swap27`, `apple80211-scan27`, `passcode`, `cell1`).
+- **Mesa / Freedreno / Turnip** (MIT): NIR / ir3 shader compiler backend for Adreno 620.

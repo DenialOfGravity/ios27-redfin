@@ -1,0 +1,32 @@
+# Working on ios27-redfin (Pixel 5, iOS 27.3 on xnu-12377.121.6)
+
+Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the iOS 27.3 (`24C69`,
+`iPhone12,3` / `D421AP`) Pixel 5 bring-up. Keep `~/ios-redfin` (iOS 16.7.16) untouched and separate.
+
+## Hard rules
+
+- **Never push to GitHub.** Pushing is the owner's call; `tools/hooks/pre-push` refuses agents. Leave
+  commits local and say they are ready. Never bypass hooks with `--no-verify`.
+- **Keep out of git:** Apple files (IPSWs, DMGs, AEA, ADTs extracted from IPSWs, shared caches,
+  kernelcaches, translated shaders), Google/Qualcomm images and firmware, device dumps/serials/IMEIs,
+  Wi-Fi credentials, and Apple ID info. Run `python3 tools/agent/secret-scan.py --staged` before committing.
+- **The phone only through `pa`** once live phone bring-up starts. Never raw `ssh`/`scp` with the redfin
+  key, `fastboot`, or `usbipd`. Never flash ABL, XBL, TZ, modem, or other firmware partitions; never relock
+  the bootloader; never overwrite the boot-slot fallback without the owner's explicit yes.
+- **Destructive steps** (deletes, flashes, partition changes, `--apply` clean-ups) require explicit owner
+  approval for that step.
+- **Kernel changes:** commit directly in `xnu/src/` on a `task/<ID>` worktree branch. Keep the
+  `xnu-12377.121.6-base` tag intact so `git diff xnu-12377.121.6-base -- xnu/src/` stays clean.
+- **Worktrees:** keep `~/ios27-redfin` on `main`; do task work in `git worktree add ~/wt27/<ID> -b task/<ID> main`.
+- **External reference trees** live outside git in `~/ref/` (`relish-xnu-sm8150`, `ios-guacamole`,
+  `hakios-xnu-kernel`, `hakios_device_google_sunfish`) and work files/IPSWs in `~/redfin27-work/`
+  (or `~/redfin-work/ipsw-27.3/`). Never commit files from `~/ref/` without attribution in `CREDITS.md`.
+- **WSL from Windows:** use `wsl -e bash -lc '...'` for one-liners or `wsl -e bash -l FILE` for scripts.
+  Never pipe PowerShell here-strings into `wsl`.
+
+## Docs & Tracking
+
+- `docs/ios27-bringup.md` — iOS 27.3 vs 16.7 gap analysis and architecture notes
+- `devices/redfin/device.conf` — subsystem status table
+- `tasks/INDEX.md` — active bring-up roadmap and task list
+- `xnu/README.md` — kernel source & base tag conventions

@@ -1,0 +1,48 @@
+# Device dumps & hardware secrets (persist/modemst/fsg hold IMEI + calibration; live DT holds serial)
+backup/
+dtb/
+recovery/
+recon/
+fw-redfin/
+fw-*/
+secrets/
+*.key
+*.ipa
+*.sinf
+*.supf
+
+# Apple files (never commit IPSWs, DMGs, AEA, ADTs, IM4Ps, shared caches, kernelcaches, or translated shaders)
+*.ipsw
+*.dmg
+*.dmg.aea
+*.aea
+*.adt
+*.im4p
+dyld_shared_cache*
+kernelcache*
+research/
+
+# Build outputs, work directories, logs, and external reference checkouts
+shim/out/
+xnu/out/
+xnu/out-*/
+phone/*/out/
+phone/metal/pipelines/
+tools/pacstrip/pacstrip
+images/
+stock/
+downloads/
+logs/
+work/
+ref/
+reference-repos/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Tracker/env files
+.env
+.env.*
+cli.mjs
+TRACKER_QUEUE.md
+/agent/
