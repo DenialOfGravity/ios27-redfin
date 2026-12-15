@@ -1657,6 +1657,28 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate, 
 		    __FUNCTION__, p->p_comm, proc_getpid(p), rv);
 	}
 #endif
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		static int sweet_exit_logged;
+		const char *sweet_nm = p->p_name[0] ? p->p_name : p->p_comm;
+		bool watched = strncmp(p->p_comm, "dropbear", 8) == 0 ||
+		    strncmp(p->p_comm, "SpringBoard", 11) == 0 ||
+		    strncmp(p->p_comm, "containermanage", 15) == 0;
+		if ((watched || rv != 0) && sweet_exit_logged < 200) {
+			sweet_exit_logged++;
+			if (WIFSIGNALED(rv)) {
+				char *desc = (exit_reason != OS_REASON_NULL) ? exit_reason_get_string_desc(exit_reason) : NULL;
+				printf("EXIT %s[%d] signal %d reason ns %u code 0x%llx%s%s\n",
+				    sweet_nm, proc_getpid(p), WTERMSIG(rv),
+				    exit_reason != OS_REASON_NULL ? exit_reason->osr_namespace : 0,
+				    exit_reason != OS_REASON_NULL ? exit_reason->osr_code : 0,
+				    desc ? ": " : "", desc ? desc : "");
+			} else {
+				printf("EXIT %s[%d] status %d\n", sweet_nm, proc_getpid(p), WEXITSTATUS(rv));
+			}
+		}
+	}
+#endif
 
 	/*
 	 * If a thread in this task has already
