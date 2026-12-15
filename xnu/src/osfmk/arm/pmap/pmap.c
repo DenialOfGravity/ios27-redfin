@@ -84,8 +84,10 @@
 
 #include <arm64/proc_reg.h>
 #include <pexpert/arm64/boot.h>
+#if CONFIG_PMAP_PPL
 #include <arm64/ppl/sart.h>
 #include <arm64/ppl/uat.h>
+#endif /* CONFIG_PMAP_PPL */
 
 #if defined(KERNEL_INTEGRITY_KTRR) || defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR)
 #include <arm64/amcc_rorgn.h>
@@ -2331,10 +2333,12 @@ pmap_bootstrap(
 	 */
 	pmap_data_bootstrap();
 
+#if CONFIG_PMAP_PPL
 	/**
 	 * Bootstrap any necessary SART data structures and values needed from the device tree.
 	 */
 	sart_bootstrap();
+#endif /* CONFIG_PMAP_PPL */
 
 	/**
 	 * Don't make any assumptions about the alignment of avail_start before this
@@ -4953,7 +4957,7 @@ pmap_page_protect_options_with_flush_range(
 #endif
 			if (remove && (options & PMAP_OPTIONS_COMPRESSOR)) {
 				panic("pmap_page_protect: attempt to compress ppnum 0x%x owned by iommu %p, pve_p=%p",
-				    ppnum, ptep_get_iommu(pte_p), pve_p);
+				    ppnum, (void *)pte_p, pve_p);
 			}
 			goto protect_skip_pve_pass1;
 		}
@@ -6180,6 +6184,8 @@ pmap_construct_pte(
 	return pte;
 }
 
+MARK_AS_PMAP_TEXT static void pmap_phys_write_disable(vm_address_t va);
+
 MARK_AS_PMAP_TEXT kern_return_t
 pmap_enter_options_internal(
 	pmap_t pmap,
@@ -7235,7 +7241,8 @@ void
 pmap_sync_page_attributes_phys(
 	ppnum_t pp)
 {
-	flush_dcache((vm_offset_t) (pp << PAGE_SHIFT), PAGE_SIZE, TRUE);
+	/* Widen 32-bit ppnum_t before shifting so DRAM above 4 GiB does not truncate. */
+	flush_dcache(((vm_offset_t) pp) << PAGE_SHIFT, PAGE_SIZE, TRUE);
 }
 
 #if CONFIG_COREDUMP
@@ -12243,7 +12250,8 @@ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
 #if XNU_MONITOR
 	pmap_ppl_lockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
 #else
-	pmap_ppl_lockdown_pages(kva, size, 0, ppl_writable);
+	/* No monitor backs page lockdown on this platform. */
+#pragma unused(kva, size, ppl_writable)
 #endif
 }
 
@@ -12253,7 +12261,8 @@ pmap_cs_unlockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
 #if XNU_MONITOR
 	pmap_ppl_unlockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
 #else
-	pmap_ppl_unlockdown_pages(kva, size, 0, ppl_writable);
+	/* No monitor backs page lockdown on this platform. */
+#pragma unused(kva, size, ppl_writable)
 #endif
 }
 
@@ -15271,3 +15280,12 @@ pmap_test_text_corruption_internal(pmap_paddr_t pa)
 	return KERN_SUCCESS;
 }
 #endif /* DEVELOPMENT || DEBUG */
+
+#if SCHED_HYGIENE_DEBUG && (DEBUG || DEVELOPMENT)
+/* Public source omits the debug variant; check the urgent AST only. */
+bool
+pmap_pending_preemption(void)
+{
+	return _pmap_pending_preemption_real();
+}
+#endif /* SCHED_HYGIENE_DEBUG && (DEBUG || DEVELOPMENT) */

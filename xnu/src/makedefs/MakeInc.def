@@ -29,7 +29,7 @@ SUPPORTED_ARM64_MACHINE_CONFIGS = NONE
 else ifneq ($(findstring _host,$(RC_ProjectName)),)
 SUPPORTED_ARM64_MACHINE_CONFIGS = NONE
 else
-SUPPORTED_ARM64_MACHINE_CONFIGS = T6000 T6020 T6030 T6031 T6041 T6050 T8101 T8103 T8112 T8122 T8132 T8142 VMAPPLE
+SUPPORTED_ARM64_MACHINE_CONFIGS = T6000 T6020 T6030 T6031 T6041 T6050 T8101 T8103 T8112 T8122 T8132 T8142 VMAPPLE SWEET
 
 SPTM_ENABLED_SOCS_MacOSX = t6000 t8112 t6020 t8122 t6030 t6031 t6041 t6050 t8132 t8142
 EXCLAVES_ENABLED_SOCS_MacOSX = t8142 t6050
@@ -55,15 +55,19 @@ endif
 
 ARM64_EXTRA_BUILD_FLAGS =
 
-# Enable BTI by default for all ARM64 targets
+# Enable BTI by default for all ARM64 targets (except SWEET: ARMv8.2 Cortex-A76/A55 has no BTI)
+ifeq ($(CURRENT_MACHINE_CONFIG),SWEET)
+BTI_BUILD = 0
+else
 BTI_BUILD = 1
+endif
 
 
 # -mkernel contains BTI by default
 ifeq ($(BTI_BUILD),1)
 	ARM64_EXTRA_BUILD_FLAGS += -DXNU_BUILT_WITH_BTI
 else
-	ARM64_EXTRA_BUILD_FLAGS += -fno-branch-target-identification -UXNU_BUILT_WITH_BTI
+	ARM64_EXTRA_BUILD_FLAGS += -mbranch-protection=none -UXNU_BUILT_WITH_BTI
 endif
 
 MTE_SUPPORTED_SOCS = t8142 t6050
@@ -93,6 +97,7 @@ MACHINE_FLAGS_ARM64_T8132 = -DARM64_BOARD_CONFIG_T8132			-mcpu=apple-m4
 MACHINE_FLAGS_ARM64_T8142 = -DARM64_BOARD_CONFIG_T8142 			-mcpu=apple-m4+memtag+predres2
 
 MACHINE_FLAGS_ARM64_VMAPPLE = -DARM64_BOARD_CONFIG_VMAPPLE              -march=armv8.5a+sme2
+MACHINE_FLAGS_ARM64_SWEET   = -DARM64_BOARD_CONFIG_SWEET -D__ARM_ARCH_8_2__=1 -mcpu=cortex-a55+crypto
 
 
 #
@@ -345,9 +350,19 @@ endif
 ifneq ($(filter ARM ARM64,$(CURRENT_ARCH_CONFIG)),)
 
 ifneq ($(findstring _Sim,$(RC_ProjectName)),)
+ifeq ($(CURRENT_MACHINE_CONFIG),SWEET)
+export ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG := arm64
+ARCH_FLAGS_ARM64          = -arch arm64
+else
 ARCH_FLAGS_ARM64          = -arch arm64e
+endif
 else ifneq ($(findstring _host,$(RC_ProjectName)),)
+ifeq ($(CURRENT_MACHINE_CONFIG),SWEET)
+export ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG := arm64
+ARCH_FLAGS_ARM64          = -arch arm64
+else
 ARCH_FLAGS_ARM64          = -arch arm64e
+endif
 else
 
 ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG ?=
@@ -370,7 +385,9 @@ ifeq ($(ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG),)
 # Without embdedded device map, use a default arch string
 export ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG := $(shell echo $(CURRENT_ARCH_CONFIG) | tr A-Z a-z)
 ifneq ($(filter arm64,$(ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG)),)
+ifneq ($(CURRENT_MACHINE_CONFIG),SWEET)
 export ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG := arm64e
+endif
 endif
 
 endif
@@ -1150,8 +1167,8 @@ LDFILES_KERNEL_ONLY = $(TARGET)/all-kpi.exp $(TARGET)/all-alias.exp $(TARGET)/sy
 LD_KERNEL_LIBS	   = -lcc_kext
 LD_KERNEL_ARCHIVES = $(LDFLAGS_KERNEL_SDK) -lfirehose_kernel
 
-# Link binary support library
-ifneq ($(CURRENT_MACHINE_CONFIG),NONE)
+# Link binary support library (SWEET has no closed KernelSupport archive)
+ifeq ($(filter NONE SWEET,$(CURRENT_MACHINE_CONFIG)),)
         LDFLAGS_KERNEL_ONLY += -rdynamic -Wl,-force_load,$(KDKROOT)/System/Library/KernelSupport/lib$(CURRENT_MACHINE_CONFIG).os.$(CURRENT_KERNEL_CONFIG).a
 endif
 
