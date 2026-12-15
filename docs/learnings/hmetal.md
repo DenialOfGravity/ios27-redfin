@@ -34,3 +34,7 @@ Evidence: r27-55 netlog-20261215-223245.txt L14490-14563; gpu03-maps-warm-1215-2
 ### L8 · 2026-12-15 23:44 · GPU-04/mcp · r27-55 (B371D859) · observed
 HakiosMetal.bundle now self-loads /var/local/hmetal/env via HMPluginEnv (phone/hmetal/bench/plugin/HMPluginEnv.m + hm_env_parse.h) under sweetmtl=3 without m2shim/SweetMetal2.bundle: applies process-scoped HM_*/HAKIOS_METAL_*/CA_* keys (preserving CLI overrides), configures /var/local/hmetal/cache (01777 APFS) + per-user seed fallback, persists CAEnableDeepFramebuffer=false for backboardd, and activates HM_UBWC_DISPLAY=1 + HM_SPEC_ASYNC=1 + HM_RT_CACHE + HM_DEFER=1.
 Evidence: GPU-04 320d79f; r27-55 netlog-20261215-223245.txt L21518, L21859-22075, L32584 (211 disk cache hits in 164 ms, 0 sync stalls, 0 MDP UBWC errors)
+
+### L9 · 2026-12-15 23:49 · DOC/mcp · r27-55 (B371D859) · observed
+/var/local/hmetal is 0755 root:wheel while backboardd runs as mobile (uid 501), so mkdir("/var/local/hmetal/cache", 01777) from backboardd fails with EACCES unless /var/local/hmetal/cache is pre-created 01777 (tools/mkios27root-wsl.sh:515 only created /var/db/hakios-metal-cache), forcing fallback to volatile /var/tmp/hakios-metal-cache. Also on iOS 27.3 (24C69), Photos runs as progname "Photos" (not iOS 16's "MobileSlideShow"), requiring Photos,MobileSlideShow: selectors in /var/local/hmetal/env.
+Evidence: GPU-04 r27-55 ls -la /var/local/hmetal & netlog-20261215-223245.txt L24712 (Photos[4677]: 7 applied)
