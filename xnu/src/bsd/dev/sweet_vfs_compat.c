@@ -123,14 +123,26 @@ sweet_cp_emul_visflags(mount_t mp)
 	}
 	char name[MFSNAMELEN];
 	vfs_name(mp, name);
-	return strncmp(name, "hfs", MFSNAMELEN) == 0 ? MNT_CPROTECT : 0;
+	if (strncmp(name, "hfs", MFSNAMELEN) == 0 || strncmp(name, "apfs", MFSNAMELEN) == 0) {
+		return MNT_CPROTECT;
+	}
+	return 0;
 }
 
 static int
 sweet_cp_emul_vnode(vnode_t vp)
 {
-	return vp != NULL && (vnode_isreg(vp) || vnode_isdir(vp)) &&
-	    sweet_cp_emul_visflags(vnode_mount(vp)) != 0;
+	if (vp == NULL || !(vnode_isreg(vp) || vnode_isdir(vp))) {
+		return 0;
+	}
+	mount_t mp = vnode_mount(vp);
+	if (sweet_cp_emul_visflags(mp) == 0) {
+		return 0;
+	}
+	/* APFS (sweet_apfs) stores protection class natively in its inode; only emulate via xattr on HFS+. */
+	char name[MFSNAMELEN];
+	vfs_name(mp, name);
+	return strncmp(name, "hfs", MFSNAMELEN) == 0;
 }
 
 void

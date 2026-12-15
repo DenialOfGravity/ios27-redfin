@@ -1,30 +1,53 @@
 #!/bin/bash
-# Build the iOS 27.3 (24C69, iPhone12,3 / D421AP) Case-Sensitive Journaled HFS+ root image for Pixel 5
-# (`sda20` / `ios27`, 45.11 GiB) natively in WSL/Linux. Nothing here touches the phone.
+# Build the iOS 27.3 (24C69, iPhone12,3 / D421AP) root image for Pixel 5 (`sda20` / `ios27`,
+# 45.11 GiB) natively in WSL/Linux as native APFS (`FS=apfs`, default, for `sweet_apfs`) or
+# Case-Sensitive Journaled HFS+ (`FS=hfs`). Nothing here touches the phone.
 #
-# Usage (as root / via sudo):
-#   sudo bash tools/mkios27root-wsl.sh [SIZE_GB]
+# Usage:
+#   bash tools/mkios27root-wsl.sh [SIZE_GB]          # FS=apfs (default): rootless!
+#   sudo FS=hfs bash tools/mkios27root-wsl.sh [SIZE_GB]
 #
 # Defaults:
-#   SIZE_GB         30  (30 GiB <= 44 GiB max so >= 1 GiB tail headroom stays free on sda20)
+#   FS              apfs (apfs | hfs)
+#   SIZE_GB         36 for apfs / 30 for hfs (<= 44 GiB max so >= 1 GiB tail headroom stays free on sda20)
 #   IPSW_DIR        ~/redfin-work/ipsw-27.3/24C69__iPhone12,3
-#   OUT_IMG         ~/redfin27-work/ios27-root.img
+#   OUT_IMG         ~/redfin27-work/ios27-root.apfs.img (apfs) or ~/redfin27-work/ios27-root.img (hfs)
+#   OVERLAY_DIR     optional directory overlaid onto rootfs before packing (e.g. HakiosMetal, /var/local)
+#   OVERLAY_TAR     optional .tar/.tar.gz overlay archive (preserves tar uid/gid/mode rootlessly)
 #   PACSTRIP        ~/redfin27-build/tools/pacstrip
 #   PRESTRIPPED_DSC ~/redfin27-work/pac01-test/dsc-out (optional: skips 47s DSC re-strip if present)
 #   USERLAND_DIR    ~/redfin-work/userland (dash, dropbearmulti, toybox, oslog, psx, pstack)
 #   SSH_PUBKEY      ~/.ssh/redfin-claude.pub
 set -euo pipefail
 
-[ "$(id -u)" -eq 0 ] || { echo "Run as root (sudo bash $0 ...)" >&2; exit 1; }
-
 TOOLS="$(cd "$(dirname "$0")" && pwd)"
-ORIG_USER="${SUDO_USER:-$(logname 2>/dev/null || echo rorya)}"
+IS_ROOT=0
+[ "$(id -u)" -eq 0 ] && IS_ROOT=1
+ORIG_USER="${SUDO_USER:-$(id -un)}"
 ORIG_HOME="$(eval echo "~$ORIG_USER")"
 
-SIZE_GB="${1:-30}"
+FS="${FS:-apfs}"
+case "$FS" in
+	apfs)
+		SIZE_GB="${1:-36}"
+		DEFAULT_IMG="ios27-root.apfs.img"
+		;;
+	hfs)
+		[ "$IS_ROOT" -eq 1 ] || { echo "FS=hfs requires root (sudo FS=hfs bash $0 ...)" >&2; exit 1; }
+		SIZE_GB="${1:-30}"
+		DEFAULT_IMG="ios27-root.img"
+		;;
+	*)
+		echo "Unsupported FS=$FS (expected apfs or hfs)" >&2
+		exit 1
+		;;
+esac
+
 IPSW_DIR="${IPSW_DIR:-$ORIG_HOME/redfin-work/ipsw-27.3/24C69__iPhone12,3}"
 OUT_DIR="${OUT_DIR:-$ORIG_HOME/redfin27-work}"
-OUT_IMG="${OUT_IMG:-$OUT_DIR/ios27-root.img}"
+OUT_IMG="${OUT_IMG:-$OUT_DIR/$DEFAULT_IMG}"
+OVERLAY_DIR="${OVERLAY_DIR:-}"
+OVERLAY_TAR="${OVERLAY_TAR:-}"
 PACSTRIP="${PACSTRIP:-$ORIG_HOME/redfin27-build/tools/pacstrip}"
 PRESTRIPPED_DSC="${PRESTRIPPED_DSC:-$ORIG_HOME/redfin27-work/pac01-test/dsc-out}"
 USERLAND_DIR="${USERLAND_DIR:-$ORIG_HOME/redfin-work/userland}"
@@ -37,36 +60,125 @@ APPOS_DMG="$IPSW_DIR/141-82350-110.dmg"
 for f in "$OS_DMG" "$SYSOS_DMG" "$APPOS_DMG" "$PACSTRIP"; do
 	[ -e "$f" ] || { echo "Missing required input: $f" >&2; exit 1; }
 done
-for cmd in apfs-fuse mkfs.hfsplus fsck.hfsplus rsync python3; do
+for cmd in apfs-fuse rsync python3; do
 	command -v "$cmd" >/dev/null || { echo "Missing required tool: $cmd" >&2; exit 1; }
 done
-grep -qw hfsplus /proc/filesystems || { echo "hfsplus kernel module not loaded (insmod hfsplus-6.18.58.1-nover.ko first)" >&2; exit 1; }
+if [ "$FS" = "hfs" ]; then
+	for cmd in mkfs.hfsplus fsck.hfsplus; do
+		command -v "$cmd" >/dev/null || { echo "Missing required tool: $cmd" >&2; exit 1; }
+	done
+	grep -qw hfsplus /proc/filesystems || { echo "hfsplus kernel module not loaded (insmod hfsplus-6.18.58.1-nover.ko first)" >&2; exit 1; }
+else
+	[ -f "$TOOLS/mkapfs.py" ] || { echo "Missing required tool: $TOOLS/mkapfs.py" >&2; exit 1; }
+fi
 
 MNT_BASE="$(mktemp -d /tmp/ios27-mkroot.XXXXXX)"
 MNT_OS="$MNT_BASE/os"
 MNT_SYS="$MNT_BASE/sysos"
 MNT_APP="$MNT_BASE/appos"
-R="$MNT_BASE/root"
-mkdir -p "$MNT_OS" "$MNT_SYS" "$MNT_APP" "$R" "$OUT_DIR"
+mkdir -p "$MNT_OS" "$MNT_SYS" "$MNT_APP" "$OUT_DIR"
+if [ "$FS" = "apfs" ]; then
+	STAGE_DIR="${STAGE_DIR:-$OUT_DIR/.apfs-stage.$$}"
+	R="$STAGE_DIR"
+	mkdir -p "$R"
+	MANIFEST=""
+	if [ "$IS_ROOT" -eq 0 ]; then
+		MANIFEST="$MNT_BASE/root.manifest"
+		: > "$MANIFEST"
+	fi
+else
+	STAGE_DIR=""
+	MANIFEST=""
+	R="$MNT_BASE/root"
+	mkdir -p "$R"
+fi
+
+inst_dir() {
+	local uid="$1" gid="$2" mode="$3"; shift 3
+	for d in "$@"; do
+		if [ "$IS_ROOT" -eq 1 ]; then
+			install -d -o "$uid" -g "$gid" -m "$mode" "$d"
+		else
+			mkdir -p "$d"
+			chmod u+rwx "$d"
+			printf '%o\t%s\t%s\t%s\n' $((040000 | 8#$mode)) "$uid" "$gid" "${d#"$R"/}" >> "$MANIFEST"
+		fi
+	done
+}
+
+inst_file() {
+	local uid="$1" gid="$2" mode="$3" src="$4" dst="$5"
+	if [ "$IS_ROOT" -eq 1 ]; then
+		install -o "$uid" -g "$gid" -m "$mode" "$src" "$dst"
+	else
+		cp -f "$src" "$dst"
+		chmod u+rw "$dst"
+		printf '%o\t%s\t%s\t%s\n' $((0100000 | 8#$mode)) "$uid" "$gid" "${dst#"$R"/}" >> "$MANIFEST"
+	fi
+}
+
+fix_meta() {
+	local uid="$1" gid="$2" mode="$3" dst="$4"
+	if [ "$IS_ROOT" -eq 1 ]; then
+		chown "$uid:$gid" "$dst"
+		chmod "$mode" "$dst"
+	else
+		printf '%o\t%s\t%s\t%s\n' $((0100000 | 8#$mode)) "$uid" "$gid" "${dst#"$R"/}" >> "$MANIFEST"
+	fi
+}
+
+record_tree_manifest() {
+	local src_dir="$1" prefix="$2"
+	[ -n "$MANIFEST" ] || return 0
+	python3 - "$src_dir" "$prefix" "$MANIFEST" <<'PYEOF'
+import os, sys
+src, prefix, mf = sys.argv[1], sys.argv[2].strip('/'), sys.argv[3]
+with open(mf, 'a', encoding='utf-8', errors='surrogateescape') as out:
+    if not prefix:
+        st = os.lstat(src)
+        out.write(f'{st.st_mode:o}\t{st.st_uid}\t{st.st_gid}\t.\n')
+    for dp, dns, fns in os.walk(src):
+        for nm in dns + fns:
+            p = os.path.join(dp, nm)
+            rel = os.path.relpath(p, src)
+            if rel == '.fseventsd' or rel.startswith('.fseventsd/'):
+                continue
+            full_rel = f'{prefix}/{rel}' if prefix else rel
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            out.write(f'{st.st_mode:o}\t{st.st_uid}\t{st.st_gid}\t{full_rel}\n')
+PYEOF
+}
 
 cleanup() {
 	set +e
 	sync
-	mountpoint -q "$R" && umount "$R"
+	if [ "$FS" = "hfs" ]; then
+		mountpoint -q "$R" && umount "$R"
+	elif [ -n "${STAGE_DIR:-}" ] && [ "${KEEP_STAGE:-0}" != "1" ] && [ -d "$STAGE_DIR" ]; then
+		rm -rf "$STAGE_DIR"
+	fi
 	for m in "$MNT_APP" "$MNT_SYS" "$MNT_OS"; do
-		mountpoint -q "$m" && fusermount3 -u "$m" 2>/dev/null || umount "$m" 2>/dev/null
+		mountpoint -q "$m" && (fusermount3 -u "$m" 2>/dev/null || fusermount -u "$m" 2>/dev/null || umount "$m" 2>/dev/null)
 	done
-	rmdir "$MNT_OS" "$MNT_SYS" "$MNT_APP" "$R" "$MNT_BASE" 2>/dev/null
+	rm -f "$MNT_BASE/root.manifest" "$MNT_BASE/os.dmg" "$MNT_BASE/sysos.dmg" "$MNT_BASE/appos.dmg" 2>/dev/null
+	rmdir "$MNT_OS" "$MNT_SYS" "$MNT_APP" "$MNT_BASE/root" "$MNT_BASE" 2>/dev/null
 }
 trap cleanup EXIT
 
 say() { echo "[$(date +%T)] $*"; }
 
-say "1. Creating ${SIZE_GB} GiB Case-Sensitive Journaled HFS+ image -> $OUT_IMG"
-rm -f "$OUT_IMG"
-truncate -s "${SIZE_GB}G" "$OUT_IMG"
-mkfs.hfsplus -s -J -v iOSRoot27 "$OUT_IMG" >/dev/null
-mount -t hfsplus -o loop,force,rw "$OUT_IMG" "$R"
+if [ "$FS" = "hfs" ]; then
+	say "1. Creating ${SIZE_GB} GiB Case-Sensitive Journaled HFS+ image -> $OUT_IMG"
+	rm -f "$OUT_IMG"
+	truncate -s "${SIZE_GB}G" "$OUT_IMG"
+	mkfs.hfsplus -s -J -v iOSRoot27 "$OUT_IMG" >/dev/null
+	mount -t hfsplus -o loop,force,rw "$OUT_IMG" "$R"
+else
+	say "1. Staging iOS 27.3 rootfs for ${SIZE_GB} GiB native APFS image ($R -> $OUT_IMG)"
+fi
 
 say "2. Mounting decrypted 24C69 DMGs read-only via apfs-fuse"
 # Symlink into $MNT_BASE so commas in parent directory names (e.g. iPhone12,3) don't trip FUSE's -o parser.
@@ -83,21 +195,38 @@ SYS_SRC="$MNT_SYS/root"; [ -d "$SYS_SRC" ] || SYS_SRC="$MNT_SYS"
 APP_SRC="$MNT_APP/root"; [ -d "$APP_SRC" ] || APP_SRC="$MNT_APP"
 
 say "3. Copying OS rootfs -> /"
-rsync -aHAX --numeric-ids --exclude '/.fseventsd' "$OS_SRC/" "$R/" 2>/dev/null || \
-	rsync -aH --numeric-ids --exclude '/.fseventsd' "$OS_SRC/" "$R/"
+record_tree_manifest "$OS_SRC" ""
+if [ "$IS_ROOT" -eq 1 ]; then
+	rsync -aHAX --numeric-ids --exclude '/.fseventsd' "$OS_SRC/" "$R/" 2>/dev/null || \
+		rsync -aH --numeric-ids --exclude '/.fseventsd' "$OS_SRC/" "$R/"
+else
+	rsync -aH --no-owner --no-group --chmod=u+rwX --exclude '/.fseventsd' "$OS_SRC/" "$R/"
+fi
 
 say "4. Copying SystemOS Cryptex -> /private/preboot/Cryptexes/OS"
 mkdir -p "$R/private/preboot/Cryptexes/OS"
+record_tree_manifest "$SYS_SRC" "private/preboot/Cryptexes/OS"
 if [ -d "$PRESTRIPPED_DSC" ] && [ -f "$PRESTRIPPED_DSC/dyld_shared_cache_arm64e" ]; then
 	say "   (excluding raw DSC; will copy pre-stripped 81-subcache DSC from $PRESTRIPPED_DSC)"
-	rsync -aH --numeric-ids --exclude '/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e*' \
-		"$SYS_SRC/" "$R/private/preboot/Cryptexes/OS/"
+	if [ "$IS_ROOT" -eq 1 ]; then
+		rsync -aH --numeric-ids --exclude '/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e*' \
+			"$SYS_SRC/" "$R/private/preboot/Cryptexes/OS/"
+	else
+		rsync -aH --no-owner --no-group --chmod=u+rwX --exclude '/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e*' \
+			"$SYS_SRC/" "$R/private/preboot/Cryptexes/OS/"
+	fi
 	mkdir -p "$R/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld"
 	cp -a "$PRESTRIPPED_DSC"/dyld_shared_cache_arm64e* \
 		"$R/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld/"
-	chown -R 0:0 "$R/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld"
+	if [ "$IS_ROOT" -eq 1 ]; then
+		chown -R 0:0 "$R/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld"
+	fi
 else
-	rsync -aH --numeric-ids "$SYS_SRC/" "$R/private/preboot/Cryptexes/OS/"
+	if [ "$IS_ROOT" -eq 1 ]; then
+		rsync -aH --numeric-ids "$SYS_SRC/" "$R/private/preboot/Cryptexes/OS/"
+	else
+		rsync -aH --no-owner --no-group --chmod=u+rwX "$SYS_SRC/" "$R/private/preboot/Cryptexes/OS/"
+	fi
 	DSC_TMP="$MNT_BASE/dsc-stripped"
 	mkdir -p "$DSC_TMP"
 	say "   Running pacstrip cache on 81-subcache DSC..."
@@ -109,7 +238,12 @@ fi
 
 say "5. Copying AppOS Cryptex -> /private/preboot/Cryptexes/App"
 mkdir -p "$R/private/preboot/Cryptexes/App"
-rsync -aH --numeric-ids "$APP_SRC/" "$R/private/preboot/Cryptexes/App/"
+record_tree_manifest "$APP_SRC" "private/preboot/Cryptexes/App"
+if [ "$IS_ROOT" -eq 1 ]; then
+	rsync -aH --numeric-ids "$APP_SRC/" "$R/private/preboot/Cryptexes/App/"
+else
+	rsync -aH --no-owner --no-group --chmod=u+rwX "$APP_SRC/" "$R/private/preboot/Cryptexes/App/"
+fi
 
 say "6. Stripping all standalone arm64e Mach-O binaries in rootfs + Cryptexes (parallel)"
 python3 - "$R" "$PACSTRIP" <<'PYEOF'
@@ -159,7 +293,8 @@ def strip_one(item):
         dst.write(data)
         dst.truncate(len(data))
     os.unlink(tmp)
-    os.chown(p, st.st_uid, st.st_gid)
+    if os.geteuid() == 0:
+        os.chown(p, st.st_uid, st.st_gid)
     os.chmod(p, st.st_mode & 0o7777)
     return (True, p, '')
 
@@ -207,6 +342,22 @@ if [ -d "$st" ]; then
 			n=$((n + 1))
 		fi
 	done
+	if [ -n "$MANIFEST" ] && [ "$n" -gt 0 ]; then
+		python3 - "$MANIFEST" <<'PYEOF'
+import sys
+mf = sys.argv[1]
+extra = []
+with open(mf, 'r', encoding='utf-8', errors='surrogateescape') as f:
+    for line in f:
+        parts = line.rstrip('\n').split('\t')
+        if len(parts) >= 4 and parts[3].startswith('private/var/staged_system_apps/'):
+            rel = parts[3][len('private/var/staged_system_apps/'):]
+            parts[3] = 'Applications/' + rel
+            extra.append('\t'.join(parts) + '\n')
+with open(mf, 'a', encoding='utf-8', errors='surrogateescape') as f:
+    f.writelines(extra)
+PYEOF
+	fi
 	say "   moved $n staged system apps"
 fi
 
@@ -216,27 +367,23 @@ cat "$MNT_BASE/launchd.new" > "$R/sbin/launchd"
 rm -f "$MNT_BASE/launchd.new"
 
 say "10. Installing bring-up userland tools (dash, dropbear SSH, toybox, oslog, psx, pstack)"
-install -d -o 0 -g 0 -m 0755 "$R/private/var/local" "$R/private/var/local/bin" "$R/private/var/local/etc/dropbear"
+inst_dir 0 0 0755 "$R/private/var/local" "$R/private/var/local/bin" "$R/private/var/local/etc/dropbear"
 for b in dash dropbearmulti toybox oslog psx pstack lsreg prefs; do
 	if [ -f "$USERLAND_DIR/$b" ]; then
-		install -o 0 -g 0 -m 0755 "$USERLAND_DIR/$b" "$R/private/var/local/bin/$b"
+		inst_file 0 0 0755 "$USERLAND_DIR/$b" "$R/private/var/local/bin/$b"
 	fi
 done
-if [ -x "$R/private/var/local/bin/dropbearmulti" ]; then
+if [ -f "$R/private/var/local/bin/dropbearmulti" ] && [ ! -e "$R/private/var/local/bin/dropbear" ] && [ ! -L "$R/private/var/local/bin/dropbear" ]; then
 	ln -sf dropbearmulti "$R/private/var/local/bin/dropbear"
 	ln -sf dropbearmulti "$R/private/var/local/bin/dropbearkey"
 	ln -sf dropbearmulti "$R/private/var/local/bin/scp"
 fi
-if [ -x "$R/private/var/local/bin/dash" ] && [ ! -e "$R/bin/sh" ] && [ ! -L "$R/bin/sh" ]; then
-	mkdir -p "$R/bin"
-	ln -s /var/local/bin/dash "$R/bin/sh"
-fi
 if [ -f "$SSH_PUBKEY" ]; then
 	for h in root:0:0 mobile:501:501; do
 		IFS=: read -r who uid gid <<<"$h"
-		install -d -o "$uid" -g "$gid" -m 0755 "$R/private/var/$who"
-		install -d -o "$uid" -g "$gid" -m 0700 "$R/private/var/$who/.ssh"
-		install -o "$uid" -g "$gid" -m 0600 "$SSH_PUBKEY" "$R/private/var/$who/.ssh/authorized_keys"
+		inst_dir "$uid" "$gid" 0755 "$R/private/var/$who"
+		inst_dir "$uid" "$gid" 0700 "$R/private/var/$who/.ssh"
+		inst_file "$uid" "$gid" 0600 "$SSH_PUBKEY" "$R/private/var/$who/.ssh/authorized_keys"
 	done
 	say "   installed SSH authorized_keys from $SSH_PUBKEY"
 fi
@@ -340,41 +487,41 @@ print(
 )
 PYEOF
 
-install -d -m 0755 "$R/private/etc/dropbear"
+inst_dir 0 0 0755 "$R/private/etc/dropbear"
 
 say "12. Seeding containers, logd stores, keybags (systembag.kb + persona.kb), /var skeleton, and 24C69 prefs"
 for spec in "Bundle:33" "Data/System:0" "Shared/SystemGroup:0" "Temp:0"; do
 	IFS=: read -r sub uid <<<"$spec"
-	install -d -o "$uid" -g "$uid" -m 0755 "$R/private/var/containers/$sub"
+	inst_dir "$uid" "$uid" 0755 "$R/private/var/containers/$sub"
 done
 
 db="$R/private/var/db"
-install -d -o 272 -g 272 -m 0751 "$db/diagnostics"
-install -d -o 272 -g 272 -m 0755 "$db/uuidtext" "$db/diagnostics/timesync"
+inst_dir 272 272 0751 "$db/diagnostics"
+inst_dir 272 272 0755 "$db/uuidtext" "$db/diagnostics/timesync"
 for d in diagnostics uuidtext diagnostics/timesync; do
-	install -o 272 -g 272 -m 0644 /dev/null "$db/$d/.migrated"
+	inst_file 272 272 0644 /dev/null "$db/$d/.migrated"
 done
 
 # Missing /private/var skeleton directories & timezone symlinks (USR-02)
-install -d -o 501 -g 501 -m 0755 \
+inst_dir 501 501 0755 \
 	"$R/private/var/mobile/Library/CoreDuet" \
 	"$R/private/var/mobile/Library/CoreDuet/Knowledge" \
 	"$R/private/var/mobile/Library/Preferences/ByHost"
-install -d -o 0 -g 0 -m 0755 \
+inst_dir 0 0 0755 \
 	"$R/private/var/root/Library/Preferences/ByHost" \
 	"$R/private/var/preferences/FeatureFlags/Domain" \
 	"$db/timezone"
-install -d -o 501 -g 501 -m 0700 "$R/private/var/mobile/tmp"
-install -d -o 0 -g 0 -m 1777 "$db/hakios-metal-cache"
+inst_dir 501 501 0700 "$R/private/var/mobile/tmp"
+inst_dir 0 0 1777 "$db/hakios-metal-cache"
 ln -sfn /usr/share/zoneinfo.default "$db/timezone/zoneinfo"
 ln -sfn zoneinfo/UTC "$db/timezone/localtime"
 
-install -d -o 0 -g 0 -m 0700 "$R/private/var/keybags"
+inst_dir 0 0 0700 "$R/private/var/keybags"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
 	'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
 	'<plist version="1.0"><dict><key>KeyBagKeys</key><data>U1dFRVQ=</data></dict></plist>' \
 	> "$R/private/var/keybags/systembag.kb"
-chown 0:0 "$R/private/var/keybags/systembag.kb"; chmod 0600 "$R/private/var/keybags/systembag.kb"
+fix_meta 0 0 0600 "$R/private/var/keybags/systembag.kb"
 
 python3 - "$R/private/var/keybags/persona.kb" <<'PYEOF'
 import plistlib, sys
@@ -382,19 +529,20 @@ manifest = {'UsePersonaManifestVersion': 1, 'UsePersonaGenerationID': 1, 'UserPe
 with open(sys.argv[1], 'wb') as f:
     plistlib.dump(manifest, f, fmt=plistlib.FMT_BINARY)
 PYEOF
-chown 0:0 "$R/private/var/keybags/persona.kb"; chmod 0600 "$R/private/var/keybags/persona.kb"
+fix_meta 0 0 0600 "$R/private/var/keybags/persona.kb"
 
 F="$TOOLS/ios27root"
 pref="$R/private/var/mobile/Library/Preferences"
-install -d -o 501 -g 501 -m 0755 "$pref"
+inst_dir 501 501 0755 "$pref"
 for f in com.apple.purplebuddy.plist com.apple.purplebuddy.notbackedup.plist com.apple.backboardd.plist .GlobalPreferences.plist; do
-	[ -f "$F/$f" ] && install -o 501 -g 501 -m 0600 "$F/$f" "$pref/$f"
+	[ -f "$F/$f" ] && inst_file 501 501 0600 "$F/$f" "$pref/$f"
 done
 
-python3 - "$R" <<'PYEOF'
+python3 - "$R" "$MANIFEST" <<'PYEOF'
 import datetime, os, plistlib, sys
 
 root = sys.argv[1]
+mf = sys.argv[2]
 sv_path = os.path.join(root, 'System/Library/CoreServices/SystemVersion.plist')
 build = '24C69'
 if os.path.isfile(sv_path):
@@ -410,8 +558,13 @@ os.makedirs(ff_domain, exist_ok=True)
 def write_plist(path, obj, uid, gid, mode, fmt=plistlib.FMT_BINARY):
     with open(path, 'wb') as f:
         plistlib.dump(obj, f, fmt=fmt)
-    os.chown(path, uid, gid)
-    os.chmod(path, mode)
+    if os.geteuid() == 0:
+        os.chown(path, uid, gid)
+        os.chmod(path, mode)
+    elif mf:
+        rel = os.path.relpath(path, root)
+        with open(mf, 'a', encoding='utf-8') as m:
+            m.write(f'{0o100000 | mode:o}\t{uid}\t{gid}\t{rel}\n')
 
 def merge_plist(path, updates, uid, gid, mode):
     data = {}
@@ -470,15 +623,97 @@ print(f'24C69 prefs seeded for build {build}')
 PYEOF
 
 sc="$R/private/var/preferences/SystemConfiguration"
-install -d -o 0 -g 0 -m 0755 "$sc"
-[ -f "$F/preferences.plist" ] && install -o 0 -g 0 -m 0644 "$F/preferences.plist" "$sc/preferences.plist"
+inst_dir 0 0 0755 "$sc"
+[ -f "$F/preferences.plist" ] && inst_file 0 0 0644 "$F/preferences.plist" "$sc/preferences.plist"
 
-df -h "$R"
-say "13. Unmounting and running fsck.hfsplus -fy"
-sync
-umount "$R"
-fsck.hfsplus -fy "$OUT_IMG"
-chown "$ORIG_USER:$ORIG_USER" "$OUT_IMG"
+if [ -n "$OVERLAY_DIR" ] && [ -d "$OVERLAY_DIR" ]; then
+	say "12b. Applying overlay from $OVERLAY_DIR"
+	record_tree_manifest "$OVERLAY_DIR" ""
+	if [ "$IS_ROOT" -eq 1 ]; then
+		rsync -aHAX --numeric-ids "$OVERLAY_DIR/" "$R/" 2>/dev/null || \
+			rsync -aH --numeric-ids "$OVERLAY_DIR/" "$R/"
+	else
+		rsync -aH --no-owner --no-group --chmod=u+rwX "$OVERLAY_DIR/" "$R/"
+	fi
+fi
+
+if [ -n "$OVERLAY_TAR" ] && [ -f "$OVERLAY_TAR" ]; then
+	say "12c. Applying overlay archive $OVERLAY_TAR"
+	python3 - "$OVERLAY_TAR" "$R" "$MANIFEST" <<'PYEOF'
+import os, stat, sys, tarfile
+
+archive, root, mf = sys.argv[1], sys.argv[2], sys.argv[3]
+is_root = (os.geteuid() == 0)
+m_lines = []
+with tarfile.open(archive, 'r:*') as tf:
+    for m in tf.getmembers():
+        rel = m.name.lstrip('./')
+        if not rel or '..' in rel.split('/'):
+            continue
+        dst = os.path.join(root, rel)
+        parent = os.path.dirname(dst)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        mode_bits = m.mode & 0o7777
+        if m.isdir():
+            os.makedirs(dst, exist_ok=True)
+            os.chmod(dst, mode_bits if is_root else (mode_bits | 0o700))
+            if is_root:
+                os.chown(dst, m.uid, m.gid)
+            m_lines.append(f'{stat.S_IFDIR | mode_bits:o}\t{m.uid}\t{m.gid}\t{rel}\n')
+        elif m.issym():
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            os.symlink(m.linkname, dst)
+            if is_root:
+                os.lchown(dst, m.uid, m.gid)
+            m_lines.append(f'{stat.S_IFLNK | (mode_bits or 0o777):o}\t{m.uid}\t{m.gid}\t{rel}\t{m.linkname}\n')
+        elif m.isfile():
+            if os.path.lexists(dst):
+                os.unlink(dst)
+            src_f = tf.extractfile(m)
+            if src_f is not None:
+                with open(dst, 'wb') as out:
+                    while True:
+                        buf = src_f.read(1 << 20)
+                        if not buf:
+                            break
+                        out.write(buf)
+                os.chmod(dst, mode_bits if is_root else (mode_bits | 0o600))
+                if is_root:
+                    os.chown(dst, m.uid, m.gid)
+                m_lines.append(f'{stat.S_IFREG | mode_bits:o}\t{m.uid}\t{m.gid}\t{rel}\n')
+if mf:
+    with open(mf, 'a', encoding='utf-8', errors='surrogateescape') as f:
+        f.writelines(m_lines)
+print(f'overlay archive applied: {len(m_lines)} entries')
+PYEOF
+fi
+
+if [ -f "$R/private/var/local/bin/dash" ] && [ ! -e "$R/bin/sh" ] && [ ! -L "$R/bin/sh" ]; then
+	mkdir -p "$R/bin"
+	ln -s /var/local/bin/dash "$R/bin/sh"
+	[ -n "$MANIFEST" ] && printf '120777\t0\t0\tbin/sh\t/var/local/bin/dash\n' >> "$MANIFEST"
+fi
+
+if [ "$FS" = "hfs" ]; then
+	df -h "$R"
+	say "13. Unmounting and running fsck.hfsplus -fy"
+	sync
+	umount "$R"
+	fsck.hfsplus -fy "$OUT_IMG"
+else
+	du -sh "$R"
+	say "13. Packing ${SIZE_GB} GiB native APFS image via tools/mkapfs.py -> $OUT_IMG"
+	if [ "$IS_ROOT" -eq 1 ]; then
+		python3 "$TOOLS/mkapfs.py" --preserve-ids --xattrs --hardlinks --cprotect-default \
+			--size-gb "$SIZE_GB" -o "$OUT_IMG" "iOSRoot27=$R"
+	else
+		python3 "$TOOLS/mkapfs.py" --xattrs --hardlinks --cprotect-default \
+			--size-gb "$SIZE_GB" -o "$OUT_IMG" "iOSRoot27=$R,manifest=$MANIFEST"
+	fi
+fi
+[ "$IS_ROOT" -eq 1 ] && chown "$ORIG_USER:$ORIG_USER" "$OUT_IMG"
 
 say "14. Computing per-GiB SHA-256 table -> ${OUT_IMG}.gib.sha256"
 python3 - "$OUT_IMG" "${OUT_IMG}.gib.sha256" <<'PYEOF'
@@ -501,5 +736,5 @@ with open(img, 'rb') as f, open(out, 'w') as o:
         o.write(f'{i} {h.hexdigest()}\n')
 print(f'wrote {chunks} GiB checksums to {out}')
 PYEOF
-chown "$ORIG_USER:$ORIG_USER" "${OUT_IMG}.gib.sha256"
+[ "$IS_ROOT" -eq 1 ] && chown "$ORIG_USER:$ORIG_USER" "${OUT_IMG}.gib.sha256"
 say "DONE: $OUT_IMG ($(stat -c %s "$OUT_IMG") bytes)"

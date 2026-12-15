@@ -107,6 +107,7 @@ struct apfs_rwmount {
 	struct apfs_w        rm_w;
 	struct apfs_wvol     rm_v;
 	int                  rm_volume;
+	bool                 rm_owns_devvp;     /* true for mount(2) (we opened devvp); false for vfs_mountroot() */
 	bool                 rm_dirty;          /* the transaction has changes */
 	uint64_t             rm_dirty_at;       /* since (mach_absolute_time): the first of them */
 	bool                 rm_commit_now;     /* it has grown too big to wait for its age */
@@ -1217,7 +1218,16 @@ rw_clone_tree(struct apfs_rwmount *rm, vnode_t svp, vnode_t dvp, uint32_t flags,
 		struct clone_names cn = { .room = 1u << 20 };
 
 		list = work->next;
-		cn.buf = kalloc_data(cn.room, Z_WAITOK | Z_NOFAIL);
+		cn.buf = kalloc_data(cn.room, Z_WAITOK);
+		if (cn.buf == NULL) {
+			if (error == 0) {
+				error = ENOMEM;
+			}
+			vnode_put(work->src);
+			vnode_put(work->dst);
+			kfree_type(struct clone_dir, work);
+			continue;
+		}
 		if (error == 0) {
 			rw_lock_shared(rm);
 			error = apfs_fs_readdir(&rm->rm_v, NODE(work->src)->n_id, APFS_COOKIE_FIRST, clone_names_cb, &cn);
@@ -1435,7 +1445,8 @@ apfs_rw_getattr(struct vnop_getattr_args *ap)
 	VATTR_RETURN(vap, va_fsid, vfs_statfs(vnode_mount(vp))->f_fsid.val[0]);
 	VATTR_RETURN(vap, va_filerev, 0);
 	VATTR_RETURN(vap, va_gen, 0);
-	VATTR_RETURN(vap, va_dataprotect_class, st.pclass);
+	VATTR_RETURN(vap, va_dataprotect_class,
+	    (node->n_type == VREG && st.pclass == 0) ? PROTECTION_CLASS_D : st.pclass);
 	VATTR_RETURN(vap, va_document_id, st.docid);
 	VATTR_RETURN(vap, va_write_gencount, st.gencount != 0 ? st.gencount : 1);
 	VATTR_RETURN(vap, va_parentid, node->n_id == APFS_ROOT_DIR_INO_NUM ? APFS_ROOT_DIR_INO_NUM : st.parent);
@@ -2282,7 +2293,11 @@ apfs_rw_listxattr(struct vnop_listxattr_args *ap)
 			lx.buf = NULL;
 		}
 		lx.room = lx.used + 256;
-		lx.buf = kalloc_data(lx.room, Z_WAITOK | Z_NOFAIL);
+		lx.buf = kalloc_data(lx.room, Z_WAITOK);
+		if (lx.buf == NULL) {
+			error = ENOMEM;
+			break;
+		}
 	}
 	if (error == 0) {
 		if (ap->a_uio == NULL) {
@@ -2408,11 +2423,12 @@ rw_free(struct apfs_rwmount *rm)
 }
 
 /*
- * DEVVP (opened here, its iocount ours from now on: dropped at unmount, or on a failure) mounted read-write: the
- * container's live checkpoint read, VOLUME (the first if -1) opened, the orphans a crash left purged.
+ * Mount DEVVP read-write. When OWNS_DEVVP is true (normal mount(2)), we open DEVVP here and take over
+ * the caller's iocount (closed and dropped at unmount or on failure). When OWNS_DEVVP is false
+ * (vfs_mountroot), bdevvp() already opened DEVVP and VFS owns its iocount/usecount.
  */
-int
-apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, int volume, vfs_context_t ctx)
+static int
+apfs_rw_mount_internal(mount_t mp, vnode_t devvp, const char *path, int volume, bool owns_devvp, vfs_context_t ctx)
 {
 	struct apfs_rwmount *rm;
 	struct vfsstatfs *sp;
@@ -2420,14 +2436,18 @@ apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, int volume, vfs_conte
 	uint32_t devblock = 0;
 	int error;
 
-	if ((error = VNOP_OPEN(devvp, FREAD | FWRITE, ctx)) != 0) {
-		vnode_put(devvp);
-		return error;
+	if (owns_devvp) {
+		if ((error = VNOP_OPEN(devvp, FREAD | FWRITE, ctx)) != 0) {
+			vnode_put(devvp);
+			return error;
+		}
 	}
 	if (VNOP_IOCTL(devvp, DKIOCGETBLOCKSIZE, (caddr_t)&devblock, 0, ctx) != 0 || devblock == 0 || devblock > 4096 ||
 	    4096 % devblock != 0) {
-		(void)VNOP_CLOSE(devvp, FREAD | FWRITE, ctx);
-		vnode_put(devvp);
+		if (owns_devvp) {
+			(void)VNOP_CLOSE(devvp, FREAD | FWRITE, ctx);
+			vnode_put(devvp);
+		}
 		return ENXIO;
 	}
 	rm = kalloc_type(struct apfs_rwmount, Z_WAITOK | Z_ZERO | Z_NOFAIL);
@@ -2441,7 +2461,16 @@ apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, int volume, vfs_conte
 	rm->rm_devvp = devvp;
 	rm->rm_devblock = devblock;
 	rm->rm_volume = volume < 0 ? 0 : volume;
-	rm->rm_hash = kalloc_type(struct apfs_rwnode *, APFS_RW_HASH, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	rm->rm_owns_devvp = owns_devvp;
+	rm->rm_hash = kalloc_type(struct apfs_rwnode *, APFS_RW_HASH, Z_WAITOK | Z_ZERO);
+	if (rm->rm_hash == NULL) {
+		rw_free(rm);
+		if (owns_devvp) {
+			(void)VNOP_CLOSE(devvp, FREAD | FWRITE, ctx);
+			vnode_put(devvp);
+		}
+		return ENOMEM;
+	}
 	rm->rm_dev.ctx = rm;
 	rm->rm_dev.read = rw_dev_read;
 	rm->rm_dev.read_data = rw_dev_read;
@@ -2468,14 +2497,20 @@ apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, int volume, vfs_conte
 		error = rw_commit(rm, false);
 	}
 	if (error != 0) {
-		printf("apfs-rw: %s: not mounted read-write (%d, %s)\n", path, error, rm->rm_w.why != NULL ? rm->rm_w.why : "");
+		if (owns_devvp || error != EINVAL) {
+			printf("apfs-rw: %s: not mounted read-write (%d, %s)\n", path, error,
+			    rm->rm_w.why != NULL ? rm->rm_w.why : "");
+		}
 		rw_free(rm);
-		(void)VNOP_CLOSE(devvp, FREAD | FWRITE, ctx);
-		vnode_put(devvp);
+		if (owns_devvp) {
+			(void)VNOP_CLOSE(devvp, FREAD | FWRITE, ctx);
+			vnode_put(devvp);
+		}
 		return error;
 	}
 
 	vfs_setfsprivate(mp, rm);
+	vfs_setflags(mp, MNT_LOCAL | MNT_DOVOLFS);
 	vfs_setlocklocal(mp);
 	vfs_setextendedsecurity(mp);
 	vfs_getnewfsid(mp);
@@ -2487,7 +2522,12 @@ apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, int volume, vfs_conte
 	sp->f_bused = sp->f_blocks - sp->f_bfree;
 	sp->f_files = sp->f_blocks;
 	sp->f_ffree = sp->f_bfree;
-	snprintf(sp->f_mntfromname, MAXPATHLEN, "%s,rw", path);
+	strlcpy(sp->f_fstypename, "apfs", sizeof(sp->f_fstypename));
+	if (owns_devvp) {
+		snprintf(sp->f_mntfromname, MAXPATHLEN, "%s,rw", path);
+	} else if (sp->f_mntfromname[0] == '\0') {
+		strlcpy(sp->f_mntfromname, path, MAXPATHLEN);
+	}
 
 	lck_mtx_lock(&apfs_rw_list_lock);
 	rm->rm_next = apfs_rw_mounts;
@@ -2503,10 +2543,23 @@ apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, int volume, vfs_conte
 			rm->rm_committer_on = false;
 		}
 	}
-	printf("apfs-rw: %s mounted read-write: volume %d \"%s\", %llu blocks, %llu free, transaction %llu; %llu orphans "
-	    "purged\n", path, rm->rm_volume, apfs_wvol_name(&rm->rm_v), (unsigned long long)rm->rm_w.block_count,
-	    (unsigned long long)apfs_w_space(&rm->rm_w), (unsigned long long)rm->rm_w.xid, (unsigned long long)rm->rm_purged);
+	printf("apfs-rw: %s mounted read-write%s: volume %d \"%s\", %llu blocks, %llu free, transaction %llu; %llu orphans "
+	    "purged\n", path, owns_devvp ? "" : " (root)", rm->rm_volume, apfs_wvol_name(&rm->rm_v),
+	    (unsigned long long)rm->rm_w.block_count, (unsigned long long)apfs_w_space(&rm->rm_w),
+	    (unsigned long long)rm->rm_w.xid, (unsigned long long)rm->rm_purged);
 	return 0;
+}
+
+int
+apfs_rw_mount(mount_t mp, vnode_t devvp, const char *path, int volume, vfs_context_t ctx)
+{
+	return apfs_rw_mount_internal(mp, devvp, path, volume, true, ctx);
+}
+
+int
+apfs_rw_mountroot(mount_t mp, vnode_t devvp, int volume, vfs_context_t ctx)
+{
+	return apfs_rw_mount_internal(mp, devvp, "root_device", volume, false, ctx);
 }
 
 int
@@ -2538,8 +2591,10 @@ apfs_rw_unmount(mount_t mp, int mntflags, vfs_context_t ctx)
 		}
 	}
 	lck_mtx_unlock(&apfs_rw_list_lock);
-	(void)VNOP_CLOSE(rm->rm_devvp, FREAD | FWRITE, ctx);
-	vnode_put(rm->rm_devvp);
+	if (rm->rm_owns_devvp && rm->rm_devvp != NULLVP) {
+		(void)VNOP_CLOSE(rm->rm_devvp, FREAD | FWRITE, ctx);
+		vnode_put(rm->rm_devvp);
+	}
 	vfs_setfsprivate(mp, NULL);
 	rw_free(rm);
 	return error;
