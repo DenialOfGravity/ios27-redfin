@@ -232,7 +232,22 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
         # Panic region size (with /pram below): XNU's SavePanicInfo spins forever
         # without one, so panics printed no backtrace.
         ('embedded-panic-log-size', u32(PANIC_LOG_SIZE)),
+        # xnu-12377 ml_unsafe_kernel_text_init() asserts if /chosen/kernel-ctrr-to-be-enabled is absent.
+        ('kernel-ctrr-to-be-enabled', u32(0)),
     ], [node('memory-map', [ph()]),
+        # libimage4 (cryptexd on iOS 27) requires /chosen/manifest-properties.
+        node('manifest-properties', [
+            ph(),
+            ('CHIP', u32(0x8030)),
+            ('BORD', u32(0x06)),
+            ('ECID', u64(SWEET_ECID)),
+            ('CPRO', u32(0)),
+            ('CSEC', u32(1)),
+            ('SDOM', u32(1)),
+            ('EPRO', u32(0)),
+            ('ESEC', u32(1)),
+            ('BNCH', BOOT_MANIFEST_HASH),
+        ]),
         # Local boot policy (kern_csr.c): SIP relaxed like `csrutil disable`
         # (lp-sip0: untrusted kexts, unrestricted FS, task_for_pid, kernel
         # debugger, dtrace, nvram), lp-sip1: unauthenticated (unsealed) root.
