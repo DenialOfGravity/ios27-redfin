@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-04` (worktree `~/wt27/KRN-04`) |
 | Priority | tier 2 of 4 |
@@ -65,3 +65,12 @@ Port the remaining core platform, watchdog, cpufreq/thermal, stall-detection, an
 - Any module pulls in Phase 4 subsystem dependencies (e.g., ADSP/QRTR, QSEECOM, MPSS) — keep Phase 4 hardware drivers scoped strictly to `SYS-01`.
 
 ## Result log
+
+- **2026-12-15:** Ported `SweetWatchdog.cpp`, `sweet_stall.c` + `sweet_stall_ctl.c` (+ full `sweet_stall.h`), `sweet_cpufreq.c`, `sweet_thermal.c`, `sweet_prof.c`, `sweet_sample.c`, `sweet_flags.c`, `sweet_poke.c`, and `sweet_pmem.c` from `~/ios-redfin/xnu/src/` onto `xnu-12377.121.6`, plus weak-symbol stubs in `bsd/dev/sweet_krn04_stubs.c` for not-yet-ported Phase 3/4 subsystems (`DSP-01`/`GPU-01`/`SYS-01`). Deferred `sweet_wakeprof.c` (requires invasive `sched_prim.c`/`waitq.c`/`sleh.c` hooks per Stop-and-report).
+- **Diff hygiene:** `python3 tools/xnu-diff-audit.py --target task/KRN-04 --summary --check` PASS with **0 new modified Apple files** (`69/85` files, `2277/3000` churn).
+- **Live Pixel 5 verification (`r27-33`, `kern.uuid 488527D6-A1BA-3C2E-A1DD-DA25A2FBFEEA`, `merge-check KRN-04: ok`):**
+  - `/dev/pmem` live (`crw------- 1 root wheel 19, 0`).
+  - `IOWatchdog` registered in IORegistry (`IOResources`).
+  - `sweet_thermal` live TSENS readings: `kern.sweet_temp_max=474` (47.4 C), `prime=474`, `gold=471`, `silver=471`, `gpu=428`, `ddr=435`.
+  - `sweet_stall` live: `kern.sweet_stall=1`, `checks 17 episodes 0 dumps 0/8`, `wdt bark 20 s`.
+  - `sweet_flags` live (`kern.sweet_venus_*`, `kern.sweet_cam_*`); `SpringBoard` and `backboardd` launched alongside `USR-02` live-patched rootfs.

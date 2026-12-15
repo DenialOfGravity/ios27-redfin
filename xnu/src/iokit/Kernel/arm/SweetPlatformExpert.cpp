@@ -183,6 +183,8 @@ SweetPlatformExpert::setGMTTimeOfDay(long secs)
 }
 
 extern "C" void sweet_log_mirror_start(void);
+extern "C" void sweet_poke_start(void);
+extern "C" void sweet_stall_start(void);
 extern "C" int sweet_reboot_fastboot;
 extern "C" int sweet_pon_set_reboot_reason(uint8_t reason);
 extern "C" int sweet_pon_set_ps_hold_shutdown(void);
@@ -270,6 +272,7 @@ bool
 SweetPlatformExpert::start(IOService *provider)
 {
 	sweet_log_mirror_start();       /* crash rescue: bsd/dev/sweet_ufs.c */
+	sweet_stall_start();            /* kernel stall detector: osfmk/arm64/sweet_stall.c */
 	IOLog("SWEET: starting device-tree platform expert\n");
 	if (!IODTPlatformExpert::start(provider)) {
 		return false;
@@ -282,6 +285,7 @@ SweetPlatformExpert::start(IOService *provider)
 	}
 	PE_parse_boot_argn("sweetrebootfb", &sweet_reboot_fastboot, sizeof(sweet_reboot_fastboot));
 	PE_halt_restart = sweet_halt_restart;
+	sweet_poke_start();             /* register scripts: bsd/dev/sweet_poke.c */
 	uint32_t rtc = 0;
 	uint8_t ctrl = 0;
 	if (sweet_rtc_read(&rtc) == 0 && sweet_spmi_read(0, PM8150_RTC_CTRL, &ctrl) == 0) {
