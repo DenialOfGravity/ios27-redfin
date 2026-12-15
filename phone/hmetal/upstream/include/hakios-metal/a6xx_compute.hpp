@@ -906,10 +906,10 @@ struct ChipInfo {
     // the indirect loads (constants, descriptors) read UCHE lines the dispatch's later invalidate had not yet dropped:
     // probe H2 read a reused constant buffer one dispatch late. Gallium/turnip both flush before emitting state.
     bool invalidateBeforeState;
-    // (redfin) the wave layout's (PERWAVEMEMLAYOUT) private memory sized for this many times fibersPerSp an SP, the
-    // registers too (TOTALPVTMEMSIZE, the stack offset). A620: 2. Probe F2 on the phone: a per-wave compute kernel at
-    // Mesa's sizing (512 B x 2048 fibers x 1 SP) hung the GPU; the same with 4x the buffer behind Mesa's registers, or
-    // with 2x fibers in the registers and buffer, or the per-fiber layout at Mesa's sizing, all ran every word right.
+    // (redfin) Adreno 620 (SM7250) hardware has 32 wavefront slots (4096 fibers) per SP, not Mesa 25.0.7's 128*16:
+    // both per-wave (Probe F2) and per-fiber (iOS 27.3 WidgetRenderer_Default uber_fragment fa17fipa4, pvt=512,
+    // writing at fiber/4 stride 0x10000 = 32*4*512 up to offset +0x178640 past base) address up to 128*2*16 fibers.
+    // Sizing fibersPerSp to 128*2*16 covers both layouts (leaving pvtPerWaveFiberScale = 1).
     uint32_t pvtPerWaveFiberScale;
     uint32_t numCcu;
     uint32_t numSpCores;
@@ -958,9 +958,9 @@ inline constexpr ChipInfo kChipA620{
     "a620 (Adreno 620)", 0x06020000, 0xffffff00u, 1,
     /*hasLpac*/ false, /*hasLrzFeedback*/ false, /*hasEarlyPreamble*/ false, /*hasCpRegWrite*/ true, /*hasGmemFastClear*/ true,
     /*concurrentResolve*/ false, /*hasTexFilterCubic*/ false, /*supportsDoubleThreadsize*/ true, /*hasFsTexPrefetch*/ true,
-    /*indirectDrawWfmQuirk*/ true, /*depthBoundsRequireDepthTestQuirk*/ true, /*invalidateBeforeState*/ true, /*pvtPerWaveFiberScale*/ 2,
-    /*numCcu*/ 1, /*numSpCores*/ 1, /*fibersPerSp*/ 128 * 16, /*csSharedMemSize*/ 32 * 1024, /*waveGranularity*/ 2,
-    /*instrCacheSize*/ 64, /*regSizeVec4*/ 96, 0x10000, 0x10000, /*gmemBytes*/ 512 * 1024, /*QUARTER*/ 4,
+    /*indirectDrawWfmQuirk*/ true, /*depthBoundsRequireDepthTestQuirk*/ true, /*invalidateBeforeState*/ true, /*pvtPerWaveFiberScale*/ 1,
+    /*numCcu*/ 1, /*numSpCores*/ 1, /*fibersPerSp*/ 128 * 2 * 16, /*csSharedMemSize*/ 32 * 1024, /*waveGranularity*/ 2,
+    /*instrCacheSize*/ 64, /*regSizeVec4*/ 64, 0x10000, 0x10000, /*gmemBytes*/ 512 * 1024, /*QUARTER*/ 4,
     32, 16, 16, 4, 1024, 1008, /*numVscPipes*/ 32,
     /*hbb, swizzle, macrotile: xnu 0904 (DT highest-bank-bit 14, lower_bit 1; Mesa's FD620 row says 15)*/ 14, 6, 0,
     {/*PC_POWER_CNTL*/ 0, /*TPL1_DBG_ECO_CNTL*/ 0x01008000, /*GRAS_DBG_ECO_CNTL*/ 0, /*SP_CHICKEN_BITS*/ 0x00000400,

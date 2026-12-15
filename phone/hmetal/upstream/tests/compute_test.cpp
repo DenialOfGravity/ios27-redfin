@@ -163,9 +163,9 @@ TEST(a_dispatch_gets_private_memory_and_the_threadgroup_memory_its_encoder_sets)
     auto at = [&](uint32_t reg) { size_t i = e.findReg(reg); return i == size_t(-1) ? 0xdeadbeefu : e.stream.words()[i]; };
     CHECK_EQ(at(REG_A6XX_SP_CS_PVT_MEM_PARAM), A6XX_SP_CS_PVT_MEM_PARAM_MEMSIZEPERITEM(512));
     CHECK_EQ(at(REG_A6XX_SP_CS_PVT_MEM_PARAM + 1), uint32_t(scratch->gpuAddress()));
-    // (redfin) the chip's fibers an SP: 4096 on the A635, 2048 on the A620
+    // (GPU-02) both A635 and A620 have 4096 fibers/SP (128*2*16, 32 wavefront slots)
     const uint32_t fibers = a6xx::chip().fibersPerSp;
-    CHECK(fibers == (a6xx::chip().chipId == a6xx::kChipA635.chipId ? 4096u : 2048u));
+    CHECK_EQ(fibers, 4096u);
     CHECK_EQ(at(REG_A6XX_SP_CS_PVT_MEM_PARAM + 3), (512u * fibers) >> 12);
     CHECK_EQ(at(REG_A6XX_SP_CS_PVT_MEM_HW_STACK_OFFSET), (512u * fibers) >> 11);
     // through a command buffer the queue's own is bound, and the fake takes the dispatch
@@ -219,13 +219,14 @@ TEST(the_private_memory_experiments_bind_what_they_say) {
     Encoded e(r, k, kGroups16, nullptr, b, o);
     CHECK(e.ok);
     CHECK_EQ(e.stream.words()[e.findReg(REG_A6XX_SP_CS_PVT_MEM_PARAM + 3)] & A6XX_SP_CS_PVT_MEM_SIZE_PERWAVEMEMLAYOUT, 0u);
-    // the wave layout at the chip's sizing: Mesa's on the A635, twice the fibers on the A620 (probe F2); per fiber Mesa's
+    // (GPU-02) both per-wave and per-fiber size for chip().fibersPerSp (4096 on A620 and A635 -> 2 MiB at 512 B/fiber)
     PrivateMemory w;
     auto wave = r.queue->privateMemory(512, true, &w, &why);
     CHECK(wave != nullptr && w.perWave);
-    CHECK_EQ(w.perSp, 512u * chip().fibersPerSp * (chip().chipId == kChipA635.chipId ? 1u : 2u));
+    CHECK_EQ(w.perSp, 512u * chip().fibersPerSp);
     CHECK_EQ(wave->length(), uint64_t(w.perSp) * chip().numSpCores);
     CHECK_EQ(pm.perSp, 512u * chip().fibersPerSp);
+    CHECK_EQ(fiber->length(), uint64_t(pm.perSp) * chip().numSpCores);
     PrivateMemory s2;
     auto scaled = r.queue->privateMemoryScaled(512, true, 2, 3, &s2, &why);
     CHECK(scaled != nullptr);
@@ -242,6 +243,37 @@ TEST(the_private_memory_experiments_bind_what_they_say) {
         cb->waitUntilCompleted();
         CHECK(cb->status() == CommandBuffer::kCompleted);
     }
+}
+
+// (GPU-02) compute::maxLocalThreads bounds threadgroups by SP register file capacity so workgroup barriers cannot
+// deadlock (e.g. QuartzCore compute_average_luma: maxReg=11 -> 12 vec4 in THREAD64 on A620's 64-vec4 register file
+// fits 5 wave-pairs = 640 threads -> capped to power-of-two 512, not 1024).
+TEST(max_local_threads_respects_register_footprint) {
+    Kernel k = kernels::fill_id;
+    k.mergedRegs = true;
+    k.doubleThreadsize = false;
+    k.maxHalfReg = -1;
+    // 8 vec4 fits 8 wave-pairs (16 waves x 64 = 1024 threads) on 64-vec4 register files
+    k.maxReg = 7;
+    CHECK_EQ(compute::maxLocalThreads(k), 1024u);
+    // 12 vec4 (compute_average_luma) fits 5 wave-pairs (640 threads) -> 512
+    k.maxReg = 11;
+    CHECK_EQ(compute::maxLocalThreads(k), 512u);
+    // 16 vec4 fits 4 wave-pairs (512 threads) -> 512
+    k.maxReg = 15;
+    CHECK_EQ(compute::maxLocalThreads(k), 512u);
+    // 17 vec4 fits 3 wave-pairs (384 threads) -> 256
+    k.maxReg = 16;
+    CHECK_EQ(compute::maxLocalThreads(k), 256u);
+    // 48 vec4 fits 1 wave-pair (128 threads) -> 128
+    k.maxReg = 47;
+    CHECK_EQ(compute::maxLocalThreads(k), 128u);
+    // THREAD128 doubles register usage per wave-pair and wave size: 12 vec4 -> 2 wave-pairs x 2 x 128 = 512
+    k.doubleThreadsize = true;
+    k.maxReg = 11;
+    CHECK_EQ(compute::maxLocalThreads(k), 512u);
+    k.maxReg = 7;
+    CHECK_EQ(compute::maxLocalThreads(k), 1024u);
 }
 
 // dispatchThreadgroupsWithIndirectBuffer:: the counts are read from memory when the GPU runs the dispatch. The twin
