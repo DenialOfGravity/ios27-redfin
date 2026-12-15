@@ -1,0 +1,27 @@
+# Desired state of the ios27-redfin Pixel 5 phone. Edit in git, then `pa27 state apply`.
+[meta]
+schema = 1
+device = "redfin"
+ios = "27.3 (24C69)"
+note = "Initial ios27-redfin manifest enabling pa27 put / state tracking for Phase 3 bring-up."
+
+[managed]
+roots = [
+  "/var/local",
+  "/System/Library/Extensions/HakiosMetal.bundle",
+  "/System/Library/Extensions/SweetMetal2.bundle",
+  "/System/Library/xpc",
+]
+ignore = [
+  "*.st-prev",
+  "*.st-reverted",
+  "/var/local/scratch/*",
+  "/var/local/tmp/*",
+  "/var/local/hmetal/cache/*",
+  "/var/local/hmetal/log/*",
+  "/var/local/hmetal/dump/*",
+]
+volatile = [
+  "/var/local/hmetal/intent/*",
+  "/var/local/hmetal/trips/*",
+]
