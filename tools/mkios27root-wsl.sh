@@ -17,10 +17,12 @@
 #   PACSTRIP        ~/redfin27-build/tools/pacstrip
 #   PRESTRIPPED_DSC ~/redfin27-work/pac01-test/dsc-out (optional: skips 47s DSC re-strip if present)
 #   USERLAND_DIR    ~/redfin-work/userland (dash, dropbearmulti, toybox, oslog, psx, pstack)
+#   HMETAL_SEED_TGZ ~/ios27-redfin-data/hmetal-cache-seed.tgz (optional format-8 A620 stage/mask seed tarball)
 #   SSH_PUBKEY      ~/.ssh/redfin-claude.pub
 set -euo pipefail
 
 TOOLS="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$TOOLS/.." && pwd)"
 IS_ROOT=0
 [ "$(id -u)" -eq 0 ] && IS_ROOT=1
 ORIG_USER="${SUDO_USER:-$(id -un)}"
@@ -51,6 +53,7 @@ OVERLAY_TAR="${OVERLAY_TAR:-}"
 PACSTRIP="${PACSTRIP:-$ORIG_HOME/redfin27-build/tools/pacstrip}"
 PRESTRIPPED_DSC="${PRESTRIPPED_DSC:-$ORIG_HOME/redfin27-work/pac01-test/dsc-out}"
 USERLAND_DIR="${USERLAND_DIR:-$ORIG_HOME/redfin-work/userland}"
+HMETAL_SEED_TGZ="${HMETAL_SEED_TGZ:-$ORIG_HOME/ios27-redfin-data/hmetal-cache-seed.tgz}"
 SSH_PUBKEY="${SSH_PUBKEY:-$ORIG_HOME/.ssh/redfin-claude.pub}"
 
 OS_DMG="$IPSW_DIR/141-81209-101.dmg"
@@ -513,6 +516,52 @@ inst_dir 0 0 0755 \
 	"$db/timezone"
 inst_dir 501 501 0700 "$R/private/var/mobile/tmp"
 inst_dir 0 0 1777 "$db/hakios-metal-cache"
+# HakiosMetal persistent cache (01777 so mobile/uid 501 backboardd can write), read-only seed, and env (GPU-08)
+inst_dir 0 0 0755 "$R/private/var/local/hmetal" "$R/private/var/local/hmetal/cache-seed"
+inst_dir 0 0 1777 "$R/private/var/local/hmetal/cache"
+if [ -f "$REPO/phone/hmetal/bench/hm-env.default" ]; then
+	inst_file 0 0 0644 "$REPO/phone/hmetal/bench/hm-env.default" "$R/private/var/local/hmetal/env"
+fi
+if [ -n "$HMETAL_SEED_TGZ" ] && [ -f "$HMETAL_SEED_TGZ" ]; then
+	say "12a. Unpacking HakiosMetal cache-seed from $HMETAL_SEED_TGZ"
+	python3 - "$HMETAL_SEED_TGZ" "$R" "$MANIFEST" <<'PYEOF'
+import os, stat, sys, tarfile
+
+archive, root, mf = sys.argv[1], sys.argv[2], sys.argv[3]
+is_root = (os.geteuid() == 0)
+prefix = 'private/var/local/hmetal/cache-seed'
+m_lines = []
+with tarfile.open(archive, 'r:*') as tf:
+    for m in tf.getmembers():
+        rel = m.name.lstrip('./')
+        if not rel or '..' in rel.split('/'):
+            continue
+        full_rel = f'{prefix}/{rel}'
+        dst = os.path.join(root, full_rel)
+        parent = os.path.dirname(dst)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        if m.isdir():
+            os.makedirs(dst, exist_ok=True)
+            os.chmod(dst, 0o755)
+            if is_root:
+                os.chown(dst, 0, 0)
+            m_lines.append(f'{stat.S_IFDIR | 0o755:o}\t0\t0\t{full_rel}\n')
+        elif m.isfile():
+            src_f = tf.extractfile(m)
+            if src_f is not None:
+                with open(dst, 'wb') as out:
+                    out.write(src_f.read())
+                os.chmod(dst, 0o644)
+                if is_root:
+                    os.chown(dst, 0, 0)
+                m_lines.append(f'{stat.S_IFREG | 0o644:o}\t0\t0\t{full_rel}\n')
+if mf:
+    with open(mf, 'a', encoding='utf-8', errors='surrogateescape') as f:
+        f.writelines(m_lines)
+print(f'hmetal cache-seed installed: {len(m_lines)} entries')
+PYEOF
+fi
 ln -sfn /usr/share/zoneinfo.default "$db/timezone/zoneinfo"
 ln -sfn zoneinfo/UTC "$db/timezone/localtime"
 
