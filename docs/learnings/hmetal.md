@@ -26,3 +26,7 @@ Evidence: Pixel 5 iOS 27.3 backboardd NC/CC stress test (netlog-20261215-190804.
 ### L6 · 2026-12-15 23:07 · GPU-03/mcp · r27-55 (B371D859) · observed
 Patching Mesa 25.0.7 freedreno_devices.py GPUId(620) to fibers_per_sp=4096 and reg_size_vec4=64 (phone/hmetal/mesa/ir3-a620-devinfo.patch, enforced by makeCompiler() fd_dev_info parity check, cache format 8) drops QuartzCore compute_average_luma and compute_sum_luma from maxReg=11 to <=7, restoring full 1024-thread workgroup occupancy on Adreno 620.
 Evidence: GPU-03 021debe/8124423; r27-55 netlog-20261215-223245.txt L10260-10262
+
+### L7 · 2026-12-15 23:07 · GPU-03/mcp · r27-55 (B371D859) · observed
+On iOS 27.3 (24C69), Maps (VectorKit) attaches a texture allocated with usage=0x1 (MTLTextureUsageShaderRead without MTLTextureUsageRenderTarget) as colorAttachments[0] in a 128-slice ImageCopy::imageCopy_vertex+imageCopy_fragment pass, which HMPluginCommandBuffer.m refuses while Clear and Grid map passes render normally.
+Evidence: r27-55 netlog-20261215-223245.txt L14490-14563; gpu03-maps-warm-1215-225555.png
