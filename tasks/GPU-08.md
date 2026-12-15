@@ -45,3 +45,4 @@ Rebuild `cache-seed` for `HAKIOS_METAL_CACHE_FORMAT = 8` (Adreno 620, Mesa 25.0.
 - `hm-seed` requires new offline recipe extraction tooling for iOS 27.3 `RenderBox` constant-buffer specializations beyond `QuartzCore` pipeline variants.
 
 ## Result log
+- 2026-12-16 00:51 GPU-08/antigravity [r27-56 (7D94AF52)]: read learnings (hmetal L1-L9, state L1); inspected mkseed.sh, hm-seed.cpp, compiler_cache.cpp, mkios27root-wsl.sh, and phone /var/local/hmetal/cache (1001 .stage, 6 .mask, 89 src, 46 bc) / pulling phone cache to PF scratch to inspect & rebuild format-8 seed
