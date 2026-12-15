@@ -246,28 +246,77 @@ python3 - "$R/System/Library/xpc/launchd.plist" <<'PYEOF'
 import plistlib, sys
 
 p = sys.argv[1]
-d = plistlib.load(open(p, 'rb'))
+with open(p, 'rb') as f:
+    d = plistlib.load(f)
 jobs = d['LaunchDaemons']
+sections = [d[s] for s in ('LaunchDaemons', 'LaunchAgents', 'LaunchAngels') if isinstance(d.get(s), dict)]
 
 renamed = 0
-for j in jobs.values():
-    if '_PanicOnCrash' in j:
-        j['_PanicOnCrasX'] = j.pop('_PanicOnCrash')
-        renamed += 1
+stripped_conclave = 0
+stripped_dt = 0
+for sec in sections:
+    for j in sec.values():
+        if not isinstance(j, dict):
+            continue
+        if '_PanicOnCrash' in j:
+            j['_PanicOnCrasX'] = j.pop('_PanicOnCrash')
+            renamed += 1
+        if '_Conclave' in j:
+            del j['_Conclave']
+            stripped_conclave += 1
+        if '_LimitLoadToDeviceTree' in j:
+            del j['_LimitLoadToDeviceTree']
+            stripped_dt += 1
 
+# Note: do NOT drop com.apple.bluetoothd — without it audiomxd polls com.apple.bluetooth.xpc in a tight loop.
 drop_labels = {
     'com.apple.fairplayd.H2',
     'com.apple.cameracaptured',
     'com.apple.PerfPowerServices',
     'com.apple.CommCenter',
+    'com.apple.ScreenTimeAgent',
+    'com.apple.syncdefaultsd',
 }
-gone = [k for k, j in jobs.items() if j.get('Label') in drop_labels]
-for k in gone:
-    del jobs[k]
+drop_prefixes = (
+    'com.apple.osanalytics',
+)
+gone_total = 0
+for sec in sections:
+    gone = [
+        k for k, j in sec.items()
+        if isinstance(j, dict) and (
+            (j.get('Label') in drop_labels) or
+            any((j.get('Label') or '').startswith(pfx) for pfx in drop_prefixes)
+        )
+    ]
+    for k in gone:
+        del sec[k]
+    gone_total += len(gone)
 
-for j in jobs.values():
-    if j.get('Label') == 'com.apple.backboardd':
-        j.setdefault('EnvironmentVariables', {}).update(MallocDeferredReclaim='1', MallocLargeCache='1')
+edr_removed = 0
+for sec in sections:
+    for j in sec.values():
+        if not isinstance(j, dict):
+            continue
+        label = j.get('Label')
+        if label == 'com.apple.backboardd':
+            j.setdefault('EnvironmentVariables', {}).update(
+                MallocDeferredReclaim='1',
+                MallocLargeCache='1',
+                CA_DISABLE_SECURE_INDICATOR='1',
+            )
+            # Eliminates 40 s CoreAnimation display-lock stalls waiting on an unanswered libEDR server port.
+            ms = j.get('MachServices')
+            if isinstance(ms, dict) and 'com.apple.libEDR.Notification' in ms:
+                del ms['com.apple.libEDR.Notification']
+                edr_removed += 1
+            if 'com.apple.libEDR.Notification' in j:
+                del j['com.apple.libEDR.Notification']
+                edr_removed += 1
+        elif label == 'com.apple.SpringBoard':
+            j.setdefault('EnvironmentVariables', {}).update(
+                CA_DISABLE_SECURE_INDICATOR='1',
+            )
 
 jobs['/System/Library/LaunchDaemons/com.sweet.dropbear.plist'] = {
     'Label': 'com.sweet.dropbear',
@@ -284,12 +333,16 @@ data = plistlib.dumps(d, fmt=plistlib.FMT_BINARY)
 with open(p, 'r+b') as f:
     f.write(data)
     f.truncate()
-print(f'launchd.plist: {renamed} _PanicOnCrash renamed, removed {len(gone)} jobs, added com.sweet.dropbear')
+print(
+    f'launchd.plist: {renamed} _PanicOnCrash renamed, {stripped_conclave} _Conclave stripped, '
+    f'{stripped_dt} _LimitLoadToDeviceTree stripped, {edr_removed} libEDR removed, '
+    f'removed {gone_total} jobs, added com.sweet.dropbear'
+)
 PYEOF
 
 install -d -m 0755 "$R/private/etc/dropbear"
 
-say "12. Seeding containers, logd stores, keybags (systembag.kb + persona.kb), and prefs"
+say "12. Seeding containers, logd stores, keybags (systembag.kb + persona.kb), /var skeleton, and 24C69 prefs"
 for spec in "Bundle:33" "Data/System:0" "Shared/SystemGroup:0" "Temp:0"; do
 	IFS=: read -r sub uid <<<"$spec"
 	install -d -o "$uid" -g "$uid" -m 0755 "$R/private/var/containers/$sub"
@@ -301,6 +354,20 @@ install -d -o 272 -g 272 -m 0755 "$db/uuidtext" "$db/diagnostics/timesync"
 for d in diagnostics uuidtext diagnostics/timesync; do
 	install -o 272 -g 272 -m 0644 /dev/null "$db/$d/.migrated"
 done
+
+# Missing /private/var skeleton directories & timezone symlinks (USR-02)
+install -d -o 501 -g 501 -m 0755 \
+	"$R/private/var/mobile/Library/CoreDuet" \
+	"$R/private/var/mobile/Library/CoreDuet/Knowledge" \
+	"$R/private/var/mobile/Library/Preferences/ByHost"
+install -d -o 0 -g 0 -m 0755 \
+	"$R/private/var/root/Library/Preferences/ByHost" \
+	"$R/private/var/preferences/FeatureFlags/Domain" \
+	"$db/timezone"
+install -d -o 501 -g 501 -m 0700 "$R/private/var/mobile/tmp"
+install -d -o 0 -g 0 -m 1777 "$db/hakios-metal-cache"
+ln -sfn /usr/share/zoneinfo.default "$db/timezone/zoneinfo"
+ln -sfn zoneinfo/UTC "$db/timezone/localtime"
 
 install -d -o 0 -g 0 -m 0700 "$R/private/var/keybags"
 printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
@@ -323,6 +390,85 @@ install -d -o 501 -g 501 -m 0755 "$pref"
 for f in com.apple.purplebuddy.plist com.apple.purplebuddy.notbackedup.plist com.apple.backboardd.plist .GlobalPreferences.plist; do
 	[ -f "$F/$f" ] && install -o 501 -g 501 -m 0600 "$F/$f" "$pref/$f"
 done
+
+python3 - "$R" <<'PYEOF'
+import datetime, os, plistlib, sys
+
+root = sys.argv[1]
+sv_path = os.path.join(root, 'System/Library/CoreServices/SystemVersion.plist')
+build = '24C69'
+if os.path.isfile(sv_path):
+    with open(sv_path, 'rb') as f:
+        build = plistlib.load(f).get('ProductBuildVersion', build)
+
+pref = os.path.join(root, 'private/var/mobile/Library/Preferences')
+byhost = os.path.join(pref, 'ByHost')
+ff_domain = os.path.join(root, 'private/var/preferences/FeatureFlags/Domain')
+os.makedirs(byhost, exist_ok=True)
+os.makedirs(ff_domain, exist_ok=True)
+
+def write_plist(path, obj, uid, gid, mode, fmt=plistlib.FMT_BINARY):
+    with open(path, 'wb') as f:
+        plistlib.dump(obj, f, fmt=fmt)
+    os.chown(path, uid, gid)
+    os.chmod(path, mode)
+
+def merge_plist(path, updates, uid, gid, mode):
+    data = {}
+    if os.path.isfile(path):
+        with open(path, 'rb') as f:
+            data = plistlib.load(f)
+    data.update(updates)
+    write_plist(path, data, uid, gid, mode)
+
+# DataMigrator build stamp (prevents DataMigrator progress screen on boot)
+write_plist(
+    os.path.join(pref, 'com.apple.migration.plist'),
+    {'LastSystemVersion': build, 'DMLastMigrationResults': {'success': True, 'buildVersion': build}},
+    501, 501, 0o600,
+)
+
+# IMDPersistence build stamp (prevents Messages migration suppression)
+for rel in ('com.apple.imdsmsrecordstore.plist', 'ByHost/com.apple.imdsmsrecordstore..plist'):
+    write_plist(
+        os.path.join(pref, rel),
+        {'kIMDPersistenceLastBuild': build},
+        501, 501, 0o600,
+    )
+
+# Darwin 27 MobileTimer Core Data feature flag (required on iOS 27; error 4 without it)
+write_plist(
+    os.path.join(ff_domain, 'MobileTimerFlags.plist'),
+    {'core_data': {'Enabled': True}},
+    0, 0, 0o644,
+    fmt=plistlib.FMT_XML,
+)
+
+# PurpleBuddy iOS 27 SetupState / SetupLastExit keys
+merge_plist(
+    os.path.join(pref, 'com.apple.purplebuddy.plist'),
+    {
+        'SetupState': 'SetupUsingAssistant',
+        'SetupLastExit': datetime.datetime(2026, 10, 1),
+    },
+    501, 501, 0o600,
+)
+
+# Bring-up watchdog relaxation prefs (FrontBoard & BackBoard)
+merge_plist(
+    os.path.join(pref, 'com.apple.frontboard.plist'),
+    {'FBDisableWatchdog': True, 'BKNoWatchdogs': True},
+    501, 501, 0o644,
+)
+merge_plist(
+    os.path.join(pref, 'com.apple.backboardd.plist'),
+    {'BKNoWatchdogs': True, 'FBDisableWatchdog': True},
+    501, 501, 0o644,
+)
+
+print(f'24C69 prefs seeded for build {build}')
+PYEOF
+
 sc="$R/private/var/preferences/SystemConfiguration"
 install -d -o 0 -g 0 -m 0755 "$sc"
 [ -f "$F/preferences.plist" ] && install -o 0 -g 0 -m 0644 "$F/preferences.plist" "$sc/preferences.plist"

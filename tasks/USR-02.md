@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | in-progress (desk deliverables integrated; live `pa27` verification pending `DSP-01`) |
 | Owner | unassigned |
 | Branch | `task/USR-02` (worktree `~/wt27/USR-02`) |
 | Priority | tier 2 of 4 |
@@ -48,4 +48,50 @@ Audit `~/ref/hakios-xnu-kernel` and `~/ref/hakios_device_google_sunfish` for hig
 - Any upstream file's license or provenance is unclear (never commit Apple/vendor blobs or unattributed `~/ref/` code).
 
 ## Result log
+
+### Cherry-pick audit table (2026-12-15, desk audit of `~/ref/hakios-xnu-kernel` & `~/ref/hakios_device_google_sunfish`)
+
+> **Provenance rule:** All code adapted on `task/USR-02` comes strictly from `hakios-xnu-kernel` (APSL-2.0 root / MIT `graphics/arcturus/LICENSE`) with full attribution in `CREDITS.md`. No files were copied from `hakios_device_google_sunfish` (no root `LICENSE`).
+
+#### (a) Userland & daemons (`USR-02` — integrated in `tools/mkios27root-wsl.sh`, `phone/ios27-shims/`, `tools/ios27root/gen-usr02-patch.py`)
+
+| Upstream item | Cause / quirk on Darwin 27 (`24C69`) | Decision & target |
+| --- | --- | --- |
+| `CA_DISABLE_SECURE_INDICATOR=1` on `backboardd` & `SpringBoard` | Prevents CoreAnimation secure-indicator rendering stalls/crashes without SEP indicator hardware | **Integrated** in `mkios27root-wsl.sh` & `gen-usr02-patch.py` |
+| Strip `_Conclave` and `_LimitLoadToDeviceTree` in `launchd.plist` | Prevents jobs from failing to load or trying to bind unavailable Apple Exclave / DT gates | **Integrated** across `LaunchDaemons`/`LaunchAgents`/`LaunchAngels` |
+| Delete `com.apple.libEDR.Notification` from `com.apple.backboardd` | Without a CoreBrightness EDR server, launchd holds the Mach port and CoreAnimation blocks ~40 s holding its display lock | **Integrated** in `mkios27root-wsl.sh` & `gen-usr02-patch.py` |
+| Drop `ScreenTimeAgent`, `syncdefaultsd`, `osanalytics*`; **keep `bluetoothd`** | `ScreenTimeAgent` burns ~90% CPU in software CA; `syncdefaultsd`/`osanalytics*` add noise; dropping `bluetoothd` causes `audiomxd` to poll `com.apple.bluetooth.xpc` in a tight loop | **Integrated** (`bluetoothd` explicitly retained) |
+| Build-stamped plists (`com.apple.migration.plist`, `com.apple.imdsmsrecordstore.plist` + `ByHost`, `MobileTimerFlags.plist`, `com.apple.purplebuddy.plist` `SetupState`/`SetupLastExit`, `com.apple.frontboard.plist`/`com.apple.backboardd.plist` watchdog prefs) | Avoids DataMigrator boot progress screen, Messages migration banner suppression, `MTTimerStorage` error 4 (`core_data=True` required on Darwin 27), SetupAssistant loop, and bring-up watchdog kills (`FBDisableWatchdog`/`BKNoWatchdogs`) | **Integrated** for build `24C69` |
+| `/private/var` skeleton dirs & timezone symlinks (`CoreDuet/Knowledge`, `ByHost` mobile+root, `mobile/tmp` `0700`, `hakios-metal-cache` `1777`, `timezone/zoneinfo` → `/usr/share/zoneinfo.default`, `localtime` → `zoneinfo/UTC`) | Avoids daemon sandbox `mkdir` failures (notably `backboardd` recompiling Metal shaders every boot without sticky `/private/var/db/hakios-metal-cache`) | **Integrated** in `mkios27root-wsl.sh` & `gen-usr02-patch.py` |
+| `inject_backlight.c` → `phone/ios27-shims/sweet_backlight_shim.c` (APSL-2.0) | Satisfies `BLS CB_DM watchdog` via `didCompleteTransitionToDisplayMode:withError:` and extends `SBBacklightIdleTimer` (+24h); pure ObjC runtime + type-encoding checks | **Integrated** (arm64 dylib, zero hardcoded offsets) |
+| `inject_poster.c` → `phone/ios27-shims/sweet_poster_shim.c` (APSL-2.0) | Redirects Metal-only `MercuryPoster` to `CollectionsPoster` while Metal is inactive; auto-disables when Metal is active (`metal=1` or plugin bundle + `IOAcceleratorES`) | **Integrated** (arm64 dylib, zero hardcoded offsets) |
+| `cb_barrier.c` → `phone/ios27-shims/sweet_cb_barrier.c` (APSL-2.0) | Caps `-[CBXpcConnection _sendBarrier]` to 100 ms so backgrounded apps do not deadlock when `bluetoothd` has no active controller | **Integrated** (arm64 dylib, frame-offset-independent type check) |
+| `inject_mad.c` → `phone/ios27-shims/sweet_mad_shim.c` (APSL-2.0) | Hooks `-[DeviceType should_hactivate]` → `YES` ONLY so `mobileactivationd` short-circuits to Activated; explicitly omits `new_get_state` (27.x returns dictionary state) | **Integrated** (arm64 dylib, `should_hactivate` only) |
+| `loader.efi` / `/hakios/` ramdisk layout / `24B119` hardcoded binary offsets | Tied to HakiOS UEFI stack or brittle build-specific addresses | **Skipped** (incompatible with our `shim/` + `pa27` + `24C69` stack) |
+
+#### (b) IOKit & subsystems (`DSP-01` & `SYS-01` handoff)
+
+| Component | Darwin 27 (`24C69`) ABI / quirk | Handoff target |
+| --- | --- | --- |
+| `IOMobileFramebuffer` (`MiniIOMobileFramebuffer.cpp`) | `SwapEnd` input struct grew to **`0x6e0`** bytes with a **`+0x48`** shift (`SWAP26_SHIFT = 0x48`) ahead of layer masks/params relative to iOS 16 | **`DSP-01`** (`SweetFramebuffer.cpp`) |
+| `IOSurface` v403 (`MiniIOSurface.cpp` / `.h`) | Shared state page: use-count atomics (`u32[2]`) at `+0x18`, attachments at **`+0x34`** (`offsetof(minisurf_shared, attachments) == 0x34`); value-request/reply header **`VALUE_HEADER = 12`** bytes; Darwin 26/27 create/lookup result struct **`0xc68`** bytes (`pixelFormat` at `+0x48`); `IOSurfaceClientSetBulkAttachments` request **`0xa0`** bytes; new selectors **sel 54** (`SetCoreVideoBridgedKeys`) and **sel 58** (`QueryTransactionList`); remap **`'&w3r'`** 32-bit XR pixel format so Metal drawables render cleanly | **`DSP-01`** (`SweetSurface.cpp`) |
+| Bluetooth / Audio / Setup daemons | Publish Bluetooth service early before modem boot; `audiomxd` requires `bluetoothd` job present; ad-hoc IPA container registration (`installd`) | **`SYS-01`** |
+
+#### (c) Metal / Liquid Glass (`GPU-01` handoff)
+
+| Area | Finding in `hakios-xnu-kernel/graphics/arcturus` (MIT) vs `ios-redfin` `HakiosMetal` | Handoff target |
+| --- | --- | --- |
+| Mesa / ir3 compiler baseline | `graphics/arcturus` pins **Mesa 25.0.7** (MIT; `a6xx.xml` + `ir3` + `ir3-round-default.patch` checked against 25.0.7 & 26.2.5) with MIT `arcturus` compiler/runtime (`graphics/arcturus/LICENSE`) — matches our `ios-redfin` Adreno 620 Mesa 25.0.7 baseline while adding AIR 2.9 / FAT `default.metallib` handling and `ir3` fixes | **`GPU-01`** (evaluate selective backport into A620 `HakiosMetal` vs Mesa 26.2.5 upgrade) |
+| 5 boot-critical iOS 26/27 Metal SPI additions | (1) `-[device targetDeviceArchitecture]` returning `MTLTargetDeviceArchitecture` (`cpuType=0`, `subType=0`, `driverVersion=0`; `MTLLoader` asserts non-nil 117 ms into `backboardd`), (2) `-[commandBuffer setResponsibleTaskIDs:count:]` (no-op; `CA::OGL::MetalContext::start_command_buffer` crashes on frame 1 without it), (3) `-[device supportsSampleCount:]` returning `count == 1 || count == 2` (without recursing to `supportsTextureSampleCount:`; needed by `MercuryPoster` Celosia), (4) `MTLTextureUsage` `0x10000`/`0x10005` (`NoConcurrentAccess`/`BlockWritesOnly`) + memoryless render targets in `newTextureWithDescriptor:`, (5) accounting/lifecycle SPIs (`setOwnerWithIdentity:`, `setProtectionOptions:`, `commitWithDeadline:`, `setThreadgroupPackingDisabled:`) | **`GPU-01`** (`phone/hmetal/`) |
+| `featureProfile = 1` (no tile shading) | `featureProfile = 1` advertises `Apple1`/`Apple2`/`Common1` — satisfies `MPSDevice::GetMPSDevice` in `SpringBoard` (Siri orb) while **not** advertising `Apple4+` tile shading (`air.imageblock`), forcing CoreAnimation Liquid Glass to take render-pass blur paths compatible with Adreno 620 | **`GPU-01`** (`phone/hmetal/`) |
+
+### Build & unit verification (2026-12-15)
+
+- `bash phone/ios27-shims/build.sh` compiled and ad-hoc signed (`ldid -Cadhoc -S`, `flags=0x2(adhoc)`) all 4 arm64 iOS dylibs cleanly with `-Wall -Wextra -Werror` against `iPhoneOS27.0.sdk` (linking only `CoreFoundation`, `libobjc.A.dylib`, `libSystem.B.dylib`):
+  - `sweet_backlight_shim.dylib` (52 KB)
+  - `sweet_poster_shim.dylib` (52 KB)
+  - `sweet_cb_barrier.dylib` (51 KB)
+  - `sweet_mad_shim.dylib` (50 KB)
+- End-to-end synthetic rootfs test of `tools/ios27root/gen-usr02-patch.py --launchd-plist ... --enable-shims` + POSIX `sh apply-usr02.sh` verified backup creation, all `launchd.plist` edits (`LaunchDaemons` + `LaunchAngels`), all 7 `24C69` plists, `/private/var` dirs/modes (`1777` sticky `hakios-metal-cache`, `0700` `mobile/tmp`), timezone symlinks, and all 4 shim installs.
+- Note: live deployment onto Pixel 5 via `pa27` + `gen-usr02-patch.py` is deferred to the next phone session (`DSP-01` bring-up).
 
