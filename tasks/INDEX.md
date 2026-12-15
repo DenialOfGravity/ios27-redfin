@@ -3,7 +3,7 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## todo (4)
+## todo (5)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -11,6 +11,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [GPU-05](GPU-05.md) | Fix iOS 27.3 Maps VectorKit usage=0x1 texture render-target refusal in ImageCopy passes | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [GPU-06](GPU-06.md) | Enable AMP big-core UI scheduling, quiet hot-path console/klog traces, and benchmark frame pacing | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [GPU-07](GPU-07.md) | Mitigate single-ring MercuryPosterExtension GPU contention, IOSurfaceLock waits, and GMU wake hitches | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [GPU-08](GPU-08.md) | Rebuild format-8 cache-seed and provision /var/local/hmetal/cache in rootfs builder | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (13)
 
