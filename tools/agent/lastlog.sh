@@ -8,7 +8,7 @@
 # Read only. Needs the phone up in iOS (pa sh) and a 1311+ kernel.
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/pf-env.sh"
-REPO=${REPO:-$HOME/ios-redfin}
+REPO=${REPO:-$HOME/ios27-redfin}
 which=prev lines=60
 while [ $# -gt 0 ]; do
 	case $1 in

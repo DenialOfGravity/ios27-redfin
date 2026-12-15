@@ -38,11 +38,12 @@
 
 3. **Graphics (`HakiosMetal` + Liquid Glass):**
    - `QuartzCore.framework/default.metallib` is an 8.71 MB Mach-O FAT (`0xcafebabe`) containing an AIR 2.9 slice
-     (`CPU 0x01000017`). Unwrap the FAT slice, update `HakiosMetal` to Mesa 26.2.5 AIR frontend, and do not
+     (`CPU 0x01000017`). Unwrap the FAT slice, keep `HakiosMetal` on Mesa 25.0.7 with synced MIT AIR 2.9 frontend
+     (matching HakiOS production `graphics/arcturus`; Mesa 26.2.5 was an abandoned Gallium prototype), and do not
      advertise `MTLGPUFamilyApple4+` tile shading so CoreAnimation uses render-pass blurs instead of `air.imageblock`.
 
 4. **IOKit & Daemon Updates:**
-   - `SweetFramebuffer`: `SwapEnd` struct `0x6e0` (`+0x48` prefix vs iOS 16).
+   - `SweetFramebuffer`: `SwapEnd` struct `0x830` (`+0x88` shift on iOS 27.3 `24C69`, vs `+0x48` on Darwin 26 `0x6e0`).
    - `SweetSurface`: state page `+0x18` use-count atomics (`u32[2]`).
    - `SweetACM` / `SweetKeyStore`: AES-256-GCM / HKDF-SHA256 unwrap for `ACMEncryptDataEx` mode 2.
    - `redwood_apple80211`: 5528 B scan / 656 B assoc (`u32` auth pair) / 540 B `ASSOC_DONE`.

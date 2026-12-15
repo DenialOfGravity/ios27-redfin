@@ -180,17 +180,17 @@ def area_logs(a, blob, globs):
 
 def wt_dirs():
     out = []
-    for base in (f'{HOME}/wt27', f'{HOME}/redfin27-work'):
-        if os.path.isdir(base):
-            out += [e.path for e in os.scandir(base) if e.is_dir()]
+    base = f'{HOME}/wt27'
+    if os.path.isdir(base):
+        out += [e.path for e in os.scandir(base) if e.is_dir()]
     return sorted(out)
 
 
 def area_worktrees(a, blob, globs):
     ar = Area('worktrees', a, blob, globs)
-    git('fetch', '-q', 'origin')
-    ints = [r for r in git('for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/remotes/origin').split()
-            if re.fullmatch(r'origin/ws-int-k\d+', r)][:1] + ['origin/redfin-int']
+    ints = ['main']
+    if git('rev-parse', '--verify', '--quiet', 'origin/main'):
+        ints.append('origin/main')
     for p in wt_dirs():
         why = None
         if os.path.ismount(p) or not os.path.exists(os.path.join(p, '.git')):
@@ -218,15 +218,19 @@ def area_worktrees(a, blob, globs):
     return ar
 
 
-SCRATCH = re.compile(r'(scratch|^k\d|^k-work|^k\d+-work|^fpr|^hmi\d|^hm[a-z]+-|^int\d|^scr|^wt-|^rf$|^upstream-scan$|^qcdis$)')
+SCRATCH_PF = re.compile(r'^scratch($|-)')
+SCRATCH_HOME = re.compile(r'(^redfin27-.*scratch|^ios27.*scratch)')
 
 
 def area_scratch(a, blob, globs):
     ar = Area('scratch', a, blob, globs)
-    for e in sorted(os.scandir(HOME), key=lambda e: e.name):
-        if e.is_dir() and not e.name.startswith('.') and SCRATCH.search(e.name) and e.name not in ('wt',) \
-                and not os.path.ismount(e.path) and not os.path.exists(os.path.join(e.path, '.git')):
-            ar.add(e.path, ar.named(e.name))
+    for base, pat in ((PF, SCRATCH_PF), (HOME, SCRATCH_HOME)):
+        if not os.path.isdir(base):
+            continue
+        for e in sorted(os.scandir(base), key=lambda e: e.name):
+            if e.is_dir() and not e.name.startswith('.') and pat.search(e.name) and e.name not in ('wt', 'wt27') \
+                    and not os.path.ismount(e.path) and not os.path.exists(os.path.join(e.path, '.git')):
+                ar.add(e.path, ar.named(e.name))
     return ar
 
 

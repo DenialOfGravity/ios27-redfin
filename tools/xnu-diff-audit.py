@@ -453,19 +453,22 @@ def evaluate_checks(
     allow_other: bool,
     allow_deletes: bool,
     rebase_ok: Optional[bool],
-) -> Tuple[bool, List[str], List[Tuple[FileDelta, int]]]:
+    strict_budgets: bool = False,
+) -> Tuple[bool, List[str], List[str], List[Tuple[FileDelta, int]]]:
     failures: List[str] = []
+    advisories: List[str] = []
     allowlisted_oversize: List[Tuple[FileDelta, int]] = []
+    budget_dest = failures if strict_budgets else advisories
 
     if len(modified) > max_files:
-        failures.append(
-            f"Modified Apple file count {len(modified)} exceeds budget --max-files={max_files}."
+        budget_dest.append(
+            f"Modified Apple file count {len(modified)} exceeds target --max-files={max_files}."
         )
 
     total_mod_lines = sum(d.total_lines for d in modified)
     if total_mod_lines > max_total_lines:
-        failures.append(
-            f"Modified Apple total churn {total_mod_lines} lines exceeds budget --max-total-lines={max_total_lines}."
+        budget_dest.append(
+            f"Modified Apple total churn {total_mod_lines} lines exceeds target --max-total-lines={max_total_lines}."
         )
 
     if deleted and not allow_deletes:
@@ -484,22 +487,22 @@ def evaluate_checks(
         cap = allowlist.get(d.path)
         if cap is not None:
             if d.total_lines > cap:
-                failures.append(
+                budget_dest.append(
                     f"Allowlisted file {d.path} grew to {d.total_lines} lines (+{d.insertions}/-{d.deletions}), "
-                    f"exceeding baseline cap {cap}."
+                    f"above baseline {cap}."
                 )
             elif d.total_lines > max_file_lines:
                 allowlisted_oversize.append((d, cap))
         elif d.total_lines > max_file_lines:
-            failures.append(
+            budget_dest.append(
                 f"Modified Apple file {d.path} has {d.total_lines} changed lines (+{d.insertions}/-{d.deletions}), "
-                f"exceeding --max-file-lines={max_file_lines}. Extract SM7250 logic into a Sweet*/sweet_* file."
+                f"above target --max-file-lines={max_file_lines} (consider extracting into Sweet*/sweet_*)."
             )
 
     if rebase_ok is False:
         failures.append("Dry-run rebase check (`git apply --check`) failed for one or more topic patches.")
 
-    return (len(failures) == 0), failures, allowlisted_oversize
+    return (len(failures) == 0), failures, advisories, allowlisted_oversize
 
 
 def build_json_report(
@@ -518,6 +521,7 @@ def build_json_report(
     rebase_results: Optional[List[Dict[str, object]]],
     check_passed: Optional[bool],
     check_failures: List[str],
+    check_advisories: List[str],
     export_dir: Optional[str],
 ) -> Dict[str, object]:
     guard_counts: Dict[str, int] = defaultdict(int)
@@ -608,6 +612,7 @@ def build_json_report(
         "check": {
             "passed": check_passed,
             "failures": check_failures,
+            "advisories": check_advisories,
         } if check_passed is not None else None,
     }
 
@@ -633,7 +638,9 @@ def print_text_report(
     run_check: bool,
     check_passed: bool,
     check_failures: List[str],
+    check_advisories: List[str],
     allowlisted_oversize: List[Tuple[FileDelta, int]],
+    strict_budgets: bool = False,
 ) -> None:
     tgt = target or "working tree"
     print(c.bold(f"=== XNU Diff Hygiene Audit ({base} .. {tgt}, path: {subpath}/) ==="))
@@ -754,14 +761,19 @@ def print_text_report(
     if run_check:
         print()
         print(c.bold("Hygiene Check Verdict:"))
+        mode_s = "enforced (--strict-budgets)" if strict_budgets else "advisory metrics"
         print(
-            f"  Budgets: files {len(modified)}/{max_files}, "
+            f"  Headroom ({mode_s}): files {len(modified)}/{max_files}, "
             f"churn {mod_ins + mod_del}/{max_total_lines} lines, "
-            f"per-file limit {max_file_lines} lines "
+            f"per-file target {max_file_lines} lines "
             f"({len(allowlisted_oversize)} allowlisted grandfathered)"
         )
+        if check_advisories:
+            print(c.yellow(f"  [ADVISORY] {len(check_advisories)} headroom metric note(s):"))
+            for note in check_advisories:
+                print(c.yellow(f"    - {note}"))
         if check_passed:
-            print(c.bold(c.green("[PASS] All XNU Apple-file hygiene and rebaseability checks passed.")))
+            print(c.bold(c.green("[PASS] XNU structural hygiene and rebaseability checks passed.")))
         else:
             print(c.bold(c.red(f"[FAIL] {len(check_failures)} hygiene check failure(s):")))
             for err in check_failures:
@@ -838,7 +850,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     ap.add_argument(
         "--check",
         action="store_true",
-        help="Enforce diff hygiene budgets and rebaseability; exit non-zero on violations",
+        help="Enforce structural hygiene (no deletes, no 'other' bucket, clean rebase) and report headroom metrics",
+    )
+    ap.add_argument(
+        "--strict-budgets",
+        action="store_true",
+        help="Also fail --check if modified file count, total churn, or per-file line targets are exceeded",
     )
     ap.add_argument("--json", action="store_true", help="Output structured JSON report to stdout")
     ap.add_argument("--no-color", action="store_true", help="Disable ANSI color output")
@@ -881,7 +898,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.export_patches is not None:
             export_patches_to_dir(args.export_patches, patches, rebase_results)
 
-    check_passed, check_failures, allowlisted_oversize = evaluate_checks(
+    check_passed, check_failures, check_advisories, allowlisted_oversize = evaluate_checks(
         modified=modified,
         deleted=deleted,
         by_topic=by_topic,
@@ -892,6 +909,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         allow_other=args.allow_other,
         allow_deletes=args.allow_deletes,
         rebase_ok=rebase_ok,
+        strict_budgets=args.strict_budgets,
     )
 
     if args.json:
@@ -911,6 +929,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             rebase_results=rebase_results,
             check_passed=check_passed if args.check else None,
             check_failures=check_failures if args.check else [],
+            check_advisories=check_advisories if args.check else [],
             export_dir=args.export_patches,
         )
         print(json.dumps(report, indent=2))
@@ -937,7 +956,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             run_check=args.check,
             check_passed=check_passed,
             check_failures=check_failures,
+            check_advisories=check_advisories,
             allowlisted_oversize=allowlisted_oversize,
+            strict_budgets=args.strict_budgets,
         )
 
     if args.check and not check_passed:

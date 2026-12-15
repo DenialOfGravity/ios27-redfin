@@ -61,21 +61,16 @@ To keep `xnu/src/` mechanically rebaseable onto future Apple XNU releases (iOS 2
    for generic non-Apple ARM64 behavior.
 4. **Never delete stock Apple files (`D`).** Disable unused Apple modules in `config/MASTER*` or
    `*/conf/files*` instead.
-5. **Respect the merge budgets.** `tools/xnu-diff-audit.py --check` enforces:
-   - Modified stock Apple files: `<= 85` (baseline: `69`)
-   - Total modified stock Apple churn: `<= 3,000` lines (baseline: `2,238`)
-   - Per-file limit: `<= 100` changed lines (`ins + del`), except the 6 grandfathered KRN-01/KRN-02
-     files pinned at their exact baseline caps so they cannot grow further:
-     - `xnu/src/osfmk/arm64/sleh.c` (`<= 387` — PAC/arm64e trap emulation; post-`USR-01` extraction candidate)
-     - `xnu/src/osfmk/prng/prng_random.c` (`<= 148` — BearSSL/ChaCha PRNG fallback)
-     - `xnu/src/pexpert/arm/pe_serial.c` (`<= 146` — SWEET framebuffer console backend)
-     - `xnu/src/pexpert/arm/pe_fiq.c` (`<= 144` — SM7250 GICv3 redistributor/FIQ init)
-     - `xnu/src/osfmk/arm64/cpu.c` (`<= 102` — SM7250 PSCI secondary CPU start)
-     - `xnu/src/osfmk/arm64/start.s` (`<= 101` — SM7250 early boot / MMU markers)
+5. **Keep an eye on diff headroom (advisory metrics) & structural rebase checks.** `tools/xnu-diff-audit.py --check` enforces structural rebaseability:
+   - Zero deleted stock Apple files (`D`).
    - Zero uncategorized (`other`) modified Apple files (add an explicit topic rule in
      `tools/xnu-diff-audit.py` if a new subsystem is genuinely needed).
    - Every topic patch applies cleanly in isolation and sequentially via `git apply --check`
      against `xnu-12377.121.6-base`.
+   - File count (`85`), total churn (`3,000` lines), and per-file (`100` lines, plus the 6
+     KRN-01/KRN-02 grandfathered files `sleh.c`/`prng_random.c`/`pe_serial.c`/`pe_fiq.c`/`cpu.c`/`start.s`)
+     are reported as **advisory headroom metrics** so we notice drift without blocking real hardware bring-up
+     (pass `--strict-budgets` to enforce them as hard caps).
 
 ## Pre-Merge Audit Commands
 

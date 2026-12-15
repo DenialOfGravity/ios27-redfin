@@ -893,7 +893,7 @@ run_action() {	# one request line
 		read -r tgt ref <<<"$rest"
 		[[ $tgt =~ ^(shim|userland|metal2|hmetal|hmesa|hmetal-mesa|xnu|xnu-tree)$ ]] || { echo "TARGET: shim userland metal2 hmetal hmesa hmetal-mesa xnu xnu-tree"; return 1; }
 		[[ ${ref:-x} =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "bad ref"; return 1; }
-		local dref=redfin-qol; [ "$tgt" = xnu-tree ] && dref=xnu-main	# xnu-tree: the git-tree kernel
+		local dref=main
 		lb_bg build "$tgt" ${ref:-$dref};;
 	build-jobs) pgrep -af "localbuild/(lb|build)\.sh" || echo "no local builds running";;
 	build-kill)	# lb.sh runs under setsid: its pid is the process group of the whole build

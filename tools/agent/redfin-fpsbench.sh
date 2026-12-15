@@ -41,7 +41,7 @@
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/pf-env.sh"
 T=${T:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)}	# tools/agent in the checkout
-REPO=${REPO:-$HOME/ios-redfin}
+REPO=${REPO:-$HOME/ios27-redfin}
 LABEL=${1:-run}; PA=${2:-}
 # default klog PA: the one sweetmon found for the running kernel (now.json klog.pa), else the old constant
 [ -z "$PA" ] && PA=$(python3 -I -c 'import json,sys

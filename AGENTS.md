@@ -25,12 +25,34 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
   (or `~/redfin-work/ipsw-27.3/`). Never commit files from `~/ref/` without attribution in `CREDITS.md`.
 - **Native WSL/Linux environment:** agents and repo tools run directly inside WSL/Linux — run `bash`,
   `git`, `python3`, `clang`, `pa27`, and `ctx27` directly (never wrap commands in `wsl ...`).
-  Workspace data (`$PF` / `$P`) defaults to `~/ios27-redfin-data` (override via `~/.config/ios27-redfin/env`)
-  and local builds use `~/redfin27-build` (reusing `~/redfin-build/toolchain` if present). Windows USB
-  interop (`fastboot.exe`, `adb.exe`, `usbipd.exe`) is handled internally by `pa27` / `phone-agent.sh`.
+  Workspace data (`$PF27` / `$PF` / `$P`) defaults to `~/ios27-redfin-data` (override via
+  `~/.config/ios27-redfin/env`; never inherit `~/ios-redfin`'s `iOS_Pixel5` `$PF`) and local builds use
+  `~/redfin27-build` (reusing `~/redfin-build/toolchain` if present). Windows USB interop (`fastboot.exe`,
+  `adb.exe`, `usbipd.exe`) is handled internally by `pa27` / `phone-agent.sh`.
+
+## Task, Learnings & Session Workflow
+
+- **Start every task with `pa27 start <ID> --agent <you>`** (and set `PA_ACTOR=<ID>/<you>`): registers a
+  concurrent session and automatically prints the relevant `docs/learnings/` entries from the task's
+  `Learnings` row. For host-only tasks, still run `pa27 learnings --task <ID>` (or `pa27 learnings` for the
+  index, `pa27 learnings TOPIC`, `--grep RE`) before starting — do not read every file in `docs/learnings/`.
+  Name the entries you read (or "none relevant") in your first `pa27 checkpoint`.
+- **Write learnings as you discover them:** whenever you hit a non-obvious iOS 27.3 quirk, ABI delta, dead
+  end, or root cause, record it immediately with
+  `pa27 learn TOPIC "concise finding" --evidence "command, commit, or image"` (or `--confirm N` /
+  `--contradict N "why"`). Hints are not facts — verify before relying on one.
+- **Checkpoints & merging:** commit WIP on `task/<ID>` in `~/wt27/<ID>` and run
+  `pa27 checkpoint <ID> "done / next"` at milestones. When done, merge `task/<ID>` into `main` (which runs
+  `pa27 merge-check <ID>`), close with `pa27 checkpoint <ID> "merged: ..." --state done`, run `pa27 end <ID>`,
+  and remove the merged worktree (`git worktree remove ~/wt27/<ID> && git branch -d task/<ID>`).
+- **Diff audit headroom:** `python3 tools/xnu-diff-audit.py --check` enforces structural rebaseability
+  (zero deleted stock files, zero uncategorized `other` files, clean `git apply --check`); file count /
+  churn / per-file limits are advisory headroom metrics to watch occasionally (not hard caps unless
+  `--strict-budgets` is passed).
 
 ## Docs & Tracking
 
+- `docs/learnings/INDEX.md` — live topic index of hard-won iOS 27.3 bring-up hints (`pa27 learnings`)
 - `docs/ios27-bringup.md` — iOS 27.3 vs 16.7 gap analysis and architecture notes
 - `devices/redfin/device.conf` — subsystem status table
 - `tasks/INDEX.md` — active bring-up roadmap and task list

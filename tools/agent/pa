@@ -235,8 +235,22 @@ klog_pa() {	# the PA for the running kernel, best guess
 	lb=$(PF="$P" P="$P" python3 -I "$T/phonelog.py" image 2>/dev/null)
 	kd=$(sed -n 's/^kernel *\(builds\/xnu\/[^/ ]*\)\/.*/\1/p' "$P/$lb/README.txt" 2>/dev/null | head -1)
 	[ -n "$kd" ] && pa=$(grep -o -m1 '0x[0-9a-fA-F]*' "$P/$kd/KLOG_PA.txt" 2>/dev/null | head -1)
+	[ -n "$pa" ] || [ -z "$lb" ] || pa=$(sed -n 's/^klog PA *\(0x[0-9a-fA-F]*\).*/\1/p' "$P/$lb/README.txt" 2>/dev/null | head -1)
+	[ -n "$pa" ] || pa=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("klog_pa",""))' "$P/state/booted.json" 2>/dev/null)
 	[ -n "$pa" ] || pa=$(curl -s -m 2 localhost:8765/api/now | python3 -c 'import json,sys; k=json.load(sys.stdin).get("klog") or {}; print(k.get("pa") or k.get("klog_pa") or "")' 2>/dev/null)
 	echo "$pa"
+}
+pmem_read_raw() {	# HOST HEX_PA LEN OUT_FILE: read raw physical bytes via SSH pmem-dump (fallback: flame-files.py)
+	local host=$1 pa_=$2 len=$3 out=$4
+	if PA_SSH_TIMEOUT=45 ssh_to "$host" "/var/local/bin/pmem-dump $pa_ $len" > "$out" 2>/dev/null </dev/null &&
+		[ "$(stat -c %s "$out" 2>/dev/null)" = "$len" ]; then
+		return 0
+	fi
+	if [ -f "$REPO/tools/flame-files.py" ]; then
+		run "files read /dev/pmem $pa_ $len $out" >/dev/null 2>&1 &&
+			[ "$(stat -c %s "$out" 2>/dev/null)" = "$len" ] && return 0
+	fi
+	return 1
 }
 pa_klog_usage() { echo "pa klog [PA (0x...)] [N = --tail N] [--tail N] [--grep RE] [--count RE] [--last S] [--after RE] [--digest]" >&2; }
 pa_klog() {
@@ -247,7 +261,7 @@ pa_klog() {
 		*) pa_klog_usage; return 2;; esac; done
 	[ -n "$pa" ] || pa=$(klog_pa)
 	[ -n "$pa" ] || { echo "no KLOG_PA known (last-boot.txt / collector): give it"; return 2; }
-	run "klog $pa --out $f --also-default" | tail -2
+	PA_HOST=$(pick_host) run "klog $pa --out $f --also-default" | tail -2
 	[ -s "$f" ] || { rm -f "$f"; return 1; }
 	echo "PA $pa: $(wc -l < "$f") lines, panic $(grep -c 'panic(' "$f"), CRASH $(grep -c CRASH "$f"), watchdog $(grep -ci watchdog "$f") -> logs/klog.txt"
 	if [ -n "$dg" ]; then python3 "$T/logdigest.py" "$f" --label logs/klog.txt "${win[@]}" ${grep:+--grep "$grep"} || rc=$?
@@ -530,7 +544,7 @@ pk() { PA_POKE_WAIT=${PA_POKE_WAIT:-0.3} run "poke $*"; }	# UI injection / FB co
 klog_line() {	# REGEX -> the newest kernel-log line matching it (reads the ring into per-PID temp; quiet)
 	local pa_ tf="/tmp/pa-klogline-$$.txt" out; pa_=$(klog_pa)
 	[ -n "$pa_" ] || return 1
-	run "klog $pa_ --out $tf" >/dev/null 2>&1
+	PA_HOST=$(pick_host) run "klog $pa_ --out $tf" >/dev/null 2>&1
 	out=$(grep -aE -- "$1" "$tf" 2>/dev/null | tail -1)
 	rm -f "$tf"
 	printf '%s\n' "$out"
@@ -577,7 +591,8 @@ ios_state() {	# -> on | off | unknown: iOS's own view, = the last display change
 
 bbd_age() {	# -> seconds since backboardd started (its pid's line in the hm starts file), or "?" when unknown
 	local o; o=$(PA_SSH_TIMEOUT=15 ssh_to "$(pick_host)" 'date +%s; echo ---; /var/local/bin/psx; echo ---;
-		/var/local/bin/toybox-full tail -n 40 /private/var/local/hmetal/ca/bbd-hm.starts 2>/dev/null' 2>/dev/null) || { echo "?"; return; }
+		if [ -x /var/local/bin/toybox-full ]; then /var/local/bin/toybox-full tail -n 40 /private/var/local/hmetal/ca/bbd-hm.starts 2>/dev/null;
+		else /var/local/bin/tail -n 40 /private/var/local/hmetal/ca/bbd-hm.starts 2>/dev/null; fi' 2>/dev/null) || { echo "?"; return; }
 	echo "$o" | awk 'BEGIN{sec=0} /^---$/{sec++; next}
 		sec==0 && NR==1 {now=$1}
 		sec==1 && $5=="backboardd" {pid=$1}
@@ -713,12 +728,24 @@ pa_shot() {	# [NAME] -> logs/shots/NAME-MMDD-HHMMSS.png + .thumb.jpg + .layers.t
 	# wrote: while CTL0 FLUSH (+0x18) is pending, or between the kernel's VIG0 and VIG1 writes of a flip, they name a
 	# surface the panel does not show yet (one the GPU may still be drawing: half a frame, garbage below). So only a
 	# dump with FLUSH 0 before and after and the same SRC0s is taken (up to 12 tries, ~0.25 s each).
-	local rc i settled= src='/var/local/bin/pmem r 0x0ae05014 1; /var/local/bin/pmem r 0x0ae07014 1; /var/local/bin/pmem r 0x0ae25014 1; /var/local/bin/pmem r 0x0ae27014 1; /var/local/bin/pmem r 0x0ae29014 1; /var/local/bin/pmem r 0x0ae02018 1'
-	rc="$(python3 "$L" regs-cmd); echo ===; $src"
+	local rc rc_dump i settled= use_dump=
+	local src='/var/local/bin/pmem r 0x0ae05014 1; /var/local/bin/pmem r 0x0ae07014 1; /var/local/bin/pmem r 0x0ae25014 1; /var/local/bin/pmem r 0x0ae27014 1; /var/local/bin/pmem r 0x0ae29014 1; /var/local/bin/pmem r 0x0ae02018 1'
+	if PA_SSH_TIMEOUT=10 ssh_to "$host" '[ -x /var/local/bin/pmem-dump ]' 2>/dev/null </dev/null; then
+		use_dump=1
+		rc_dump="$(python3 "$L" regs-cmd-dump)"
+	else
+		rc="$(python3 "$L" regs-cmd); echo ===; $src"
+	fi
 	for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-		PA_SSH_TIMEOUT=15 ssh_to "$host" "$rc" > "$tmp/regs2.txt" 2>/dev/null </dev/null || continue
-		sed '/^===/,$d' "$tmp/regs2.txt" > "$tmp/regs.txt"
-		if [ "$(sed '1,/^===/d' "$tmp/regs2.txt" | sort)" = "$(grep -E '^0ae(05014|07014|25014|27014|29014|02018):' "$tmp/regs.txt" | sort)" ] &&
+		if [ -n "$use_dump" ]; then
+			PA_SSH_TIMEOUT=15 ssh_to "$host" "$rc_dump" > "$tmp/regs.bin" 2>/dev/null </dev/null || continue
+			python3 "$L" regs-parse-bin "$tmp/regs.bin" "$tmp/regs.txt" "$tmp/check.txt" 2>/dev/null || continue
+		else
+			PA_SSH_TIMEOUT=15 ssh_to "$host" "$rc" > "$tmp/regs2.txt" 2>/dev/null </dev/null || continue
+			sed '/^===/,$d' "$tmp/regs2.txt" > "$tmp/regs.txt"
+			sed '1,/^===/d' "$tmp/regs2.txt" > "$tmp/check.txt"
+		fi
+		if [ "$(sort "$tmp/check.txt")" = "$(grep -E '^0ae(05014|07014|25014|27014|29014|02018):' "$tmp/regs.txt" | sort)" ] &&
 			grep -q '^0ae02018: 00000000' "$tmp/regs.txt"; then
 			settled=1; cp "$tmp/regs.txt" "$tmp/regs-ok.txt"
 			# ABL dual-VIG split (VIG0 on LM0-only + VIG1 on LM1-only): wait for both halves on the same surface.
@@ -750,7 +777,7 @@ pa_shot() {	# [NAME] -> logs/shots/NAME-MMDD-HHMMSS.png + .thumb.jpg + .layers.t
 			run "pull /var/tmp/pa-shot.raw $f" >/dev/null 2>&1 && [ "$(stat -c %s "$f" 2>/dev/null)" = "$n" ]; then
 			snapinfo=" pmemsnap $(echo "$s" | cut -d' ' -f4-8)"
 		else
-			run "files read /dev/pmem $a $n $f" >/dev/null 2>&1 || { sleep 0.3; run "files read /dev/pmem $a $n $f" >/dev/null 2>&1; }
+			pmem_read_raw "$host" "$a" "$n" "$f" || { sleep 0.3; pmem_read_raw "$host" "$a" "$n" "$f"; }
 		fi
 	done 3<<< "$(grep '^read ' <<< "$plan")" </dev/null
 	# a flip between the register read and the surface reads: check the staged pipes' SRC0 addresses
@@ -758,15 +785,21 @@ pa_shot() {	# [NAME] -> logs/shots/NAME-MMDD-HHMMSS.png + .thumb.jpg + .layers.t
 	pipes=$(awk '/^pipes / {$1=""; print}' <<< "$plan")
 	for p in $pipes; do
 		case $p in
-		vig0) check_addrs="$check_addrs 0ae05014"; check_cmd="$check_cmd /var/local/bin/pmem r 0x0ae05014 1;";;
-		vig1) check_addrs="$check_addrs 0ae07014"; check_cmd="$check_cmd /var/local/bin/pmem r 0x0ae07014 1;";;
-		dma0) check_addrs="$check_addrs 0ae25014"; check_cmd="$check_cmd /var/local/bin/pmem r 0x0ae25014 1;";;
-		dma1) check_addrs="$check_addrs 0ae27014"; check_cmd="$check_cmd /var/local/bin/pmem r 0x0ae27014 1;";;
-		dma2) check_addrs="$check_addrs 0ae29014"; check_cmd="$check_cmd /var/local/bin/pmem r 0x0ae29014 1;";;
+		vig0) check_addrs="$check_addrs 0ae05014"; check_cmd="$check_cmd ${use_dump:+/var/local/bin/pmem-dump 0x0ae05014 4;}${use_dump:-/var/local/bin/pmem r 0x0ae05014 1;}";;
+		vig1) check_addrs="$check_addrs 0ae07014"; check_cmd="$check_cmd ${use_dump:+/var/local/bin/pmem-dump 0x0ae07014 4;}${use_dump:-/var/local/bin/pmem r 0x0ae07014 1;}";;
+		dma0) check_addrs="$check_addrs 0ae25014"; check_cmd="$check_cmd ${use_dump:+/var/local/bin/pmem-dump 0x0ae25014 4;}${use_dump:-/var/local/bin/pmem r 0x0ae25014 1;}";;
+		dma1) check_addrs="$check_addrs 0ae27014"; check_cmd="$check_cmd ${use_dump:+/var/local/bin/pmem-dump 0x0ae27014 4;}${use_dump:-/var/local/bin/pmem r 0x0ae27014 1;}";;
+		dma2) check_addrs="$check_addrs 0ae29014"; check_cmd="$check_cmd ${use_dump:+/var/local/bin/pmem-dump 0x0ae29014 4;}${use_dump:-/var/local/bin/pmem r 0x0ae29014 1;}";;
 		esac
 	done
 	if [ -n "$check_cmd" ]; then
-		local now; now=$(PA_SSH_TIMEOUT=10 ssh_to "$host" "$check_cmd" 2>/dev/null </dev/null)
+		local now
+		if [ -n "$use_dump" ]; then
+			PA_SSH_TIMEOUT=10 ssh_to "$host" "$check_cmd" > "$tmp/flip.bin" 2>/dev/null </dev/null
+			now=$(python3 -c 'import struct,sys; d=open(sys.argv[1],"rb").read(); addrs=sys.argv[2:]; print("\n".join("%s: %08x"%(a,struct.unpack_from("<I",d,4*i)[0]) for i,a in enumerate(addrs)) if len(d)==4*len(addrs) else "")' "$tmp/flip.bin" $check_addrs 2>/dev/null)
+		else
+			now=$(PA_SSH_TIMEOUT=10 ssh_to "$host" "$check_cmd" 2>/dev/null </dev/null)
+		fi
 		for a in $check_addrs; do
 			[ -n "$now" ] && [ "$(grep "^$a:" <<< "$now")" != "$(grep "^$a:" "$tmp/regs.txt")" ] && flip=" FLIPPED during the read"
 		done
@@ -792,16 +825,17 @@ EOF
 pa_shot_v1() {	# [NAME] (the pre-ws-int-tools-shot shot: VIG0's surface only) -> logs/shots/NAME-HHMMSS.png + .thumb.jpg, prints both paths and the fb-shot CLASS
 	local name=${1:-shot} d=$P/logs/shots stamp; stamp=$(date +%m%d-%H%M%S)
 	mkdir -p "$d"
-	local base=$d/$name-$stamp regs=$d/.vig0-$stamp.bin raw=$d/.raw-$stamp.bin snap=
+	local base=$d/$name-$stamp regs=$d/.vig0-$stamp.bin raw=$d/.raw-$stamp.bin snap= host
+	host=$(pick_host)
 	# (ws-cam-lines) /var/local/bin/pmemsnap on the phone: the scanned slot read there, read again where the first read
 	# has black runs (a ~1 s read of a slot redrawn every frame catches redraws: thin black lines that are not on the
-	# screen, e.g. over the Camera preview); without it (or PA_SHOT_PLAIN=1) the file-server read as before
-	if [ -z "${PA_SHOT_PLAIN:-}" ] && snap=$(PA_SSH_TIMEOUT=30 ssh_to "$(pick_host)" \
+	# screen, e.g. over the Camera preview); without it (or PA_SHOT_PLAIN=1) read via SSH pmem-dump (fallback: file server)
+	if [ -z "${PA_SHOT_PLAIN:-}" ] && snap=$(PA_SSH_TIMEOUT=30 ssh_to "$host" \
 		'[ -x /var/local/bin/pmemsnap ] && /var/local/bin/pmemsnap /var/tmp/pa-shot.raw /var/tmp/pa-shot.regs 2436 1125 auto' 2>/dev/null) &&
 		[ -n "$snap" ] && run "pull /var/tmp/pa-shot.regs $regs" >/dev/null 2>&1; then :; else
 		snap=
 		local sspp=0x0ae05000 ctl_bin=$d/.ctl0-$stamp.bin ctl0= ext2=
-		if run "files read /dev/pmem 0x0ae02000 120 $ctl_bin" >/dev/null 2>&1; then
+		if pmem_read_raw "$host" 0x0ae02000 120 "$ctl_bin"; then
 			ctl0=$(od -An -tu4 -N4 "$ctl_bin" 2>/dev/null | tr -d ' ')
 			ext2=$(od -An -tu4 -j112 -N4 "$ctl_bin" 2>/dev/null | tr -d ' ')
 			rm -f "$ctl_bin"
@@ -810,7 +844,7 @@ pa_shot_v1() {	# [NAME] (the pre-ws-int-tools-shot shot: VIG0's surface only) ->
 			elif [ -n "$ext2" ] && (( ext2 & 15 )); then sspp=0x0ae29000
 			fi
 		fi
-		run "files read /dev/pmem $sspp 64 $regs" >/dev/null 2>&1 || { echo "shot: register read failed"; return 1; }
+		pmem_read_raw "$host" "$sspp" 64 "$regs" || { echo "shot: register read failed"; return 1; }
 	fi
 	local mk; mk=$(ls -t "$P"/logs/mon/klog-*.txt 2>/dev/null | head -1)
 	local w; w=$(python3 "$T/fb-shot.py" --where "$regs" $mk)
@@ -821,9 +855,9 @@ pa_shot_v1() {	# [NAME] (the pre-ws-int-tools-shot shot: VIG0's surface only) ->
 	fi
 	case $kind in
 	direct-snap) cls=$(python3 "$T/fb-shot.py" "$raw" "$base.png" 2 "$geo"); kind="direct (pmemsnap $(echo "$snap" | cut -d' ' -f4-8))";;
-	direct) run "files read /dev/pmem $pa_ $len $raw" >/dev/null 2>&1 || { echo "shot: read failed"; return 1; }
+	direct) pmem_read_raw "$host" "$pa_" "$len" "$raw" || { echo "shot: read failed"; return 1; }
 		cls=$(python3 "$T/fb-shot.py" "$raw" "$base.png" 2 "$geo");;
-	blit) run "files read /dev/pmem $pa_ $len $raw" >/dev/null 2>&1 || { echo "shot: read failed"; return 1; }
+	blit) pmem_read_raw "$host" "$pa_" "$len" "$raw" || { echo "shot: read failed"; return 1; }
 		cls=$(python3 "$T/fb-shot.py" "$raw" "$base.png" 2);;
 	*) echo "shot: $w"; return 1;;
 	esac
