@@ -195,7 +195,7 @@ pa27_phone_os() {	# prints: "ios27 <rel>" | "ios16 <rel>" | "unknown"
 	h=$(pick_host 2>/dev/null || echo 192.168.7.2)
 	rel=$(timeout 5 ssh -i ~/.ssh/redfin-claude -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
 		-o ConnectTimeout=3 -o LogLevel=ERROR -o BatchMode=yes "root@$h" \
-		'/var/local/bin/sctl kern.osrelease 2>/dev/null || uname -r 2>/dev/null' 2>/dev/null \
+		'/var/local/bin/sctl kern.osrelease 2>/dev/null || /var/local/bin/toybox uname -r 2>/dev/null || uname -r 2>/dev/null' 2>/dev/null \
 		| grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
 	[ -n "$rel" ] || { echo "unknown"; return 0; }
 	maj=${rel%%.*}

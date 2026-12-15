@@ -271,7 +271,7 @@ for j in jobs.values():
 
 jobs['/System/Library/LaunchDaemons/com.sweet.dropbear.plist'] = {
     'Label': 'com.sweet.dropbear',
-    'ProgramArguments': ['/var/local/bin/dropbear', '-R', '-F', '-E', '-p', '22',
+    'ProgramArguments': ['/var/local/bin/dropbear', '-R', '-F', '-p', '22',
                          '-r', '/var/local/etc/dropbear/dropbear_ed25519_host_key'],
     'RunAtLoad': True,
     'KeepAlive': True,
@@ -286,6 +286,8 @@ with open(p, 'r+b') as f:
     f.truncate()
 print(f'launchd.plist: {renamed} _PanicOnCrash renamed, removed {len(gone)} jobs, added com.sweet.dropbear')
 PYEOF
+
+install -d -m 0755 "$R/private/etc/dropbear"
 
 say "12. Seeding containers, logd stores, keybags (systembag.kb + persona.kb), and prefs"
 for spec in "Bundle:33" "Data/System:0" "Shared/SystemGroup:0" "Temp:0"; do
