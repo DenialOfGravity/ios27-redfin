@@ -691,7 +691,15 @@ PE_init_panicheader()
 		return;
 	}
 
+#if defined(SWEET)
+	/* pram is mapped as Device memory via ml_io_map(); bzero() uses DC ZVA which faults on Device memory. */
+	volatile uint8_t *p = (volatile uint8_t *)panic_info;
+	for (size_t i = 0; i < sizeof(struct embedded_panic_header); i++) {
+		p[i] = 0;
+	}
+#else
 	bzero(panic_info, sizeof(struct embedded_panic_header));
+#endif
 
 	/*
 	 * The panic log begins immediately after the panic header -- debugger synchronization and other functions
