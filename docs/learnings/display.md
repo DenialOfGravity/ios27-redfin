@@ -10,3 +10,7 @@ Evidence: USR-04 screenshot captures on r27-55; tracked in AGT-01
 ### L2 · 2026-12-15 18:42 · AGT-01/antigravity · r27-55 (B371D859) · observed
 iOS 27.3 (24C69) IOMobileFramebuffer SwapEnd is 2096 B (0x830) with +0x88 field shift (not Darwin 26's 0x6e0/+0x48); QuartzCore SwapWait deadlocks on tribuf=2 so sweet_scan_tribuf_default() must be 1; backboardd SIGSEGVs without new-backlight-architecture + backlight-marketing-table (sweetblnits=1), and without ALS CoreBrightness sets 2 nits so sweetblmin=512 holds ~50% brightness.
 Evidence: GPU-01 r27-41 live SwapEnd dump; USR-03 r27-51 commits 28edc99 & 3b20f2a
+
+### L3 · 2026-12-15 23:49 · DOC/mcp · r27-55 (B371D859) · observed
+kern.sweet_ubwc_disp=1 alone leaves scanout linear (0x237ff, ubwc 0); hardware RGBA UBWC scanout (0x800237ff, MDSS decoder v4, UBWC_STATIC 0x41e, hbb 14) only activates once backboardd starts with HM_UBWC_DISPLAY=1 and allocates new scanout slots (0 MDP UBWC errors). While UBWC scanout is live, pa27 shot outputs hatched "NOT READ: UBWC-compressed" frames because pmem-dump has no UBWC decompress verb; set kern.sweet_ubwc_disp=0 + restart backboardd for raw screenshots, then restore 1 + restart backboardd.
+Evidence: GPU-04 r27-55 netlog-20261215-223245.txt L21859-22075, L30924-31124; gpu04-ubwc-live-1215-233627 vs gpu04-vis-cc-1215-234118
