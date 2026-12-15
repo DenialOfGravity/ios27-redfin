@@ -10498,6 +10498,45 @@ out:
 	return error;
 }
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+int sweet_mkdir_path(const char *path, uid_t uid, gid_t gid, mode_t mode);
+
+int
+sweet_mkdir_path(const char *path, uid_t uid, gid_t gid, mode_t mode)
+{
+	struct vnode_attr va;
+
+	VATTR_INIT(&va);
+	VATTR_SET(&va, va_mode, mode & ACCESSPERMS);
+	VATTR_SET(&va, va_uid, uid);
+	VATTR_SET(&va, va_gid, gid);
+	int error = mkdir1at(vfs_context_kernel(), CAST_USER_ADDR_T(path), &va, AT_FDCWD, UIO_SYSSPACE);
+	return error == EEXIST ? 0 : error;
+}
+
+int sweet_read_file_path(const char *path, void *buf, size_t len, size_t *got);
+
+int
+sweet_read_file_path(const char *path, void *buf, size_t len, size_t *got)
+{
+	vfs_context_t ctx = vfs_context_kernel();
+	vnode_t vp = NULLVP;
+	int resid = 0;
+	*got = 0;
+	int error = vnode_open(path, FREAD | O_NOFOLLOW, 0, 0, &vp, ctx);
+	if (error) {
+		return error;
+	}
+	error = vn_rdwr(UIO_READ, vp, (caddr_t)buf, (int)len, 0, UIO_SYSSPACE, IO_NOAUTH,
+	    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
+	if (error == 0) {
+		*got = len - (size_t)resid;
+	}
+	vnode_close(vp, FREAD, ctx);
+	return error;
+}
+#endif /* ARM64_BOARD_CONFIG_SWEET */
+
 /*
  * mkdir_extended: Create a directory; with extended security (ACL).
  *

@@ -974,6 +974,23 @@ bsd_init(void)
 		}
 	}
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		extern int sweet_mkdir_path(const char *, uid_t, gid_t, mode_t);
+		extern int sweet_read_file_path(const char *, void *, size_t, size_t *);
+		extern int unlink1(vfs_context_t, vnode_t, user_addr_t, enum uio_seg, int);
+		int e = sweet_mkdir_path("/private/etc/dropbear", 0, 0, 0755);
+		printf("SWEET root: mkdir /private/etc/dropbear -> %d\n", e);
+		(void)unlink1(vfs_context_kernel(), NULLVP, CAST_USER_ADDR_T("/cores/core.1"), UIO_SYSSPACE, 0);
+		static char dbout[512];
+		size_t got = 0;
+		if (sweet_read_file_path("/private/var/local/dropbear.out", dbout, sizeof(dbout) - 1, &got) == 0 && got > 0) {
+			dbout[got] = 0;
+			printf("SWEET root: prev dropbear.out (%zu B): %s\n", got, dbout);
+		}
+	}
+#endif
+
 
 #if CONFIG_NETBOOT
 	if (netboot) {

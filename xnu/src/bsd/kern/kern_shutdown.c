@@ -188,6 +188,18 @@ reboot_kernel(int howto, char *message)
 	int hostboot_option = 0;
 	uint64_t startTime;
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		extern boolean_t PE_parse_boot_argn(const char *arg_string, void *arg_ptr, int max_len);
+		uint32_t noreb = 0;
+		if (PE_parse_boot_argn("sweetnoreboot", &noreb, sizeof(noreb)) && noreb &&
+		    !(howto & (RB_HALT | RB_PANIC | RB_QUICK))) {
+			printf("SWEET: blocking userspace reboot (howto=0x%x, sweetnoreboot=1)\n", howto);
+			return EPERM;
+		}
+	}
+#endif
+
 	if ((howto & (RB_PANIC | RB_QUICK)) == (RB_PANIC | RB_QUICK)) {
 		panic_kernel(howto, message);
 	}
