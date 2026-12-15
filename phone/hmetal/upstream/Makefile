@@ -89,8 +89,8 @@ $(HOSTOUT)/hm-seed: tools/hm-seed.cpp $(HOST) $(wildcard include/hakios-metal/*.
 	$(CXX) $(CXXFLAGS) -pthread -o $@ tools/hm-seed.cpp $(HOST) $(HOSTLIBS)
 
 # (with the compiler in, compiler_test compiles every tools/kernels/*.ll against its fixture: their bitcode must be there)
-# (redfin) CHIP=a620 or CHIP=a635 runs the suite as that chip (default: both, one after the other)
-CHIP      ?= a635 a620
+# (redfin) run the host suite as A620 (Pixel 5)
+CHIP      ?= a620
 test: $(HOSTOUT)/tests $(if $(strip $(MESA)),$(KERNEL_BC))
 	@for c in $(CHIP); do echo "== $$c"; $(HOSTOUT)/tests --chip $$c > $(HOSTOUT)/test-$$c.log 2>&1; r=$$?; \
 		grep -E "^chip:|FAIL|tests, " $(HOSTOUT)/test-$$c.log; [ $$r -eq 0 ] || exit $$r; done

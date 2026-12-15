@@ -163,7 +163,7 @@ TEST(a_dispatch_gets_private_memory_and_the_threadgroup_memory_its_encoder_sets)
     auto at = [&](uint32_t reg) { size_t i = e.findReg(reg); return i == size_t(-1) ? 0xdeadbeefu : e.stream.words()[i]; };
     CHECK_EQ(at(REG_A6XX_SP_CS_PVT_MEM_PARAM), A6XX_SP_CS_PVT_MEM_PARAM_MEMSIZEPERITEM(512));
     CHECK_EQ(at(REG_A6XX_SP_CS_PVT_MEM_PARAM + 1), uint32_t(scratch->gpuAddress()));
-    // (GPU-02) both A635 and A620 have 4096 fibers/SP (128*2*16, 32 wavefront slots)
+    // (GPU-02) A620 has 4096 fibers/SP (128*2*16, 32 wavefront slots)
     const uint32_t fibers = a6xx::chip().fibersPerSp;
     CHECK_EQ(fibers, 4096u);
     CHECK_EQ(at(REG_A6XX_SP_CS_PVT_MEM_PARAM + 3), (512u * fibers) >> 12);
@@ -219,7 +219,7 @@ TEST(the_private_memory_experiments_bind_what_they_say) {
     Encoded e(r, k, kGroups16, nullptr, b, o);
     CHECK(e.ok);
     CHECK_EQ(e.stream.words()[e.findReg(REG_A6XX_SP_CS_PVT_MEM_PARAM + 3)] & A6XX_SP_CS_PVT_MEM_SIZE_PERWAVEMEMLAYOUT, 0u);
-    // (GPU-02) both per-wave and per-fiber size for chip().fibersPerSp (4096 on A620 and A635 -> 2 MiB at 512 B/fiber)
+    // (GPU-02) both per-wave and per-fiber size for chip().fibersPerSp (4096 on A620 -> 2 MiB at 512 B/fiber)
     PrivateMemory w;
     auto wave = r.queue->privateMemory(512, true, &w, &why);
     CHECK(wave != nullptr && w.perWave);
@@ -496,7 +496,7 @@ TEST(the_fake_refuses_a_program_preload_of_128_units) {
     Rig r;
     Raw raw(r);
     using namespace a6xx;
-    // (redfin) one unit past the chip's cache: 128 on the A635 (127), 65 on the A620 (64)
+    // (redfin) one unit past the chip's cache: 65 on the A620 (64)
     const uint32_t over = chip().instrCacheSize + 1;
     uint32_t w0 = loadState6_0(0, ST6_SHADER, SS6_INDIRECT, SB6_CS_SHADER, over);
     pm4::Stream s;
@@ -610,8 +610,8 @@ TEST(an_event_with_the_timestamp_bit_writes_a_timestamp_not_the_value) {
     CHECK_EQ(r2.fake->stats().faults, 0u);
 }
 
-// (redfin) the A620 invalidates the caches (and waits) before the first state load of a dispatch, the A635 keeps its
-// stream (the one invalidate after the loads); Options::invalidateFirst off gives the A635's stream on either chip
+// (redfin) the A620 invalidates the caches (and waits) before the first state load of a dispatch;
+// Options::invalidateFirst off moves the invalidate after the loads
 TEST(a_dispatch_invalidates_before_its_state_loads_where_the_chip_wants_it) {
     Rig r;
     auto out = buffer(r, 4096, 0);
@@ -631,7 +631,7 @@ TEST(a_dispatch_invalidates_before_its_state_loads_where_the_chip_wants_it) {
     const size_t inv = firstInvalidate(e), load = e.find(a6xx::CP_LOAD_STATE6_FRAG);
     CHECK(inv != size_t(-1) && load != size_t(-1));
     CHECK((inv < load) == a6xx::chip().invalidateBeforeState);
-    CHECK(a6xx::chip().invalidateBeforeState == (a6xx::chip().chipId != a6xx::kChipA635.chipId));
+    CHECK(a6xx::chip().invalidateBeforeState);
     compute::Options o;
     o.invalidateFirst = false;
     Encoded off(r, kernels::fill_id, kGroups16, nullptr, Bindings{{Binding{out.get(), 0}}, {}, {}, {}}, o);
@@ -1471,9 +1471,9 @@ TEST(a_kernel_longer_than_the_instruction_cache_gets_the_instrlen_workaround) {
     {
         Encoded e(r, kernels::chain160_air, kGroups16, local, b);
         CHECK(e.ok);
-        // (redfin) 96 units: within the A635's cache of 127, past the A620's of 64: there it gets the workaround too
+        // (redfin) 96 units is past the A620's 64-unit cache, so it gets the SP_FS_INSTRLEN workaround
         const bool fits = kernels::chain160_air.instrlen <= a6xx::chip().instrCacheSize;
-        CHECK(fits == (a6xx::chip().chipId == a6xx::kChipA635.chipId));
+        CHECK(!fits);
         CHECK((e.findReg(a6xx::REG_A6XX_SP_FS_INSTRLEN) == size_t(-1)) == fits);
         size_t before = 0, after = 0;
         labels(e, &before, &after);

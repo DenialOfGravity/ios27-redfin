@@ -687,7 +687,7 @@ TEST(render_encodes_the_first_triangles_registers) {
     {
         size_t ccu = e.findReg(REG_A6XX_RB_CCU_CNTL);
         CHECK(ccu != size_t(-1));
-        CHECK_EQ(w[ccu], a6xx::rbCcuCntlSysmem(a6xx::chip()));   // (redfin) 0x10000000 on the A635, 0x08000000 on the A620
+        CHECK_EQ(w[ccu], a6xx::rbCcuCntlSysmem(a6xx::chip()));   // (redfin) 0x08000000 on the A620
         CHECK_EQ(w[ccu], a6xx::chip().numCcu == 2 ? 0x10000000u : 0x08000000u);
         pm4::Header before = pm4::decode(w[ccu - 2]);
         CHECK(before.kind == pm4::Header::kCommand && before.opcode == pm4::kWaitForIdle && before.count == 0);
@@ -2191,7 +2191,7 @@ TEST(a_stage_that_wants_private_memory_gets_the_queues) {
     auto scratch = r.queue->privateMemory(64, false, &pm, &why);
     CHECK(scratch != nullptr);
     CHECK_EQ(pm.perFiber, 512u);
-    // (redfin) per chip: 2 SPs of 4096 fibers (A635), 1 of 2048 (A620)
+    // (redfin) A620: 1 SP of 4096 fibers
     const uint32_t fibers = a6xx::chip().fibersPerSp, sps = a6xx::chip().numSpCores;
     CHECK_EQ(pm.perSp, 512u * fibers);
     CHECK_EQ(scratch->length(), uint64_t(sps) * 512u * fibers);
@@ -5507,7 +5507,7 @@ TEST(a_program_longer_than_the_instruction_cache_is_preloaded_in_part) {
         const uint32_t type = (d0 & a6xx::CP_LOAD_STATE6_0_STATE_TYPE__MASK) >> a6xx::CP_LOAD_STATE6_0_STATE_TYPE__SHIFT;
         const uint32_t block = (d0 & a6xx::CP_LOAD_STATE6_0_STATE_BLOCK__MASK) >> a6xx::CP_LOAD_STATE6_0_STATE_BLOCK__SHIFT;
         if (type == a6xx::ST6_SHADER && block == a6xx::SB6_FS_SHADER) {
-            // (redfin) capped at the chip's cache: 127 on the A635, 64 on the A620; the twin asks one more
+            // (redfin) capped at the chip's cache: 64 on the A620; the twin asks one more
             CHECK_EQ((d0 & a6xx::CP_LOAD_STATE6_0_NUM_UNIT__MASK) >> a6xx::CP_LOAD_STATE6_0_NUM_UNIT__SHIFT, a6xx::chip().instrCacheSize);
             w[i + 1] = (d0 & ~a6xx::CP_LOAD_STATE6_0_NUM_UNIT__MASK) | a6xx::CP_LOAD_STATE6_0_NUM_UNIT(a6xx::chip().instrCacheSize + 1);
             found = true;
@@ -6379,7 +6379,7 @@ TEST(a_pass_of_two_attachments_in_gmem_loads_and_stores_those_drawn) {
         a.more[0].load = LoadAction::kLoad;
         render::GmemPlan p;
         CHECK(render::gmemPlan(a, &p, nullptr));
-        // (redfin) the A620's colour cache starts at 0x7c000 (one CCU), the A635's at 0x78000: the second share is 0x4000 larger
+        // (redfin) the A620's colour cache starts at 0x7c000 (one CCU)
         const uint32_t room1 = a6xx::chip().numCcu == 2 ? 0x3c000u : 0x40000u;
         CHECK(p.binW == 576 && p.binH == 96 && p.base[0] == 0 && p.base[1] == 0x3c000 && p.room[0] == 0x3c000 && p.room[1] == room1);
         auto cb = r.queue->commandBuffer();

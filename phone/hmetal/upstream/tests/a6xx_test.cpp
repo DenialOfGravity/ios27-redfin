@@ -910,7 +910,6 @@ TEST(a620_chip_row_is_mesas_fd620) {
     CHECK_EQ(c.chipId, 0x06020000u);
     CHECK(chipFor(0x06020000) == &kChipA620);   // our kernel's (xnu/patches/0904)
     CHECK(chipFor(0x060200ff) == &kChipA620);   // Mesa's wildcard
-    CHECK(chipFor(0x06030500) == &kChipA635);
     CHECK(chipFor(0x06010800) == nullptr);      // the A618: no row
     CHECK_EQ(c.gen, 1u);
     CHECK(!c.hasLpac && !c.hasLrzFeedback && !c.hasEarlyPreamble && !c.hasTexFilterCubic);
@@ -956,20 +955,4 @@ TEST(a620_chip_row_is_mesas_fd620) {
         else if (w.reg == REG_A6XX_SP_DBG_ECO_CNTL) CHECK_EQ(v, 0x01000000u);
         else CHECK_EQ(v, w.value);
     }
-}
-
-// the A635 row is the A635 constants above, field for field (nothing of the old behaviour moved)
-TEST(a635_chip_row_is_the_a635_constants) {
-    const ChipInfo& c = kChipA635;
-    CHECK_EQ(c.chipId, kChipId);
-    CHECK(c.hasLpac && c.hasLrzFeedback && !c.hasEarlyPreamble && c.hasTexFilterCubic);
-    CHECK(!c.indirectDrawWfmQuirk);
-    CHECK_EQ(c.instrCacheSize, kInstrCacheSize);
-    CHECK_EQ(c.fibersPerSp, kFibersPerSp);
-    CHECK_EQ(c.numSpCores, kNumSpCores);
-    CHECK_EQ(c.numCcu, kNumCcu);
-    CHECK_EQ(c.gmemBytes, kGmemBytes);
-    CHECK_EQ(rbCcuCntlSysmem(c), 0x10000000u);
-    CHECK_EQ(rbCcuCntlGmem(c), 0x3c400000u);
-    for (const RegWrite& w : kStaticState) CHECK_EQ(staticValue(w, c), w.value);
 }

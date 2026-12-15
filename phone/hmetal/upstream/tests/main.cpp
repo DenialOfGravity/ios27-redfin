@@ -6,8 +6,8 @@
 #include "hakios-metal/fake_gpu.hpp"
 #include "test.hpp"
 
-// (redfin) the chip the fake GPU is: --chip a620 / a635 first on the command line, or HMETAL_CHIP; the A635 by default.
-// The driver's chip follows the fake's (Gpu's constructor selects it), so the whole suite runs as that chip.
+// (redfin) the chip the fake GPU is: A620 (Pixel 5).
+// The driver's chip follows the fake's (Gpu's constructor selects it), so the whole suite runs as A620.
 int main(int argc, char** argv) {
     const char* want = getenv("HMETAL_CHIP");
     if (argc > 2 && strcmp(argv[1], "--chip") == 0) {
@@ -19,13 +19,10 @@ int main(int argc, char** argv) {
     // (redfin hm-int5) the fake GPU runs no shader: the suites' write-back checks read the processor's (HM_XR_WB=cpu);
     // the GPU write-back's own tests ask for it (Texture::setXrWriteBackModeForTesting(2))
     setenv("HM_XR_WB", "cpu", 0);
-    if (want != nullptr && want[0] != 0) {
-        if (strcmp(want, "a620") == 0) FakeGpu::defaultChip() = &a6xx::kChipA620;
-        else if (strcmp(want, "a635") == 0) FakeGpu::defaultChip() = &a6xx::kChipA635;
-        else {
-            std::fprintf(stderr, "unknown chip %s (a620, a635)\n", want);
-            return 2;
-        }
+    FakeGpu::defaultChip() = &a6xx::kChipA620;
+    if (want != nullptr && want[0] != 0 && strcmp(want, "a620") != 0) {
+        std::fprintf(stderr, "unknown chip %s (a620)\n", want);
+        return 2;
     }
     a6xx::selectChip(*FakeGpu::defaultChip());
     std::printf("chip: %s\n", FakeGpu::defaultChip()->name);

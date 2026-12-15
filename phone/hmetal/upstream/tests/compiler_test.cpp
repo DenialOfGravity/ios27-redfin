@@ -17,61 +17,40 @@
 #include "hakios-metal/command.hpp"
 #include "hakios-metal/fake_gpu.hpp"
 #include "hakios-metal/gpu.hpp"
-#include "fixtures/argbuf_res_air.hpp"
 #include "fixtures/a620/argbuf_res_air.hpp"
 #include "hakios-metal/hakios_metal.h"
-#include "fixtures/fill_id_air.hpp"
 #include "fixtures/a620/fill_id_air.hpp"
-#include "fixtures/tex_copy_air.hpp"
 #include "fixtures/ycbcr_decode_bc.hpp"   // (hm-int3) a kernel through the stage cache
 #include "fixtures/p010_decode_bc.hpp"    // (DSP-13) GPU P010 -> RGBA16Unorm kernel
 #include "fixtures/tri_lut_fs_bc.hpp"     // (DSP-14) 131072-byte GammaLUTs -> TP 256x256 R16Uint txf lowering
 #include "fixtures/xr_rb_fs_bc.hpp"       // (DSP-14) RB TP+CCU XR -> RGBA16Float fragment shader
 #include "fixtures/a620/tex_copy_air.hpp"
-#include "fixtures/tex_fill_air.hpp"
 #include "fixtures/a620/tex_fill_air.hpp"
-#include "fixtures/tex_size_h_air.hpp"
 #include "fixtures/a620/tex_size_h_air.hpp"
-#include "fixtures/tg_arg_air.hpp"
 #include "fixtures/a620/tg_arg_air.hpp"
-#include "fixtures/ptr_phi_air.hpp"
 #include "fixtures/a620/ptr_phi_air.hpp"
-#include "fixtures/tex_sample_gid_air.hpp"
 #include "fixtures/a620/tex_sample_gid_air.hpp"
-#include "fixtures/tex_fill_h_air.hpp"
 #include "fixtures/a620/tex_fill_h_air.hpp"
 #include "fixtures/tri_dbuf_fs_bc.hpp"
 #include "fixtures/tri_dwrite_fs_bc.hpp"
-#include "fixtures/tri_color_fs_air.hpp"
 #include "fixtures/a620/tri_color_fs_air.hpp"
-#include "fixtures/tri_color_vs_air.hpp"
 #include "fixtures/a620/tri_color_vs_air.hpp"
-#include "fixtures/tri_flat_fs_air.hpp"
 #include "fixtures/a620/tri_flat_fs_air.hpp"
-#include "fixtures/tri_cflat_fs_air.hpp"
 #include "fixtures/a620/tri_cflat_fs_air.hpp"
-#include "fixtures/tri_tex_fs_air.hpp"
 #include "fixtures/a620/tri_tex_fs_air.hpp"
-#include "fixtures/tri_null_fs_air.hpp"
 #include "fixtures/a620/tri_null_fs_air.hpp"
-#include "fixtures/tri_mrt_fs_air.hpp"
 #include "fixtures/a620/tri_mrt_fs_air.hpp"
-#include "fixtures/tri_fb_fs_air.hpp"
 #include "fixtures/a620/tri_fb_fs_air.hpp"
-#include "fixtures/tri_upos_vs_air.hpp"
 #include "fixtures/a620/tri_upos_vs_air.hpp"
-#include "fixtures/tri_dpos_vs_air.hpp"
 #include "fixtures/a620/tri_dpos_vs_air.hpp"
-#include "fixtures/tri_flat_vs_air.hpp"
 #include "fixtures/a620/tri_flat_vs_air.hpp"
 #include "hakios-metal/a6xx.hpp"
 #include "test.hpp"
 #include <cstdlib>
 namespace { struct EnableListingsForTest { EnableListingsForTest() { setenv("HAKIOS_METAL_LISTING", "1", 0); } } gEnableListingsForTest; }
 
-// (redfin) the compiler fixtures of the chip the suite runs as: ir3 compiles otherwise for the A620 (tests/fixtures/a620/,
-// phone/hmetal/mesa/gen-fixtures.sh) than for the A635 (tests/fixtures/, hakios' own)
-#define FIX(n) (::hakios::metal::a6xx::chip().chipId == ::hakios::metal::a6xx::kChipA620.chipId ? ::hakios::metal::kernels::a620::n : ::hakios::metal::kernels::n)
+// (redfin) A620 compiler fixtures (tests/fixtures/a620/, phone/hmetal/mesa/gen-fixtures.sh)
+#define FIX(n) (::hakios::metal::kernels::a620::n)
 
 using namespace hakios::metal;
 
@@ -227,7 +206,7 @@ TEST(a_threadgroup_argument_starts_past_the_static_arrays) {
         std::printf("       (no compiler in this build: the threadgroup layout did not run)\n");
         return;
     }
-    // (redfin) the offset, not the base register: the A620 allocates r2.x where the A635 has r1.z
+    // (redfin) check the offset, not the base register (A620 allocates r2.x)
     auto k = compareWithFixture("tg_arg", FIX(tg_arg_air), "tg_arg", "+256], ");
     if (k) {
         CHECK(k->hasThreadgroupArg);

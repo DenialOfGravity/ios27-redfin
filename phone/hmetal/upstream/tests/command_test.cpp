@@ -49,7 +49,7 @@ TEST(gpu_params) {
     CHECK_EQ(r.gpu->param(kParamGpuId, &v), 0);
     CHECK_EQ(v, 0ull);                                      // "GPU_ID: none, the chip ID says it"
     CHECK_EQ(r.gpu->param(kParamChipId, &v), 0);
-    const uint32_t chipId = r.fake->chip().chipId == a6xx::kChipA635.chipId ? 0x06030500u : 0x06020000u;   // (redfin) as which chip
+    const uint32_t chipId = 0x06020000u;                    // (redfin) Adreno 620
     CHECK_EQ(uint32_t(v), chipId);                          // GPU_CHIP_ID (dt qcom,chipid) ...
 #ifndef HMETAL_TEST_TRANSPORT
     CHECK_EQ(v >> 32, FakeGpu::kSpeedBin);                  // ... "with the speed bin above it"
@@ -74,7 +74,7 @@ TEST(gpu_params) {
     CHECK_EQ(r.gpu->param(kParamUbwcSwizzle, &v), 0);
     CHECK_EQ(v, 6ull);
     CHECK_EQ(r.gpu->param(kParamMacrotileMode, &v), 0);
-    CHECK_EQ(v, uint64_t(FakeGpu::defaultChip()->macrotileMode));   // (redfin) A635 1, A620 0
+    CHECK_EQ(v, uint64_t(FakeGpu::defaultChip()->macrotileMode));   // (redfin) A620: 0
     CHECK_EQ(r.gpu->ubwc().highestBankBit, 14u);
     CHECK(r.gpu->ubwc().fromDriver);
     CHECK_EQ(r.gpu->param(0x0e, &v), EINVAL);               // VA_START: "addresses are ours to give"
