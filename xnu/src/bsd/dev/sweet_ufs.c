@@ -65,6 +65,9 @@ extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
 extern void thread_deallocate(thread_t);
 extern int hz;
 static void sweet_log_start(void);
+extern void sweet_sample_start(void);
+extern void sweet_cpufreq_init(void);
+extern void sweet_pmem_init(void);
 extern void sweet_usb_probe(void);
 
 #define REG_CAP         0x00
@@ -2444,6 +2447,9 @@ sweet_ufs_init(void)
 	printf("SWEET UFS GUARD: mode %d, HFS volume %llu of %llu blocks, tail %u blocks\n",
 	    sweet_ufs_guard, su.vol_blocks, su.nblocks, UFS_TAIL_BLOCKS);
 	sweet_log_start();
+	sweet_sample_start();
+	sweet_cpufreq_init();
+	sweet_pmem_init();
 	sweet_usb_probe();
 	return 0;
 }

@@ -108,6 +108,14 @@ bsd/dev/sweet_rpmh.c			standard
 bsd/dev/sweet_spmi.c			standard
 bsd/dev/sweet_ufs.c			standard
 bsd/dev/sweet_usb.c			standard
+bsd/dev/sweet_sample.c			standard
+bsd/dev/sweet_cpufreq.c			standard
+bsd/dev/sweet_flags.c			standard
+bsd/dev/sweet_stall_ctl.c		standard
+bsd/dev/sweet_thermal.c			standard
+bsd/dev/sweet_poke.c			standard
+bsd/dev/sweet_pmem.c			standard
+bsd/dev/sweet_krn04_stubs.c		standard
 bsd/kern/sweet_amfi.c			standard
 bsd/sweet_hfs/core/BTree.c		optional sweet_hfs
 bsd/sweet_hfs/core/BTreeAllocate.c	optional sweet_hfs
