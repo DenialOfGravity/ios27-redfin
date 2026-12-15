@@ -3340,6 +3340,12 @@ handle_simd_trap(arm_saved_state_t *state, uint64_t esr)
 	__builtin_unreachable();
 }
 
+#if defined(SWEET)
+extern bool sweet_spi_dispatch(uint32_t intid);
+extern uint32_t sweet_vtimer_intid;
+extern void cpu_signal_handler(void);
+#endif
+
 void
 sleh_irq(arm_saved_state_t *state)
 {
@@ -3348,7 +3354,44 @@ sleh_irq(arm_saved_state_t *state)
 	int preemption_level = sleh_get_preemption_level();
 #endif
 
+#if defined(SWEET)
+	/*
+	 * sweet: TrustZone owns GIC Group 0, so the timer and IPIs that other
+	 * ARM64 targets take as FIQs arrive here as Group 1 IRQs.
+	 */
+	uint64_t iar = __builtin_arm_rsr64("ICC_IAR1_EL1");
+	uint32_t intid = (uint32_t)(iar & 0xFFFFFF);
 
+	if (intid >= 1020 && intid <= 1023) {
+		return; /* spurious */
+	}
+	if (intid == sweet_vtimer_intid) {
+		sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_TIMER);
+		cdp->cpu_decrementer = -1; /* Large */
+		ml_interrupt_masked_debug_start(rtclock_intr, DBG_INTR_TYPE_TIMER);
+		rtclock_intr(TRUE);
+		ml_interrupt_masked_debug_end();
+		__builtin_arm_wsr64("ICC_EOIR1_EL1", iar);
+	} else if (intid < 16) {
+		sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_IPI);
+		/* Ack before handling so an IPI raised meanwhile is not lost */
+		__builtin_arm_wsr64("ICC_EOIR1_EL1", iar);
+		__builtin_arm_isb(ISB_SY);
+		cpu_signal_handler();
+	} else {
+		sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
+		if (sweet_spi_dispatch(intid)) {
+			/* a SWEET driver's device interrupt (pexpert/arm/pe_fiq.c) */
+		} else if (cdp->interrupt_handler) {
+			cdp->interrupt_handler(cdp->interrupt_target,
+			    cdp->interrupt_refCon,
+			    cdp->interrupt_nub,
+			    intid);
+		}
+		__builtin_arm_wsr64("ICC_EOIR1_EL1", iar);
+	}
+	__builtin_arm_isb(ISB_SY);
+#else
 	sleh_interrupt_handler_prologue(state, DBG_INTR_TYPE_OTHER);
 
 #if USE_APPLEARMSMP
@@ -3360,6 +3403,7 @@ sleh_irq(arm_saved_state_t *state)
 	    cdp->interrupt_nub,
 	    cdp->interrupt_source);
 #endif
+#endif /* SWEET */
 
 	entropy_collect();
 

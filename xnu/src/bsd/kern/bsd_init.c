@@ -701,6 +701,16 @@ bsd_init(void)
 	bsd_init_kprintf("calling vfsinit\n");
 	vfsinit();
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	extern void sweet_amfi_policy_register(void);
+	sweet_amfi_policy_register();
+#endif
+
+#if SWEET_HFS
+	extern void sweet_hfs_register(void);
+	sweet_hfs_register();
+#endif
+
 #if CONFIG_PROC_UUID_POLICY
 	/* Initial proc_uuid_policy subsystem */
 	bsd_init_kprintf("calling proc_uuid_policy_init()\n");

@@ -1175,6 +1175,21 @@ ml_parse_cpu_topology(void)
 	const boolean_t cpus_boot_arg_present = PE_parse_boot_argn("cpus", &cpu_boot_arg, sizeof(cpu_boot_arg));
 	const boolean_t cpumask_boot_arg_present = PE_parse_boot_argn("cpumask", &cpumask_boot_arg, sizeof(cpumask_boot_arg));
 
+#if defined(SWEET)
+	/* Opt in to SMP: cpus=N (N <= SWEET_SMP_MAX_CPUS; cores 6-7 are the A76s). */
+	if (!cpus_boot_arg_present || cpu_boot_arg == 0) {
+		cpu_boot_arg = 1;
+	}
+	if (cpu_boot_arg > SWEET_SMP_MAX_CPUS) {
+		cpu_boot_arg = SWEET_SMP_MAX_CPUS;
+	}
+#endif
+#if defined(SWEET_AMP)
+	uint32_t sweet_amp_on = 1, sweet_amp_first_p = SWEET_AMP_FIRST_P;
+	PE_parse_boot_argn("sweetamp", &sweet_amp_on, sizeof(sweet_amp_on));
+	PE_parse_boot_argn("sweetampp", &sweet_amp_first_p, sizeof(sweet_amp_first_p));
+#endif
+
 	// The cpus=N and cpumask=N boot args cannot be used simultaneously. Flag this
 	// so that we trigger a panic later in the boot process, once serial is enabled.
 	if (cpus_boot_arg_present && cpumask_boot_arg_present) {
@@ -1250,6 +1265,13 @@ ml_parse_cpu_topology(void)
 		cpu->cluster_type = CLUSTER_TYPE_SMP;
 
 		int cluster_type = (int)ml_readprop(child, "cluster-type", 0);
+#if defined(SWEET_AMP)
+		if (!sweet_amp_on) {
+			cluster_type = 0;
+		} else if (cluster_type != 'E' && cluster_type != 'P') {
+			cluster_type = ((cpu->phys_id >> 8) >= sweet_amp_first_p) ? 'P' : 'E';
+		}
+#endif
 		if (cluster_type == 'E') {
 			cpu->cluster_type = CLUSTER_TYPE_E;
 		} else if (cluster_type == 'M') {
@@ -1310,10 +1332,17 @@ ml_parse_cpu_topology(void)
 		}
 #endif
 
+#if defined(SWEET)
+		/* Aff1 encodes the core on SM7250, not an Apple cluster ID. */
+		cpu->die_cluster_id = (int)ml_readprop(child, "die-cluster-id", 0);
+		cluster->die_cluster_id = cpu->die_cluster_id;
+		cpu->cluster_core_id = (int)ml_readprop(child, "cluster-core-id", cpu->phys_id >> 8);
+#else
 		cpu->die_cluster_id = (int)ml_readprop(child, "die-cluster-id", MPIDR_CLUSTER_ID(cpu->phys_id));
 		cluster->die_cluster_id = cpu->die_cluster_id;
 
 		cpu->cluster_core_id = (int)ml_readprop(child, "cluster-core-id", MPIDR_CPU_ID(cpu->phys_id));
+#endif
 
 		cpu->cpu_pset_id = PSET_ID_INVALID; /* initialized by ml_bootstrap_processors() */
 

@@ -51,6 +51,7 @@
 #if __arm64__
 #include <pexpert/arm64/apt_msg.h>
 #include <pexpert/arm64/boot.h>
+#include <arm64/sweet_early.h>
 #include <arm64/amcc_rorgn.h>
 #else
 #error Unsupported arch
@@ -569,7 +570,9 @@ arm_init(
 	gDramSize = *dram_size;
 	pmap_first_pnum = (ppnum_t)atop(gDramBase);
 
+	sweet_early_mark(7, "entering arm_vm_init");
 	arm_vm_init(xmaxmem, args);
+	sweet_early_mark(15, "arm_vm_init returned");
 
 	if (debug_boot_arg) {
 		patch_low_glo();
@@ -582,9 +585,15 @@ arm_init(
 	PE_consistent_debug_inherit();
 
 	/* Setup debugging output. */
+	sweet_early_mark(16, "calling serial_init");
 	const unsigned int serial_exists = serial_init();
+	sweet_early_mark(19, "serial_init returned");
 	kernel_startup_initialize_upto(STARTUP_SUB_KPRINTF);
 	kprintf("kprintf initialized\n");
+	sweet_early_mark(20, "kprintf startup complete");
+	if (serial_exists) {
+		sweet_early_disable();
+	}
 
 	serialmode = 0;
 	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) {

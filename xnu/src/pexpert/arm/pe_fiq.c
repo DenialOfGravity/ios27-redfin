@@ -3,6 +3,7 @@
  */
 
 #include <stdint.h>
+#include <libkern/section_keywords.h>
 #include <arm64/proc_reg.h>
 #include <kern/clock.h>
 #include <mach/mach_time.h>
@@ -15,6 +16,11 @@
 #if HAS_GIC_V3
 #define GICR_WAKE_TIMEOUT_NS (1000000000ULL) // timeout for redistributor wakeup (default 1s)
 MACHINE_TIMEOUT(gicr_wake_timeout_ns, "gicr-wake-timeout", GICR_WAKE_TIMEOUT_NS, MACHINE_TIMEOUT_UNIT_NSEC, NULL);
+
+#if defined(SWEET)
+/* Phone default; QEMU virt wires the architected virtual timer to INTID 27. */
+SECURITY_READ_ONLY_LATE(uint32_t) sweet_vtimer_intid = SWEET_VTIMER_INTID;
+#endif
 
 static vm_offset_t gicd_base;
 static vm_offset_t gicr_base;
@@ -67,6 +73,105 @@ find_gicr_pe_base()
 	panic("%s: cannot find GICR base for core %u", __func__, ml_get_cpu_number(phys_id));
 }
 
+#if defined(SWEET)
+#define GICD_ISENABLER(n)       (0x0100 + 4 * (n))
+#define GICD_ICENABLER(n)       (0x0180 + 4 * (n))
+#define GICD_IPRIORITYR(n)      (0x0400 + (n))
+#define GICD_ICFGR(n)           (0x0C00 + 4 * (n))
+#define GICD_IROUTER(n)         (0x6000 + 8 * (n))
+#define SWEET_SPI_MAX           1020
+
+static struct {
+	void (*fn)(void *arg);
+	void *arg;
+} sweet_spi[SWEET_SPI_MAX];
+
+static void
+sweet_gicd_rwp(void)
+{
+	while (gicd_read32(GICD_CTLR) & GICD_CTLR_RWP) {
+		;
+	}
+}
+
+bool sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg);
+void sweet_spi_mask(uint32_t intid, bool masked);
+bool sweet_spi_dispatch(uint32_t intid);
+void sweet_gic_cpu_resume(void);
+
+bool
+sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg)
+{
+	if (intid < 32 || intid >= SWEET_SPI_MAX || fn == NULL || gicd_base == 0) {
+		return false;
+	}
+	uint64_t mpidr = __builtin_arm_rsr64("MPIDR_EL1") & 0xFF00FFFFFFULL;
+	gicd_write32(GICD_ICENABLER(intid / 32), 1u << (intid % 32));
+	sweet_gicd_rwp();
+	sweet_spi[intid].arg = arg;
+	sweet_spi[intid].fn = fn;
+	__builtin_arm_dmb(DMB_ISH);
+	uint32_t cfg = gicd_read32(GICD_ICFGR(intid / 16)), bit = 2u << (2 * (intid % 16));
+	gicd_write32(GICD_ICFGR(intid / 16), edge ? (cfg | bit) : (cfg & ~bit));
+	*(volatile uint8_t *)(gicd_base + GICD_IPRIORITYR(intid)) = 0xA0;
+	*(volatile uint64_t *)(gicd_base + GICD_IROUTER(intid)) = mpidr;
+	gicd_write32(GICD_ISENABLER(intid / 32), 1u << (intid % 32));
+	sweet_gicd_rwp();
+	kprintf("SWEET GIC: SPI intid %u (%s) attached, routed to MPIDR 0x%llx\n", intid, edge ? "edge" : "level", mpidr);
+	return true;
+}
+
+void
+sweet_spi_mask(uint32_t intid, bool masked)
+{
+	if (intid >= 32 && intid < SWEET_SPI_MAX && gicd_base) {
+		gicd_write32(masked ? GICD_ICENABLER(intid / 32) : GICD_ISENABLER(intid / 32), 1u << (intid % 32));
+	}
+}
+
+void
+sweet_gic_cpu_resume(void)
+{
+	if (gicr_base) {
+		vm_offset_t gicr_pe_base = find_gicr_pe_base();
+		uint32_t waker = gicr_read32(GICR_WAKER);
+		if ((waker & GICR_WAKER_CHILDRENASLEEP) != 0 ||
+		    (gicr_read32(GICR_ISENABLER0) & (1u << SWEET_IPI_SGI)) == 0) {
+			if (waker & GICR_WAKER_CHILDRENASLEEP) {
+				waker &= ~GICR_WAKER_PROCESSORSLEEP;
+				gicr_write32(GICR_WAKER, waker);
+				while (gicr_read32(GICR_WAKER) & GICR_WAKER_CHILDRENASLEEP) {
+					;
+				}
+			}
+			gicr_write32(GICR_IGROUPR0, 0xFFFFFFFF);
+			for (unsigned int i = 0; i < 32; i += 4) {
+				gicr_write32(GICR_IPRIORITYR0 + i, 0xA0A0A0A0);
+			}
+			gicr_write32(GICR_ISENABLER0, (1U << sweet_vtimer_intid) | (1U << SWEET_IPI_SGI));
+			__builtin_arm_dsb(DSB_SY);
+		}
+	}
+	__builtin_arm_wsr64("ICC_SRE_EL1", __builtin_arm_rsr64("ICC_SRE_EL1") | ICC_SRE_SRE);
+	__builtin_arm_isb(ISB_SY);
+	__builtin_arm_wsr64("ICC_BPR1_EL1", 0);
+	__builtin_arm_wsr64("ICC_PMR_EL1", 0xFF);
+	__builtin_arm_wsr64("ICC_CTLR_EL1", __builtin_arm_rsr64("ICC_CTLR_EL1") & ~ICC_CTLR_EOIMODE);
+	__builtin_arm_wsr64("ICC_IGRPEN1_EL1", 1);
+	__builtin_arm_isb(ISB_SY);
+}
+
+bool
+sweet_spi_dispatch(uint32_t intid)
+{
+	if (intid >= SWEET_SPI_MAX || sweet_spi[intid].fn == NULL) {
+		return false;
+	}
+	sweet_spi[intid].fn(sweet_spi[intid].arg);
+	return true;
+}
+#endif /* SWEET */
+
 void
 pe_init_fiq()
 {
@@ -95,6 +200,22 @@ pe_init_fiq()
 		if (prop_size < 4 * sizeof(uint64_t)) {
 			panic("%s: incorrect reg property size in GIC DT node; expecting 32 bytes but got %u bytes", __func__, prop_size);
 		}
+
+#if defined(SWEET)
+		void const *timer_prop;
+		unsigned int timer_size;
+		if (SecureDTGetProperty(entry, "virtual-timer-intid", &timer_prop, &timer_size) == kSuccess) {
+			if (timer_size != sizeof(uint32_t)) {
+				panic("%s: invalid virtual-timer-intid size %u", __func__, timer_size);
+			}
+			uint32_t intid = *(const uint32_t *)timer_prop;
+			if (intid < 16 || intid >= 32) {
+				panic("%s: virtual timer INTID %u is not a PPI", __func__, intid);
+			}
+			sweet_vtimer_intid = intid;
+		}
+		kprintf("SWEET GIC: virtual timer INTID %u\n", sweet_vtimer_intid);
+#endif
 
 		vm_offset_t soc_base_phys = pe_arm_get_soc_base_phys();
 
@@ -141,11 +262,19 @@ pe_init_fiq()
 		}
 	}
 
+#if defined(SWEET)
+	gicr_write32(GICR_IGROUPR0, 0xFFFFFFFF);
+	for (unsigned int i = 0; i < 32; i += 4) {
+		gicr_write32(GICR_IPRIORITYR0 + i, 0xA0A0A0A0);
+	}
+	gicr_write32(GICR_ISENABLER0, (1U << sweet_vtimer_intid) | (1U << SWEET_IPI_SGI));
+#else
 	// Configure timers and legacy FIQ to be group 0
 	gicr_write32(GICR_IGROUPR0, 0x81FFFFFF);
 
 	// Enable PPI 27
 	gicr_write32(GICR_ISENABLER0, (1 << 27));
+#endif /* SWEET */
 
 	// Enable system register access
 	uint64_t icc_sre = __builtin_arm_rsr64("ICC_SRE_EL1");
@@ -153,8 +282,12 @@ pe_init_fiq()
 	__builtin_arm_wsr64("ICC_SRE_EL1", icc_sre);
 	__builtin_arm_isb(ISB_SY);
 
+#if defined(SWEET)
+	__builtin_arm_wsr64("ICC_BPR1_EL1", 0);
+#else
 	// Set priority masks and binary point for group 0
 	__builtin_arm_wsr64("ICC_BPR0_EL1", 0);
+#endif /* SWEET */
 	__builtin_arm_wsr64("ICC_PMR_EL1", 0xFF);
 
 	// Set EOI mode of this processor
@@ -162,12 +295,23 @@ pe_init_fiq()
 	icc_ctlr &= ~ICC_CTLR_EOIMODE;
 	__builtin_arm_wsr64("ICC_CTLR_EL1", icc_ctlr);
 
+#if defined(SWEET)
+	uint32_t gicd_ctlr = gicd_read32(GICD_CTLR);
+	gicd_ctlr |= GICD_CTLR_ARE_NS | GICD_CTLR_ENABLEGRP1A | GICD_CTLR_ENABLEGRP1;
+	gicd_write32(GICD_CTLR, gicd_ctlr);
+	while (gicd_read32(GICD_CTLR) & GICD_CTLR_RWP) {
+		;
+	}
+	__builtin_arm_wsr64("ICC_IGRPEN1_EL1", 1);
+	__builtin_arm_isb(ISB_SY);
+#else
 	// Enable the forwarding of the vtimer interrupt
 	uint32_t gicd_ctlr = gicd_read32(GICD_CTLR);
 	gicd_ctlr |= GICD_CTLR_ENABLEGRP0;
 	gicd_write32(GICD_CTLR, gicd_ctlr);
 	__builtin_arm_wsr64("ICC_IGRPEN0_EL1", 1);
 	__builtin_arm_isb(ISB_SY);
+#endif /* SWEET */
 }
 #else
 void

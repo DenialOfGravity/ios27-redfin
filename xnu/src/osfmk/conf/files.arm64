@@ -41,6 +41,7 @@ osfmk/arm64/lz4_encode_arm64.s  standard
 #osfmk/arm64/amcc_rorgn_pv_ctrr.c optional nos_arm_asm
 osfmk/arm64/bcopy.s standard
 osfmk/arm64/bzero.s standard
+osfmk/arm64/sweet_early.c	standard
 osfmk/arm/caches.c		standard
 osfmk/arm64/caches_asm.s		optional nos_arm_asm
 osfmk/arm64/copyio.c	standard

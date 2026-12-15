@@ -1311,3 +1311,91 @@ sleep_token_buffer_init(void)
 	}
 }
 #endif
+
+#if defined(SWEET)
+#define SWEET_PSCI_CPU_OFF       0x84000002ULL
+#define SWEET_PSCI_AFFINITY_INFO 0xC4000004ULL
+
+static int64_t
+sweet_psci(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
+{
+	register uint64_t x0 __asm__("x0") = fn;
+	register uint64_t x1 __asm__("x1") = a1;
+	register uint64_t x2 __asm__("x2") = a2;
+	register uint64_t x3 __asm__("x3") = a3;
+	__asm__ volatile ("smc #0"
+	    : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3)
+	    :
+	    : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11",
+	      "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory");
+	return (int64_t)x0;
+}
+
+boolean_t sweet_cpu_signal_is_enabled(unsigned int cpu);
+boolean_t
+sweet_cpu_signal_is_enabled(unsigned int cpu)
+{
+	if (cpu >= MAX_CPUS) {
+		return FALSE;
+	}
+	cpu_data_t *cdp = CpuDataEntries[cpu].cpu_data_vaddr;
+	return cdp != NULL && !(os_atomic_load(&cdp->cpu_signal, acquire) & SIGPdisabled);
+}
+
+int32_t sweet_psci_affinity_info(uint64_t mpidr);
+int32_t
+sweet_psci_affinity_info(uint64_t mpidr)
+{
+	return (int32_t)sweet_psci(SWEET_PSCI_AFFINITY_INFO, mpidr, 0, 0);
+}
+
+void sweet_idle_setup(void);
+void
+sweet_idle_setup(void)
+{
+	/* Deep idle / system sleep power collapse is deferred to SYS-01. */
+}
+
+void sweet_syssleep_note_cpu_on_err(void);
+void
+sweet_syssleep_note_cpu_on_err(void)
+{
+}
+
+void sweet_syssleep_set_alarm_rel(uint32_t secs __unused);
+void
+sweet_syssleep_set_alarm_rel(uint32_t secs __unused)
+{
+}
+
+void sweet_syssleep_set_alarm_delta(uint32_t delta_s __unused);
+void
+sweet_syssleep_set_alarm_delta(uint32_t delta_s __unused)
+{
+}
+
+void sweet_syssleep_clear_alarm(void);
+void
+sweet_syssleep_clear_alarm(void)
+{
+}
+
+void __attribute__((noreturn)) sweet_secondary_cpu_off(void);
+void __attribute__((noreturn))
+sweet_secondary_cpu_off(void)
+{
+	(void)sweet_psci(SWEET_PSCI_CPU_OFF, 0, 0, 0);
+	for (;;) {
+		__asm__ volatile ("wfi");
+	}
+}
+
+void __attribute__((noreturn)) sweet_boot_cpu_sleep(void);
+void __attribute__((noreturn))
+sweet_boot_cpu_sleep(void)
+{
+	for (;;) {
+		__asm__ volatile ("wfi");
+	}
+}
+#endif /* SWEET */
