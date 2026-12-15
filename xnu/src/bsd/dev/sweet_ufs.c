@@ -188,20 +188,33 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_guard, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG
 SYSCTL_UINT(_kern, OID_AUTO, sweet_ufs_guard_hits, CTLFLAG_RD | CTLFLAG_LOCKED,
     &sweet_ufs_guard_hits, 0, "SWEET UFS write guard violations since boot");
 
-/* HFS+/HFSX volume header at byte 1024 of the partition (big endian). */
+/* HFS+/HFSX volume header (byte 1024, BE) or APFS NXSB superblock (byte 32, LE). */
 static uint64_t
 ufs_hfs_blocks(const uint8_t *blk0)
 {
 	const uint8_t *h = blk0 + 1024;
-	if (!((h[0] == 'H' && h[1] == '+') || (h[0] == 'H' && h[1] == 'X'))) {
-		return 0;
+	if ((h[0] == 'H' && h[1] == '+') || (h[0] == 'H' && h[1] == 'X')) {
+		uint32_t bsz = (uint32_t)h[40] << 24 | (uint32_t)h[41] << 16 | (uint32_t)h[42] << 8 | h[43];
+		uint32_t tot = (uint32_t)h[44] << 24 | (uint32_t)h[45] << 16 | (uint32_t)h[46] << 8 | h[47];
+		if (bsz < 512 || (bsz & (bsz - 1)) || tot == 0) {
+			return 0;
+		}
+		return ((uint64_t)bsz * tot + UFS_BLOCK - 1) / UFS_BLOCK;
 	}
-	uint32_t bsz = (uint32_t)h[40] << 24 | (uint32_t)h[41] << 16 | (uint32_t)h[42] << 8 | h[43];
-	uint32_t tot = (uint32_t)h[44] << 24 | (uint32_t)h[45] << 16 | (uint32_t)h[46] << 8 | h[47];
-	if (bsz < 512 || (bsz & (bsz - 1)) || tot == 0) {
-		return 0;
+	if (blk0[32] == 'N' && blk0[33] == 'X' && blk0[34] == 'S' && blk0[35] == 'B') {
+		uint32_t bsz = (uint32_t)blk0[36] | ((uint32_t)blk0[37] << 8) |
+		    ((uint32_t)blk0[38] << 16) | ((uint32_t)blk0[39] << 24);
+		uint64_t tot = 0;
+		for (int i = 0; i < 8; i++) {
+			tot |= (uint64_t)blk0[40 + i] << (8 * i);
+		}
+		if (bsz < UFS_BLOCK || bsz > 65536 || (bsz & (bsz - 1)) || tot == 0 ||
+		    tot > (UINT64_MAX - UFS_BLOCK) / bsz) {
+			return 0;
+		}
+		return (tot * (uint64_t)bsz + UFS_BLOCK - 1) / UFS_BLOCK;
 	}
-	return ((uint64_t)bsz * tot + UFS_BLOCK - 1) / UFS_BLOCK;
+	return 0;
 }
 
 /*
@@ -1971,11 +1984,11 @@ ufs_write_blocks(uint64_t lba, uint32_t count, int who)
 	if (ufs_guard_check(lba, rel, count, who)) {
 		return EPERM;
 	}
-	/* The HFS+ volume header lives in block 0: follow a resize. */
+	/* The HFS+ volume header or APFS NXSB superblock lives in block 0: follow a resize. */
 	if (who == UFS_W_FS && rel == 0) {
 		uint64_t vb = ufs_hfs_blocks((const uint8_t *)(su.dma + DMA_BOUNCE));
 		if (vb && vb != su.vol_blocks) {
-			printf("SWEET UFS GUARD: HFS volume now %llu blocks\n", vb);
+			printf("SWEET UFS GUARD: volume now %llu blocks\n", vb);
 			su.vol_blocks = vb;
 		}
 	}
@@ -2447,7 +2460,7 @@ sweet_ufs_init(void)
 	printf("SWEET UFS: \"%s\" on LUN %u: first block 0x%llx, %llu MiB, %s, DMA at 0x%llx\n",
 	    want, su.lun, su.first_block, su.nblocks * UFS_BLOCK >> 20,
 	    su.writable ? "read-write" : "read-only", su.dma_pa);
-	printf("SWEET UFS GUARD: mode %d, HFS volume %llu of %llu blocks, tail %u blocks\n",
+	printf("SWEET UFS GUARD: mode %d, volume %llu of %llu blocks, tail %u blocks\n",
 	    sweet_ufs_guard, su.vol_blocks, su.nblocks, UFS_TAIL_BLOCKS);
 	sweet_log_start();
 	sweet_sample_start();

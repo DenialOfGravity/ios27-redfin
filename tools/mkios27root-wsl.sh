@@ -1,14 +1,18 @@
 #!/bin/bash
-# Build the iOS 27.3 (24C69, iPhone12,3 / D421AP) Case-Sensitive Journaled HFS+ root image for Pixel 5
-# (`sda20` / `ios27`, 45.11 GiB) natively in WSL/Linux. Nothing here touches the phone.
+# Build the iOS 27.3 (24C69, iPhone12,3 / D421AP) root image for Pixel 5 (`sda20` / `ios27`,
+# 45.11 GiB) natively in WSL/Linux as native APFS (`FS=apfs`, default, for `sweet_apfs`) or
+# Case-Sensitive Journaled HFS+ (`FS=hfs`). Nothing here touches the phone.
 #
 # Usage (as root / via sudo):
 #   sudo bash tools/mkios27root-wsl.sh [SIZE_GB]
+#   sudo FS=hfs bash tools/mkios27root-wsl.sh [SIZE_GB]
 #
 # Defaults:
-#   SIZE_GB         30  (30 GiB <= 44 GiB max so >= 1 GiB tail headroom stays free on sda20)
+#   FS              apfs (apfs | hfs)
+#   SIZE_GB         36 for apfs / 30 for hfs (<= 44 GiB max so >= 1 GiB tail headroom stays free on sda20)
 #   IPSW_DIR        ~/redfin-work/ipsw-27.3/24C69__iPhone12,3
-#   OUT_IMG         ~/redfin27-work/ios27-root.img
+#   OUT_IMG         ~/redfin27-work/ios27-root.apfs.img (apfs) or ~/redfin27-work/ios27-root.img (hfs)
+#   OVERLAY_DIR     optional directory overlaid onto rootfs before packing (e.g. HakiosMetal, /var/local)
 #   PACSTRIP        ~/redfin27-build/tools/pacstrip
 #   PRESTRIPPED_DSC ~/redfin27-work/pac01-test/dsc-out (optional: skips 47s DSC re-strip if present)
 #   USERLAND_DIR    ~/redfin-work/userland (dash, dropbearmulti, toybox, oslog, psx, pstack)
@@ -21,10 +25,26 @@ TOOLS="$(cd "$(dirname "$0")" && pwd)"
 ORIG_USER="${SUDO_USER:-$(logname 2>/dev/null || echo rorya)}"
 ORIG_HOME="$(eval echo "~$ORIG_USER")"
 
-SIZE_GB="${1:-30}"
+FS="${FS:-apfs}"
+case "$FS" in
+	apfs)
+		SIZE_GB="${1:-36}"
+		DEFAULT_IMG="ios27-root.apfs.img"
+		;;
+	hfs)
+		SIZE_GB="${1:-30}"
+		DEFAULT_IMG="ios27-root.img"
+		;;
+	*)
+		echo "Unsupported FS=$FS (expected apfs or hfs)" >&2
+		exit 1
+		;;
+esac
+
 IPSW_DIR="${IPSW_DIR:-$ORIG_HOME/redfin-work/ipsw-27.3/24C69__iPhone12,3}"
 OUT_DIR="${OUT_DIR:-$ORIG_HOME/redfin27-work}"
-OUT_IMG="${OUT_IMG:-$OUT_DIR/ios27-root.img}"
+OUT_IMG="${OUT_IMG:-$OUT_DIR/$DEFAULT_IMG}"
+OVERLAY_DIR="${OVERLAY_DIR:-}"
 PACSTRIP="${PACSTRIP:-$ORIG_HOME/redfin27-build/tools/pacstrip}"
 PRESTRIPPED_DSC="${PRESTRIPPED_DSC:-$ORIG_HOME/redfin27-work/pac01-test/dsc-out}"
 USERLAND_DIR="${USERLAND_DIR:-$ORIG_HOME/redfin-work/userland}"
@@ -37,36 +57,59 @@ APPOS_DMG="$IPSW_DIR/141-82350-110.dmg"
 for f in "$OS_DMG" "$SYSOS_DMG" "$APPOS_DMG" "$PACSTRIP"; do
 	[ -e "$f" ] || { echo "Missing required input: $f" >&2; exit 1; }
 done
-for cmd in apfs-fuse mkfs.hfsplus fsck.hfsplus rsync python3; do
+for cmd in apfs-fuse rsync python3; do
 	command -v "$cmd" >/dev/null || { echo "Missing required tool: $cmd" >&2; exit 1; }
 done
-grep -qw hfsplus /proc/filesystems || { echo "hfsplus kernel module not loaded (insmod hfsplus-6.18.58.1-nover.ko first)" >&2; exit 1; }
+if [ "$FS" = "hfs" ]; then
+	for cmd in mkfs.hfsplus fsck.hfsplus; do
+		command -v "$cmd" >/dev/null || { echo "Missing required tool: $cmd" >&2; exit 1; }
+	done
+	grep -qw hfsplus /proc/filesystems || { echo "hfsplus kernel module not loaded (insmod hfsplus-6.18.58.1-nover.ko first)" >&2; exit 1; }
+else
+	[ -f "$TOOLS/mkapfs.py" ] || { echo "Missing required tool: $TOOLS/mkapfs.py" >&2; exit 1; }
+fi
 
 MNT_BASE="$(mktemp -d /tmp/ios27-mkroot.XXXXXX)"
 MNT_OS="$MNT_BASE/os"
 MNT_SYS="$MNT_BASE/sysos"
 MNT_APP="$MNT_BASE/appos"
-R="$MNT_BASE/root"
-mkdir -p "$MNT_OS" "$MNT_SYS" "$MNT_APP" "$R" "$OUT_DIR"
+mkdir -p "$MNT_OS" "$MNT_SYS" "$MNT_APP" "$OUT_DIR"
+if [ "$FS" = "apfs" ]; then
+	STAGE_DIR="${STAGE_DIR:-$OUT_DIR/.apfs-stage.$$}"
+	R="$STAGE_DIR"
+	mkdir -p "$R"
+else
+	STAGE_DIR=""
+	R="$MNT_BASE/root"
+	mkdir -p "$R"
+fi
 
 cleanup() {
 	set +e
 	sync
-	mountpoint -q "$R" && umount "$R"
+	if [ "$FS" = "hfs" ]; then
+		mountpoint -q "$R" && umount "$R"
+	elif [ -n "${STAGE_DIR:-}" ] && [ "${KEEP_STAGE:-0}" != "1" ] && [ -d "$STAGE_DIR" ]; then
+		rm -rf "$STAGE_DIR"
+	fi
 	for m in "$MNT_APP" "$MNT_SYS" "$MNT_OS"; do
 		mountpoint -q "$m" && fusermount3 -u "$m" 2>/dev/null || umount "$m" 2>/dev/null
 	done
-	rmdir "$MNT_OS" "$MNT_SYS" "$MNT_APP" "$R" "$MNT_BASE" 2>/dev/null
+	rmdir "$MNT_OS" "$MNT_SYS" "$MNT_APP" "$MNT_BASE/root" "$MNT_BASE" 2>/dev/null
 }
 trap cleanup EXIT
 
 say() { echo "[$(date +%T)] $*"; }
 
-say "1. Creating ${SIZE_GB} GiB Case-Sensitive Journaled HFS+ image -> $OUT_IMG"
-rm -f "$OUT_IMG"
-truncate -s "${SIZE_GB}G" "$OUT_IMG"
-mkfs.hfsplus -s -J -v iOSRoot27 "$OUT_IMG" >/dev/null
-mount -t hfsplus -o loop,force,rw "$OUT_IMG" "$R"
+if [ "$FS" = "hfs" ]; then
+	say "1. Creating ${SIZE_GB} GiB Case-Sensitive Journaled HFS+ image -> $OUT_IMG"
+	rm -f "$OUT_IMG"
+	truncate -s "${SIZE_GB}G" "$OUT_IMG"
+	mkfs.hfsplus -s -J -v iOSRoot27 "$OUT_IMG" >/dev/null
+	mount -t hfsplus -o loop,force,rw "$OUT_IMG" "$R"
+else
+	say "1. Staging iOS 27.3 rootfs for ${SIZE_GB} GiB native APFS image ($R -> $OUT_IMG)"
+fi
 
 say "2. Mounting decrypted 24C69 DMGs read-only via apfs-fuse"
 # Symlink into $MNT_BASE so commas in parent directory names (e.g. iPhone12,3) don't trip FUSE's -o parser.
@@ -473,11 +516,24 @@ sc="$R/private/var/preferences/SystemConfiguration"
 install -d -o 0 -g 0 -m 0755 "$sc"
 [ -f "$F/preferences.plist" ] && install -o 0 -g 0 -m 0644 "$F/preferences.plist" "$sc/preferences.plist"
 
-df -h "$R"
-say "13. Unmounting and running fsck.hfsplus -fy"
-sync
-umount "$R"
-fsck.hfsplus -fy "$OUT_IMG"
+if [ -n "$OVERLAY_DIR" ] && [ -d "$OVERLAY_DIR" ]; then
+	say "12b. Applying overlay from $OVERLAY_DIR"
+	rsync -aHAX --numeric-ids "$OVERLAY_DIR/" "$R/" 2>/dev/null || \
+		rsync -aH --numeric-ids "$OVERLAY_DIR/" "$R/"
+fi
+
+if [ "$FS" = "hfs" ]; then
+	df -h "$R"
+	say "13. Unmounting and running fsck.hfsplus -fy"
+	sync
+	umount "$R"
+	fsck.hfsplus -fy "$OUT_IMG"
+else
+	du -sh "$R"
+	say "13. Packing ${SIZE_GB} GiB native APFS image via tools/mkapfs.py -> $OUT_IMG"
+	python3 "$TOOLS/mkapfs.py" --preserve-ids --xattrs --hardlinks --cprotect-default \
+		--size-gb "$SIZE_GB" -o "$OUT_IMG" "iOSRoot27=$R"
+fi
 chown "$ORIG_USER:$ORIG_USER" "$OUT_IMG"
 
 say "14. Computing per-GiB SHA-256 table -> ${OUT_IMG}.gib.sha256"

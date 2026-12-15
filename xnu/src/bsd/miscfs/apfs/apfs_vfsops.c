@@ -1211,10 +1211,15 @@ int
 apfs_mountroot(mount_t mp, vnode_t devvp, vfs_context_t ctx)
 {
 	uint32_t c = 0;
+	uint32_t root_rw = 1;
 	int v = -1;
 
 	(void)PE_parse_boot_argn("apfs_root_c", &c, sizeof(c));
 	(void)PE_parse_boot_argn("apfs_root_v", &v, sizeof(v));
+	(void)PE_parse_boot_argn("apfs_root_rw", &root_rw, sizeof(root_rw));
+	if (root_rw && c == 0 && !vfs_isrdonly(mp)) {
+		return apfs_rw_mountroot(mp, devvp, v, ctx);
+	}
 	return apfs_mount_common(mp, devvp, ctx, c, v);
 }
 
@@ -1235,7 +1240,13 @@ apfs_mount(mount_t mp, vnode_t devvp, user_addr_t data, vfs_context_t ctx)
 	int error;
 
 	if (vfs_isupdate(mp)) {
-		/* nothing about a mounted volume can change, least of all to read-write */
+		if (apfs_rw_owns(mp)) {
+			if (vfs_isrdonly(mp)) {
+				(void)apfs_rw_sync(mp, MNT_WAIT, ctx);
+			}
+			return 0;
+		}
+		/* nothing about a mounted read-only volume can change, least of all to read-write */
 		return vfs_iswriteupgrade(mp) ? EROFS : 0;
 	}
 	bool rw = false;
