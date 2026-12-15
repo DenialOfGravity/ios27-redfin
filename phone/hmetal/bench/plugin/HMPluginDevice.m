@@ -426,6 +426,7 @@ hm_shown(const char *name)
 			    name ? name : "?", name ? name : "?");
 			return nil;     /* (not released: before -init, _MTLDevice's -dealloc reads what -init never set) */
 		}
+		hm_plugin_env_init(name);
 	}
 	/* (hakios) metal_m2v=1: the device is UniXNU's Metal on Vulkan instead (AdrenoMetal's frontend over metal2vulkan
 	 * over Turnip, tools/mk-m2v.sh; linked in by userland/build.sh M2V=1): its own objects, from the device down */
@@ -592,12 +593,11 @@ hm_shown(const char *name)
 	 * tools/metal-cache-seed.sh from an earlier boot's) is looked in after it and never written. */
 	/* (the skeleton makes HM_CACHE_DIR 1777, init.c from var.skel; an image without that line, or a process that may not
 	 * write there, falls back on /var/tmp as before: a cache for this boot only is better than none) */
-	mkdir(HM_CACHE_DIR, 01777);
-	setenv("HAKIOS_METAL_CACHE", access(HM_CACHE_DIR, W_OK | X_OK) == 0 ? HM_CACHE_DIR : (mkdir("/var/tmp/hakios-metal-cache", 0755),
-												 "/var/tmp/hakios-metal-cache"), 0);
-	{
+	if (getenv("HAKIOS_METAL_CACHE") == NULL) {
+		mkdir(HM_CACHE_DIR, 01777);
+		setenv("HAKIOS_METAL_CACHE", access(HM_CACHE_DIR, W_OK | X_OK) == 0 ? HM_CACHE_DIR : (mkdir("/var/tmp/hakios-metal-cache", 0755),
+													 "/var/tmp/hakios-metal-cache"), 0);
 		struct stat st;
-
 		if (stat(HM_CACHE_SEED, &st) == 0 && S_ISDIR(st.st_mode)) {
 			setenv("HAKIOS_METAL_CACHE_SEED", HM_CACHE_SEED, 0);
 		}

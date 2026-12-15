@@ -1695,6 +1695,10 @@ hm_luma_boost_left_out(const char *program)
 		keep = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_luma_boost=1") != NULL;
 		HM_ONCE("luma_boost: %s (metal_luma_boost=1 or the luma-boost knob draws it)\n", keep ? "drawn" : "left out, the picture as it is");
 	}
+	if (hm_plugin_luma_boost()) {
+		HM_ONCE("luma_boost: drawn (the luma-boost knob is on)\n");
+		return NO;
+	}
 	{   /* (redfin hm-int2) the dispatcher's knob, its value now */
 		static volatile int *knob = (volatile int *)-1;
 
