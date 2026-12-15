@@ -212,10 +212,14 @@ TEST(a_threadgroup_argument_starts_past_the_static_arrays) {
         CHECK(k->hasThreadgroupArg);
         CHECK_EQ(k->threadgroupArgBase, 256u);
         CHECK_EQ(k->kernel.sharedSize, 256u);
+        CHECK_EQ(k->kernel.hasBarrier, 1u);
     }
     // the twin: a kernel with no threadgroup argument says so, and keeps its base at 0
     auto fill = compareWithFixture("tex_fill", FIX(tex_fill_air), "tex_fill", "stib");
-    if (fill) CHECK(!fill->hasThreadgroupArg);
+    if (fill) {
+        CHECK(!fill->hasThreadgroupArg);
+        CHECK_EQ(fill->kernel.hasBarrier, 0u);
+    }
 }
 
 // Pointer phis into one buffer at run-time offsets (a branch's two GEPs, a pointer stepped round a loop) translate:

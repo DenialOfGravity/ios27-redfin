@@ -16,9 +16,8 @@ MESA_HOST  ?= $(abspath $(HAKIOS))/xnu-deps/build/mesa-host
 MESA_SRC   ?= $(MESA_HOST)/mesa-25.0.7
 MESA_BUILD ?= $(MESA_HOST)/build
 
-# The chip id the fixtures are assembled for: the phone's Adreno 7c+ Gen 3
-# (A635). Mesa's table matches it through its 0xffff06030500 wildcard row.
-CHIP_ID    ?= 0x06030500
+# The chip id the fixtures are assembled for: Pixel 5's Adreno 620 (SM7250).
+CHIP_ID    ?= 0x06020000
 
 # Mesa's headers want the same -D flags its own objects were compiled with
 # (HAVE_* for what the host has, _GNU_SOURCE, and so on): a header compiled

@@ -88,24 +88,32 @@ std::string dimName(const KernelTexture& t) {
 
 }  // namespace
 
-uint32_t maxLocalThreads(const Kernel& k) {
-    uint32_t limit = kMaxLocalThreads;
+uint32_t maxConcurrentThreads(const Kernel& k) {
+    if (k.sharedSize > chip().csSharedMemSize) return 0;
     const uint32_t waveSize = k.doubleThreadsize ? 2u * kThreadsizeBase : kThreadsizeBase;
+    uint32_t maxWaves = std::min(kMaxWaves, chip().fibersPerSp / waveSize);
     const uint32_t fullRegs = k.maxReg >= 0 ? uint32_t(k.maxReg + 1) : 0u;
     const uint32_t halfRegs = k.maxHalfReg >= 0 ? uint32_t((k.maxHalfReg + 2) / 2) : 0u;
     const uint32_t regs = k.mergedRegs ? std::max(fullRegs, halfRegs) : (fullRegs + halfRegs);
     if (regs > 0) {
         const uint32_t slotsPerWavePair = regs * (k.doubleThreadsize ? 2u : 1u);
         const uint32_t wavePairs = chip().regSizeVec4 / slotsPerWavePair;
-        const uint32_t maxWaves = std::max(1u, wavePairs * chip().waveGranularity);
-        const uint32_t byRegs = maxWaves * waveSize;
-        if (byRegs < limit) {
-            uint32_t pow2 = waveSize;
-            while (pow2 * 2 <= byRegs) pow2 *= 2;
-            limit = pow2;
-        }
+        maxWaves = std::min(maxWaves, wavePairs * chip().waveGranularity);
     }
-    return limit;
+    if (k.branchstackHw > 0) {
+        // ir3_shader_branchstack_hw(v) = ceil(min(branchstack, 64) / 2); compiler->branchstack_size = 64 (32 pairs)
+        const uint32_t bsPairs = 32u / k.branchstackHw;
+        maxWaves = std::min(maxWaves, bsPairs * chip().waveGranularity);
+    }
+    return std::min(kMaxLocalThreads, maxWaves * waveSize);
+}
+
+uint32_t maxLocalThreads(const Kernel& k) {
+    const uint32_t concurrent = maxConcurrentThreads(k);
+    if (concurrent == 0 || concurrent >= kMaxLocalThreads) return concurrent;
+    uint32_t pow2 = 1;
+    while (pow2 * 2 <= concurrent) pow2 *= 2;
+    return pow2;
 }
 
 bool encode(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], const uint32_t local[3],
@@ -161,6 +169,14 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
     const uint32_t shared = std::max(k.sharedSize, bindings.sharedBytes);
     if (shared > kMaxSharedBytes) {
         return refuse(why, std::string(k.name) + " with " + n(shared) + " bytes of threadgroup memory: a group has " + n(kMaxSharedBytes) + " on this GPU");
+    }
+    const uint32_t maxConc = maxConcurrentThreads(k);
+    if (maxConc == 0) {
+        return refuse(why, std::string(k.name) + " exceeds the SP register file or branchstack capacity for a single wave-pair");
+    }
+    if (k.hasBarrier && threads > maxConc) {
+        return refuse(why, std::string(k.name) + " has a workgroup barrier and a threadgroup of " + n(threads) +
+                               " threads: the SP holds at most " + n(maxConc) + " concurrent threads");
     }
     if (k.numSamp > 31) {
         // SP_CS_CONFIG.NSAMP is 5 bits (a6xx.hpp: A6XX_SP_CS_CONFIG_NSAMP__MASK) and field() masks silently: 32 would be written as 0

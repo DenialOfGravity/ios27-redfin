@@ -175,6 +175,7 @@ struct Kernel {
     // bufferWriteMask == ~0ull -> conservative write-all for unannotated hand-assembled kernels).
     uint8_t uboMap[kMaxHwUbos] = {};
     uint8_t uboMapped = 0;
+    uint8_t hasBarrier = 0;              // (GPU-03) 1 when the compiled variant executes a workgroup barrier (v->has_barrier)
     uint64_t bufferWriteMask = ~0ull;   // bit i: buffer slot i may be written by this kernel/stage
 };
 

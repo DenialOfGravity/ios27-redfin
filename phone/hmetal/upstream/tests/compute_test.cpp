@@ -274,6 +274,46 @@ TEST(max_local_threads_respects_register_footprint) {
     CHECK_EQ(compute::maxLocalThreads(k), 512u);
     k.maxReg = 7;
     CHECK_EQ(compute::maxLocalThreads(k), 1024u);
+    // (GPU-03) 36 vec4 in THREAD128 needs 72 vec4/wave-pair > A620's 64-vec4 regfile -> 0 concurrent threads (not 128)
+    k.maxReg = 35;
+    CHECK_EQ(compute::maxConcurrentThreads(k), 0u);
+    CHECK_EQ(compute::maxLocalThreads(k), 0u);
+    // (GPU-03) branchstackHw and sharedSize also bound concurrent waves (32 branchstack pairs / 12 = 2 wave-pairs = 256 threads)
+    k.doubleThreadsize = false;
+    k.maxReg = 7;
+    k.branchstackHw = 12;
+    CHECK_EQ(compute::maxConcurrentThreads(k), 256u);
+    CHECK_EQ(compute::maxLocalThreads(k), 256u);
+    k.branchstackHw = 0;
+    k.sharedSize = 40 * 1024;
+    CHECK_EQ(compute::maxConcurrentThreads(k), 0u);
+    CHECK_EQ(compute::maxLocalThreads(k), 0u);
+
+    // (GPU-03) encode() refuses barrier dispatches exceeding SP concurrent capacity, and impossible wave-pair footprints
+    Rig r;
+    auto out = buffer(r, 4096, 0);
+    Bindings b{{Binding{out.get(), 0}}, {}, {}, {}};
+    Kernel bar = kernels::fill_id;
+    bar.mergedRegs = true;
+    bar.doubleThreadsize = false;
+    bar.maxHalfReg = -1;
+    bar.maxReg = 11;   // 12 vec4 -> 5 wave-pairs = 10 waves = 640 concurrent threads (maxLocalThreads = 512)
+    bar.hasBarrier = 1;
+    const uint32_t local512[3] = {512, 1, 1}, local640[3] = {640, 1, 1}, local1024[3] = {1024, 1, 1};
+    CHECK(Encoded(r, bar, kGroups16, local512, b).ok);
+    CHECK(Encoded(r, bar, kGroups16, local640, b).ok);
+    Encoded overBar(r, bar, kGroups16, local1024, b);
+    CHECK(!overBar.ok);
+    expectRefusal(overBar.error, "fill_id has a workgroup barrier and a threadgroup of 1024 threads: the SP holds at most 640 concurrent threads");
+
+    Kernel overReg = kernels::fill_id;
+    overReg.mergedRegs = true;
+    overReg.doubleThreadsize = true;
+    overReg.maxReg = 35;   // 36 vec4 x 2 = 72 > 64
+    const uint32_t local128[3] = {128, 1, 1};
+    Encoded overRegEnc(r, overReg, kGroups16, local128, b);
+    CHECK(!overRegEnc.ok);
+    expectRefusal(overRegEnc.error, "fill_id exceeds the SP register file or branchstack capacity for a single wave-pair");
 }
 
 // dispatchThreadgroupsWithIndirectBuffer:: the counts are read from memory when the GPU runs the dispatch. The twin

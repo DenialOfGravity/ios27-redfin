@@ -1056,7 +1056,7 @@ bool gfxIbos(const Stage& vs, const Bindings& vsb, const Stage& fs, const Bindin
     }
     for (uint32_t i = 0; i < out->count; i++) {
         if (!filled[i]) {
-            if (zeroUnboundOn()) out->holeMask |= (1ull << i);
+            if ((i >= vs.k.numSsbos && i < fsBase) || zeroUnboundOn()) out->holeMask |= (1ull << i);
             memset(out->words[i], 0, 64);
         }
     }

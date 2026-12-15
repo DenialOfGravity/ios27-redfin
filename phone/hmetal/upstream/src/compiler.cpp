@@ -131,7 +131,19 @@ ir3_compiler* makeCompiler() {
     // is read through one); held for the life of the process, as the compiler is
     static const bool glslInit = [] { glsl_type_singleton_init_or_ref(); return true; }();
     (void)glslInit;
-    return ir3_compiler_create(nullptr, &id, fd_dev_info_raw(&id), &options);
+    const fd_dev_info* info = fd_dev_info_raw(&id);
+    const a6xx::ChipInfo& c = a6xx::chip();
+    if (info == nullptr || info->a6xx.reg_size_vec4 != c.regSizeVec4 || info->fibers_per_sp != c.fibersPerSp ||
+        info->wave_granularity != c.waveGranularity || info->cs_shared_mem_size != c.csSharedMemSize) {
+        std::fprintf(stderr,
+                     "hakios-metal: Mesa fd_dev_info mismatch for chip %#x: Mesa(reg_size_vec4=%u fibers_per_sp=%u "
+                     "wave_granularity=%u shared=%u) vs ChipInfo(%u %u %u %u)\n",
+                     id.chip_id, info ? info->a6xx.reg_size_vec4 : 0u, info ? info->fibers_per_sp : 0u,
+                     info ? info->wave_granularity : 0u, info ? info->cs_shared_mem_size : 0u,
+                     c.regSizeVec4, c.fibersPerSp, c.waveGranularity, c.csSharedMemSize);
+        std::abort();
+    }
+    return ir3_compiler_create(nullptr, &id, info, &options);
 }
 // Per-thread ir3_compiler (GPU-38: HM_COMPILE_TLS always on; retired legacy HM_COMPILE_SPLIT/PRIO mutexes)
 struct ThreadCompiler {
@@ -1876,6 +1888,7 @@ bool fillKernel(Translation& t, const KernelHome& out, uint32_t highestSampler, 
     k.constantDataSize = v->constant_data_size;
     k.constantDataUbo = cs->consts_ubo.idx >= 0 ? uint32_t(cs->consts_ubo.idx) + 1 : 0;
     k.uboMapped = t.uboMapped ? 1 : 0;
+    k.hasBarrier = v->has_barrier ? 1 : 0;
     for (uint32_t i = 0; i < kMaxHwUbos; i++) k.uboMap[i] = t.uboMapped ? t.uboMap[i] : 0;
     // (GPU-18) If NIR emits untyped global pointer stores, conservatively mark all buffers writable.
     if (t.nir != nullptr) {

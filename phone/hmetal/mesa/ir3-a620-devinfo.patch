@@ -1,0 +1,32 @@
+Fix Adreno 620 (SM7250) hardware parameters in Mesa 25.0.7 freedreno_devices.py.
+
+Measured on Pixel 5 silicon during GPU-02:
+1. fibers_per_sp is 128 * 2 * 16 (4096 fibers / 32 wave slots per SP), not
+   128 * 16 (2048): THREAD128 shaders using per-fiber pvtmem (e.g. RenderBox
+   uber_fragment fa17fipa4, pvt=512) address at 0x10000 fiber/4 stride up to
+   +0x178640 past base, overflowing 1 MiB into adjacent GPU BOs.
+2. reg_size_vec4 is 64 (matching all other 4096-fiber A6xx parts: A621/A650/
+   A635/A660), not a6xx_gen1's 96: compiling with reg_size_vec4=96 allows
+   ir3_should_double_threadsize() to pick THREAD128 for 33..48 vec4 shaders
+   (66..96 vec4 per wave-pair > 64) and under-spills barrier compute shaders
+   in calc_limit_pressure_for_cs_with_barrier().
+
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -515,14 +515,14 @@
+         GPUId(620),
+     ], A6xxGPUInfo(
+         CHIP.A6XX,
+-        [a6xx_base, a6xx_gen1],
++        [a6xx_base, a6xx_gen1, A6XXProps(reg_size_vec4 = 64)],
+         num_ccu = 1,
+         tile_align_w = 32,
+         tile_align_h = 16,
+         num_vsc_pipes = 32,
+         cs_shared_mem_size = 32 * 1024,
+         wave_granularity = 2,
+-        fibers_per_sp = 128 * 16,
++        fibers_per_sp = 128 * 2 * 16,
+         magic_regs = dict(
+             PC_POWER_CNTL = 0,
+             TPL1_DBG_ECO_CNTL = 0x01008000,
