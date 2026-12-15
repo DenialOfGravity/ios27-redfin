@@ -7,9 +7,9 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
+| [AGT-01](AGT-01.md) | Fix pa27 shot/wake/klog and build.sh hmetal-mesa path on ios27-redfin | unassigned | tier 2 of 4 | 4/5 (restores one-command OLED screenshots, screen wake, live klog, and Mesa Metal rebuilds for every agent) / 2/5 | light (verify `pa27 shot`, `pa27 wake`, `pa27 klog` live against `192.168.7.2`) | no (tooling-only edits in `tools/` and `build.sh`) | DSP-01, USR-03 |
+| [GPU-02](GPU-02.md) | Fix iOS 27 RenderBox SMMU faults and backboardd Liquid Glass glass_background_sdf resets | unassigned | tier 2 of 4 | 4/5 (unlocks full Adreno 620 GPU acceleration for SpringBoard, iconservicesagent, WidgetRenderer_Default, and SwiftUI/UIKit apps + eliminates heavy Liquid Glass transition resets) / 4/5 | heavy (live `pa27` Metal/SMMU fault debugging, `HM_HANG_DUMP` traces, `metal_procs=` opt-in tests, and OLED screenshot verification) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-01, USR-04 |
 | [SYS-01](SYS-01.md) | Port remaining Pixel 5 (SM7250) hardware subsystems from `ios-redfin` (iOS 16) to `ios27-redfin` (iOS 27.3) | unassigned | tier 2 of 4 | 5/5 (brings Pixel 5 iOS 27.3 to hardware parity with `ios-redfin`: sensors/ALS, charger, Wi-Fi, BT, audio, camera, video, cellular, haptics, NFC, Touch ID) / 5/5 | heavy (staged kernel builds, firmware/daemon deployment, and live subsystem verification via `pa27`) | yes (staged hardware checks such as unplugged battery/charger test, Wi-Fi/BT pairing, audio/camera/call/fingerprint tests) | KRN-04, DSP-01, GPU-01, USR-03 |
-| [AGT-01](AGT-01.md) | Fix pa27 shot/wake/klog and build.sh hmetal-mesa path on ios27-redfin | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
-| [GPU-02](GPU-02.md) | Fix iOS 27 RenderBox SMMU faults and backboardd Liquid Glass glass_background_sdf resets | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (9)
 
