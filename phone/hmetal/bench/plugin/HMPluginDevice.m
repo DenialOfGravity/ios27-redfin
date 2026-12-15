@@ -1,4 +1,5 @@
 #import "HMPluginInternal.h"
+#include <mach-o/dyld.h>
 
 @implementation HakiosMetalDevice
 
@@ -347,22 +348,82 @@ hm_boot_arg_set(const char *what)
 	return sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, what) != NULL;
 }
 
+/* (hakios ArcturusEngineCA.m) Processes shown the Metal device besides backboardd: poster extensions
+ * (MercuryPosterExtension Celosia scene, AegirPoster, CollectionsPoster, etc.), iconservicesagent
+ * (RenderBox/IconRendering for iOS 27 Settings & Home Screen icons), WidgetRenderer_Default,
+ * SBRendererService, SpringBoard, and core first-party/user apps. Spotlight is excluded by default. */
+#define HM_POSTERS "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,GradientBackgroundPosterExtension,PhotosPosterProvider,PhotosClockPoster,PhotosMemoriesPoster,ClockPosterExtension,ExtragalacticPoster,WeatherPoster,UnityPoster,Unity2025Poster"
+#define HM_SHOWN   "iconservicesagent,Weather,Maps," HM_POSTERS ",WidgetRenderer_Default,SpringBoard,SBRendererService,Preferences,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
+
+static bool
+hm_listed(const char *list, const char *name)
+{
+	size_t length = strlen(name), word;
+
+	for (const char *at = list; at != NULL && *at != 0 && *at != ' '; at += word + (at[word] == ',')) {
+		word = strcspn(at, ", ");
+		if (word == length && strncmp(at, name, length) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool
+hm_owner_app(void)
+{
+	char path[1024];
+	uint32_t size = sizeof(path);
+
+	return _NSGetExecutablePath(path, &size) == 0 && strstr(path, "/containers/Bundle/Application/") != NULL &&
+	       strstr(path, ".appex/") == NULL;
+}
+
+static bool
+hm_shown(const char *name)
+{
+	char args[1024] = "";
+	size_t size = sizeof(args) - 1;
+	const char *at;
+
+	if (name == NULL) {
+		return false;
+	}
+	if (strcmp(name, "backboardd") == 0) {
+		return true;
+	}
+	if (getenv("HAKIOS_METAL_ALL") != NULL) {
+		return true;
+	}
+	if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0) {
+		args[0] = 0;
+	}
+	if ((at = strstr(args, "metal_not=")) != NULL && hm_listed(at + 10, name)) {
+		return false;
+	}
+	if (strstr(args, "metal_all=1") != NULL || hm_listed(HM_SHOWN, name)) {
+		return true;
+	}
+	if ((at = strstr(args, "metal_procs=")) != NULL && hm_listed(at + 12, name)) {
+		return true;
+	}
+	return strstr(args, "metal_apps=0") == NULL && hm_owner_app();
+}
+
 - (instancetype)initWithAcceleratorPort:(io_service_t)port
 {
-	/* (hakios) the window server alone is shown the device: every other client of this image's Metal (SpringBoard
-	 * through SiriUICore, mediaserverd, ...) finds pipeline libraries made for Apple's GPUs with no default.metallib
-	 * beside them and aborts, while without a device it takes the road it takes today. Boot-arg metal_all=1: all. */
+	/* (hakios) Show Metal to backboardd, poster extensions, iconservicesagent, widgets, SpringBoard,
+	 * and apps (HM_SHOWN / metal_procs= / metal_all=1; metal_not= overrides except backboardd). */
 	{
-		static int all = -1;
-		char args[1024] = "";
-		size_t size = sizeof(args) - 1;
+		static int shown = -1;
 		const char *name = getprogname();
 
-		if (all < 0) {
-			all = sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, "metal_all=1") != NULL;
+		if (shown < 0) {
+			shown = hm_shown(name) ? 1 : 0;
 		}
-		if (!all && getenv("HAKIOS_METAL_ALL") == NULL && (name == NULL || strcmp(name, "backboardd") != 0)) {   /* (redfin hmbench) */
-			HM_ONCE("%s is not shown the device: the window server alone is (metal_all=1: every process)\n", name ? name : "?");
+		if (!shown) {
+			HM_ONCE("%s is not shown the device (metal_all=1 or metal_procs=%s to enable)\n",
+			    name ? name : "?", name ? name : "?");
 			return nil;     /* (not released: before -init, _MTLDevice's -dealloc reads what -init never set) */
 		}
 	}
