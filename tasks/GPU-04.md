@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | GPU-04/gemini |
+| State | doing |
+| Owner | GPU-04/mcp |
 | Branch | `task/GPU-04` (worktree `~/wt27/GPU-04`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 5/5 (activates all `/var/local/hmetal/env` performance knobs under `sweetmtl=3` without depending on `SweetMetal2.bundle`: async specialization, RT BO cache, light barriers, UBWC display/RTs, persistent APFS stage caches, and CA deep-FB prefs) / 3/5 |
@@ -52,3 +52,4 @@ Extract a clean, standalone environment, cache, CA-preferences, and `luma-boost`
 - Enabling one of the previously dormant `/var/local/hmetal/env` knobs (e.g., `HM_DEFER=1`, `HM_UBWC_DISPLAY=1`, `HM_FETCH_LIGHT=1`, or `HM_SPEC_ASYNC=1`) exposes an iOS 27-specific rendering artifact or GPU hang that needs a targeted fix or default adjustment.
 
 ## Result log
+- 2026-12-15 23:22 GPU-04/mcp [r27-55 (B371D859)]: starting: read learnings hmetal L1-L7, display L1-L2, springboard L1, macho L1; created wt27/GPU-04; next: implement HMPluginEnv + hm_env_test and verify on r27-55
