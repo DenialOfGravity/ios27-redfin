@@ -53,3 +53,4 @@ Align Mesa 25.0.7 and `HakiosMetal` on Adreno 620's real silicon limits (`fibers
 
 ## Result log
 - 2026-12-15 21:54 GPU-03/mcp [r27-55 (B371D859)]: starting: read learnings hmetal L1-L5, springboard L1, display L1-L2; contradicted stale hmetal L1; created wt27/GPU-03; next: inspect QuartzCore/RenderBox metallibs, patch Mesa A620 freedreno_devices.py, and harden compute/gfxIbos
+- 2026-12-15 22:20 GPU-03/mcp [r27-55 (B371D859)]: hmesa rebuilt with ir3-a620-devinfo.patch (reg_size_vec4=64, fibers_per_sp=4096); 4 A620 fixtures updated (maxReg 11->7); A620 MESA=1 host tests 446/446 + 18/18 + 223/223 + m2shim_test pass; RenderBox (24/24 VS, 20/58 FS) & QuartzCore (39/39 VS, 154/156 FS, 8/54 CS) sweeps clean; next: build hmetal-mesa & cold-boot verification
