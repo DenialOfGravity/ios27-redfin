@@ -5,8 +5,9 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
 
 ## Hard rules
 
-- **Never push to GitHub.** Pushing is the owner's call; `tools/hooks/pre-push` refuses agents. Leave
-  commits local and say they are ready. Never bypass hooks with `--no-verify`.
+- **Pushing to GitHub:** Do not push on your own — leave commits local and say they are ready. When the
+  owner explicitly asks you to push (including remote/mobile agents), run `REDFIN_OWNER_PUSH=1 git push ...`
+  so `tools/hooks/pre-push` still runs its privacy and secret checks. Never bypass hooks with `--no-verify`.
 - **Keep out of git:** Apple files (IPSWs, DMGs, AEA, ADTs extracted from IPSWs, shared caches,
   kernelcaches, translated shaders), Google/Qualcomm images and firmware, device dumps/serials/IMEIs,
   Wi-Fi credentials, and Apple ID info. Run `python3 tools/agent/secret-scan.py --staged` before committing.
