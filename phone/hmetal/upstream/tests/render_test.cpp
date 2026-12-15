@@ -4852,6 +4852,21 @@ TEST(a_draw_loads_the_3d_ibo_table_an_ldib_reads_through) {
         const TexConst fsWant = bufferIbo(other->gpuAddress(), uint32_t(other->length() / 4));
         CHECK(memcmp(e.tableWords() + render::kTableVsAt / 4, vsWant.dword, sizeof vsWant.dword) == 0);
         CHECK(memcmp(e.tableWords() + render::kTableVsAt / 4 + 16, fsWant.dword, sizeof fsWant.dword) == 0);
+        // (GPU-03) structural padding slots in [vs.k.numSsbos, fsIboBase) unconditionally receive the kTableHoleAt
+        // descriptor even when HM_ZERO_UNBOUND=0 (they are layout padding, not unbound VS SSBOs).
+        Program padded = p;
+        padded.vs.k.numSsbos = 1;
+        padded.vs.k.numIbos = 1;
+        padded.fsIboBase = 2;
+        padded.fs.k.numSsbos = 3;
+        padded.fs.k.numIbos = 3;
+        Encoded ep(r, padded, pass, wholeDraw(6), render::Options{}, vsb, fsb);
+        CHECK(ep.ok);
+        CHECK_EQ(ep.reg(REG_A6XX_SP_IBO_COUNT), 3u);
+        const TexConst padHole = bufferIbo(ep.table->gpuAddress() + render::kTableHoleAt, 1);
+        CHECK(memcmp(ep.tableWords() + render::kTableVsAt / 4, vsWant.dword, sizeof vsWant.dword) == 0);
+        CHECK(memcmp(ep.tableWords() + render::kTableVsAt / 4 + 16, padHole.dword, sizeof padHole.dword) == 0);
+        CHECK(memcmp(ep.tableWords() + render::kTableVsAt / 4 + 32, fsWant.dword, sizeof fsWant.dword) == 0);
     }
     fsb.buffers = {Binding{pos.get(), 0}};   // the same binding in both: one table entry serves them
     Encoded shared(r, both, pass, wholeDraw(6), render::Options{}, vsb, fsb);

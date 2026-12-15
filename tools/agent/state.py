@@ -431,10 +431,11 @@ def sweetstate_script(m):
     spec = (m or {}).get('_spec', default_spec())
     if spec.startswith('git:'):
         ref = spec.split(':', 2)[1]
-        try:
-            return git_show(ref, 'phone/tools/sweetstate.sh').decode()
-        except subprocess.CalledProcessError:
-            pass
+        for gp in ('phone/tools/sweetstate.sh', 'tools/agent/sweetstate.sh'):
+            try:
+                return git_show(ref, gp).decode()
+            except subprocess.CalledProcessError:
+                pass
     for p in (os.path.join(os.path.dirname(os.path.abspath(spec)), '..', 'phone/tools/sweetstate.sh') if not spec.startswith('git:') else '',
               os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'phone/tools/sweetstate.sh'),
               os.path.join(os.path.dirname(os.path.realpath(__file__)), 'sweetstate.sh')):
@@ -556,12 +557,15 @@ def build_index(refresh=False):
                     k, _, v = line.strip().partition(' ')
                     if k in ('ref', 'source', 'target'):
                         info[k] = v
-            for line in open(sf, errors='replace'):
-                parts = line.strip().split(None, 1)
-                if len(parts) == 2 and re.fullmatch(r'[0-9a-f]{64}', parts[0]):
-                    rel = parts[1].lstrip('*')
-                    rel = rel[2:] if rel.startswith('./') else rel
-                    info['files'][rel] = parts[0]
+            for sub, sf in (('', os.path.join(dd, 'SHA256SUMS')), ('bench/', os.path.join(dd, 'bench', 'SHA256SUMS'))):
+                if not os.path.isfile(sf):
+                    continue
+                for line in open(sf, errors='replace'):
+                    parts = line.strip().split(None, 1)
+                    if len(parts) == 2 and re.fullmatch(r'[0-9a-f]{64}', parts[0]):
+                        rel = parts[1].lstrip('*')
+                        rel = rel[2:] if rel.startswith('./') else rel
+                        info['files'][sub + rel] = parts[0]
             idx['sums'][key] = info
             if tgt == 'xnu' and key not in idx['kernels']:
                 u = kernel_uuid(dd)
@@ -1251,6 +1255,7 @@ RESTART = [  # (glob on the phone path, process names restarted when it changes)
     ('/var/local/bin/sensd', 'sensd'), ('/var/local/bin/fastrpcd', 'fastrpcd'), ('/var/local/bin/btd-bridge', 'btd-bridge'),
     ('/var/local/bin/sweetmon', 'sweetmon'),
     ('/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver', 'mediaserverd'), ('/var/local/redwood-call-route', 'mediaserverd'),
+    ('/System/Library/Extensions/HakiosMetal.bundle', 'backboardd'), ('/System/Library/Extensions/HakiosMetal.bundle/*', 'backboardd'),
     ('/System/Library/Extensions/SweetMetal2.bundle', 'backboardd'), ('/var/local/hmetal/lib/*', 'backboardd'),
     ('/var/local/hmetal/ca/env', 'backboardd'), ('/var/local/hmetal/hm-only', 'backboardd'),
     ('/var/local/hmetal/m2-procs', 'backboardd'), ('/var/local/hmetal/m2-fallback', 'backboardd'),
@@ -1280,7 +1285,6 @@ RETIRE_RULES = [  # (regex on the path, reason); first match wins; a matching di
     (r'\.(bak|orig)$|-orig$', 'hand backup'),
     (r'/launchd\.plist\.[^/]+$', 'old launchd.plist copy (the live one is managed)'),
     (r'/bin/(wland|sensd|btd-bridge|venusctl|sctl|sensd2)\.[^/]+$|/bin/hakios-metal-probe-[^/]+$', 'old build copy of a daemon/tool kept by hand'),
-    (r'/bin/hakios-metal-probe$', 'one-off Metal probe (2026-11-06)'),
     (r'/(wland|btd)\.log\.(?!prev$)[^/]+$', 'saved log copy from an old test run (copy to PF/logs if still wanted)'),
     (r'/abp-policy\.conf\.[^/]+$|/abp-policy\.r3\.conf$', 'old abp-policy variant (secret-class file: never copied off the phone)'),
     (r'/cell\.on\.[^/]+$', 'old cell.on variant'),
@@ -1289,10 +1293,10 @@ RETIRE_RULES = [  # (regex on the path, reason); first match wins; a matching di
     (r'/sweet-sysctl\.conf\.[^/]+$', 'old sysctl conf variant'),
     (r'/var/local/[^/]+\.(text|nv12|tar|tgz|ips|data|str)$', 'one-off dump/test output (copy to PF/logs if still wanted)'),
     (r'/var/local/(bb8|cmcc|cst2?|fcss|fms|s1|s2|stubs|bks|l6|loc[0-9]|o[0-9]+m?|or10|oslog-s4|wfr2-[^/]+|cellnet|celestial)(\.[a-z]+)?$', 'one-off dump/test output (copy to PF/logs if still wanted)'),
-    (r'/var/local/hmetal/[^/]+\.(log|out|bin|metallib)$|/var/local/hmetal/perf1(\.sh|\.log)?$|/var/local/hmetal-probe[^/]*\.log$|/var/local/hmetal/HakiosMetal\.bundle$', 'one-off hmetal probe/bench output (2026-11-06..09)'),
+    (r'/var/local/hmetal/[^/]+\.(log|out|bin)$|/var/local/hmetal/perf1(\.sh|\.log)?$|/var/local/hmetal-probe[^/]*\.log$|/var/local/hmetal/HakiosMetal\.bundle$', 'one-off hmetal probe/bench output (2026-11-06..09)'),
     (r'/hmetal/ca/(h[0-9][a-z]*(tail|user)?\.log|bbd-hm-[^/]+\.log|tstart[^/]*|h3b-stage-mtimes\.txt|shim[^/]*\.log)$', 'one-off hmetal test log'),
     (r'/var/local/(c30-[a-z]+\.sh|staged-[^/]+|camera-dump-still|sensd-probe\.out|mtl2-telemetry|av\.log|sweetsb\.[a-z]+)$', 'one-off script/marker from an old test'),
-    (r'/var/local/bin/(n12b-rep|h1test|rgtest)\.sh$|/var/local/bin/(stubt|vktest-[a-z]+|pimg|mic_test-tcc|camera_avtest|camera_test|mg_test|sound_test|vt_test|hmbench)$', 'one-off test tool (rebuild from builds/userland when needed)'),
+    (r'/var/local/bin/(n12b-rep|h1test|rgtest)\.sh$|/var/local/bin/(stubt|vktest-[a-z]+|pimg|mic_test-tcc|camera_avtest|camera_test|mg_test|sound_test|vt_test)$', 'one-off test tool (rebuild from builds/userland when needed)'),
 ]
 BIG_LOG = 64 << 20
 
@@ -1315,23 +1319,26 @@ def restart_of(p):
 
 
 DEFAULT_MANAGED = {
-    'roots': ['/var/local', '/System/Library/Extensions/SweetMetal2.bundle',
+    'roots': ['/var/local', '/System/Library/Extensions/HakiosMetal.bundle',
+              '/System/Library/Extensions/SweetMetal2.bundle',
               '/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver',
               '/System/Library/xpc', '/Applications/SweetControl.app',
               '/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches'],
-    'ignore': ['/var/local/scratch/*', '/var/local/tmp/*', '/var/local/m2v-cache/*', '/var/local/hmetal/cache/*',
-               '/var/local/hmetal/log/*', '/var/local/hmetal/dump/*', '/var/local/fw/rmtfs/*'],
-    'volatile': ['*.log', '/var/local/wland.log.prev', '/var/local/cell.status', '/var/local/wland.boot',
+    'ignore': ['*.st-prev', '*.st-reverted', '/var/local/scratch/*', '/var/local/tmp/*', '/var/local/m2v-cache/*',
+               '/var/local/hmetal/cache/*', '/var/local/hmetal/cache-seed/*', '/var/local/hmetal/log/*',
+               '/var/local/hmetal/dump/*', '/var/local/fw/rmtfs/*'],
+    'volatile': ['*.log', '*.out', '/var/local/wland.log.prev', '/var/local/cell.status', '/var/local/wland.boot',
                  '/var/local/wland.ipa', '/var/local/hmetal/ca/bbd-hm.starts', '/var/local/hmetal/ca/bbd-hm',
+                 '/var/local/hmetal/intent/*', '/var/local/hmetal/trips/*',
                  '/var/local/sweetctl/changes.log', '/var/local/modem-profiles-*.bak', '/var/local/ipa-ulflt.bin',
                  '/var/local/sensd-probe.log', '/var/local/sweetmon.key', '/var/local/sweethud',
                  '*.log.[0-9]', '/var/local/hmetal/m2-fallback',
                  '/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/*'],
     'stock': ['/System/Library/xpc/extensions.plist', '/System/Library/xpc/extensions.plist.sig',
-              '/System/Library/xpc/launchd.plist.sig'],
+              '/System/Library/xpc/foreground_user_endpoints.plist', '/System/Library/xpc/launchd.plist.sig'],
     'firmware': ['/var/local/fw', '/var/local/fw/*', '/var/local/hexagon', '/var/local/hexagon/*', '/dev/*'],
-    'secret': ['/var/local/abp-policy.conf*', '/var/local/modem-profiles-*', '*.key', '*MobileGestalt*',
-               '/var/local/fw/rmtfs/*'],
+    'secret': ['/var/local/abp-policy.conf*', '/var/local/modem-profiles-*', '/var/local/etc/dropbear/*',
+               '*.key', '*MobileGestalt*', '/var/local/fw/rmtfs/*'],
     'nohash': ['./SweetMetal2.bundle.*', './RedwoodAudio.driver.*', './knowngood-r5au1s', './knowngood-r5au1s/*',
                './hmetal/ca/HakiosMetal.bundle.*', './hmetal/ca/shim.*', './hexagon.t*', './launchd.plist.*',
                './wland.log.*', './btd.log.*', './*.text', './*.nv12', './*.pre-*'],
@@ -1516,7 +1523,7 @@ def adopt_boot(d, idx):
             mm = re.search(r'^base\s+(\S+)', t, re.M)
             if mm:
                 b['base'] = mm.group(1)
-            mm = re.search(r'cmdline from (\S+?),', t)
+            mm = re.search(r'cmdline from (\S+?),', t) or re.search(r'^cmdline\s+(\S+)', t, re.M)
             if mm:
                 b['cmdline_file'] = mm.group(1)
             mm = re.search(r'^kernel\s+(builds/xnu/[^/\s]+)', t, re.M)

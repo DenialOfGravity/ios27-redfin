@@ -119,7 +119,7 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "-l") == 0) {
             gListing = true;
         } else if (std::strcmp(argv[i], "--chip") == 0 && i + 1 < argc) {
-            // (redfin) the chip the compiler is made for: 0x06020000 = the A620 (default: the A635, as before)
+            // (redfin) the chip the compiler is made for: 0x06020000 = the A620 (default: A620)
             const a6xx::ChipInfo* c = a6xx::chipFor(uint32_t(std::strtoul(argv[++i], nullptr, 0)));
             if (c == nullptr) {
                 std::fprintf(stderr, "sweep: no chip %s\n", argv[i]);

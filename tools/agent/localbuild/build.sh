@@ -239,7 +239,7 @@ build_hmetal() {
 # ---- hmesa (Mesa 25.0.7 + hakios' AIR front end for hakios-metal MESA=1: phone/hmetal/mesa/build-mesa.sh) ----
 # host build (host tests, fixtures' ir3_compiler) and iOS arm64 static libs, kept in $WORK/hmesa/mesa (or $WORK/hmesa);
 # hmesa.env names them for `build hmetal-mesa`. Out: MANIFEST.txt, hmesa.env, fixtures/ (A620 compiler
-# fixtures + the A635 ones re-made, a635-diff.txt)
+# fixtures + a620-diff.txt)
 HMESA_W=$WORK/hmesa/mesa
 hmesa_env_file() {
 	for _f in "$HMESA_W/hmesa.env" "$WORK/hmesa/hmesa.env"; do

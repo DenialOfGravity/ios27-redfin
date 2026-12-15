@@ -27,10 +27,10 @@ MsmTimespec deadline(Transport& t, int64_t ns) {
 }
 }  // namespace
 
-// (redfin) the chip this process drives, one GPU per process: the A635 until a Gpu names another
+// (redfin) the chip this process drives, one GPU per process: A620 (Pixel 5) by default until a Gpu names another
 namespace a6xx {
 namespace {
-std::atomic<const ChipInfo*> gChip{&kChipA635};
+std::atomic<const ChipInfo*> gChip{&kChipA620};
 }
 const ChipInfo& chip() { return *gChip.load(std::memory_order_relaxed); }
 void selectChip(const ChipInfo& c) { gChip.store(&c, std::memory_order_relaxed); }

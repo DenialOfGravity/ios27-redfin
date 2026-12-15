@@ -178,7 +178,7 @@ FakeGpu::FakeGpu(const a6xx::ChipInfo& chip, bool async, uint32_t delayUs, bool 
 }
 
 const a6xx::ChipInfo*& FakeGpu::defaultChip() {
-    static const a6xx::ChipInfo* c = &a6xx::kChipA635;
+    static const a6xx::ChipInfo* c = &a6xx::kChipA620;
     return c;
 }
 

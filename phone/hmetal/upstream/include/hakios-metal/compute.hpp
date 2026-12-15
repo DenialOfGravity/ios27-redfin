@@ -69,8 +69,11 @@ struct Bindings {
 namespace compute {
 
 constexpr uint32_t kMaxLocalThreads = 1024;     // the hardware's threadgroup limit, and the NDRANGE fields' (10 bits)
-// Maximum workgroup thread count that fits concurrently in the chip's SP register file (so workgroup barriers cannot
-// deadlock), rounded down to a power of two >= execution width so tree reductions stay exact (GPU-02).
+// Maximum workgroup thread count that fits concurrently in the chip's SP (bounded by max_waves, fibersPerSp,
+// regSizeVec4, branchstack, and csSharedMemSize; 0 when a single wave-pair cannot fit in the SP).
+uint32_t maxConcurrentThreads(const Kernel& k);
+// Maximum workgroup thread count reported to Metal (maxTotalThreadsPerThreadgroup): maxConcurrentThreads(k) rounded
+// down to a power of two so tree reductions (e.g. QuartzCore compute_average_luma) stay exact and never deadlock.
 uint32_t maxLocalThreads(const Kernel& k);
 constexpr uint32_t kMaxSharedBytes = 32 * 1024; // threadgroup memory a group can have (freedreno_devices.py: the A635's cs_shared_mem_size)
 // What a dispatch owns in GPU memory besides the program, one 16 KiB page on the phone whatever the size (gpu.cpp rounds
