@@ -532,7 +532,9 @@ void hakios_metal_kernel_threadgroup_size(hakios_metal_kernel* k, unsigned size[
     for (int i = 0; i < 3; i++) size[i] = k->kernel->kernel.localSizeVariable ? 0 : k->kernel->kernel.localSize[i];
 }
 
-unsigned hakios_metal_kernel_max_threads(hakios_metal_kernel*) { return compute::kMaxLocalThreads; }
+unsigned hakios_metal_kernel_max_threads(hakios_metal_kernel* k) {
+    return (k != nullptr && k->kernel != nullptr) ? compute::maxLocalThreads(k->kernel->kernel) : compute::kMaxLocalThreads;
+}
 unsigned hakios_metal_kernel_execution_width(hakios_metal_kernel* k) { return k->kernel->kernel.doubleThreadsize ? 128 : 64; }
 unsigned hakios_metal_kernel_threadgroup_memory(hakios_metal_kernel* k) { return k->kernel->threadgroupBytes; }
 

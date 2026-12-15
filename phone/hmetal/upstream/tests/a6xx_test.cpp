@@ -917,9 +917,10 @@ TEST(a620_chip_row_is_mesas_fd620) {
     CHECK(c.hasCpRegWrite && c.hasGmemFastClear && c.supportsDoubleThreadsize && c.hasFsTexPrefetch);
     CHECK(c.indirectDrawWfmQuirk && c.depthBoundsRequireDepthTestQuirk);
     CHECK_EQ(c.numCcu, 1u);
-    CHECK_EQ(c.fibersPerSp, 2048u);
+    CHECK_EQ(c.fibersPerSp, 4096u);   // (GPU-02) A620 silicon has 32 wavefront slots (128*2*16)
+    CHECK_EQ(c.pvtPerWaveFiberScale, 1u);
     CHECK_EQ(c.instrCacheSize, 64u);
-    CHECK_EQ(c.regSizeVec4, 96u);
+    CHECK_EQ(c.regSizeVec4, 64u);     // (GPU-02) A620 silicon has 64 vec4/cluster like other 4096-fiber A6xx parts
     CHECK_EQ(c.gmemBytes, 512u * 1024);
     CHECK_EQ(c.tileAlignW, 32u);
     CHECK_EQ(c.tileAlignH, 16u);

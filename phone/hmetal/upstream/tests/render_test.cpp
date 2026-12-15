@@ -4812,6 +4812,21 @@ TEST(a_draw_loads_the_3d_ibo_table_an_ldib_reads_through) {
         Encoded et(r, gap, pass, wholeDraw(6), render::Options{}, first);
         CHECK(!et.ok);
         expectRefusal(et.error, "tri_dpos_vs_air: no buffer bound at index 1 (a device buffer it addresses)");
+        // (GPU-02) with HM_ZERO_UNBOUND=1, unbound 3D SSBO slots and gaps < fsIboBase get the hole descriptor
+        // (pointing at table + kTableHoleAt) rather than an all-zero address-0 descriptor that faults at far 0.
+        setenv("HM_ZERO_UNBOUND", "1", 1);
+        Encoded ezu(r, gap, pass, wholeDraw(6), render::Options{}, g);
+        CHECK(ezu.ok);
+        const a6xx::TexConst holeWant = a6xx::bufferIbo(ezu.table->gpuAddress() + render::kTableHoleAt, 1);
+        CHECK(memcmp(ezu.tableWords() + render::kTableVsAt / 4, holeWant.dword, sizeof holeWant.dword) == 0);
+        CHECK(memcmp(ezu.tableWords() + render::kTableVsAt / 4 + 16, want.dword, sizeof want.dword) == 0);
+        // highest unbound slot also succeeds and receives the hole descriptor under HM_ZERO_UNBOUND=1
+        Encoded ezuHigh(r, gap, pass, wholeDraw(6), render::Options{}, first);
+        CHECK(ezuHigh.ok);
+        const a6xx::TexConst holeWant2 = a6xx::bufferIbo(ezuHigh.table->gpuAddress() + render::kTableHoleAt, 1);
+        CHECK(memcmp(ezuHigh.tableWords() + render::kTableVsAt / 4, want.dword, sizeof want.dword) == 0);
+        CHECK(memcmp(ezuHigh.tableWords() + render::kTableVsAt / 4 + 16, holeWant2.dword, sizeof holeWant2.dword) == 0);
+        unsetenv("HM_ZERO_UNBOUND");
     }
     auto other = bufferWith(r, xy, sizeof xy);
     Program both = p;
@@ -6683,7 +6698,7 @@ TEST(the_a620_row_is_mesas_fd620) {
     const a6xx::ChipInfo& c = a6xx::kChipA620;
     CHECK(c.tileAlignW == 32 && c.tileAlignH == 16 && c.tileMaxW == 1024 && c.tileMaxH == 1008 && c.numVscPipes == 32);
     CHECK(c.gmemAlignW == 16 && c.gmemAlignH == 4 && c.gmemBytes == 512 * 1024 && c.gmemCcuColorCacheFraction == 4 && c.numCcu == 1);
-    CHECK(c.fibersPerSp == 128 * 16 && c.waveGranularity == 2 && c.csSharedMemSize == 32 * 1024 && c.gen == 1);
+    CHECK(c.fibersPerSp == 128 * 2 * 16 && c.regSizeVec4 == 64 && c.waveGranularity == 2 && c.csSharedMemSize == 32 * 1024 && c.gen == 1);
     const a6xx::ChipMagic& m = c.magic;
     CHECK(m.pcPowerCntl == 0 && m.tpl1DbgEcoCntl == 0x01008000 && m.grasDbgEcoCntl == 0 && m.spChickenBits == 0x400);
     CHECK(m.ucheClientPf == 4 && m.pcModeCntl == 0x1f && m.spDbgEcoCntl == 0x01000000 && m.rbDbgEcoCntl == 0x04100000);

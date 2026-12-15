@@ -994,6 +994,7 @@ bool gfxIbos(const Stage& vs, const Bindings& vsb, const Stage& fs, const Bindin
                 if (tableSlot + 1 == s->k.numSsbos && !zeroUnboundOn()) {
                     return refuse(why, std::string(stageName(*s)) + ": no buffer bound at index " + n(slot) + " (a device buffer it addresses)");
                 }
+                if (!filled[tableSlot] && zeroUnboundOn()) out->holeMask |= (1ull << tableSlot);
                 out->count = std::max(out->count, tableSlot + 1);
                 continue;
             }
@@ -1054,7 +1055,10 @@ bool gfxIbos(const Stage& vs, const Bindings& vsb, const Stage& fs, const Bindin
         }
     }
     for (uint32_t i = 0; i < out->count; i++) {
-        if (!filled[i]) memset(out->words[i], 0, 64);
+        if (!filled[i]) {
+            if (zeroUnboundOn()) out->holeMask |= (1ull << i);
+            memset(out->words[i], 0, 64);
+        }
     }
     return true;
 }

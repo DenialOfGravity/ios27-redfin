@@ -88,6 +88,26 @@ std::string dimName(const KernelTexture& t) {
 
 }  // namespace
 
+uint32_t maxLocalThreads(const Kernel& k) {
+    uint32_t limit = kMaxLocalThreads;
+    const uint32_t waveSize = k.doubleThreadsize ? 2u * kThreadsizeBase : kThreadsizeBase;
+    const uint32_t fullRegs = k.maxReg >= 0 ? uint32_t(k.maxReg + 1) : 0u;
+    const uint32_t halfRegs = k.maxHalfReg >= 0 ? uint32_t((k.maxHalfReg + 2) / 2) : 0u;
+    const uint32_t regs = k.mergedRegs ? std::max(fullRegs, halfRegs) : (fullRegs + halfRegs);
+    if (regs > 0) {
+        const uint32_t slotsPerWavePair = regs * (k.doubleThreadsize ? 2u : 1u);
+        const uint32_t wavePairs = chip().regSizeVec4 / slotsPerWavePair;
+        const uint32_t maxWaves = std::max(1u, wavePairs * chip().waveGranularity);
+        const uint32_t byRegs = maxWaves * waveSize;
+        if (byRegs < limit) {
+            uint32_t pow2 = waveSize;
+            while (pow2 * 2 <= byRegs) pow2 *= 2;
+            limit = pow2;
+        }
+    }
+    return limit;
+}
+
 bool encode(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], const uint32_t local[3],
             const std::vector<Binding>& buffers, const uint32_t* immediates, uint64_t program, uint64_t table,
             uint8_t* tableCpu, std::string* why, const Options& o) {

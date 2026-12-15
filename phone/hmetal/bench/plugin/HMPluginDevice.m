@@ -348,14 +348,12 @@ hm_boot_arg_set(const char *what)
 	return sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && strstr(args, what) != NULL;
 }
 
-/* (hakios ArcturusEngineCA.m) Processes shown the Metal device besides backboardd: poster extensions
- * (MercuryPosterExtension Celosia scene, AegirPoster, CollectionsPoster, etc.) and SBRendererService
- * (which aborts without a Metal device). iOS 27 RenderBox clients (SpringBoard, iconservicesagent,
- * WidgetRenderer_Default, and SwiftUI/UIKit apps) trigger SMMU cb1 faults (fsr 2) in RenderBox
- * uber_vertex buffers (tracked for GPU-02), so they stay on CPU fallback by default; metal_procs=
- * and metal_all=1 boot-args can still opt them in at runtime. */
+/* (hakios ArcturusEngineCA.m / GPU-02) Processes shown the Metal device besides backboardd:
+ * iconservicesagent, WidgetRenderer_Default, SpringBoard, poster extensions (MercuryPosterExtension
+ * Celosia scene, AegirPoster, CollectionsPoster, etc.), SBRendererService (aborts without Metal),
+ * and core first-party apps. metal_procs=, metal_all=1, and metal_not= boot-args can still override. */
 #define HM_POSTERS "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,GradientBackgroundPosterExtension,PhotosPosterProvider,PhotosClockPoster,PhotosMemoriesPoster,ClockPosterExtension,ExtragalacticPoster,WeatherPoster,UnityPoster,Unity2025Poster"
-#define HM_SHOWN   HM_POSTERS ",SBRendererService"
+#define HM_SHOWN   "iconservicesagent,Weather,Maps," HM_POSTERS ",SBRendererService,WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
 
 static bool
 hm_listed(const char *list, const char *name)
