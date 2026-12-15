@@ -1,6 +1,7 @@
 /*
- * pacstrip: make arm64e code run on a CPU without pointer authentication (an ARMv8.2 core such as the
- * Cortex-A78/A55 of a Snapdragon 7-series: RCpc, no PAuth) by rewriting every PAC instruction 1:1 into its identity, in a copy.
+ * pacstrip: make arm64e code run on a CPU without pointer authentication or FEAT_LRCPC (an ARMv8.2
+ * core such as the Cortex-A76/A55 of Snapdragon 765G / SM7250) by rewriting every PAC and LRCPC
+ * instruction 1:1 into its ARMv8.0/v8.2 equivalent, in a copy.
  *
  *   pacstrip cache OUTDIR FILE...   copy every file of a dyld shared cache (main file + subcaches;
  *                                   .symbols/.atlas and other non-cache files are copied unchanged)
@@ -32,8 +33,9 @@
  *   PACGA Xd,Xn,Xm                   -> EOR Xd,Xn,Xm
  *   LDRAA/LDRAB Xt,[Xn,#off]         -> LDR Xt,[Xn,#off] (0..4088) or LDUR (-256..-8)
  *   LDRAA/LDRAB Xt,[Xn,#off]!        -> LDR Xt,[Xn,#off]! (-256..248)
- *   LDAPUR{B,H,,} Rt,[Xn,#0]         -> LDAPR{B,H,,} Rt,[Xn]
+ *   LDAPUR{B,H,,} Rt,[Xn,#0]         -> LDAR{B,H,,} Rt,[Xn]
  *   STLUR{B,H,,} Rt,[Xn,#0]          -> STLR{B,H,,} Rt,[Xn]
+ *   LDAPR{B,H,,} Rt,[Xn]             -> LDAR{B,H,,} Rt,[Xn]
  * Hint-space PAC (PACIBSP, AUTIBSP, XPACLRI, *1716, ...) are NOPs on ARMv8.2 and stay. Everything
  * else such a CPU cannot execute is counted as left over (for the kernel's EL0 emulator), per class and
  * per image. Data words inside code sections that happen to match are rewritten too (upper bound).
@@ -66,7 +68,7 @@
 
 enum {
 	R_RETA, R_BRA, R_BLRA, R_BRAZ, R_BLRAZ, R_PACAUT, R_XPAC, R_PACGA,
-	R_LDRA_LDR, R_LDRA_LDUR, R_LDRA_PRE, R_LDAPUR0, R_STLUR0,
+	R_LDRA_LDR, R_LDRA_LDUR, R_LDRA_PRE, R_LDAPUR0, R_STLUR0, R_LDAPR,
 	NREW
 };
 static const char *const rew_name[NREW] = {
@@ -81,8 +83,9 @@ static const char *const rew_name[NREW] = {
 	"LDRAA/LDRAB #off>=0 -> LDR (imm12)",
 	"LDRAA/LDRAB #-256..-8 -> LDUR",
 	"LDRAA/LDRAB ! #-256..248 -> LDR pre-index",
-	"LDAPUR{B,H,W,X} #0 -> LDAPR",
+	"LDAPUR{B,H,W,X} #0 -> LDAR",
 	"STLUR{B,H,W,X} #0 -> STLR",
+	"LDAPR{B,H,W,X} -> LDAR",
 };
 
 /* left over: what such a CPU cannot execute and pacstrip cannot rewrite */
@@ -207,13 +210,18 @@ classify(uint32_t x, uint32_t *out)
 		case 1: /* LDAPURB/LDAPURH/LDAPUR W/X */
 			if (imm9 != 0)
 				return LEFT0 + L_RCPC2_OFF;
-			*out = size << 30 | 0x38bfc000u | base;
+			*out = size << 30 | 0x08dffc00u | base;
 			return R_LDAPUR0;
 		case 2: /* LDAPURSB/LDAPURSH/LDAPURSW Xt; size 3 unallocated */
 			return size < 3 ? LEFT0 + L_LDAPURS : C_NONE;
 		default: /* LDAPURSB/LDAPURSH Wt; size 2/3 unallocated */
 			return size < 2 ? LEFT0 + L_LDAPURS : C_NONE;
 		}
+	}
+	if ((x & 0x3ffffc00u) == 0x38bfc000u) {
+		/* FEAT_LRCPC: LDAPRB/LDAPRH/LDAPR W/X -> ARMv8.0 LDARB/LDARH/LDAR W/X */
+		*out = (x & 0xc0000000u) | 0x08dffc00u | base;
+		return R_LDAPR;
 	}
 	if ((x & 0xffffff1fu) == 0xd503231fu || (x & 0xffffff1fu) == 0xd503211fu || x == 0xd50320ffu)
 		return C_HINT;
@@ -1116,8 +1124,9 @@ main(int argc, char **argv)
 			return do_cache(1, NULL, argc - 2, argv + 2);
 		return do_macho(1, argv[2], NULL);
 	}
-	/* after a later edit of a rewritten cache file (darwin/tools/fips26.py): its signature again */
+	/* after a later edit of a rewritten cache file (tools/pacstrip/fips26.py): its signature again */
 	if (argc >= 3 && strcmp(argv[1], "resign") == 0) {
+		dowrite = 1;
 		for (int a = 2; a < argc; a++) {
 			uint64_t size;
 			uint8_t *m = map_file(argv[a], 1, &size);
