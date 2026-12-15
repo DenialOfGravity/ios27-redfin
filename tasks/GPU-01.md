@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | done |
+| Owner | antigravity |
 | Branch | `task/GPU-01` (worktree `~/wt27/GPU-01`) |
 | Priority | tier 1 of 4 |
 | Value / complexity | 5/5 (hardware-accelerated Adreno 620 Metal & CoreAnimation Liquid Glass on iOS 27.3) / 5/5 |
@@ -54,3 +54,25 @@ Port `~/ios-redfin`'s Adreno 620 kernel GPU driver stack into `xnu/src/` and por
 - Liquid Glass shaders in `24C69` unconditionally emit `air.imageblock` or unsupported A620 hardware features even with `MTLGPUFamilyApple4+` tile shading disabled (report the exact AIR ops/shaders so we can plan emulation or fallback).
 
 ## Result log
+
+- **2026-12-15 (`task/GPU-01` merged into `main`, `task/GPU-01-hmetal` merged as `17abcf3`):**
+  - **Adreno 620 kernel GPU stack (`task/GPU-01` @ `17b23e4`):**
+    - Ported `sweet_gpu.c`, `sweet_gpu_perf.c`, `sweet_a6xx.c`, `sweet_gpool.c` (size-class pool v2), `sweet_llcc.c` (SM7250 LLCC slices), `sweet_mem.c`, `SweetAccelerator.cpp`, and `SweetGPUABI.h` into `xnu/src/`.
+    - Fixed two critical Darwin 27 (`xnu-12377`) bugs uncovered on live Pixel 5 bring-up:
+      1. `SweetSurface.cpp` (`addRef`): `xnu-12377` rejects `mach_vm_allocate_kernel` / `kIOMapOverwrite` over user task mappings for non-scanout `IOSurface` buffers (`isBuffer && scanSlot == 0`); added clean fallback to direct `createMappingInTask(..., kIOMapAnywhere | ...)` which unblocked all non-scanout `IOSurfaceCreate` calls (`hakios-metal-probe`, `hmbench`, `UIKit`/`SpringBoard`).
+      2. `SweetFramebuffer.cpp` (`kSweetFBSwapEnd`): live dump on `r27-41` proved iOS 27.3 (`24C69`) sends a **2096-byte (`0x830`)** `SwapEnd` struct with all fields shifted **`+0x88`** vs iOS 16 (`+0xd8` swap ID, `+0xdc` surface IDs, `+0xec` src rects, `+0x12c` enabled, `+0x14c` dst rects, `+0x18c` `layersSet`, `+0x190` `layersCleared`), rather than Darwin 26's `+0x48` shift. Updated `SwapEnd` to apply `+0x88` for `>= 0x830` (`+0x48` for `>= 0x588`).
+    - `python3 tools/xnu-diff-audit.py --check`: **PASS** (`69/85` stock Apple files, `2320/3000` churn, 0 new modified Apple files, all 8 rebase patches OK).
+  - **Userland `HakiosMetal` (`task/GPU-01-hmetal` @ `a077d4e`, merged `17abcf3`):**
+    - Ported mature Adreno 620 `phone/hmetal/` stack with Mesa **25.0.7** (matching HakiOS's production MIT `graphics/arcturus/` driver; Mesa 26.2.5 Gallium prototype was retired upstream) + synced MIT AIR 2.9 frontend (`air_to_nir.c`, `air_intrinsics.c`, `air_stitch.c`, etc.).
+    - Implemented iOS 27 Metal SPI additions: `-targetDeviceArchitecture`, `0x30000` private texture usage masking, `hm_setter_signature` + `-setResponsibleProcess:`/`-setResponsibleTaskIDs:count:`, `-supportsExtendedXR`, 32-byte function constants, `MTLLinkedFunctions` + `-newLibraryWithStitchedDescriptor:error:`, `HakiosRefl*` reflection, `featureProfile = 1` (tile shading refused so Liquid Glass uses render-pass blurs).
+    - Added `fix_ios27_macho()` in `phone/hmetal/bench/build.sh` to enforce 8-byte `LC_SYMTAB.stroff` alignment (iOS 27 `dyld` requirement) and tag `HakiosMetal.bundle` with `cpusubtype = 0x80000002` (`CPU_SUBTYPE_ARM64E | PTRAUTH_ABI`) so PAC-stripped `arm64e` `backboardd` loads it cleanly.
+    - Host tests (`MESA=1`): **446/446** (`upstream`), **18/18** (`transport`), **222/222** (`e2e`), `m2shim_test` pass on both `a620` and `a635`.
+  - **Live Pixel 5 verification (`r27-37`, `r27-39`, `r27-40`, `r27-42`, `pa27 merge-check GPU-01: ok`):**
+    - Embedded Pixel 5 A620 firmware (`a650_gmu.bin`, `a650_sqe.fw`, `a620_zap.mdt`, `a620_zap.b02`) into `/home/rorya/redfin27-work/redfin27-hi-gpufw.adt`.
+    - Adreno 620 GMU + ZAP + SMMU + GPU IRQ + LLCC (2 banks) + DCVS (`625 MHz`) + `IOAcceleratorES` (`MetalPluginName="HakiosMetal"`) initialized in **347 ms**; `824 MB` GPU pool available.
+    - `hakios-metal-probe`: chip `0x06020000`, `FAULTS 0`, passed CP_MEMCPY (10.60 GB/s), AIR->NIR->ir3 compute & graphics, MSAA, GMEM, UBWC, VSC binning, framebuffer fetch, indirect draws, IOSurface Clear/Draw/Readback (`4096/4096`), YCbCr `'420f'` (`4096/4096`), and on-phone AIR compiler/linker. (Note: 4 minor probe diffs remain to follow up: `tex_fill.ll` host-vs-phone word diff, unbound `[[buffer(0)]]` control check, and native YCbCr BT.601/709 matrix readback.)
+    - `hmbench --device hm --lib /var/local/bin/hmbench.metallib --frames 5 --warm 1 --only clear,rect`: created `1080x2340` BGRA8 IOSurface, compiled & linked all pipelines via `HakiosMetal.bundle`, completed cleanly.
+    - **Live iOS 27.3 Metal UI rendering verified visually on Pixel 5:**
+      - `backboardd` loaded `/System/Library/Extensions/HakiosMetal.bundle`, compiled & cached **45** iOS 27.3 QuartzCore / Liquid Glass shaders (`P0071Xmw_A3Xghfc`, `PBGRAXmw_A3Xghfc`, `variable_blur_*`, `glass_background_r_lph`, `glass_background_sdf_all_lph`, `home_affordance_base_lph`, etc.; seeded to `/var/local/hmetal/cache-seed` for `1.3–3.3 ms` warm loads).
+      - Verified 60 FPS animated Metal UI rendering (rotating iOS 27.3 respring spinner across scanout slots 0/1, `120 submits / 5 s`, `0 missed`, `0 faults`, `kern.sweet_fb_frames` incrementing past `2800`) on `r27-37`, and live physical OLED MDP scanout (`SWEET GPU: present: flip to 0xa0000000 (vig0 a0000000)`, `SWEET SCANOUT: direct, flips 1 latched 1`, crisp Apple boot logo dumped directly from physical OLED panel `0xa0000000` in `/home/rorya/ios27-redfin-data/scratch/r42-oled-panel.png`) on `r27-42`.
+      - Fixed `0000` directory permissions on `/private/var/containers/Shared/SystemGroup/*/Library` on the live rootfs. (Full `SpringBoard` Lock/Home progression beyond the boot/respring screen continues with remaining Phase 4 services.)

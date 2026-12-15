@@ -16,16 +16,16 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 
 ## Subsystems
 
-0 works, 0 partial, 13 missing (of 13).
+6 works, 0 partial, 7 missing (of 13).
 
 | Subsystem | State | Notes |
 |---|---|---|
-| pacstrip | missing | offline arm64e->arm64 rewriter + fips26 HMAC update for 24C69 (Phase 0) |
-| boot | missing | xnu-12377.121.6 cross-build + SM7250 early boot + shim handoff (Phase 1) |
-| storage | missing | UFS + HFS+/APFS rootfs (~28-30 GiB) + 8 GiB shared region / Slide Info v5 (Phase 1-2) |
-| userland | missing | PID 1 launchd + SSH + persona.kb + activation (Phase 2) |
-| display | missing | SweetFramebuffer (SwapEnd 0x6e0) + SweetSurface (v403) + touch (Phase 3) |
-| gpu | missing | HakiosMetal Mesa 26.2.5 / FAT default.metallib / AIR 2.9 / Liquid Glass on Adreno 620 (Phase 3) |
+| pacstrip | works | offline arm64e->arm64 rewriter + Cortex-A76 LDAPR/LDAPUR->LDAR + fips26 HMAC verified on 24C69 81-subcache DSC |
+| boot | works | xnu-12377.121.6 cross-build + SM7250 early boot + 8-core SMP (PSCI + PoC flush) + USB Ethernet/netlog |
+| storage | works | UFS (sda20 ios27) + 30 GiB HFS+ rootfs + in-kernel R/W APFS VFS (FS-01) + 8 GiB shared region / Slide Info v5 |
+| userland | works | PID 1 launchd + FIPSPOST + AppleKeyStore + Sandbox/AMFI + Darwin 27 shims/plists (USR-02) + Dropbear SSH |
+| display | works | SweetFramebuffer (iOS 27.3 SwapEnd 0x830 +0x88, MDP direct scanout, UBWC) + SweetSurface (v403) + SweetM2Scaler + SweetHID |
+| gpu | works | Adreno 620 kernel stack (GMU/ZAP/SMMU/LLCC/DCVS) + HakiosMetal (Mesa 25.0.7, AIR 2.9, iOS 27 SPI, live Metal UI rendering) |
 | audio | missing | 24 MHz timebase (tb24) + ADSP/CS35L41 + post-mediaserverd audiomxd (Phase 4) |
 | wifi | missing | SweetWLAN / apple80211 27.x structs (5528 B scan / 656 B assoc / 540 B event) (Phase 4) |
 | bluetooth | missing | WCN3990 btbridge + BlueTool 27.x profile (Phase 4) |
