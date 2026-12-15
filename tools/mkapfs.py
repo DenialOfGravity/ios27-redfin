@@ -184,10 +184,15 @@ def read_tree(path, name='', preserve_ids=False, copy_xattrs=False, hardlinks=Fa
 def apply_manifest(root, manifest):
     for raw in open(manifest, 'rb'):
         fields = raw.rstrip(b'\n').split(b'\t')
-        if len(fields) < 4 or not fields[3]:
+        if len(fields) < 4:
             continue
         mode, uid, gid = int(fields[0], 8), int(fields[1]), int(fields[2])
-        parts = fields[3].decode('utf-8', 'surrogateescape').split('/')
+        rel = fields[3].decode('utf-8', 'surrogateescape').strip('/')
+        if not rel or rel == '.':
+            if stat.S_IFMT(root.mode) == stat.S_IFMT(mode):
+                root.mode, root.uid, root.gid = mode, uid, gid
+            continue
+        parts = rel.split('/')
         node = root
         for part in parts[:-1]:
             node = node.children.get(part)
@@ -204,6 +209,8 @@ def apply_manifest(root, manifest):
                     continue
             if stat.S_IFMT(leaf.mode) == stat.S_IFMT(mode):
                 leaf.mode, leaf.uid, leaf.gid = mode, uid, gid
+                if leaf.hardlink_of is not None:
+                    leaf.hardlink_of.mode, leaf.hardlink_of.uid, leaf.hardlink_of.gid = mode, uid, gid
 
 
 # ---------------------------------------------------------------------- b-tree nodes
