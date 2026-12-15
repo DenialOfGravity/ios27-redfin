@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-08` (worktree `~/wt27/GPU-08`) |
 | Priority | tier 3 of 4 |
@@ -46,3 +46,4 @@ Rebuild `cache-seed` for `HAKIOS_METAL_CACHE_FORMAT = 8` (Adreno 620, Mesa 25.0.
 
 ## Result log
 - 2026-12-16 00:51 GPU-08/antigravity [r27-56 (7D94AF52)]: read learnings (hmetal L1-L9, state L1); inspected mkseed.sh, hm-seed.cpp, compiler_cache.cpp, mkios27root-wsl.sh, and phone /var/local/hmetal/cache (1001 .stage, 6 .mask, 89 src, 46 bc) / pulling phone cache to PF scratch to inspect & rebuild format-8 seed
+- 2026-12-16 00:57 GPU-08/antigravity [r27-56 (7D94AF52)]: merged: rebuilt format-8 A620 cache-seed (1001 stages + 6 read-masks, 1.1M tgz in $PF/hmetal-cache-seed.tgz), deployed to /var/local/hmetal/cache-seed on r27-56 (empty-cache restart: backboardd 138 from a seed in 172 ms + 67 read-masks, SpringBoard 39 from a seed in 18 ms, MercuryPosterExtension 2 from a seed in 1 ms, 0 compiled), updated mkios27root-wsl.sh & mkseed.sh, state diff zero drift
