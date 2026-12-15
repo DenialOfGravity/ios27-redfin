@@ -106,7 +106,7 @@ B=$O/HakiosMetal.bundle
 rm -rf "$B" && mkdir -p "$B"
 U=""; for s in open first_problem status formats variant_hook; do U="$U -Wl,-U,_native_bridge_metal_$s"; done
 PLUGIN_OBJS=""
-for f in plugin/HMPluginTelemetry.m plugin/HMPluginSpec.m plugin/HMPluginReflection.m plugin/HMPluginDevice.m plugin/HMPluginResources.m plugin/HMPluginCommandBuffer.m plugin/HMPluginEncoders.m; do
+for f in plugin/HMPluginEnv.m plugin/HMPluginTelemetry.m plugin/HMPluginSpec.m plugin/HMPluginReflection.m plugin/HMPluginDevice.m plugin/HMPluginResources.m plugin/HMPluginCommandBuffer.m plugin/HMPluginEncoders.m; do
 	o="$O/obj/$(basename "$f" .m).o"
 	"$CC" -x objective-c -fno-objc-arc -O2 -g -Wall -Werror -Wno-deprecated-declarations -I$UP/include -Iplugin -c "$f" -o "$o" 2>&1 | grep -v "was built for newer 'iOS' version" || true
 	[ -f "$o" ]
@@ -124,6 +124,7 @@ nm -u "$B/HakiosMetal" 2>/dev/null | grep -c . | sed 's/^/HakiosMetal: undefined
 # 4. (H3) the SweetMetal2 stand-in for the window-server test (bench/m2shim.m): -> /System/Library/Extensions/SweetMetal2.bundle
 #    for the test only, the real bundle kept at /var/local/SweetMetal2.bundle.pre-hmca
 #    (hmapp) the dispatcher's choice on the build host first (bench/m2shim_test.c includes m2shim.m without Objective-C)
+${HOSTCC:-cc} -Wall -Wextra -Werror -Wno-format-truncation -Iplugin -o "$O/obj/hm_env_test" hm_env_test.c && "$O/obj/hm_env_test"
 ${HOSTCC:-cc} -Wno-format-truncation -o "$O/obj/m2shim_test" m2shim_test.c && "$O/obj/m2shim_test"
 S=$O/SweetMetal2-shim.bundle
 rm -rf "$S" && mkdir -p "$S"

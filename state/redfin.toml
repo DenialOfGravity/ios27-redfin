@@ -476,10 +476,10 @@ target = "/System/Library/Extensions/HakiosMetal.bundle"
 [[flag]]
 path = "/var/local/hmetal/env"
 content = """
-# /var/local/hmetal/env (GPU-36 cleaned): read by m2shim in every HakiosMetal process.
-# KEY=V        backboardd only
-# *:KEY=V      every HakiosMetal process (backboardd too)
-# NAME:KEY=V   process NAME (getprogname)
+# /var/local/hmetal/env (GPU-36 / GPU-04): read by HakiosMetal.bundle (HMPluginEnv) in every HakiosMetal process.
+# KEY=V             backboardd only
+# *:KEY=V           every HakiosMetal process (backboardd too)
+# NAME[,NAME2]:KEY=V process NAME (getprogname)
 # Proven global features are compiled defaults since GPU-36 (HM_CULL=2, HM_DEADFILL=2, HM_PLUG_FAST=1,
 # HM_DRAW_SKIP=all, HM_NOUC=1, HM_XR_REUSE=1, HM_BLEND_OPT=1, HM_PASS_FLUSH=lazy, HM_PASS_STATIC=1,
 # HM_PASS_MERGE=1, HM_FETCH_ORDER=1, HM_GMEM=auto, HM_MEMLESS=1, HM_UBWC_MEMLESS=1, HM_SCRATCH_FOLD=1,
@@ -527,9 +527,9 @@ Maps:HM_RT_CACHE_IDLE_S=10
 Maps:HM_POOL_KEEP_MB=8
 Maps:HM_BUF_CACHE=1
 
-# Photos (full-screen 1125x2436 depth/stencil pass into GMEM)
-MobileSlideShow:HM_GMEM=auto,128
-MobileSlideShow:HM_GMEM_DEPTH=1
+# Photos (full-screen 1125x2436 depth/stencil pass into GMEM; Photos on iOS 27, MobileSlideShow on iOS 16)
+Photos,MobileSlideShow:HM_GMEM=auto,128
+Photos,MobileSlideShow:HM_GMEM_DEPTH=1
 """
 mode = "644"
 

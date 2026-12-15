@@ -858,6 +858,10 @@ unsigned long long hm_tr_frame(void);
 void
 hm_adopt(Class cls, Protocol *protocol, const char *name);
 void
+hm_plugin_env_init(const char *progname);
+int
+hm_plugin_luma_boost(void);
+void
 hm_ca_log_pipeline(id descriptor, id vs, id fs, const hakios_metal_constant *vc, unsigned vn, const hakios_metal_constant *fc,
 		   unsigned fn, const void *program, const char *why, BOOL retried);
 void
