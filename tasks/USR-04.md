@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | blocked |
 | Owner | local |
 | Branch | `task/USR-04` (worktree `~/wt27/USR-04`) |
 | Priority | tier 1 of 4 |
@@ -62,3 +62,4 @@ Capture and fix the Notification Centre pull-down crash, get core first-party ap
 
 ## Result log
 - 2026-12-15 16:56 local [r27-53 (F309515B)]: starting: inspect live phone state, capture Notification Centre crash, test first-party apps, debug PosterBoard, and audit shims
+- 2026-12-15 17:18 USR-04/gemini [r27-54 (F309515B)]: OWNER ACTION: r27-54 RAM-boot did not enumerate on USB; check screen (early boot/panic/off) and hold Power + VolDown to return to fastboot
