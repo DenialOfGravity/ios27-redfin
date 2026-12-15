@@ -188,6 +188,13 @@ def main():
             adt_mesa = importlib.import_module('adt-mesa')
             adt, adt_note = adt_mesa.edit(adt)
             adt_note = 'ADT edit     ' + adt_note + ' (MKIMAGE_ADT_MESA=1)'
+        adt_override = os.environ.get('MKIMAGE_ADT', '').strip()
+        if adt_override:
+            adt_p = os.path.expanduser(adt_override)
+            if not os.path.isfile(adt_p):
+                die(f'MKIMAGE_ADT not found: {adt_p}')
+            adt = open(adt_p, 'rb').read()
+            adt_note = f'ADT override {adt_p} ({len(adt)} bytes)'
         open(os.path.join(t, 'adt.bin'), 'wb').write(adt)
         bcl = bpay[CMDLINE_OFF:CMDLINE_OFF + BOOT_LINE_LENGTH - 16].split(b'\0', 1)[0].decode()
         ring_va, total_va = struct.unpack_from('<2Q', bpay, RAMLOG_OFF)

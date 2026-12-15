@@ -21,5 +21,6 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
   `HakiosMetal` AIR 2.9 / Liquid Glass work, and Darwin 26/27 bring-up techniques.
 - **Project Relish / ios-guacamole** (coreycusick, <https://github.com/project-relish/ProjectRelish> &
   <https://github.com/coreycusick/ios-guacamole>, MIT / APSL-2.0): SM8150 `xnu-12377` + `Sweet*` iOS 27
-  bridge design (`tb24`, `spawnattr27`, `pac-emul`, `swap27`, `apple80211-scan27`, `passcode`, `cell1`).
+  bridge design (`tb24`, `spawnattr27`, `pac-emul`, `swap27`, `apple80211-scan27`, `passcode`, `cell1`),
+  `tools/launchd-fips-noverify.py`, and `tools/ios27root/` plists.
 - **Mesa / Freedreno / Turnip** (MIT): NIR / ir3 shader compiler backend for Adreno 620.
