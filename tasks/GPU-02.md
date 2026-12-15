@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-02` (worktree `~/wt27/GPU-02`) |
 | Priority | tier 2 of 4 |
@@ -54,3 +54,4 @@ Root-cause and fix both the RenderBox SMMU `fsr 2` translation faults and `backb
 
 ## Result log
 - 2026-12-15 19:39 GPU-02/gemini [r27-55 (B371D859)]: started; read learnings hmetal L1-L3, springboard L1, display L1-L2; created wt27/GPU-02; next: inspect hmetal/SMMU code & reproduce RenderBox + backboardd faults
+- 2026-12-15 20:59 GPU-02/gemini [r27-55 (B371D859)]: merged: task/GPU-02 (66e5da4 -> merge d6b6364); A620 fibersPerSp=4096 + regSizeVec4=64 + compute::maxLocalThreads + gfxIbos holeMask + expanded HM_SHOWN; 0 SMMU faults / 0 GPU resets across Lock/Home/Today/CC/NC/Settings; a635+a620 MESA=1 host tests 100% pass
