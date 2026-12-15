@@ -1324,6 +1324,12 @@ std::shared_ptr<Texture> Texture::wrapSurface(Gpu& gpu, uint32_t surfaceId, cons
         refuse(why, std::string("a ") + info->name + " texture over " + name + ": expects a two-plane 'b3a8' surface with a valid A8 plane 1");
         return nullptr;
     }
+    // (hakios) A ten-bit BGR10A2Unorm view of a 'BGRA' surface is the 8-bit BGRA the surface holds:
+    // CoreAnimation draws wide-gamut MercuryPoster wallpapers & gallery snapshots into an 'l10r' surface
+    // as BGR10A2 while the kernel backs it with 'BGRA'. Treat storage as BGRA8Unorm so it does not read black.
+    if (desc.format == PixelFormat::kBGR10A2Unorm && s.pixelFormat == 0x42475241u /* 'BGRA' */) {
+        info = formatInfo(PixelFormat::kBGRA8Unorm);
+    }
     if (s.planes > 1 && !b3a8) {
         refuse(why, name + " has " + n(s.planes) + " planes: a single-plane surface is what is served");
         return nullptr;

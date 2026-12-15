@@ -320,6 +320,12 @@ skip_machcall:
 	return;
 
 bad:
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		extern void sweet_mach_bad_syscall_log(int call_number);
+		sweet_mach_bad_syscall_log(call_number);
+	}
+#endif
 	exc_code = call_number;
 	exception_triage(EXC_SYSCALL, &exc_code, 1);
 	/* NOTREACHED */

@@ -17,6 +17,7 @@
  * Build-independent: uses pure ObjC runtime lookup + type-encoding checks; zero hardcoded offsets.
  */
 
+#include <fcntl.h>
 #include <objc/runtime.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -31,6 +32,7 @@ say(const char *fmt, ...)
 	char line[256];
 	va_list ap;
 	int n;
+	int fd;
 
 	va_start(ap, fmt);
 	n = vsnprintf(line, sizeof(line), fmt, ap);
@@ -40,6 +42,12 @@ say(const char *fmt, ...)
 	}
 	if (n >= (int)sizeof(line)) {
 		n = (int)sizeof(line) - 1;
+	}
+	fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+	if (fd >= 0) {
+		(void)write(fd, line, (size_t)n);
+		close(fd);
+		return;
 	}
 	(void)write(2, line, (size_t)n);
 }

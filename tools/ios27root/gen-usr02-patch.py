@@ -53,6 +53,12 @@ DROP_LABELS = {
     'com.apple.PerfPowerServices',
     'com.apple.CommCenter',
     'com.apple.bluetoothd',  # temp until Phase 4 BT bring-up (prevents CoreBluetooth XPC hang in SpringBoard/chronod)
+    'com.apple.wifip2pd',    # temp until Phase 4 Wi-Fi bring-up (crashes every 10s without Wi-Fi interface)
+    'com.apple.watchdogd',   # no Apple hardware watchdog kext; exits in a 10s KeepAlive loop
+    'com.apple.spaceattributiond',       # APFS space-attribution telemetry daemon; crashes every 10s
+    'com.apple.SepUpdateTimer',          # no Apple SEP hardware on Pixel 5
+    'com.apple.prngseedd',               # seputil reseed daemon; no Apple SEP hardware on Pixel 5
+    'com.apple.securityresearchdeviceinit',  # Apple SRD-only daemon; exits in a 10s KeepAlive loop
     'com.apple.ScreenTimeAgent',
     'com.apple.syncdefaultsd',
 }
@@ -122,7 +128,6 @@ def patch_launchd_dict(doc, enable_shims=False, available_shims=None, cb_barrier
             if not isinstance(job, dict):
                 continue
             label = job.get('Label') or ''
-            # Keep com.apple.bluetoothd: without it audiomxd spams com.apple.bluetooth.xpc.
             if label in DROP_LABELS or any(label.startswith(pfx) for pfx in DROP_PREFIXES):
                 to_drop.append(key)
                 continue

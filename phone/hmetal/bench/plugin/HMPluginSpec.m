@@ -700,7 +700,9 @@ hm_v7_blame_after(void)   /* 0: HM_HANG_BLAME=0 */
 	return after;
 }
 
-/* (redfin hm-int4) HM_DENY_WORDS: the fragment size from which a kept uber shader is drawn only specialised (0: off) */
+/* (redfin hm-int4) HM_DENY_WORDS: the fragment size from which a kept uber shader is drawn only specialised (0: off).
+ * Default 12288 catches both CoreAnimation's uber shaders (32k-56k words) and iOS 27 RenderBox's uber shaders
+ * (uber_vertex+fa16dhipa4 / fa17fipa4, ~15424 words) on first draw instead of hanging until HM_HANG_BLAME triggers. */
 static unsigned
 hm_deny_words(void)
 {
@@ -709,7 +711,7 @@ hm_deny_words(void)
 	if (words < 0) {
 		const char *e = getenv("HM_DENY_WORDS");
 
-		words = e != NULL && e[0] != '\0' ? atoi(e) : 24576;
+		words = e != NULL && e[0] != '\0' ? atoi(e) : 12288;
 		if (words < 0) words = 0;
 	}
 	return (unsigned)words;
