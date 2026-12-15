@@ -9,3 +9,7 @@ Evidence: r27-55 sctl dump & netlog-20261215-223245.txt L5469, L8875, L17929-190
 ### L2 · 2026-12-15 23:49 · DOC/mcp · r27-55 (B371D859) · observed
 During Lock/Home/NC swipes on r27-55, MercuryPosterExtension (3D Celosia wallpaper) submits up to 71 IBs / 5 s (1204 ms GPU time, ~17 ms/IB) on the single non-preemptible Adreno 620 ring alongside backboardd (97 IBs / 2518 ms), pushing 5 s GPU busy to 75.9% (75.5 ms max IB) and synchronous SpringBoard 1125x2436 IOSurfaceLock waits up to 27.0 ms (21 waits / 217.3 ms in kern.sweet_surf_coh_stats). Also kern.sweet_gpu_slumber=1 costs 282-286 ms per GMU wake (36 wakes) on first touch after idle.
 Evidence: r27-55 netlog-20261215-223245.txt L18972, kern.sweet_surf_coh_stats, kern.sweet_gpu_slumber_stats
+
+### L3 · 2026-12-16 00:46 · GPU-06/antigravity · r27-56 (7D94AF52) · observed
+Ported big-core UI scheduler hooks (kern.sweet_ui_bigcore=127) from ios-redfin into osfmk/kern/sweet_ui_sched.c (replacing sweet_krn04_stubs.c weak no-ops) and quieted hot-path klog/console spam (sweet_bl_trace=0, sweet_gpu_pool_log=0, HM_TRACE-gated linked/CA pipeline logs); swipe hid->submit dropped from p50 25-52/p95 127-155 ms to p50 3.8-16.8/p95 48.8-112.4 ms
+Evidence: GPU-06 5a6f409; r27-56 (7D94AF52) A/B swipe benchmark
