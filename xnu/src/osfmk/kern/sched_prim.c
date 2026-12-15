@@ -3632,6 +3632,12 @@ thread_dispatch(
 			}
 
 			thread->computation_metered += (processor->last_dispatch - thread->computation_epoch);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+			if (__improbable(thread->sched_flags & TH_SFLAG_SWEET_UI_ANY)) {
+				extern void sweet_ui_account(thread_t thread, processor_t processor);
+				sweet_ui_account(thread, processor);
+			}
+#endif
 
 			if (!(thread->state & TH_WAIT)) {
 				/*
@@ -5108,6 +5114,17 @@ choose_processor(
 	processor_set_t nset;
 
 	assert3u(thread->sched_pri, <=, MAXPRI);
+
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		extern processor_t sweet_ui_choose_processor(processor_set_t pset, processor_t *hint, thread_t thread);
+		processor_t sw_preempt = sweet_ui_choose_processor(pset, &processor, thread);
+		if (__improbable(sw_preempt != PROCESSOR_NULL &&
+		    (thread->sched_pri < BASEPRI_RTQUEUES || processor_is_fast_track_candidate_for_realtime_thread(pset, sw_preempt)))) {
+			return sw_preempt;
+		}
+	}
+#endif
 
 	/*
 	 * At this point, we may have a processor hint, and we may have

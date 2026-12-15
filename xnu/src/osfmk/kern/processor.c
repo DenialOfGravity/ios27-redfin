@@ -672,6 +672,15 @@ processor_state_update_from_thread(processor_t processor, thread_t thread,
 	processor->current_pri = thread->sched_pri;
 	processor->current_sfi_class = thread->sfi_class;
 	processor->current_recommended_pset_type = recommended_pset_type(thread);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		extern volatile uint8_t sweet_ui_cpu_cls[];
+		uint32_t sf = thread->sched_flags;
+		uint8_t cls = (sf & TH_SFLAG_SWEET_UI_DISPLAY) ? 2 :
+		    ((sf & TH_SFLAG_SWEET_UI_RS) ? 1 : ((sf & TH_SFLAG_SWEET_UI_APPMAIN) ? 3 : 0));
+		sweet_ui_cpu_cls[processor->cpu_id] = cls;
+	}
+#endif
 #if CONFIG_SCHED_EDGE
 	sched_edge_update_running_foreign_state(processor, thread);
 	processor_state_update_running_cluster_shared_rsrc(processor, thread);

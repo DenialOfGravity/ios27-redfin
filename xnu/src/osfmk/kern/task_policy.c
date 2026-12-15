@@ -1236,6 +1236,12 @@ task_policy_update_internal_locked(task_t task, bool in_create, task_pend_token_
 		if (task_policy_update_coalition_focal_tasks(task, prev.tep_role, next.tep_role, pend_token)) {
 			update_sfi = true;
 		}
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		if (prev.tep_role == TASK_FOREGROUND_APPLICATION || next.tep_role == TASK_FOREGROUND_APPLICATION) {
+			extern void sweet_ui_appmain_role_locked(task_t task);
+			sweet_ui_appmain_role_locked(task);
+		}
+#endif
 	}
 
 	if (prev.tep_terminated != next.tep_terminated) {

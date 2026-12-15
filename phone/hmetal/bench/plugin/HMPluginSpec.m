@@ -354,7 +354,8 @@ hm_ca_log_pipeline(id descriptor, id vs, id fs, const hakios_metal_constant *vc,
 	if (quiet < 0) {
 		const char *q = getenv("HAKIOS_METAL_CA_LOG");
 
-		quiet = q != NULL && q[0] == '0';
+		/* (GPU-06) Quiet per-pipeline success logs by default; enable with HAKIOS_METAL_CA_LOG=1 or HM_TRACE=1. */
+		quiet = (q != NULL && q[0] == '1') || hm_trace_on() ? 0 : 1;
 	}
 	if (program != NULL) {
 		@synchronized ([NSMutableArray class]) {
@@ -364,7 +365,7 @@ hm_ca_log_pipeline(id descriptor, id vs, id fs, const hakios_metal_constant *vc,
 					       forKey:[NSValue valueWithPointer:program]];
 		}
 	}
-	if (quiet) {
+	if (quiet && program != NULL) {
 		return;
 	}
 	hm_print("CA pipeline %s: vs %s [%s] constants %s | fs %s [%s] constants %s | %s%s%s\n", label != nil ? [label UTF8String] : "(no label)",
