@@ -145,19 +145,20 @@ EOH
 		make -s -j"$JOBS" toybox &&	# portability.sh picks Darwin link flags from `uname`: give them
 	  cp toybox "$U/" ) || say "WARN toybox failed (continue-on-error in CI too)"
 	cd "$R"
-	sh phone/wifi/build.sh && cp phone/wifi/out/wland "$U/" || say "WARN wland failed"
-	sh phone/locd/test/run.sh > "$U/sweetlocd-test.log" 2>&1 || { say "WARN sweetlocd host tests failed"; tail -20 "$U/sweetlocd-test.log"; }
-	sh phone/locd/build.sh && cp phone/locd/out/sweetlocd phone/locd/org.iosonpixel.sweetlocd.plist "$U/" || say "WARN sweetlocd failed"
-	sh phone/sensors/test.sh > "$U/sensd-test.log" 2>&1 || { say "WARN sensd host tests failed"; tail -20 "$U/sensd-test.log"; }
-	sh phone/sensors/build.sh && cp phone/sensors/out/sensd "$U/" || say "WARN sensd failed"
-	sh phone/bt/build.sh && cp phone/bt/out/btd phone/bt/out/tlv_test.log "$U/" && { cp phone/bt/out/bluetool "$U/" 2>/dev/null || true; } || say "WARN btd failed"
-	sh phone/fastrpc/test.sh > "$U/fastrpcd-test.log" 2>&1 || { say "WARN fastrpcd host tests failed"; tail -20 "$U/fastrpcd-test.log"; }
-	sh phone/fastrpc/build.sh && cp phone/fastrpc/out/fastrpcd phone/fastrpc/org.iosonpixel.fastrpcd.plist "$U/" || say "WARN fastrpcd failed"
-	bash phone/tools/build.sh || say "WARN some phone tools failed"
-	sh phone/haptics/build.sh && cp phone/haptics/out/SweetHaptics.dylib "$U/" || say "WARN SweetHaptics.dylib failed"
-	sh phone/audio/build.sh > "$U/audio-build.log" 2>&1 && cp -R phone/audio/out/RedwoodAudio.driver phone/audio/out/sound_test \
+	[ -f phone/wifi/build.sh ] && { sh phone/wifi/build.sh && cp phone/wifi/out/wland "$U/" || say "WARN wland failed"; }
+	[ -f phone/locd/test/run.sh ] && { sh phone/locd/test/run.sh > "$U/sweetlocd-test.log" 2>&1 || { say "WARN sweetlocd host tests failed"; tail -20 "$U/sweetlocd-test.log"; }; }
+	[ -f phone/locd/build.sh ] && { sh phone/locd/build.sh && cp phone/locd/out/sweetlocd phone/locd/org.iosonpixel.sweetlocd.plist "$U/" || say "WARN sweetlocd failed"; }
+	[ -f phone/sensors/test.sh ] && { sh phone/sensors/test.sh > "$U/sensd-test.log" 2>&1 || { say "WARN sensd host tests failed"; tail -20 "$U/sensd-test.log"; }; }
+	[ -f phone/sensors/build.sh ] && { sh phone/sensors/build.sh && cp phone/sensors/out/sensd "$U/" || say "WARN sensd failed"; }
+	[ -f phone/bt/build.sh ] && { sh phone/bt/build.sh && cp phone/bt/out/btd phone/bt/out/tlv_test.log "$U/" && { cp phone/bt/out/bluetool "$U/" 2>/dev/null || true; } || say "WARN btd failed"; }
+	[ -f phone/fastrpc/test.sh ] && { sh phone/fastrpc/test.sh > "$U/fastrpcd-test.log" 2>&1 || { say "WARN fastrpcd host tests failed"; tail -20 "$U/fastrpcd-test.log"; }; }
+	[ -f phone/fastrpc/build.sh ] && { sh phone/fastrpc/build.sh && cp phone/fastrpc/out/fastrpcd phone/fastrpc/org.iosonpixel.fastrpcd.plist "$U/" || say "WARN fastrpcd failed"; }
+	[ -f phone/tools/build.sh ] && { bash phone/tools/build.sh || say "WARN some phone tools failed"; }
+	[ -f phone/haptics/build.sh ] && { sh phone/haptics/build.sh && cp phone/haptics/out/SweetHaptics.dylib "$U/" || say "WARN SweetHaptics.dylib failed"; }
+	[ -f phone/audio/build.sh ] && { sh phone/audio/build.sh > "$U/audio-build.log" 2>&1 && cp -R phone/audio/out/RedwoodAudio.driver phone/audio/out/sound_test \
 		phone/audio/out/camera_test phone/audio/out/camera_avtest phone/audio/out/mg_test phone/audio/out/vt_test "$U/" ||
-		{ say "WARN RedwoodAudio.driver failed"; tail -40 "$U/audio-build.log"; }
+		{ say "WARN RedwoodAudio.driver failed"; tail -40 "$U/audio-build.log"; }; }
+	[ -f phone/ios27-shims/build.sh ] && { bash phone/ios27-shims/build.sh && cp phone/ios27-shims/out/*.dylib "$U/" 2>/dev/null || say "WARN ios27-shims failed"; }
 	for t in psx pstack pvm netsvc nettest oslog prefs openapp lsreg memwarn pmem pmemsnap a2s imgdump mic_test autolock sweettrace sweetmon smemdump; do
 		[ -f phone/tools/out/$t ] && cp phone/tools/out/$t "$U/"; [ -f phone/audio/out/$t ] && cp phone/audio/out/$t "$U/"
 	done
@@ -170,7 +171,7 @@ EOH
 	done
 	find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > SHA256SUMS
 	cp -R "$U"/. "$OUT/"
-	[ -f "$OUT/dropbearmulti" ] && [ -d "$OUT/RedwoodAudio.driver" ]
+	[ -f "$OUT/dropbearmulti" ]
 }
 
 # ---- metal2 (metal2.yml) ----
@@ -236,10 +237,16 @@ build_hmetal() {
 }
 
 # ---- hmesa (Mesa 25.0.7 + hakios' AIR front end for hakios-metal MESA=1: phone/hmetal/mesa/build-mesa.sh) ----
-# host build (host tests, fixtures' ir3_compiler) and iOS arm64 static libs, kept in $WORK/hmesa/mesa (incremental);
-# $WORK/hmesa/mesa/hmesa.env names them for `build hmetal-mesa`. Out: MANIFEST.txt, hmesa.env, fixtures/ (A620 compiler
+# host build (host tests, fixtures' ir3_compiler) and iOS arm64 static libs, kept in $WORK/hmesa/mesa (or $WORK/hmesa);
+# hmesa.env names them for `build hmetal-mesa`. Out: MANIFEST.txt, hmesa.env, fixtures/ (A620 compiler
 # fixtures + the A635 ones re-made, a635-diff.txt)
 HMESA_W=$WORK/hmesa/mesa
+hmesa_env_file() {
+	for _f in "$HMESA_W/hmesa.env" "$WORK/hmesa/hmesa.env"; do
+		[ -f "$_f" ] && { echo "$_f"; return 0; }
+	done
+	return 1
+}
 build_hmesa() {
 	cd "$R"
 	local V=$WORK/metal2-venv
@@ -255,8 +262,9 @@ build_hmesa() {
 }
 # ---- hmetal-mesa (phone/hmetal/build.sh with MESA=1 against the hmesa build) ----
 build_hmetal-mesa() {
-	[ -f "$HMESA_W/hmesa.env" ] || { say "no $HMESA_W/hmesa.env: build hmesa first"; return 1; }
-	set -a; . "$HMESA_W/hmesa.env"; set +a
+	local envf; envf=$(hmesa_env_file) || { say "no hmesa.env in $HMESA_W or $WORK/hmesa: build hmesa first"; return 1; }
+	say "using $envf"
+	set -a; . "$envf"; set +a
 	export MESA=1
 	build_hmetal && cp phone/hmetal/out/MESA.txt "$OUT/"
 }

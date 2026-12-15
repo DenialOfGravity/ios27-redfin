@@ -23,12 +23,13 @@ LAYER_EXT2 (stage + 1 per pipe). LM +0x04 OUT_SIZE; per blend stage s >= 1: +0x2
 +0x24 + .. CONST_ALPHA (fg 23:16, bg 7:0).
 A UBWC-compressed layer (FORMAT fetch mode 2) is not rows of pixels: it is drawn hatched and reported, not decoded.
 """
-import os, re, sys
+import os, re, struct, sys
 
 MDP = 0x0ae00000
 CTL = [0x2000, 0x2200]
 PIPES = [('vig0', 0x5000), ('vig1', 0x7000), ('dma0', 0x25000), ('dma1', 0x27000), ('dma2', 0x29000)]
 LMS = [0x45000, 0x46000]
+SETTLE_OFFS = [0x5014, 0x7014, 0x25014, 0x27014, 0x29014, 0x2018]
 # pipe -> (CTL_LAYER bit, CTL_LAYER_EXT bit) for 3+1-bit stages; dma2: 4 bits in LAYER_EXT2
 STAGE_BITS = {'vig0': (0, 0), 'vig1': (3, 2), 'dma0': (18, 16), 'dma1': (21, 18)}
 RAM = (0x80000000, 0x100000000)	# surfaces the tools already read (panel buffers 0xa0..., pool slots 0xc...)
@@ -36,11 +37,43 @@ MAX_LEN = 16 << 20
 ELEM = {0: 'G', 1: 'B', 2: 'R', 3: 'A'}
 
 
+def reg_blocks():
+    return ([(c, 0x80 // 4 + 2) for c in CTL] +
+            [(b, (0x180 if name == 'dma2' else 0x50) // 4) for name, b in PIPES] +
+            [(l, 0xc0 // 4) for l in LMS])
+
+
 def regs_cmd():
-    blocks = ([(c, 0x80 // 4 + 2) for c in CTL] +
-              [(b, (0x180 if name == 'dma2' else 0x50) // 4) for name, b in PIPES] +
-              [(l, 0xc0 // 4) for l in LMS])
-    return '; '.join('/var/local/bin/pmem r %#010x %d' % (MDP + b, n) for b, n in blocks)
+    return '; '.join('/var/local/bin/pmem r %#010x %d' % (MDP + b, n) for b, n in reg_blocks())
+
+
+def regs_cmd_dump():
+    """Single-command binary dump via /var/local/bin/pmem-dump (blocks + settle check words)."""
+    parts = ['/var/local/bin/pmem-dump %#010x %d' % (MDP + b, n * 4) for b, n in reg_blocks()]
+    parts += ['/var/local/bin/pmem-dump %#010x 4' % (MDP + o) for o in SETTLE_OFFS]
+    return '; '.join(parts)
+
+
+def regs_parse_bin(bin_path, out_regs, out_check):
+    data = open(bin_path, 'rb').read()
+    blocks = reg_blocks()
+    expected = sum(n * 4 for _, n in blocks) + len(SETTLE_OFFS) * 4
+    if len(data) != expected:
+        sys.exit('mdp-layers: binary reg dump size %d != expected %d' % (len(data), expected))
+    pos = 0
+    lines = []
+    for b, n in blocks:
+        vals = struct.unpack_from('<%dI' % n, data, pos)
+        pos += n * 4
+        for i, v in enumerate(vals):
+            lines.append('%08x: %08x\n' % (MDP + b + 4 * i, v))
+    open(out_regs, 'w').writelines(lines)
+    chk = []
+    for o in SETTLE_OFFS:
+        v = struct.unpack_from('<I', data, pos)[0]
+        pos += 4
+        chk.append('%08x: %08x\n' % (MDP + o, v))
+    open(out_check, 'w').writelines(chk)
 
 
 def load(path):
@@ -274,6 +307,10 @@ def main():
     a = sys.argv[1:]
     if a[:1] == ['regs-cmd']:
         print(regs_cmd())
+    elif a[:1] == ['regs-cmd-dump']:
+        print(regs_cmd_dump())
+    elif a[:1] == ['regs-parse-bin'] and len(a) == 4:
+        regs_parse_bin(a[1], a[2], a[3])
     elif a[:1] == ['plan'] and len(a) == 2:
         plan(load(a[1]))
     elif a[:1] == ['compose'] and len(a) == 4:

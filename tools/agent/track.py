@@ -28,7 +28,7 @@ import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.rea
 from pf_env import get_pf
 PF = get_pf()
 T = os.path.dirname(os.path.realpath(__file__))
-WT = os.path.expanduser('~/wt')
+WT = os.path.expanduser('~/wt27')
 LDIR = os.path.join(REPO, 'docs', 'learnings')
 LINDEX = os.path.join(LDIR, 'INDEX.md')
 
@@ -296,6 +296,8 @@ def cmd_checkpoint(a):
     commit_to_main(p, f'{a.id}: checkpoint{" (" + a.state + ")" if a.state else ""}: {text[:60]}', write,
                    also=(INDEX,) if a.state else ())
     print(f'checkpoint in tasks/{a.id}.md (committed to main){"; state " + a.state if a.state else ""}')
+    if a.state == 'done':
+        print('Tip: record any non-obvious quirks/fixes with `pa27 learn TOPIC "..." --evidence "..."` and remove merged worktree ~/wt27/' + a.id)
 
 
 INDEX = os.path.join(REPO, 'tasks', 'INDEX.md')

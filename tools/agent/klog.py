@@ -42,29 +42,64 @@ def check_boot_verified(allow_unverified: bool) -> None:
         )
 
 
-def rd(pa: int, n: int, tmp_bin: str) -> bytes:
+def _ssh_host(host: str) -> str:
+    if host:
+        return host
+    env_h = os.environ.get('PA_HOST', '').strip()
+    if env_h:
+        return env_h
+    return '192.168.7.2'
+
+
+def _rd_ssh_pmem_dump(pa: int, n: int, host: str) -> bytes:
+    key = os.path.expanduser('~/.ssh/redfin-claude')
+    cmd = [
+        'ssh', '-i', key,
+        '-o', 'StrictHostKeyChecking=no',
+        '-o', 'UserKnownHostsFile=/dev/null',
+        '-o', 'ConnectTimeout=10',
+        '-o', 'LogLevel=ERROR',
+        '-o', 'BatchMode=yes',
+        f'root@{host}',
+        f'/var/local/bin/pmem-dump {hex(pa)} {n}',
+    ]
+    r = subprocess.run(cmd, check=True, timeout=30 + n // 50000, capture_output=True)
+    return r.stdout
+
+
+def rd(pa: int, n: int, tmp_bin: str, host: str = '') -> bytes:
+    ssh_h = _ssh_host(host)
+    has_flame_files = os.path.exists('tools/flame-files.py')
     for k in range(3):
         try:
-            subprocess.run(
-                ['python3', '-I', 'tools/flame-files.py', 'read', '/dev/pmem', hex(pa), str(n), tmp_bin],
-                check=True,
-                timeout=30 + n // 50000,
-                stdout=subprocess.DEVNULL,
-            )
-            d = open(tmp_bin, 'rb').read()
+            d = _rd_ssh_pmem_dump(pa, n, ssh_h)
             if len(d) == n:
                 return d
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            print('klog: pmem-dump 0x%x+%d short read (%d B), try %d' % (pa, n, len(d), k + 1), file=sys.stderr)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+            if has_flame_files:
+                try:
+                    subprocess.run(
+                        ['python3', '-I', 'tools/flame-files.py', 'read', '/dev/pmem', hex(pa), str(n), tmp_bin],
+                        check=True,
+                        timeout=30 + n // 50000,
+                        stdout=subprocess.DEVNULL,
+                    )
+                    d = open(tmp_bin, 'rb').read()
+                    if len(d) == n:
+                        return d
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+                    pass
             print('klog: read 0x%x+%d failed (%s), try %d' % (pa, n, type(e).__name__, k + 1), file=sys.stderr)
         time.sleep(1 + k)
     raise SystemExit('klog: /dev/pmem read 0x%x+%d failed 3 times' % (pa, n))
 
 
-def ring(total_pa: int, off: int, n: int, tmp_bin: str) -> bytes:
+def ring(total_pa: int, off: int, n: int, tmp_bin: str, host: str = '') -> bytes:
     out = b''
     while n > 0:
         m = min(n, PIECE)
-        out += rd(total_pa + 8 + off, m, tmp_bin)
+        out += rd(total_pa + 8 + off, m, tmp_bin, host=host)
         off += m
         n -= m
     return out
@@ -82,6 +117,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(add_help=False)
     ap.add_argument('pa', nargs='?', default='0x101d02710')
     ap.add_argument('--out', default='')
+    ap.add_argument('--host', default='')
     ap.add_argument('--also-default', action='store_true')
     ap.add_argument('--allow-unverified', action='store_true')
     a = ap.parse_args()
@@ -93,12 +129,12 @@ def main() -> None:
     tmp_bin = f'/tmp/klog-{os.getpid()}.bin'
     try:
         with palock.acquire('pmem', need_pmem=True, label=f'klog {hex(total_pa)}'):
-            total = struct.unpack('<Q', rd(total_pa, 8, tmp_bin))[0]
+            total = struct.unpack('<Q', rd(total_pa, 8, tmp_bin, host=a.host))[0]
             if total <= SIZE:
-                text = ring(total_pa, 0, total, tmp_bin)
+                text = ring(total_pa, 0, total, tmp_bin, host=a.host)
             else:
                 pos = total % SIZE
-                text = ring(total_pa, pos, SIZE - pos, tmp_bin) + ring(total_pa, 0, pos, tmp_bin)
+                text = ring(total_pa, pos, SIZE - pos, tmp_bin, host=a.host) + ring(total_pa, 0, pos, tmp_bin, host=a.host)
     finally:
         try:
             os.unlink(tmp_bin)

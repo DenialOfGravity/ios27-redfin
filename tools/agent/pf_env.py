@@ -32,10 +32,24 @@ def get_env(key: str, default: str = "") -> str:
     return _load_file().get(key, default)
 
 
+def _is_ios16_pf(path: str) -> bool:
+    norm = path.replace("\\", "/")
+    return "iOS_Pixel5" in norm or norm.rstrip("/").endswith("/ios-redfin-data")
+
+
 def get_pf(default: str = "") -> str:
-    for k in ("PF", "P", "REDFIN_PF_ROOT"):
+    for k in ("PF27", "IOS27_PF"):
         v = get_env(k)
         if v:
+            return v
+    file_cfg = _load_file()
+    for k in ("PF27", "IOS27_PF", "PF", "P", "REDFIN_PF_ROOT"):
+        v = file_cfg.get(k)
+        if v:
+            return v
+    for k in ("PF", "P", "REDFIN_PF_ROOT"):
+        v = os.environ.get(k, "")
+        if v and not _is_ios16_pf(v):
             return v
     return default or os.path.expanduser("~/ios27-redfin-data")
 
