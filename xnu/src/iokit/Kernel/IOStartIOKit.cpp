@@ -184,7 +184,7 @@ StartIOKitMatching(void)
 		panic("Failed to start IOService matching");
 	}
 
-#if !NO_KEXTD
+#if !NO_KEXTD && !defined(ARM64_BOARD_CONFIG_SWEET)
 	if (OSKext::iokitDaemonAvailable()) {
 		/* Add a busy count to keep the registry busy until the IOKit daemon has
 		 * completely finished launching. This is decremented when the IOKit daemon
