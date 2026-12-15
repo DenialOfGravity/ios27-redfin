@@ -582,6 +582,13 @@ struct thread {
 
 /* 'promote reasons' that request a priority floor only, not a custom priority */
 #define TH_SFLAG_PROMOTE_REASON_MASK    (TH_SFLAG_RW_PROMOTED | TH_SFLAG_WAITQ_PROMOTED | TH_SFLAG_EXEC_PROMOTED | TH_SFLAG_FLOOR_PROMOTED)
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+#define TH_SFLAG_SWEET_UI_APPMAIN       0x04000000      /* SpringBoard / foreground app main thread */
+#define TH_SFLAG_SWEET_UI_DISPLAY       0x20000000      /* com.apple.coreanimation.display* / hakios.metal.defer* */
+#define TH_SFLAG_SWEET_UI_RS            0x40000000      /* com.apple.coreanimation.render-server* */
+#define TH_SFLAG_SWEET_UI_MASK          (TH_SFLAG_SWEET_UI_DISPLAY | TH_SFLAG_SWEET_UI_RS)
+#define TH_SFLAG_SWEET_UI_ANY           (TH_SFLAG_SWEET_UI_MASK | TH_SFLAG_SWEET_UI_APPMAIN)
+#endif
 
 #define TH_SFLAG_RT_DISALLOWED         0x100000         /* thread wants RT but may not have joined a work interval that allows it */
 #define TH_SFLAG_DEMOTED_MASK      (TH_SFLAG_THROTTLED | TH_SFLAG_FAILSAFE | TH_SFLAG_RT_DISALLOWED)     /* saved_mode contains previous sched_mode */

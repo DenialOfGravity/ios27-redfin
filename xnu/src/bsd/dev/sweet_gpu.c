@@ -50,6 +50,7 @@ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 int sweet_gpu_pool_alloc_owned_quiet(uint64_t bytes, uint64_t *pa, int owner, int *zeroed, bool quiet);
 void sweet_gpu_pool_free(uint64_t pa, uint64_t bytes);
 extern int sweet_defer_pbind;
+extern int sweet_gpu_pool_log;
 extern int sweet_ui_pbind;
 extern void sweet_ui_appmain_sync(const char *why);
 extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
@@ -2753,7 +2754,7 @@ sweet_gpu_pool_alloc_owned_quiet(uint64_t bytes, uint64_t *pa, int owner, int *z
 		if (gpool_used > gpool_peak) {
 			gpool_peak = gpool_used;
 		}
-		if ((gpool_used >> 25) != ((gpool_used - size) >> 25)) {
+		if (sweet_gpu_pool_log && (gpool_used >> 25) != ((gpool_used - size) >> 25)) {
 			a6_log("pool: %llu MB in use (peak %llu)\n", gpool_used >> 20, gpool_peak >> 20);
 		}
 		rc = 0;
@@ -2856,7 +2857,7 @@ sweet_gpu_pool_alloc_sg(uint64_t bytes, uint64_t *pas, uint64_t *lens, uint32_t 
 		if (gpool_used > gpool_peak) {
 			gpool_peak = gpool_used;
 		}
-		if ((gpool_used >> 25) != ((gpool_used - size) >> 25)) {
+		if (sweet_gpu_pool_log && (gpool_used >> 25) != ((gpool_used - size) >> 25)) {
 			a6_log("pool: %llu MB in use (peak %llu)\n", gpool_used >> 20, gpool_peak >> 20);
 		}
 		if (nseg_out) {
@@ -2893,7 +2894,7 @@ sweet_gpu_pool_free_sg(const uint64_t *pas, const uint64_t *lens, uint32_t nseg)
 	}
 	lck_mtx_lock(&sweet_gpool_lock);
 	gpool_used -= total;
-	if ((gpool_used >> 25) != ((gpool_used + total) >> 25)) {
+	if (sweet_gpu_pool_log && (gpool_used >> 25) != ((gpool_used + total) >> 25)) {
 		a6_log("pool: %llu MB in use (peak %llu)\n", gpool_used >> 20, gpool_peak >> 20);
 	}
 	for (uint32_t k = 0; k < nseg; k++) {
@@ -3135,13 +3136,17 @@ sysctl_sweet_mtl SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_kern, OID_AUTO, sweet_mtl, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_mtl, "I", "SWEET MTL: published Metal plug-in 2 SweetMetal2, 3 HakiosMetal");
 
+int sweet_gpu_pool_log = 0;
+SYSCTL_INT(_kern, OID_AUTO, sweet_gpu_pool_log, CTLFLAG_RW | CTLFLAG_LOCKED,
+    &sweet_gpu_pool_log, 0, "SWEET GPU: log 32 MB pool boundary crossings and v2 holds (0=quiet, 1=verbose)");
+
 void
 sweet_gpu_pool_free(uint64_t pa, uint64_t bytes)
 {
 	uint64_t size = (bytes + GPOOL_UNIT - 1) & ~(GPOOL_UNIT - 1);
 	lck_mtx_lock(&sweet_gpool_lock);
 	gpool_used -= size;
-	if ((gpool_used >> 25) != ((gpool_used + size) >> 25)) {
+	if (sweet_gpu_pool_log && (gpool_used >> 25) != ((gpool_used + size) >> 25)) {
 		a6_log("pool: %llu MB in use (peak %llu)\n", gpool_used >> 20, gpool_peak >> 20);
 	}
 	if (gpool_v2()) {

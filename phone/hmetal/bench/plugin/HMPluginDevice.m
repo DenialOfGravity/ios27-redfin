@@ -1899,9 +1899,11 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, hakios_metal_linke
 				}
 			}
 		}
-		hm_print("linked %s (%p) for pixel format %u: the vertex stage binds %u resources, the fragment stage %u; fragment constants not 0:%s\n",
-			 hakios_metal_program_name(program), (void *)program, format, hakios_metal_program_resource_count(program, 0),
-			 hakios_metal_program_resource_count(program, 1), [set UTF8String]);
+		if (hm_trace_on()) {
+			hm_print("linked %s (%p) for pixel format %u: the vertex stage binds %u resources, the fragment stage %u; fragment constants not 0:%s\n",
+				 hakios_metal_program_name(program), (void *)program, format, hakios_metal_program_resource_count(program, 0),
+				 hakios_metal_program_resource_count(program, 1), [set UTF8String]);
+		}
 	}
 	{
 		HakiosMetalRenderPipelineState *state = [[HakiosMetalRenderPipelineState alloc] initWithHakiosDevice:self program:program descriptor:descriptor];

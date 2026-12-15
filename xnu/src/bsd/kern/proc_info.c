@@ -1030,6 +1030,12 @@ bsd_setthreadname(void *uth, uint64_t tid, const char *name)
 	}
 
 	strncpy(ut->pth_name, name, MAXTHREADNAMESIZE - 1);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		extern void sweet_ui_thread_named(void *uth, const char *name);
+		sweet_ui_thread_named(ut, ut->pth_name);
+	}
+#endif
 	if (tid == current_tid) {
 		kernel_debug_string_simple(TRACE_STRING_THREADNAME, ut->pth_name);
 	}

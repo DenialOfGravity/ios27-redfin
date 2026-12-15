@@ -688,7 +688,7 @@ OSDefineMetaClassAndStructors(IOMobileFramebufferUserClient, IOUserClient);
  *   bit 5  True Tone color ALS (crgb, ALSSensorType=8, XYZHIDEvent) + AppleARMBacklight truetone-* props.
  */
 extern "C" {
-uint32_t sweet_bl_trace = 3;
+uint32_t sweet_bl_trace = 0;
 uint32_t sweet_bl_fix = 59;     /* 1 + 2 + 8 + 16 (wake cached ALS) + 32 (True Tone); bit 4 keep-alive off */
 uint32_t sweet_bl_nits = 1;     /* 1520 (SEN-01): new-backlight-architecture + brightness-nits writes */
 uint32_t sweet_bl_min = SWEET_BL_MIN;   /* USR-03: optional DCS 0x51 panel floor (boot-arg sweetblmin=) */
