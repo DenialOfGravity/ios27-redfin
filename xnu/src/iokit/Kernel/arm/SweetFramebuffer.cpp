@@ -691,6 +691,7 @@ extern "C" {
 uint32_t sweet_bl_trace = 3;
 uint32_t sweet_bl_fix = 59;     /* 1 + 2 + 8 + 16 (wake cached ALS) + 32 (True Tone); bit 4 keep-alive off */
 uint32_t sweet_bl_nits = 1;     /* 1520 (SEN-01): new-backlight-architecture + brightness-nits writes */
+uint32_t sweet_bl_min = SWEET_BL_MIN;   /* USR-03: optional DCS 0x51 panel floor (boot-arg sweetblmin=) */
 }
 static IOSimpleLock *sweet_blt_lock;
 static uint64_t sweet_blt_refill;
@@ -1395,7 +1396,9 @@ AppleCLCD::blSet(uint32_t level)
 	if (fBlLock == NULL) {
 		return;
 	}
-	level = level < SWEET_BL_MIN ? SWEET_BL_MIN : level > SWEET_BL_MAX ? SWEET_BL_MAX : level;
+	uint32_t min_lvl = sweet_bl_min < SWEET_BL_MIN ? SWEET_BL_MIN :
+	    sweet_bl_min > SWEET_BL_MAX ? SWEET_BL_MAX : sweet_bl_min;
+	level = level < min_lvl ? min_lvl : level > SWEET_BL_MAX ? SWEET_BL_MAX : level;
 	IOLockLock(fBlLock);
 	fBlWant = level;
 	fBlReq = true;
@@ -2121,6 +2124,7 @@ AppleCLCD::start(IOService *provider)
 	PE_parse_boot_argn("sweetbltrace", &sweet_bl_trace, sizeof(sweet_bl_trace));
 	PE_parse_boot_argn("sweetblfix", &sweet_bl_fix, sizeof(sweet_bl_fix));
 	PE_parse_boot_argn("sweetblnits", &sweet_bl_nits, sizeof(sweet_bl_nits));
+	PE_parse_boot_argn("sweetblmin", &sweet_bl_min, sizeof(sweet_bl_min));
 	if (blStart()) {
 		uint32_t blOn = 0;
 		PE_parse_boot_argn("sweetbl", &blOn, sizeof(blOn));

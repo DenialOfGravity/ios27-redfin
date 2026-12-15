@@ -225,7 +225,9 @@ extern uint32_t sweet_fb_hz;
  * reads/writes of AppleARMBacklight + AppleCLCD, bit 1 IOMFB calls ("SWEET BLT:", rate-limited); kern.sweet_bl_fix
  * bit 0 IOMFBBrightnessLevel = factor (no DCS), bit 1 boot value 1.0, bit 2 ALS keep-alive until sensd.
  */
-extern uint32_t sweet_bl_trace, sweet_bl_fix;
+extern uint32_t sweet_bl_trace, sweet_bl_fix, sweet_bl_min;
+SYSCTL_UINT(_kern, OID_AUTO, sweet_bl_min, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bl_min, 0,
+    "USR-03: minimum DCS 0x51 panel brightness level (4..1023, boot-arg sweetblmin=)");
 SYSCTL_UINT(_kern, OID_AUTO, sweet_bl_trace, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bl_trace, 0,
     "SWEET BLT: 1 backlight/AppleCLCD property reads+writes, 2 IOMFB user-client calls (1099)");
 /* 1101: kern.sweet_bl_fix is a handler: bit 8 (backlight-calibration-parameters) publishes/removes at once */
