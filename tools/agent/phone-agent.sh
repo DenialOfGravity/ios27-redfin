@@ -118,9 +118,19 @@ REPO=${REPO:-$HOME/ios27-redfin}
 IN=$P/agent/inbox OUT=$P/agent/outbox
 mkdir -p "$IN" "$OUT" "$P/logs"
 USBIPD=$(command -v usbipd.exe || ls "/mnt/c/Program Files/usbipd-win/usbipd.exe" 2>/dev/null || true)
-# The Windows tools first: they see the phone without passing it to WSL (fastboot and TWRP modes).
-FB=$(command -v fastboot.exe || ls /mnt/c/platform-tools/fastboot.exe 2>/dev/null || command -v fastboot || true)
-ADB=$(command -v adb.exe || ls /mnt/c/platform-tools/adb.exe 2>/dev/null || command -v adb || true)
+# Pick whichever fastboot/adb actually sees the phone (Windows .exe when Shared, Linux binary when Attached to WSL).
+_FB_WIN=$(command -v fastboot.exe || ls /mnt/c/platform-tools/fastboot.exe 2>/dev/null || true)
+_FB_LNX=$(command -v fastboot || true)
+if [ -z "${FB:-}" ]; then
+	if [ -n "$_FB_LNX" ] && timeout 2 "$_FB_LNX" devices 2>/dev/null | grep -q fastboot; then FB=$_FB_LNX
+	else FB=${_FB_WIN:-$_FB_LNX}; fi
+fi
+_ADB_WIN=$(command -v adb.exe || ls /mnt/c/platform-tools/adb.exe 2>/dev/null || true)
+_ADB_LNX=$(command -v adb || true)
+if [ -z "${ADB:-}" ]; then
+	if [ -n "$_ADB_LNX" ] && timeout 2 "$_ADB_LNX" devices 2>/dev/null | grep -qE '\t(device|recovery)'; then ADB=$_ADB_LNX
+	else ADB=${_ADB_WIN:-$_ADB_LNX}; fi
+fi
 
 # PA_LIB=1 (set by tools/agent/pa): load the functions and run() only; no sudo, no background jobs, no loop.
 if [ -z "${PA_LIB:-}" ]; then
