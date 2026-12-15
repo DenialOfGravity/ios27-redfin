@@ -24,6 +24,13 @@ def bold(text): return f"\033[1m{text}\033[0m"
 
 def validate_patches(verbose=False):
     patch_dir = os.path.join(REPO_ROOT, 'xnu/patches')
+    if not os.path.isdir(patch_dir):
+        if os.path.isdir(os.path.join(REPO_ROOT, 'xnu/src')):
+            if verbose:
+                print(green("[+] Kernel uses direct git tree in xnu/src/ (no xnu/patches/)"))
+            return True
+        print(red("[-] Error: Neither xnu/src/ nor xnu/patches/ found"))
+        return False
     patch_files = sorted(glob.glob(os.path.join(patch_dir, '*.patch')))
     if not patch_files:
         print(red("[-] Error: No patch files found in xnu/patches/"))

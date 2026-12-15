@@ -5,7 +5,7 @@
   pa tidy AREA --apply                                         move AREA's candidates (never deletes anything)
 
 AREAS: images (PF/<name>/redfin-<name>.img folders), builds (PF/builds/<target>/<dir>), logs (PF/logs top level and
-logs/hmetal/*), worktrees (~/wt/*, ~/redfin-work/*), scratch (~/*scratch* and similar), all (default).
+logs/hmetal/*), worktrees (~/wt27/*, ~/redfin27-work/*), scratch (~/*scratch* and similar), all (default).
 
 Kept, whatever its age:
   - anything named in the keep sources: agent/cycle-base.txt, agent/last-boot.txt, the last 150 lines of the retired KNOWN-GOOD.txt (attic/trackers-2026-11-30),
@@ -25,7 +25,7 @@ import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.rea
 from pf_env import get_pf
 PF = get_pf()
 HOME = os.path.expanduser('~')
-REPO = os.path.join(HOME, 'ios-redfin')
+REPO = os.path.join(HOME, 'ios27-redfin')
 NOW = time.time()
 DAY = 86400
 
@@ -180,7 +180,7 @@ def area_logs(a, blob, globs):
 
 def wt_dirs():
     out = []
-    for base in (f'{HOME}/wt', f'{HOME}/redfin-work'):
+    for base in (f'{HOME}/wt27', f'{HOME}/redfin27-work'):
         if os.path.isdir(base):
             out += [e.path for e in os.scandir(base) if e.is_dir()]
     return sorted(out)

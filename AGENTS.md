@@ -10,9 +10,10 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
 - **Keep out of git:** Apple files (IPSWs, DMGs, AEA, ADTs extracted from IPSWs, shared caches,
   kernelcaches, translated shaders), Google/Qualcomm images and firmware, device dumps/serials/IMEIs,
   Wi-Fi credentials, and Apple ID info. Run `python3 tools/agent/secret-scan.py --staged` before committing.
-- **The phone only through `pa`** once live phone bring-up starts. Never raw `ssh`/`scp` with the redfin
-  key, `fastboot`, or `usbipd`. Never flash ABL, XBL, TZ, modem, or other firmware partitions; never relock
-  the bootloader; never overwrite the boot-slot fallback without the owner's explicit yes.
+- **The phone only through `pa27`** (`~/bin/pa27` → `~/ios27-redfin/tools/agent/pa`) once live phone
+  bring-up starts. Never invoke `~/bin/pa` (that targets `~/ios-redfin` / iOS 16), raw `ssh`/`scp` with
+  the redfin key, `fastboot`, or `usbipd`. Never flash ABL, XBL, TZ, modem, or other firmware partitions;
+  never relock the bootloader; never overwrite the boot-slot fallback without the owner's explicit yes.
 - **Destructive steps** (deletes, flashes, partition changes, `--apply` clean-ups) require explicit owner
   approval for that step.
 - **Kernel changes:** commit directly in `xnu/src/` on a `task/<ID>` worktree branch. Keep the
@@ -21,8 +22,11 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
 - **External reference trees** live outside git in `~/ref/` (`relish-xnu-sm8150`, `ios-guacamole`,
   `hakios-xnu-kernel`, `hakios_device_google_sunfish`) and work files/IPSWs in `~/redfin27-work/`
   (or `~/redfin-work/ipsw-27.3/`). Never commit files from `~/ref/` without attribution in `CREDITS.md`.
-- **WSL from Windows:** use `wsl -e bash -lc '...'` for one-liners or `wsl -e bash -l FILE` for scripts.
-  Never pipe PowerShell here-strings into `wsl`.
+- **Native WSL/Linux environment:** agents and repo tools run directly inside WSL/Linux — run `bash`,
+  `git`, `python3`, `clang`, `pa27`, and `ctx27` directly (never wrap commands in `wsl ...`).
+  Workspace data (`$PF` / `$P`) defaults to `~/ios27-redfin-data` (override via `~/.config/ios27-redfin/env`)
+  and local builds use `~/redfin27-build` (reusing `~/redfin-build/toolchain` if present). Windows USB
+  interop (`fastboot.exe`, `adb.exe`, `usbipd.exe`) is handled internally by `pa27` / `phone-agent.sh`.
 
 ## Docs & Tracking
 

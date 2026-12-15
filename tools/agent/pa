@@ -1,12 +1,13 @@
 #!/bin/bash
-# pa: the phone agent as a direct command (WSL). Same actions, checks and logs as phone-agent.sh, without the
-# inbox/outbox queue: Claude (wsl__run), subagents and the user call `pa ACTION ARGS` and get the answer at once.
+# pa (pa27): the phone agent as a direct command (native Linux/WSL). Same actions, checks and logs as
+# phone-agent.sh, without the inbox/outbox queue: agents and the user call `pa27 ACTION ARGS` directly.
 # Docs: tools/agent/README-pa.md.
 #
 #   pa help [ACTION|--brief]  this text, the agent's line(s) for ACTION, or one line per action (--brief)
-#   Output cap: when Claude calls pa through the WSL bridge, output over PA_MAX_LINES (200) is cut to head + tail
-#                             and saved in full to logs/pa-out/ (path printed). PA_FULL=1 turns it off. Pipes and
-#                             redirects inside scripts are never cut.
+#   Output cap: when called non-interactively (not a TTY, and not piped/redirected inside a script), output over
+#                             PA_MAX_LINES (200) is cut to head + tail and saved in full to logs/pa-out/ (path
+#                             printed). PA_FULL=1 turns it off; PA_CAP=1 forces it on. Pipes and redirects in
+#                             scripts are never cut.
 #   pa ACTION ARGS            any phone-agent action (status, phone, pull, files, poke, klog, boot, cycle-status, mon,
 #                             fpsbench, build, mkimage, ...). Screen/boot actions take the shared phone lock
 #                             (/tmp/pa-phone.lock); the rest run in parallel with each other and with the agent.
@@ -177,7 +178,7 @@ queue() {	# ACTION ARGS through the running agent
 
 wifi_host() {
 	local h; h=$(curl -s -m 2 localhost:8765/api/now 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["link"].get("wifi_host") or "")' 2>/dev/null)
-	echo "${h:-${WIFI_HOST:?set WIFI_HOST in ~/.config/ios-redfin/env}}"
+	echo "${h:-${WIFI_HOST:?set WIFI_HOST in ~/.config/ios27-redfin/env}}"
 }
 pick_host() {	# -> 192.168.7.2 (USB) or the Wi-Fi address
 	case ${PA_LINK:-auto} in usb) echo 192.168.7.2; return;; wifi) wifi_host; return;; esac
@@ -243,7 +244,7 @@ pa_oslog() {	# PROC SECS [--grep RE] [--raw]
 	local proc=${1:-} secs=${2:-} grep= raw= lv= f
 	[ -n "$proc" ] && [[ $secs =~ ^[0-9]+$ ]] || { echo "pa oslog PROC SECS [--grep RE] [--raw] [--debug]"; return 2; }
 	shift 2; while [ $# -gt 0 ]; do case $1 in --grep) grep=$2; shift 2;; --raw) raw=1; shift;; --debug) lv=-l; shift;; *) shift;; esac; done
-	[ "$secs" -le 60 ] || { echo "oslog: SECS max 60 (wsl__run drops replies after ~80 s)"; secs=60; }
+	[ "$secs" -le 300 ] || { echo "oslog: SECS capped at 300"; secs=300; }
 	mkdir -p "$P/logs/oslog"; f=$P/logs/oslog/$proc-$(date +%m%d-%H%M%S).txt
 	ssh_to "$(pick_host)" "/var/local/bin/oslog -t $secs $lv $proc" > "$f" 2>&1
 	[ -s "$f" ] || { echo "oslog: no $proc lines in $secs s${lv:+ (incl. info/debug)}${lv:- (errors/defaults only; --debug adds info/debug)}"; return 0; }
@@ -853,22 +854,17 @@ pa_trace() {	# NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]
 
 act=${1:-help}; shift 2>/dev/null
 
-to_bridge() {	# 0 when stdout goes straight back to the WSL bridge (Claude's wsl__run): not into a pipe or a file
-	local me p=$$ pp
-	me=$(readlink /proc/$$/fd/1) || return 1
-	while [ "$p" -gt 1 ]; do
-		pp=$(sed 's/.*) [A-Za-z] \([0-9]*\).*/\1/' /proc/$p/stat 2>/dev/null) || return 1
-		[ -n "$pp" ] || return 1
-		if tr '\0' ' ' < /proc/$pp/cmdline 2>/dev/null | grep -q wsl_bridge.py; then
-			[ "$(readlink /proc/$p/fd/1)" = "$me" ]; return
-		fi
-		p=$pp
-	done
-	return 1
+should_cap() {	# 0 when stdout goes straight back to a non-interactive caller (agent shell), not a TTY, pipe, or file redirect
+	[ "${PA_CAP:-0}" = 1 ] && return 0
+	[ -t 1 ] && return 1
+	local me parent_fd
+	me=$(readlink /proc/$$/fd/1 2>/dev/null) || return 1
+	parent_fd=$(readlink /proc/$PPID/fd/1 2>/dev/null) || return 1
+	[ "$me" = "$parent_fd" ]
 }
 CAP_PID=
 case $act in session|session-stop|help|-h|--help) ;; *)
-	if [ "${PA_FULL:-0}" != 1 ] && [ "${PA_CAP_SKIP:-0}" != 1 ] && to_bridge; then
+	if [ "${PA_FULL:-0}" != 1 ] && [ "${PA_CAP_SKIP:-0}" != 1 ] && should_cap; then
 		exec 3>&1 > >(python3 "$T/pa-cap.py" "$P/logs/pa-out/$act-$(date +%m%d-%H%M%S)-$$.txt" "${PA_MAX_LINES:-200}" >&3) 2>&1
 		CAP_PID=$!
 	fi;;

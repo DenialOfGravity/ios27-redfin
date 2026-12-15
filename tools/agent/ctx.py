@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""ctx: read the ios-redfin code in small, exact pieces (the code-side twin of `pa digest`).
+"""ctx: read the ios27-redfin code in small, exact pieces (the code-side twin of `pa27 digest`).
 
-Works on git refs of ~/ios-redfin (no checkout needed), so it always reads the code that was really built:
+Works on git refs of ~/ios27-redfin (no checkout needed), so it always reads the code that was really built:
   run   the commit of the kernel running on the phone (state/booted.json -> its README -> builds/xnu/REF-sha10):
         the whole repo at the running build (userland, tools, xnu/patches up to the newest patch)
   hm    the commit of the HakiosMetal bundle in the phone-state manifest (state/redfin.toml on main): phone/hmetal as installed
@@ -27,7 +27,7 @@ Output over CTX_MAX (200) lines is cut; the full text goes to logs/ctx-out/ (pat
 """
 import os, re, subprocess, sys, hashlib, json, fnmatch, time
 
-REPO = os.path.expanduser(os.environ.get('CTX_REPO', '~/ios-redfin'))
+REPO = os.path.expanduser(os.environ.get('CTX_REPO', '~/ios27-redfin'))
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.realpath(__file__)))
 from pf_env import get_pf
 PF = get_pf()

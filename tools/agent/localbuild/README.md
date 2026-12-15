@@ -36,15 +36,13 @@ One build per target at a time (later ones wait for the lock); different targets
 
 ## Updating these scripts
 
-The agent runs the copies in the project folder (`tools/agent/localbuild`), not the repo's. Edit in the
-container, pack to a uniquely named tar (device_commit_files may reuse an earlier upload under the same path), commit
-it to `agent/stage/`, then `tar xf agent/stage/NAME.tar --overwrite -C ~/ios-redfin/tools/agent` (plain tar cannot replace files:
-deleting is not allowed there). `bin/*` wrappers are re-installed by each userland/metal2 build. Commit the changes
-to the repo afterwards.
+Edit directly in `tools/agent/localbuild/` on a `task/<ID>` worktree branch and merge to `main`. `bin/*` wrappers are
+re-installed by each userland/metal2 build.
 
 ## How it works
 
-- `env.sh` paths: `~/redfin-build/{toolchain,src,work}` in WSL (ext4). Apple SDKs: the iPhoneOS 27 / MacOSX 27 SDKs
+- `env.sh` paths: `~/redfin27-build/{src,work}` in WSL (ext4), reusing `~/redfin-build/toolchain` when present (else
+  `~/redfin27-build/toolchain`). Apple SDKs: the iPhoneOS 27 / MacOSX 27 SDKs
   `xtool setup` extracted from the user's Xcode 27 .xip into `~/.swiftpm/swift-sdks/darwin.artifactbundle`.
 - **xnu** (`xnu.sh`): UniXNU's Linux toolchain (github.com/UniXNU/UniXNU `scripts/linux`, BSD-2-Clause-Patent, pinned
   in `env.sh`; built by `setup.sh`/`tc.py` without root): clang 24 with `__builtin_xnu_type_*`

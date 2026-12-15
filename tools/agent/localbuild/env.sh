@@ -1,6 +1,6 @@
 # Sourced by setup.sh and build.sh: where everything lives on the build host.
-BR=${BR:-$HOME/redfin-build}          # all local build state (ext4, not /mnt/c: much faster)
-TC=$BR/toolchain                      # toolchain prefix (UniXNU layout: CommandLineTools/usr, XcodeDefault.xctoolchain/usr)
+BR=${BR:-$HOME/redfin27-build}        # all local build state (ext4, not /mnt/c: much faster)
+TC=${TC:-$([ -d "$HOME/redfin-build/toolchain" ] && echo "$HOME/redfin-build/toolchain" || echo "$BR/toolchain")}  # reuse existing toolchain if present
 SRC=$BR/src                           # source checkouts (the repo, UniXNU, Apple OSS, Mesa, ...)
 WORK=$BR/work                         # per-target build trees
 CLT=$TC/CommandLineTools/usr
@@ -8,7 +8,7 @@ XCT=$TC/XcodeDefault.xctoolchain/usr
 LBIN=$TC/lb-bin                       # our wrappers (xcrun, codesign, plutil, nm, strip, ios-cc, ...), from localbuild/bin
 JOBS=${JOBS:-$(nproc)}
 # Builds fetch REF from the local repo, so any local branch builds without a push or a bundle (2026-11-30, INT-01).
-REPO_URL=${REPO_URL:-$HOME/ios-redfin}
+REPO_URL=${REPO_URL:-$HOME/ios27-redfin}
 UNIXNU_URL=https://github.com/UniXNU/UniXNU.git
 UNIXNU_COMMIT=ae687009348296e97e49ce6e925795044f363ce6   # scripts/linux (BSD-2-Clause-Patent), 2026-10-26
 # Apple SDKs from xtool (Xcode .xip extracted by `xtool setup`)

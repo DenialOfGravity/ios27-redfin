@@ -430,7 +430,7 @@ class Runner:
         if r.returncode != 0 or os.path.getsize(local + '.part') != size:
             self.log(f'pull: ssh gave {os.path.getsize(local + ".part")} of {size} bytes: file server instead')
             how = 'files'
-            subprocess.run([sys.executable, '-I', os.path.join(os.path.expanduser(os.environ.get('REPO', '~/ios-redfin')),
+            subprocess.run([sys.executable, '-I', os.path.join(os.path.expanduser(os.environ.get('REPO', '~/ios27-redfin')),
                             'tools', 'flame-files.py'), 'get', remote, local + '.part'], timeout=900, check=False)
             if os.path.getsize(local + '.part') != size:
                 raise Stop('pull failed (size mismatch)')

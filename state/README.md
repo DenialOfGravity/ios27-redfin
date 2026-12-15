@@ -15,7 +15,7 @@ phone and fixes the difference. The phone is not the source of truth any more; t
 | `state apply --only-new` | only paths that do not exist yet; nothing overwritten, nothing restarted |
 | `state set KEY VALUE --temp` | an experiment: `kern.sweet_x 3` (sctl now) or `/var/local/cell.on:p2keep 3` (rewrites that token/line, restart the reader yourself). Recorded in `PF/state/temp-overrides.json`; `diff` lists it as `temp`, and as `temp-lost` after a reboot |
 | `state revert KEY` / `state revert all` | back to the manifest value |
-| `state promote KEY --manifest ~/wt/BR/state/redfin.toml` | writes the temp value into a manifest file; commit it on the task branch |
+| `state promote KEY --manifest ~/wt27/BR/state/redfin.toml` | writes the temp value into a manifest file; commit it on the task branch |
 | `state snapshot [LABEL]` | dated dump + diff + summary in `PF/state/snapshots/`; prints the line for the status doc |
 | `state summary` | the manifest in a few lines (what KNOWN-GOOD.txt used to say) |
 | `state adopt --out FILE` | writes the phone's current state as a manifest (bootstrap or a deliberate re-baseline); unknown provenance shows as `source = "unknown"` |
@@ -24,7 +24,7 @@ phone and fixes the difference. The phone is not the source of truth any more; t
 
 Which manifest: `state/redfin.toml` on the local `main` (`git:main:state/redfin.toml`, automatically composed with active `PF/state/overlays/*.json` during `state diff` unless `--against-main` is passed), or `--manifest PATH|git:REF:PATH`
 on the command line: a task tests its own with `git:task/<ID>:state/redfin.toml` (committed) or
-`~/wt/<ID>/state/redfin.toml` (the working file). Nothing goes through GitHub; it merges into main with the task.
+`~/wt27/<ID>/state/redfin.toml` (the working file). Nothing goes through GitHub; it merges into main with the task.
 
 ## Manifest sections
 
@@ -32,7 +32,7 @@ on the command line: a task tests its own with `git:task/<ID>:state/redfin.toml`
   kernel_dir/branch/sha, `kernel_uuid` (= `kern.uuid` on the phone; `diff` checks it and `kern.bootargs`),
   cmdline_file. Not applied: booting is `cycle`/`boot`.
 - `[flashed]` the boot slot: what a power press or a reset boots. Same keys + `flashed` (date). Changes only when the
-  owner flashes; record it with `pa flashed NAME --manifest ~/wt/ID/state/redfin.toml`, commit, merge (`pa flashed`
+  owner flashes; record it with `pa27 flashed NAME --manifest ~/wt27/ID/state/redfin.toml`, commit, merge (`pa27 flashed`
   alone shows the live record in `PF/state/flashed-boot.json` and whether main's manifest agrees). `diff` reports a
   `[flashed]` older than `[boot]` as information (`flashed`), not drift, and names the fallback when the phone runs
   it instead of the baseline (after a reset).

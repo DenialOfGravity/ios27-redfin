@@ -26,9 +26,9 @@
   state.py index                     (re)build PF/state/build-index.json: sha256 -> builds/... (SHA256SUMS, agent/stage)
 
 Common options: --manifest SPEC (a file, or git:REF:PATH in the local repo; default git:main:state/redfin.toml;
-a task tests its own with git:task/ID:state/redfin.toml or ~/wt/ID/state/redfin.toml: no push needed), --via agent|direct (default: direct inside the phone agent, which sets
+a task tests its own with git:task/ID:state/redfin.toml or ~/wt27/ID/state/redfin.toml: no push needed), --via agent|direct (default: direct inside the phone agent, which sets
 PHONE_AGENT_INSIDE=1; agent from anywhere else: requests through PF/agent/inbox like any Claude request).
-Environment: PF (project folder, from $PF / ~/.config/ios-redfin/env), REPO (default ~/ios-redfin).
+Environment: PF (project folder, from $PF / ~/.config/ios27-redfin/env), REPO (default ~/ios27-redfin).
 Nothing personal is stored: the dump never carries secret files' contents nor PIN/ICCID/IMSI-like lines.
 """
 import argparse, base64, copy, datetime, fnmatch, gzip, hashlib, json, os, plistlib, re, shlex, shutil, struct, subprocess, sys, time
@@ -44,7 +44,7 @@ import palock
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.realpath(__file__)))
 from pf_env import get_pf
 PF = get_pf()
-REPO = os.path.expanduser(os.environ.get('REPO', '~/ios-redfin'))
+REPO = os.path.expanduser(os.environ.get('REPO', '~/ios27-redfin'))
 STATE = os.path.join(PF, 'state')
 OVERLAYS_DIR = os.path.join(STATE, 'overlays')
 OVERLAY_BASE = os.path.join(OVERLAYS_DIR, '_base.json')
@@ -1741,7 +1741,7 @@ def cmd_revert(m, tp, keys):
 
 def cmd_promote(spec, keys):
     if not spec or spec.startswith('git:'):
-        die('promote edits a manifest FILE: --manifest ~/wt/BRANCH/state/redfin.toml (then commit + push it)')
+        die('promote edits a manifest FILE: --manifest ~/wt27/BRANCH/state/redfin.toml (then commit + push it)')
     m = load_manifest(spec)
     temp = load_temp()
     for k in keys:
@@ -2403,7 +2403,7 @@ def cmd_overlay(argv):
         task = a.task.strip()
         old_ov = load_overlay(task)
         if a.sub == 'add':
-            mspec = a.manifest or os.path.expanduser(f'~/wt/{task}/state/redfin.toml')
+            mspec = a.manifest or os.path.expanduser(f'~/wt27/{task}/state/redfin.toml')
             task_m = load_manifest(mspec)
             delta = compute_delta(base_m, task_m)
             src_manifest = mspec

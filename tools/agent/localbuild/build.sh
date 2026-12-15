@@ -10,12 +10,12 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/env.sh"
 . "$(dirname "$(readlink -f "$0")")/../pf-env.sh"
-T=${1:?target}; REF=${2:-redfin-qol}
+T=${1:?target}; REF=${2:-main}
 if [ "$T" = xnu-tree ]; then
-	REF=${2:-xnu-main}; [ -n "${XNU_TREE_URL:-}" ] && REPO_URL=$XNU_TREE_URL
+	REF=${2:-main}; [ -n "${XNU_TREE_URL:-}" ] && REPO_URL=$XNU_TREE_URL
 fi
 case $REF in cam:*@*) export XNU_CAMERA_REF=${REF#cam:}; XNU_CAMERA_REF=${XNU_CAMERA_REF%%@*}; REF=${REF#*@};; esac
-MIRROR=$SRC/ios-redfin.git
+MIRROR=$SRC/ios27-redfin.git
 SLOT_TAG=$T
 
 if [ "$T" = xnu ] || [ "$T" = xnu-tree ]; then
@@ -66,7 +66,7 @@ case $REF in *.bundle/*) REPO_URL=$P/${REF%%.bundle/*}.bundle; REF=${REF#*.bundl
 	flock -w 120 7 || die "mirror fetch lock timeout"
 	[ -d "$MIRROR" ] || git init -q --bare "$MIRROR"
 	git -C "$MIRROR" fetch -q "$REPO_URL" "+$REF:refs/lb/$SLOT_TAG" || die "cannot fetch $REF"
-) 7>"$SRC/ios-redfin.mirror.lock" || exit 1
+) 7>"$SRC/ios27-redfin.mirror.lock" || exit 1
 SHA=$(git -C "$MIRROR" rev-parse "refs/lb/$SLOT_TAG")
 [ -d "$R/.git" ] || git clone -q --shared --no-checkout "$MIRROR" "$R"
 git -C "$R" fetch -q "$MIRROR" "$SHA" && git -C "$R" checkout -q -f "$SHA" && git -C "$R" clean -fdxq -e work/ || die "checkout $SHA"

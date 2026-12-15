@@ -17,7 +17,7 @@ Output P/NAME/: redfin-NAME.img, redfin-NAME.sha256, NAME.cmdline, mkpayload.log
 KLOG_PA, compiler, tool versions). Written to P/.NAME.tmp first and renamed at the end (a failure leaves no NAME).
 
 Tools: ~/redfin-build/tools/{mkbootimg,avb} (cloned there once, --depth 1), else tools/agent/vendor/{mkbootimg,avb}
-(vendored copies, Apache-2.0). mkpayload.py + adt.py: $MKPAYLOAD_DIR, else $REPO/tools (REPO default ~/ios-redfin).
+(vendored copies, Apache-2.0). mkpayload.py + adt.py: $MKPAYLOAD_DIR, else $REPO/tools (REPO default ~/ios27-redfin).
 """
 import gzip
 import hashlib
@@ -141,7 +141,7 @@ def main():
     mkb, mkb_ver = tool_dir('mkbootimg')
     avbd, avb_ver = tool_dir('avb')
     avbtool = os.path.join(avbd, 'avbtool.py')
-    mp_dir = os.environ.get('MKPAYLOAD_DIR') or os.path.join(os.path.expanduser(os.environ.get('REPO', '~/ios-redfin')), 'tools')
+    mp_dir = os.environ.get('MKPAYLOAD_DIR') or os.path.join(os.path.expanduser(os.environ.get('REPO', '~/ios27-redfin')), 'tools')
     mkpayload = os.path.join(mp_dir, 'mkpayload.py')
     if not os.path.exists(mkpayload) or not os.path.exists(os.path.join(mp_dir, 'adt.py')):
         die(f'!no mkpayload.py + adt.py in {mp_dir} (set MKPAYLOAD_DIR or REPO)')

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """track: task checkpoints and learnings, committed straight to main so every session sees them at once.
 
-Both are small append-only edits to files on main in the main checkout (~/ios-redfin, always on main), one writer at
+Both are small append-only edits to files on main in the main checkout (~/ios27-redfin, always on main), one writer at
 a time (flock), each its own commit touching only that file. Code changes stay on task branches.
 
   track.py tasks [--all]                         every task: state, owner, last activity, uncommitted files, STALE
@@ -23,7 +23,7 @@ Learnings are hints from working sessions, not verified documentation (docs/lear
 """
 import argparse, fcntl, glob, json, os, re, subprocess, sys, time
 
-REPO = os.path.expanduser(os.environ.get('REPO_MAIN', '~/ios-redfin'))
+REPO = os.path.expanduser(os.environ.get('REPO_MAIN', '~/ios27-redfin'))
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.realpath(__file__)))
 from pf_env import get_pf
 PF = get_pf()
@@ -339,7 +339,7 @@ TEMPLATE = '''# {id}: {title}
 |---|---|
 | State | todo |
 | Owner | unassigned |
-| Branch | `task/{id}` (worktree `~/wt/{id}`) |
+| Branch | `task/{id}` (worktree `~/wt27/{id}`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
 | Phone use | none / light / heavy |

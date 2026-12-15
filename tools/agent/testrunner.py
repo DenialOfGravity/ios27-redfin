@@ -37,7 +37,7 @@ import phonelog
 import train as train_mod
 
 PF = palock.pf_dir()
-REPO = os.path.expanduser(os.environ.get('REPO', '~/ios-redfin'))
+REPO = os.path.expanduser(os.environ.get('REPO', '~/ios27-redfin'))
 JOBS_DIR = os.path.join(PF, 'logs', 'jobs')
 R_KLOG_TS = re.compile(r'^\[\s*(\d+(?:\.\d+)?)\]\s?(.*)$')
 
@@ -265,7 +265,7 @@ def run_worker(job_id: str) -> int:
         # 1) Host build & secret-scan pre-flight (no phone lock!)
         blog = os.path.join(jdir, 'build.log')
         with open(blog, 'w') as bf:
-            wt_dir = os.path.expanduser(f'~/wt/{task}')
+            wt_dir = os.path.expanduser(f'~/wt27/{task}')
             if os.path.isdir(wt_dir):
                 sr = subprocess.run([sys.executable, os.path.join(HERE, 'secret-scan.py'), '--staged'],
                                     cwd=wt_dir, stdout=bf, stderr=subprocess.STDOUT)
@@ -289,7 +289,7 @@ def run_worker(job_id: str) -> int:
             suspended_overlays = True
 
         if spec.get('manifest') or layer in ('userland', 'hmetal', 'hmetal-mesa', 'metal2'):
-            mspec = spec.get('manifest') or os.path.expanduser(f'~/wt/{task}/state/redfin.toml')
+            mspec = spec.get('manifest') or os.path.expanduser(f'~/wt27/{task}/state/redfin.toml')
             if os.path.isfile(mspec) or mspec.startswith('git:'):
                 update_status(job_id, 'mounting', f'overlay add {task}')
                 mr = subprocess.run(

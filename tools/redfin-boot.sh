@@ -60,7 +60,7 @@ for a in "$@"; do
 done
 cmdline="$base $*"
 echo "$cmdline" > "$P/$name.cmdline"
-python3 -I tools/mkpayload.py "$kernel" "$P/redfin-hi.adt" "$P/$name.payload" --cmdline "$cmdline" --gpufw "${GPUFW:-/mnt/c/ClaudeProjects/iOS_Pixel5/ios-redfin-tree/ios-redfin/recon/fw}" >/dev/null
+python3 -I tools/mkpayload.py "$kernel" "$P/redfin-hi.adt" "$P/$name.payload" --cmdline "$cmdline" --gpufw "${GPUFW:-$P/fw-redfin}" >/dev/null
 shim/build.sh "$P/$name.payload" "$P/$name.img" >/dev/null
 if [ "${NOBOOT:-0}" = 1 ]; then
 	echo "$(date +%T) built $P/$name.img: $cmdline"

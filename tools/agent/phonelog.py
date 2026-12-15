@@ -428,7 +428,7 @@ def cmd_note(a):
     print('noted')
 
 
-REPO = os.environ.get('REPO') or os.path.expanduser('~/ios-redfin')
+REPO = os.environ.get('REPO') or os.path.expanduser('~/ios27-redfin')
 
 
 def manifest_flashed(ref='main'):
@@ -491,7 +491,7 @@ def cmd_flashed(a):
               + (f" (kern.uuid {f.get('uuid')}, set {hm(f.get('set'))})" if f.get('image') else ' (pa flashed NAME)'))
         if mf.get('image') and (mf.get('image') != f.get('image') or mf.get('kernel_uuid') != f.get('uuid')):
             print(f"  main's manifest [flashed] says {mf.get('image')} ({mf.get('kernel_uuid')}): they differ; record the real "
-                  f"one with pa flashed NAME --manifest ~/wt/ID/state/redfin.toml and merge")
+                  f"one with pa27 flashed NAME --manifest ~/wt27/ID/state/redfin.toml and merge")
         elif not mf.get('image'):
             print("  main's manifest has no [flashed] section yet")
         return
@@ -507,7 +507,7 @@ def cmd_flashed(a):
                                            'kernel_uuid': u, 'cmdline_file': cl, 'flashed': time.strftime('%Y-%m-%d')})
         print(f'  [flashed] written to {a.manifest}: commit it on your task branch and merge it')
     else:
-        print('  also record it in git: pa flashed NAME --manifest ~/wt/ID/state/redfin.toml (the [flashed] section), then merge')
+        print('  also record it in git: pa27 flashed NAME --manifest ~/wt27/ID/state/redfin.toml (the [flashed] section), then merge')
 
 
 def seed():

@@ -18,7 +18,7 @@ every command is in docs/tools.md; this file has the details that don't fit ther
   let multiple agents deploy overlays/trains and capture partitioned test outputs simultaneously.
 - Journal and checked boots (phonelog.py): `pa log`, `pa note`, `pa flashed`; `pa boot`/`cycle` verify the kernel by
   kern.uuid, the agent re-checks whenever iOS reappears, `pa snap` prints the result first. See `pa help start`.
-- The desktop relay drops a wsl__run reply after ~80 s: keep calls short or use start_job.
+- Installed as `~/bin/pa27` (symlink to `tools/agent/pa` in `~/ios27-redfin`, which stays on `main`). Runs natively inside WSL/Linux (`PA_MAX_LINES` output cap applies automatically when stdout is non-TTY and not piped/redirected).
 - `pa wake` (final 2026-11-19): no input within 15 s of a backboardd start (its pid's line in the hm starts file;
   PA_WAKE_BBD_QUIET=N changes it), since an early touch leaves SpringBoard hanging the screen; after the wake it checks
   kern.sweet_fb_frames moves within 3 s of a no-op swipe (an idle screen draws nothing), else one real power off/on (key 0, pause, key 0) and checks again;
@@ -34,7 +34,7 @@ every command is in docs/tools.md; this file has the details that don't fit ther
   once on purpose. `test PROC` arms /var/local/hmetal/trip-test: the next start trips with reason "test".
   Deliberate restarts (`sweetctl kill NAME`, render, respring) are not counted toward a trip: sweetctl notes them in
   /var/local/hmetal/intent/ first (backboardd and SpringBoard also intent/_ui, for the processes that go down with them).
-- Installed as ~/bin/pa (symlink to tools/agent/pa in ~/ios-redfin, which stays on main).
+- Installed as ~/bin/pa27 (symlink to tools/agent/pa in ~/ios27-redfin, which stays on main).
 
 ## pa session: free-form UI session recorder + slow-moment finder (2026-11-17)
 
@@ -42,7 +42,7 @@ every command is in docs/tools.md; this file has the details that don't fit ther
     pa session-stop                                   (or Ctrl-C in the session's terminal)
     python3 tools/agent/session-analyse.py DIR [--gap-ms 50] [--resp-ms 100] [--launch-ms 600] [--worst 15]
 
-- Run it in a WSL terminal (it lasts SECS + pull + analysis; through wsl__run use start_job). Wake the phone yourself
+- Run it in a WSL terminal (it lasts SECS + pull + analysis). Wake the phone yourself
   first: the session injects nothing, never wakes/sleeps the display, restarts nothing. It holds the phone lock and
   refuses while a cycle or another sweettrace runs. Use the phone between "RECORDING STARTED" and "STOPPED".
 - Trace (tools/agent/pa-session.sh writes a small dash script to /var/tmp/pa-sess-NAME/; session.log and
@@ -86,10 +86,10 @@ userdata/metadata, never wipe/format/decrypt, never write a partition. Backups: 
 
 
 ## 2026-11-26: low-context output (backup: pa.pre-ctx)
-- **Output cap**: when pa's stdout goes straight back to the WSL bridge (Claude's wsl__run), output over
+- **Output cap**: when pa's stdout goes straight back to a non-interactive caller (not a TTY, pipe, or file redirect), output over
   PA_MAX_LINES (200) is cut to head 100 + tail 100, lines to 300 chars, and saved in full to logs/pa-out/ACT-*.txt (path
-  printed). Pipes and redirects in scripts are never cut (the cap compares pa's stdout with the bridge shell's).
-  PA_FULL=1 turns it off. `help`, `session` are exempt. Implementation: tools/agent/pa-cap.py.
+  printed). Pipes and redirects in scripts are never cut (the cap compares pa's stdout with `$PPID`'s stdout).
+  PA_FULL=1 turns it off; PA_CAP=1 forces it on. `help`, `session` are exempt. Implementation: tools/agent/pa-cap.py.
 - **pa digest klog|FILE [--last S] [--after RE] [--grep RE] [--lines N] [--max N]** (tools/agent/logdigest.py): any
   log in ~30 lines: lines that differ only in numbers grouped with counts and time span, important ones first
   (counter-style "failed 0" doesn't count), most repeated, newest one-offs, then the path. [ts] logs are time-sorted

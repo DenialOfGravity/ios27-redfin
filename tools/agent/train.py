@@ -34,8 +34,8 @@ import palock
 import phonelog
 
 PF = palock.pf_dir()
-REPO = os.path.expanduser(os.environ.get('REPO', '~/ios-redfin'))
-BUILD_ROOT = os.path.expanduser(os.environ.get('BR', '~/redfin-build'))
+REPO = os.path.expanduser(os.environ.get('REPO', '~/ios27-redfin'))
+BUILD_ROOT = os.path.expanduser(os.environ.get('BR', '~/redfin27-build'))
 WORK_ROOT = os.path.join(BUILD_ROOT, 'work')
 SUBSYSTEMS_TOML = os.path.join(HERE, 'subsystems.toml')
 QUEUE_PATH = os.path.join(PF, 'state', 'train-queue.json')

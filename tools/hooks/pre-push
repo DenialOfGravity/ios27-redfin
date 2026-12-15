@@ -11,7 +11,7 @@ if [ -f "$REPO_ROOT/tools/agent/pf-env.sh" ]; then
 	# shellcheck source=../agent/pf-env.sh
 	. "$REPO_ROOT/tools/agent/pf-env.sh"
 fi
-P=${P:-${PF:-$HOME/ios-redfin-data}}
+P=${P:-${PF:-$HOME/ios27-redfin-data}}
 
 PRIV_RE='^xnu/patches/1257-|NOTES\.private|(^|/)private/(camera|store)/|(^|/)[^/]*launchd\.plist|^state/files/|(^|/)sweet_(cam_ife|icp_ipe)\.h$|(^|/)SweetFairPlay|(^|/)redfin-extract-fairplay\.py$|^phone/(appleid|sweetstore|installd)/|(^|/)(sweetfpdecrypt\.c|sweetadhocsign\.m|sweetipa\.m|ipainstall\.m|ipainstall-ents\.plist|org\.iosonpixel\.sweetipad\.plist)$|^tasks/STR-[0-9]+\.md$|^docs/learnings/(accounts|apsd|codesign|fairplay|ipatool|store)\.md$|(^|/)secrets/|\.(key|ipa|sinf|supf)$'
 zero=0000000000000000000000000000000000000000

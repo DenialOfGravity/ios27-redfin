@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Load local workspace settings (PF, WIFI_HOST) from env or ~/.config/ios-redfin/env."""
+"""Load local workspace settings (PF, WIFI_HOST) from env or ~/.config/ios27-redfin/env."""
 import os
 
-_ENV_FILE = os.path.expanduser("~/.config/ios-redfin/env")
+_ENV_FILE = os.path.expanduser("~/.config/ios27-redfin/env")
 _CACHE = None
 
 
@@ -37,7 +37,7 @@ def get_pf(default: str = "") -> str:
         v = get_env(k)
         if v:
             return v
-    return default or os.path.expanduser("~/ios-redfin-data")
+    return default or os.path.expanduser("~/ios27-redfin-data")
 
 
 def get_wifi_host(default: str = "") -> str:

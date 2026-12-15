@@ -1,7 +1,7 @@
 #!/bin/bash
 # phone-agent: lets Claude drive the phone from this WSL session through the shared project folder.
 #
-# Start once per session, in WSL:   bash ~/ios-redfin/tools/agent/phone-agent.sh
+# Start once per session, in WSL:   bash ~/ios27-redfin/tools/agent/phone-agent.sh
 # (asks for your sudo password once, for the USB network; Ctrl-C stops it).
 #
 # Claude writes one request per file into  $PF/agent/inbox/NAME.req  and
@@ -114,7 +114,7 @@
 set -uo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pf-env.sh"	# not $0: train.py sources this via bash -c
 T=${T:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)}	# tools/agent in the checkout
-REPO=${REPO:-$HOME/ios-redfin}
+REPO=${REPO:-$HOME/ios27-redfin}
 IN=$P/agent/inbox OUT=$P/agent/outbox
 mkdir -p "$IN" "$OUT" "$P/logs"
 USBIPD=$(command -v usbipd.exe || ls "/mnt/c/Program Files/usbipd-win/usbipd.exe" 2>/dev/null || true)
@@ -369,7 +369,7 @@ to_fastboot_any() {
 	date +%s > /tmp/pa-intentional-fb
 	if phone_up; then (cd "$REPO" && timeout 20 python3 -I tools/flame-cmd.py --wait 2 reboot) 2>&1 | tail -3; return 0; fi
 	local w; w=$(curl -s -m 2 localhost:8765/api/now 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["link"].get("wifi_host") or "")' 2>/dev/null)
-	w=${w:-${WIFI_HOST:?set WIFI_HOST in ~/.config/ios-redfin/env}}
+	w=${w:-${WIFI_HOST:?set WIFI_HOST in ~/.config/ios27-redfin/env}}
 	ping -c 1 -W 2 "$w" >/dev/null 2>&1 || { echo "to-fastboot: no USB and no answer on Wi-Fi $w"; return 1; }
 	echo "to-fastboot: no USB (boot from the flashed slot?): sweetctl reboot over Wi-Fi $w"
 	timeout 20 ssh -i ~/.ssh/redfin-claude -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 \
@@ -713,10 +713,10 @@ run_action() {	# one request line
 	putw)	# putw LOCAL REMOTE MODE: copy one file over Wi-Fi (ssh cat), hmt7
 		local l r m; read -r l r m <<<"$rest"
 		timeout 300 ssh -i ~/.ssh/redfin-claude -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-			-o ConnectTimeout=10 -o LogLevel=ERROR root@${WIFI_HOST:?set WIFI_HOST in ~/.config/ios-redfin/env} "cat > '$r.tmp' && chmod ${m:-644} '$r.tmp' && mv '$r.tmp' '$r' && wc -c '$r'" < "$l"; echo "local $(wc -c < "$l")";;
-	phonew)	# same as phone, over Wi-Fi (fallback when the USB link is down); host from WIFI_HOST (env or ~/.config/ios-redfin/env)
+			-o ConnectTimeout=10 -o LogLevel=ERROR root@${WIFI_HOST:?set WIFI_HOST in ~/.config/ios27-redfin/env} "cat > '$r.tmp' && chmod ${m:-644} '$r.tmp' && mv '$r.tmp' '$r' && wc -c '$r'" < "$l"; echo "local $(wc -c < "$l")";;
+	phonew)	# same as phone, over Wi-Fi (fallback when the USB link is down); host from WIFI_HOST (env or ~/.config/ios27-redfin/env)
 		timeout 300 ssh -i ~/.ssh/redfin-claude -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-			-o ConnectTimeout=10 -o LogLevel=ERROR root@${WIFI_HOST:?set WIFI_HOST in ~/.config/ios-redfin/env} "$rest";;
+			-o ConnectTimeout=10 -o LogLevel=ERROR root@${WIFI_HOST:?set WIFI_HOST in ~/.config/ios27-redfin/env} "$rest";;
 	pull)
 		local src dst gz d size t0 t1 got
 		read -r src dst gz <<<"$rest"
