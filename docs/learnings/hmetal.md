@@ -5,6 +5,7 @@ Hints from working sessions, not verified documentation: each entry says what wa
 ### L1 · 2026-12-15 18:20 · USR-04/gemini · r27-55 (B371D859) · observed
 iOS 27 RenderBox uber shaders (uber_vertex+fa16dhipa4 / fa17fipa4) are 15424-15488 fragment words, below the old 24576 HM_DENY_WORDS default. Lowering HM_DENY_WORDS default to 12288 specialises them to 64-448 words on first draw, but RenderBox clients (SpringBoard, iconservicesagent, WidgetRenderer_Default, SwiftUI apps) still trigger SMMU cb1 fsr=2 faults in RenderBox buffers (tracked in GPU-02), so HM_SHOWN is scoped to HM_POSTERS + SBRendererService (+ backboardd) by default.
 Evidence: r27-55 netlog-20261215-172809.txt (far=0 / 0x1100bb8240 / 0x1200778400 / 0x1263522fc0); c1bc163
+- CONTRADICTED 2026-12-15 21:54 by GPU-03/mcp on r27-55 (B371D859): Superseded by GPU-02 (66e5da4): RenderBox SMMU faults came from kChipA620 fibersPerSp=2048 (actual silicon: 4096) overflowing 1 MiB per-fiber pvtmem; HM_SHOWN now includes iconservicesagent, WidgetRenderer_Default, SpringBoard, and first-party apps.
 
 ### L2 · 2026-12-15 18:20 · USR-04/gemini · r27-55 (B371D859) · observed
 MercuryPosterExtension (iOS 27.3 3D Celosia wallpaper) needs HM_POSTERS in HM_SHOWN plus texture.cpp mapping kBGR10A2Unorm over 'BGRA' IOSurface to kBGRA8Unorm storage (otherwise poster textures sample black). If iconservicesagent ever caches broken/wireframe icons, clear /var/containers/Shared/SystemGroup/*/Library/Caches/com.apple.IconsCache/* (not just /var/mobile/Library/Caches/).
