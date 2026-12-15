@@ -552,6 +552,15 @@ PE_create_console(void)
 	 */
 	check_for_panic_log();
 
+#if defined(SWEET) && !XNU_TARGET_OS_OSX
+	/* iBoot hands a verbose (-v) boot a text-mode console (v_display 0); shim always passes 1. */
+	{
+		int verbose = 0;
+		if (PE_parse_boot_argn("-v", &verbose, sizeof(verbose))) {
+			PE_state.video.v_display = 0;
+		}
+	}
+#endif
 	if (PE_state.video.v_display) {
 		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
 	} else {
@@ -691,7 +700,15 @@ PE_init_panicheader()
 		return;
 	}
 
+#if defined(SWEET)
+	/* pram is mapped as Device memory via ml_io_map(); bzero() uses DC ZVA which faults on Device memory. */
+	volatile uint8_t *p = (volatile uint8_t *)panic_info;
+	for (size_t i = 0; i < sizeof(struct embedded_panic_header); i++) {
+		p[i] = 0;
+	}
+#else
 	bzero(panic_info, sizeof(struct embedded_panic_header));
+#endif
 
 	/*
 	 * The panic log begins immediately after the panic header -- debugger synchronization and other functions

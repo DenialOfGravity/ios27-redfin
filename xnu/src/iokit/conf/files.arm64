@@ -6,3 +6,11 @@ iokit/Kernel/IOPMrootDomain.cpp    					optional iokitcpp
 # SMP
 iokit/Kernel/arm/AppleARMSMP.cpp    					optional iokitcpp
 
+# SWEET (Pixel 5 SM7250) core boot drivers
+iokit/Kernel/arm/SweetPlatformExpert.cpp				optional iokitcpp
+iokit/Kernel/arm/SweetCPU.cpp						optional iokitcpp
+iokit/Kernel/arm/SweetEntitlements.cpp					optional iokitcpp
+iokit/Kernel/arm/SweetAMFI.cpp						optional iokitcpp
+iokit/Kernel/arm/SweetKeyStore.cpp					optional iokitcpp
+iokit/Kernel/arm/SweetFramebuffer.cpp					optional iokitcpp
+

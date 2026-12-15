@@ -312,7 +312,7 @@ typedef struct IOCircularDataQueueDescription {
 #else //  __has_feature(ptrauth_calls)
 #define OS_PTRAUTH_SIGNED_PTR(type)
 #define OS_PTRAUTH_SIGNED_PTR_AUTH_NULL(type)
-#define OS_PTRAUTH_DISCRIMINATOR(str) 0
+#define OS_PTRAUTH_DISCRIMINATOR(str) 0ULL
 #define __ptrauth_only __unused
 #endif // __has_feature(ptrauth_calls)
 #endif /* !KERNEL */

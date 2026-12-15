@@ -115,6 +115,7 @@ options		MOCKFS		# Boot from an executable	# <mockfs>
 options		FIFO		# fifo support			# <fifo>
 options		FDESC		# fdesc_fs support		# <fdesc>
 options		DEVFS		# devfs support			# <devfs>
+options		SWEET_HFS	# Built-in Apple OSS HFS (SWEET)	# <sweet_hfs>
 options		ROUTEFS		# routefs support		# <routefs>
 options		NULLFS		# nullfs support 		# <nullfs>
 options		BINDFS		# bindfs support 		# <bindfs>

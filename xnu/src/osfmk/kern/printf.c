@@ -922,10 +922,22 @@ vprintf(const char *fmt, va_list ap)
 #define sptm_serial_putc(c)
 #endif
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+extern void sweet_log_append(const char *c, int size);
+extern int disableConsoleOutput;
+#endif
+
 void
 consdebug_putc(char c)
 {
-	console_write_char(c);
+	if (!disableConsoleOutput) {
+		console_write_char(c);
+	}
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	else {
+		sweet_log_append(&c, 1);
+	}
+#endif
 
 	debug_putc(c);
 

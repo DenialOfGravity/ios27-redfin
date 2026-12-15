@@ -475,9 +475,25 @@ ml_feature_supported(uint64_t feature_bit)
  * Indicates whether we allow EL0 to read the virtual timebase (CNTVCT_EL0)
  * as a continuous time source (e.g. from mach_continuous_time)
  */
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+/* 1 = virtualize 19.2 MHz QTimer at 24 MHz (5/4 read, 4/5 decrementer, USER_TIMEBASE_NONE) */
+int sweet_tb24 = 0;
+
+static inline uint64_t
+sweet_tb_up(uint64_t hw)
+{
+	return __probable(sweet_tb24) ? hw + (hw >> 2) : hw;
+}
+#endif
+
 boolean_t
 user_cont_hwclock_allowed(void)
 {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (sweet_tb24) {
+		return FALSE;   /* EL0 cannot scale the 19.2 MHz counter */
+	}
+#endif
 #if HAS_CONTINUOUS_HWCLOCK
 	return TRUE;
 #else
@@ -499,6 +515,11 @@ user_cont_hwclock_allowed(void)
 uint8_t
 user_timebase_type(void)
 {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (sweet_tb24) {
+		return USER_TIMEBASE_NONE;      /* EL0 reads trap to sleh.c for 5/4 scaling */
+	}
+#endif
 #if HAS_ACNTVCT
 	return USER_TIMEBASE_NOSPEC_APPLE;
 #elif HAS_APPLE_GENERIC_TIMER
@@ -1154,6 +1175,21 @@ ml_parse_cpu_topology(void)
 	const boolean_t cpus_boot_arg_present = PE_parse_boot_argn("cpus", &cpu_boot_arg, sizeof(cpu_boot_arg));
 	const boolean_t cpumask_boot_arg_present = PE_parse_boot_argn("cpumask", &cpumask_boot_arg, sizeof(cpumask_boot_arg));
 
+#if defined(SWEET)
+	/* Opt in to SMP: cpus=N (N <= SWEET_SMP_MAX_CPUS; cores 6-7 are the A76s). */
+	if (!cpus_boot_arg_present || cpu_boot_arg == 0) {
+		cpu_boot_arg = 1;
+	}
+	if (cpu_boot_arg > SWEET_SMP_MAX_CPUS) {
+		cpu_boot_arg = SWEET_SMP_MAX_CPUS;
+	}
+#endif
+#if defined(SWEET_AMP)
+	uint32_t sweet_amp_on = 1, sweet_amp_first_p = SWEET_AMP_FIRST_P;
+	PE_parse_boot_argn("sweetamp", &sweet_amp_on, sizeof(sweet_amp_on));
+	PE_parse_boot_argn("sweetampp", &sweet_amp_first_p, sizeof(sweet_amp_first_p));
+#endif
+
 	// The cpus=N and cpumask=N boot args cannot be used simultaneously. Flag this
 	// so that we trigger a panic later in the boot process, once serial is enabled.
 	if (cpus_boot_arg_present && cpumask_boot_arg_present) {
@@ -1229,6 +1265,13 @@ ml_parse_cpu_topology(void)
 		cpu->cluster_type = CLUSTER_TYPE_SMP;
 
 		int cluster_type = (int)ml_readprop(child, "cluster-type", 0);
+#if defined(SWEET_AMP)
+		if (!sweet_amp_on) {
+			cluster_type = 0;
+		} else if (cluster_type != 'E' && cluster_type != 'P') {
+			cluster_type = ((cpu->phys_id >> 8) >= sweet_amp_first_p) ? 'P' : 'E';
+		}
+#endif
 		if (cluster_type == 'E') {
 			cpu->cluster_type = CLUSTER_TYPE_E;
 		} else if (cluster_type == 'M') {
@@ -1289,10 +1332,17 @@ ml_parse_cpu_topology(void)
 		}
 #endif
 
+#if defined(SWEET)
+		/* Aff1 encodes the core on SM7250, not an Apple cluster ID. */
+		cpu->die_cluster_id = (int)ml_readprop(child, "die-cluster-id", 0);
+		cluster->die_cluster_id = cpu->die_cluster_id;
+		cpu->cluster_core_id = (int)ml_readprop(child, "cluster-core-id", cpu->phys_id >> 8);
+#else
 		cpu->die_cluster_id = (int)ml_readprop(child, "die-cluster-id", MPIDR_CLUSTER_ID(cpu->phys_id));
 		cluster->die_cluster_id = cpu->die_cluster_id;
 
 		cpu->cluster_core_id = (int)ml_readprop(child, "cluster-core-id", MPIDR_CPU_ID(cpu->phys_id));
+#endif
 
 		cpu->cpu_pset_id = PSET_ID_INVALID; /* initialized by ml_bootstrap_processors() */
 
@@ -2476,6 +2526,13 @@ ml_set_decrementer(uint32_t dec_value)
 	assert(ml_get_interrupts_enabled() == FALSE);
 	cdp->cpu_decrementer = dec_value;
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/* Convert 24 MHz kernel ticks to 19.2 MHz hardware decrementer ticks (round up: never early). */
+	if (sweet_tb24) {
+		dec_value = (uint32_t)(((uint64_t)dec_value * 4 + 4) / 5);
+	}
+#endif
+
 	if (cdp->cpu_set_decrementer_func) {
 		cdp->cpu_set_decrementer_func(dec_value);
 	} else {
@@ -2490,7 +2547,11 @@ ml_set_decrementer(uint32_t dec_value)
 static inline uint64_t
 speculative_timebase(void)
 {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	return sweet_tb_up(__builtin_arm_rsr64(KERNEL_CNTVCT_EL0));
+#else
 	return __builtin_arm_rsr64(KERNEL_CNTVCT_EL0);
+#endif
 }
 
 /**
@@ -2502,7 +2563,11 @@ static inline uint64_t
 nonspeculative_timebase(void)
 {
 #if   __ARM_ARCH_8_6__
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	return sweet_tb_up(__builtin_arm_rsr64(KERNEL_CNTVCTSS_EL0));
+#else
 	return __builtin_arm_rsr64(KERNEL_CNTVCTSS_EL0);
+#endif
 #else
 	// ISB required by ARMV7C.b section B8.1.2 & ARMv8 section D6.1.2
 	// "Reads of CNT[PV]CT[_EL0] can occur speculatively and out of order relative
@@ -2619,6 +2684,13 @@ ml_get_decrementer(void)
 		assert(wide_val == (uint64_t)dec);
 	}
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/* Convert remaining positive 19.2 MHz ticks back to 24 MHz kernel ticks. */
+	if (sweet_tb24 && (int32_t)dec > 0) {
+		dec += dec / 4;
+	}
+#endif
+
 	return dec;
 }
 
@@ -2676,6 +2748,12 @@ _enable_timebase_event_stream(uint32_t bit_index)
 	}
 
 	uint64_t cntkctl = __builtin_arm_rsr64(KERNEL_CNTKCTL_EL1);
+
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/* Clear any EL0 timer access bits left enabled by the bootloader/hypervisor before applying policy. */
+	cntkctl &= ~(uint64_t)(CNTKCTL_EL1_EVENTI_MASK | CNTKCTL_EL1_PL0PCTEN | CNTKCTL_EL1_PL0VCTEN |
+	    CNTKCTL_EL1_PL0VTEN | CNTKCTL_EL1_PL0PTEN);
+#endif
 
 	cntkctl |= (bit_index << CNTKCTL_EL1_EVENTI_SHIFT);
 	cntkctl |= CNTKCTL_EL1_EVNTEN;
@@ -2762,6 +2840,11 @@ wfe_timeout_configure(void)
 		events_per_sec = USEC_PER_SEC;
 	}
 	ticks_per_sec = gPEClockFrequencyInfo.timebase_frequency_hz;
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (sweet_tb24) {
+		ticks_per_sec = gPEClockFrequencyInfo.dec_clock_rate_hz;
+	}
+#endif
 	ticks_per_event = ticks_per_sec / events_per_sec;
 
 	/* Bit index of next power of two greater than ticks_per_event */

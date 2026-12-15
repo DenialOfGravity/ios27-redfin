@@ -1,5 +1,5 @@
 #!/bin/bash
-# xnu.sh REPO OUT: the SWEET kernel (xnu-8796.141.3 + REPO/xnu/patches, DEVELOPMENT ARM64 SWEET) on Linux.
+# xnu.sh REPO OUT: the SWEET kernel (xnu-12377.121.6 in REPO/xnu/src, DEVELOPMENT ARM64 SWEET) on Linux.
 # The steps of .github/workflows/xnu.yml (blacktop/darwin-xnu-build build.sh at its pinned commit), with UniXNU's Linux
 # toolchain (setup.sh xnu-tools) in place of Xcode: patched clang, cctools ld64, mig, iig-port, xcrun/plutil shims.
 # State in $WORK/xnu: xnu/ (patched source; only files whose content changed are rewritten, so make is
@@ -12,7 +12,7 @@ X=${XNU_SLOT_DIR:-$WORK/xnu}
 SDK=${XNU_SDK_DIR:-$WORK/xnu-sdk}
 DST=$X/dst
 FR=$SDK
-XNU_TAG=xnu-8796.141.3 MACOS_VERSION=13.5 RC_DARWIN_KERNEL_VERSION=22.6.0
+XNU_TAG=xnu-12377.121.6 MACOS_VERSION=26.5 RC_DARWIN_KERNEL_VERSION=25.5.0
 KERNEL_CONFIG=DEVELOPMENT ARCH_CONFIG=ARM64 MACHINE_CONFIG=SWEET
 DXB_REPO=https://github.com/blacktop/darwin-xnu-build DXB_SHA=663906528d1cd5ea8fde7de6f16de73db9511549
 RELEASE_URL=https://raw.githubusercontent.com/apple-oss-distributions/distribution-macOS/macos-135/release.json
@@ -34,11 +34,11 @@ if [ -n "${XNU_SLOTS:-}" ] && [ -z "${JOBS_FIXED:-}" ]; then
 fi
 
 # Linux xcrun/clang setup (UniXNU scripts/linux): xcrun -show-sdk-path = per-slot $DST; clang = ccache-wrapped patched clang
-export LB_MODE=xnu LB_TC=$TC UNIXNU_SDKROOT=$DST UNIXNU_SDK_VERSION=14.0 PLATFORM=MacOSX
+export LB_MODE=xnu LB_TC=$TC UNIXNU_SDKROOT=$DST UNIXNU_SDK_VERSION=26.0 PLATFORM=MacOSX
 export XNU_REAL_CLANG="$XNU_CLANG" CCACHE_BASEDIR="$X"
 if [ -x "$LBIN/xnu-clang-ccache" ]; then export CROSS_CLANG="$LBIN/xnu-clang-ccache"
 else export CROSS_CLANG="$XNU_CLANG"; fi
-export DARWIN_TRIPLE=arm64-apple-macos14.0
+export DARWIN_TRIPLE=arm64-apple-macos26.0
 # + diagnostics that clang 21+ makes errors by default and Xcode 15's clang (CI) only warns about
 # -mcpu=generic: for an arm64-apple-macos triple upstream clang picks target-cpu apple-m1 whatever -march says, and the
 # backend then uses M1-only instructions (RCPC2 stlur in firehose_buffer_stream_chunk_install, ldapr, udot, xpaclri):
@@ -49,11 +49,14 @@ export PATH="$TC/xnu-bin:$CLT/bin:$XCT/bin:$PATH"
 ln -sf "$(command -v python3)" "$TC/xnu-bin/python"	# tools/lldbmacros scripts run `env python`
 
 tag_of() {	# project -> its tag in macOS 13.5's release.json
-	[ -s "$SRC/macos-135.json" ] || curl -fsSL "$RELEASE_URL" -o "$SRC/macos-135.json" || die "release.json"
-	python3 -c "import json,sys;print([p['tag'] for p in json.load(open(sys.argv[1]))['projects'] if p['project']==sys.argv[2]][0])" "$SRC/macos-135.json" "$1"
+	local j=$SRC/macos-135.json
+	[ -s "$j" ] || [ ! -s "$HOME/redfin-build/src/macos-135.json" ] || cp "$HOME/redfin-build/src/macos-135.json" "$j"
+	[ -s "$j" ] || curl -fsSL "$RELEASE_URL" -o "$j" || die "release.json"
+	python3 -c "import json,sys;print([p['tag'] for p in json.load(open(sys.argv[1]))['projects'] if p['project']==sys.argv[2]][0])" "$j" "$1"
 }
-apple() {	# project -> $SRC/<project>-<tag> (shallow clone at the 13.5 tag)
+apple() {	# project -> $SRC/<project>-<tag> (reuse read-only cache in ~/redfin-build/src if present)
 	local tag; tag=$(tag_of "$1") || exit 1
+	if [ -d "$HOME/redfin-build/src/$tag/.git" ]; then echo "$HOME/redfin-build/src/$tag"; return 0; fi
 	local d=$SRC/$tag
 	[ -d "$d/.git" ] || git clone -q --depth 1 --branch "$tag" "https://github.com/apple-oss-distributions/$1.git" "$d" || die "clone $1 $tag"
 	echo "$d"
@@ -81,7 +84,7 @@ ovl=$(overlay_list); echo "${ovl:-none}" > "$OUT/PRIVATE-OVERLAY.txt"
 # ---- 1. patched source ----
 PREP=$X/prep
 if [ -n "${XNU_TREE:-}" ]; then
-	# xnu-tree: the source is a git tree (ios-redfin branch xnu-main) with every change committed; no patching here.
+	# xnu-tree: the source is a git tree (ios27-redfin xnu/src) with every change committed; no patching here.
 	# Only the macOS SDK's TargetConditionals.h is added (not in git: the staged libpthread and HFS include it).
 	rm -rf "$PREP"; mkdir -p "$PREP/xnu"
 	git -C "$XNU_TREE" archive "HEAD${XNU_TREE_PATH:+:$XNU_TREE_PATH}" | tar x -C "$PREP/xnu" || die "xnu tree: git archive"
@@ -94,6 +97,16 @@ if [ -n "${XNU_TREE:-}" ]; then
 		(cd "$PREP/xnu" && git apply "$p") || die "private overlay $(basename "$p") does not apply on the tree"
 	done; fi
 	say "private overlay: ${ovl:-none}"
+elif [ -f "$R/xnu/src/Makefile" ]; then
+	# Direct working-tree sync (e.g. local dev iteration in a worktree before committing)
+	mkdir -p "$X/xnu"
+	say "source: worktree $R/xnu/src"
+	rsync -rlc --no-times --delete --exclude .git --itemize-changes "$R/xnu/src/" "$X/xnu/" | grep -v '^\.' | head -60 || true
+	for d in bsd/pthread/sweet_libpthread bsd/sweet_hfs; do
+		[ -d "$X/xnu/$d" ] || continue
+		cp "$MAC_SDK/usr/include/TargetConditionals.h" "$X/xnu/$d/" 2>/dev/null || cp "$TC/TargetConditionals.h" "$X/xnu/$d/" || die "TargetConditionals.h"
+	done
+	PREP=""
 else
 PRISTINE=$(apple xnu)
 [ "$(basename "$PRISTINE")" = "$XNU_TAG" ] || die "13.5's xnu is $(basename "$PRISTINE"), expected $XNU_TAG"
@@ -190,8 +203,10 @@ PY
 ) || die "patching failed"
 fi
 mkdir -p "$X/xnu"
-say "sync into $X/xnu (changed files only):"
-rsync -rlc --no-times --delete --exclude .git --itemize-changes "$PREP/xnu/" "$X/xnu/" | grep -v '^\.' | head -60 || true
+if [ -n "$PREP" ]; then
+	say "sync into $X/xnu (changed files only):"
+	rsync -rlc --no-times --delete --exclude .git --itemize-changes "$PREP/xnu/" "$X/xnu/" | grep -v '^\.' | head -60 || true
+fi
 if [ "${XNU_CLEAN:-0}" = 1 ]; then rm -rf "$X/build"; fi
 rm -rf "$X"/build/xnu.obj/kernel.* "$DST"/System/Library/Kernels/kernel.*
 
@@ -253,6 +268,7 @@ MEM=$(( $(getconf _PHYS_PAGES) * $(getconf PAGE_SIZE) ))
 			-o "$SDK/usr/local/include/os/$(basename "$h")" "$h"; done
 		unifdef -DKERNEL=1 -DOS_FIREHOSE_SPI=1 -DOS_VOUCHER_ACTIVITY_SPI_TYPES=1 -UOS_VOUCHER_ACTIVITY_SPI \
 			-o "$SDK/usr/local/include/kernel/os/firehose_buffer_private.h" "$LD_/os/firehose_buffer_private.h"
+		[ -f "$LD_/src/firehose/firehose_types.defs" ] && cp "$LD_/src/firehose/firehose_types.defs" "$SDK/usr/local/include/kernel/os/firehose_types.defs"
 		xcrun clang -std=gnu11 -Os -g -mkernel -nostdinc -Wno-packed -DKERNEL=1 -DDISPATCH_USE_DTRACE=0 \
 			-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1 -DOS_ATOMIC_CONFIG_STARVATION_FREE_ONLY=0 \
 			-I"$LD_" -I"$SDK/System/Library/Frameworks/Kernel.framework/PrivateHeaders" \
@@ -263,20 +279,24 @@ MEM=$(( $(getconf _PHYS_PAGES) * $(getconf PAGE_SIZE) ))
 	fi
 	if [ ! -f "$SDK/usr/local/lib/kernel/libcc_kext.a" ]; then
 		say "xnu-sdk: libcc_kext.a"
-		L=$SRC/linux-cc_kext; mkdir -p "$L/obj"
-		for spec in "llvm-project https://github.com/llvm/llvm-project $LLVM_COMMIT compiler-rt/lib/profile compiler-rt/include/profile" \
-		            "Libc https://github.com/apple-oss-distributions/Libc.git $LIBC_COMMIT include"; do
-			set -- $spec; d=$L/$1
-			[ "$(git -C "$d" rev-parse HEAD 2>/dev/null)" = "$3" ] && continue
-			rm -rf "$d"; git init -q "$d"; git -C "$d" sparse-checkout set --no-cone "${@:4}"
-			git -C "$d" fetch -q --depth 1 --filter=blob:none "$2" "$3" && git -C "$d" checkout -q FETCH_HEAD || die "fetch $1"
-		done
+		L=$SRC/linux-cc_kext; LOBJ=$SDK/build-cc_kext; mkdir -p "$LOBJ"
+		if [ -d "$HOME/redfin-build/src/linux-cc_kext/llvm-project/compiler-rt/lib/profile" ] && [ -d "$HOME/redfin-build/src/linux-cc_kext/Libc/include" ]; then
+			L=$HOME/redfin-build/src/linux-cc_kext
+		else
+			for spec in "llvm-project https://github.com/llvm/llvm-project $LLVM_COMMIT compiler-rt/lib/profile compiler-rt/include/profile" \
+			            "Libc https://github.com/apple-oss-distributions/Libc.git $LIBC_COMMIT include"; do
+				set -- $spec; d=$L/$1
+				[ "$(git -C "$d" rev-parse HEAD 2>/dev/null)" = "$3" ] && continue
+				rm -rf "$d"; git init -q "$d"; git -C "$d" sparse-checkout set --no-cone "${@:4}"
+				git -C "$d" fetch -q --depth 1 --filter=blob:none "$2" "$3" && git -C "$d" checkout -q FETCH_HEAD || die "fetch $1"
+			done
+		fi
 		objs=()
 		for n in InstrProfiling InstrProfilingBuffer InstrProfilingPlatformDarwin InstrProfilingWriter InstrProfilingInternal InstrProfilingVersionVar; do
 			xcrun clang -isysroot "$SDK" -mkernel -DKERNEL_USE -O3 -fPIC -w -I "$L/llvm-project/compiler-rt/include" \
 				-I "$SDK/System/Library/Frameworks/Kernel.framework/Headers" -idirafter "$L/Libc/include" \
-				-idirafter "$X/xnu/libsyscall/wrappers" -idirafter "$MAC_SDK/usr/include" -c "$L/llvm-project/compiler-rt/lib/profile/$n.c" -o "$L/obj/$n.o" || die "cc_kext $n"
-			objs+=("$L/obj/$n.o")
+				-idirafter "$X/xnu/libsyscall/wrappers" -idirafter "$MAC_SDK/usr/include" -c "$L/llvm-project/compiler-rt/lib/profile/$n.c" -o "$LOBJ/$n.o" || die "cc_kext $n"
+			objs+=("$LOBJ/$n.o")
 		done
 		xcrun libtool -static -o "$SDK/usr/local/lib/kernel/libcc_kext.a" "${objs[@]}" || die libtool
 	fi

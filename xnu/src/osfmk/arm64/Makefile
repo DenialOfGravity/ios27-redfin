@@ -56,6 +56,7 @@ EXPORT_MD_LIST = \
 	asm.h \
 	speculation.h \
 	static_if.h \
+	sweet_early.h \
 	tlb.h \
 	pal_hibernate.h \
 	mte.h \

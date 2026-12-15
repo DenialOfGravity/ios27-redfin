@@ -15,7 +15,11 @@
 #include <pexpert/arm/consistent_debug.h>
 #include <pexpert/arm/protos.h>
 
+#if defined(SWEET)
+#define BOOT_LINE_LENGTH 608
+#else
 #define BOOT_LINE_LENGTH 1024
+#endif
 
 /*
  * Video information..

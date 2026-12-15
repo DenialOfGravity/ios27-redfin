@@ -275,9 +275,20 @@ _cnputc(char c, bool poll)
  *             waiting for an interrupt when the hardware device isn't ready
  * @param size The number of characters to print to the console.
  */
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+extern void sweet_log_append(const char *c, int size);  /* bsd/dev/sweet_ufs.c */
+int sweet_console_muted;
+#endif
+
 static inline void
 _cnputs(char *c, int size, bool poll)
 {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	sweet_log_append(c, size);
+	if (sweet_console_muted && !panic_active()) {
+		return;
+	}
+#endif
 	if (disableConsoleOutput) {
 		return;
 	}

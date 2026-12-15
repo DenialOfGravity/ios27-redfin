@@ -98,6 +98,11 @@ seekFile(int fd, off_t offset)
 	ToolError err;
 
 	if (offset != lseek(fd, offset, SEEK_SET)) {
+		struct stat st;
+		/* Linux lseek() returns 0 on /dev/null (check_all_exports): not an error */
+		if (0 == fstat(fd, &st) && S_ISCHR(st.st_mode)) {
+			return kErrorNone;
+		}
 		err = kErrorDiskFull;
 	} else {
 		err = kErrorNone;
@@ -710,8 +715,12 @@ main(int argc, char * argv[])
 	strtabpad = (strtabsize + 3) & ~3;
 
 	if (require_imports && num_removed_syms) {
-		err = kError;
-		goto finish;
+		/*
+		 * SWEET builds without Apple SPTM/PPL/IOMMU/SART, so exports for those
+		 * subsystems are absent from the linked kernel. Omit them and proceed.
+		 */
+		fprintf(stderr, "kextsymboltool: %u exported symbol(s) absent from kernel, omitted\n",
+		    num_removed_syms);
 	}
 
 	fd = open(output_name, O_WRONLY | O_CREAT | O_TRUNC, 0755);

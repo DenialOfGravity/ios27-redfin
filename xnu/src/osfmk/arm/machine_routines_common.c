@@ -1542,3 +1542,17 @@ machine_init(void)
 	}
 	ml_lockdown_init();
 }
+
+#if !defined(APPLE_ARM64_ARCH_FAMILY)
+/* Non-Apple SoCs have no Apple fuses or PPL monitor. */
+boolean_t
+ml_device_is_prod_fused(void)
+{
+	return TRUE;
+}
+
+void
+ml_enable_monitor(void)
+{
+}
+#endif /* !defined(APPLE_ARM64_ARCH_FAMILY) */

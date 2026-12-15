@@ -123,7 +123,11 @@
 #include <kern/ext_paniclog.h>
 
 #if defined(__arm64__)
-#include <pexpert/pexpert.h> /* For gPanicBase */
+#include <pexpert/pexpert.h>
+#if defined(SWEET)
+#include <arm64/sweet_early.h>
+extern void sweet_ufs_crash_flush(const char *reason);
+#endif /* For gPanicBase */
 #include <arm/caches_internal.h>
 #include <arm/misc_protos.h>
 extern volatile struct xnu_hw_shmem_dbg_command_info *hwsd_info;
@@ -1255,6 +1259,11 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
 
 #if defined(__x86_64__) && (DEVELOPMENT || DEBUG)
 	read_lbr();
+#endif
+
+#if defined(SWEET)
+	sweet_early_panic(panic_format_str, panic_args);
+	sweet_ufs_crash_flush("panic");
 #endif
 
 	/* For very early panics before XNU serial initialization. */
