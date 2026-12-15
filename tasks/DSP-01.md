@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/DSP-01` (worktree `~/wt27/DSP-01`) |
 | Priority | tier 1 of 4 |
@@ -56,3 +56,13 @@ Port `~/ios-redfin`'s Pixel 5 display, surface, M2Scaler, touch, and physical bu
 - Porting requires invasive modifications to stock Apple IOKit/VM files that violate `KRN-03` diff hygiene without an isolated `Sweet*` hook.
 
 ## Result log
+
+- **2026-12-15:** Ported full `SweetFramebuffer.cpp` (12k LOC), `SweetDisplayMask.h`, `SweetTrace.h`, `sweet_fb_sysctl.c`, `SweetSurface.{h,cpp}` + `SweetSurfaceCoh.cpp`, `SweetM2Scaler.cpp`, `iokit/Kernel/arm/hid/` (`SweetHID.cpp`, `IOHIDEvent*`, `IOHIDResource.cpp`), `sweet_sects.c` (Pixel 5 Samsung S6SY79x touch), and `sweet_keys.c` from `~/ios-redfin/xnu/src/` onto `xnu-12377.121.6`.
+- **iOS 27 ABI updates applied:**
+  - `SweetFramebuffer.cpp`: `SwapEnd` (sel 5) accepts `0x588`/`0x6e0` with `+0x48` prefix offset; `publishModes()` emits Darwin 26/27 binary `ElementData` (80 B timing + 32 B color), `IsPreferred=true`, `DisplayAttributes`, and full `IOMFBDisplayRefresh`.
+  - `SweetSurface.cpp`: `methodInit` (sel 13) `0x28` struct (`version=1`), `returnSurface26` `0xc68` (`0x88` hdr + `20x0x98` planes), shared-page attachments shifted to `+0x34`, `VALUE_HEADER=12` (seed at `+4` on `CopyValue`, `binLen+12` at `+0x28`), `SetBulkAttachments` `0xa0` (22 fields) + Trap 9, Selector 54/Trap 8 (`CoreVideoBridgedKeys`), Selector 58/Traps 11-12 (`TransactionList`), lossless `'&BGA'`/`'&w3r'` -> `'BGRA'` remap, and binary property unserialization in `create()`.
+- **Diff hygiene:** `python3 tools/xnu-diff-audit.py --target task/DSP-01 --summary --check` PASS with **0 new modified Apple files** (`69/85` files, `2308/3000` churn).
+- **Live Pixel 5 verification (`r27-34` & `r27-35`, `kern.uuid D93871A2-0E79-3C62-8071-F326CDC4AB85`, `merge-check DSP-01: ok`):**
+  - `AppleCLCD`, `IOMobileFramebuffer`, `AppleARMBacklight`, `IOCoreSurfaceRoot`, `AppleM2ScalerCSCDriver`, `IOHIDResource`, `SweetHIDButtons`, and `SweetHIDTouch` all registered & matched.
+  - `backboardd` opened `IOMobileFramebufferUserClient` & `IOHIDEventServiceUserClient`, created 1125x2436 BGRA display surface (id 2, `PA 0xa1400000`), exercised `SetValue`/`SetBulkAttachments`/traps 2/3/9, and swapped 3 `SwapEnd 0x6e0` frames; dumping `PA 0xa1400000` confirmed the crisp 1125x2436 iOS 27.3 Apple boot logo rendered into `SweetSurface`.
+  - `SpringBoard` connected `<FBSDisplayConfiguration: Main; mode: "375x812@3x 60Hz sRGB SDR">`; handed off full MDP scanout & Metal UI rendering to `GPU-01`.
