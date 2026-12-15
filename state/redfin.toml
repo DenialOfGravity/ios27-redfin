@@ -166,23 +166,23 @@ sha = ""
 
 [[file]]
 path = "/var/local/bin/hmbench"
-source = "builds/hmetal-mesa/task_GPU-03-8124423408/bench/hmbench"
-sha256 = "630e74f305ad8bab0debc10cad3d7f168e42a739cc698fce7df3b54c9c195a6d"
+source = "builds/hmetal-mesa/task_GPU-04-a220ddda0d/bench/hmbench"
+sha256 = "798a841a64cd6ab714c7d33cb1a2d092a420c9b1e2d2c732b8efb02ba282a8d9"
 mode = "755"
 owner = "0:0"
 target = "hmetal-mesa"
-ref = "task/GPU-03"
-sha = "8124423408"
+ref = "task/GPU-04"
+sha = "a220ddda0d"
 
 [[file]]
 path = "/var/local/bin/hmbench.metallib"
-source = "builds/hmetal-mesa/task_GPU-03-8124423408/bench/hmbench.metallib"
+source = "builds/hmetal-mesa/task_GPU-04-a220ddda0d/bench/hmbench.metallib"
 sha256 = "4985f93a044a9fddd62f09454933289d766825618ff437afbd67cbd0df4dbe0b"
 mode = "644"
 owner = "0:0"
 target = "hmetal-mesa"
-ref = "task/GPU-03"
-sha = "8124423408"
+ref = "task/GPU-04"
+sha = "a220ddda0d"
 
 [[file]]
 path = "/var/local/bin/lsreg"
@@ -272,14 +272,14 @@ owner = "0:0"
 # Bundle directories: every file with its sha256; apply installs the whole bundle from source.
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-03-8124423408/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-04-a220ddda0d/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-03"
-sha = "8124423408"
+ref = "task/GPU-04"
+sha = "a220ddda0d"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "26c6b5d473c856628bf2c2996b0433c514bf77b12541dfa4678802ae556f4d59", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "024496d9d66b463d608f3014abc500b3666d4f660087182f7180d97a7740ada5", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.
