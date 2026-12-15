@@ -237,6 +237,19 @@ sweet_halt_restart(unsigned int type)
 		IOLog("SWEET POWER: %s -> PSCI SYSTEM_RESET (%s)\n",
 		    type == kPERestartCPU ? "kPERestartCPU" : "kPEPanicRestartCPU",
 		    to_fb ? "fastboot" : "normal");
+		if (type != kPERestartCPU) {
+			/* Hold panic screen visible for ~12s before resetting to fastboot */
+			uint64_t freq = 0, start = 0, now = 0;
+			__asm__ volatile ("mrs %0, cntfrq_el0" : "=r"(freq));
+			__asm__ volatile ("mrs %0, cntvct_el0" : "=r"(start));
+			if (freq == 0) {
+				freq = 19200000ULL;
+			}
+			uint64_t end = start + freq * 12ULL;
+			do {
+				__asm__ volatile ("mrs %0, cntvct_el0" : "=r"(now));
+			} while (now < end);
+		}
 		__asm__ volatile ("dsb sy" ::: "memory");
 		{
 			register uint64_t x0 __asm__("x0") = SWEET_PSCI_SYSTEM_RESET;

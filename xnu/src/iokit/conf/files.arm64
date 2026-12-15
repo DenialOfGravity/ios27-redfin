@@ -11,5 +11,6 @@ iokit/Kernel/arm/SweetPlatformExpert.cpp				optional iokitcpp
 iokit/Kernel/arm/SweetCPU.cpp						optional iokitcpp
 iokit/Kernel/arm/SweetEntitlements.cpp					optional iokitcpp
 iokit/Kernel/arm/SweetAMFI.cpp						optional iokitcpp
+iokit/Kernel/arm/SweetKeyStore.cpp					optional iokitcpp
 iokit/Kernel/arm/SweetFramebuffer.cpp					optional iokitcpp
 
