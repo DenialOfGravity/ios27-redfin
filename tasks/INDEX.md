@@ -3,11 +3,11 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## blocked (1)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
-| [USR-04](USR-04.md) | iOS 27.3 SpringBoard, Notification Centre, PosterBoard & First-Party App Stability | local | tier 1 of 4 | 5/5 (turns bootable Lock Screen/Home Screen into a stable, usable daily-interactive iOS 27.3 UI with working apps & wallpapers) / 3/5 | heavy (live `pa27` crash capture, `pstack`/`oslog` inspection, touch/gesture tests, and OLED screenshot verification) | no (RAM-only boot + rootfs userland updates via `pa27`) | USR-03 |
+| [USR-04](USR-04.md) | iOS 27.3 SpringBoard, Notification Centre, PosterBoard & First-Party App Stability | USR-04/gemini | tier 1 of 4 | 5/5 (turns bootable Lock Screen/Home Screen into a stable, usable daily-interactive iOS 27.3 UI with working apps & wallpapers) / 3/5 | heavy (live `pa27` crash capture, `pstack`/`oslog` inspection, touch/gesture tests, and OLED screenshot verification) | no (RAM-only boot + rootfs userland updates via `pa27`) | USR-03 |
 
 ## todo (1)
 

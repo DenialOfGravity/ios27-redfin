@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | blocked |
-| Owner | local |
+| State | doing |
+| Owner | USR-04/gemini |
 | Branch | `task/USR-04` (worktree `~/wt27/USR-04`) |
 | Priority | tier 1 of 4 |
 | Value / complexity | 5/5 (turns bootable Lock Screen/Home Screen into a stable, usable daily-interactive iOS 27.3 UI with working apps & wallpapers) / 3/5 |
@@ -63,3 +63,4 @@ Capture and fix the Notification Centre pull-down crash, get core first-party ap
 ## Result log
 - 2026-12-15 16:56 local [r27-53 (F309515B)]: starting: inspect live phone state, capture Notification Centre crash, test first-party apps, debug PosterBoard, and audit shims
 - 2026-12-15 17:18 USR-04/gemini [r27-54 (F309515B)]: OWNER ACTION: r27-54 RAM-boot did not enumerate on USB; check screen (early boot/panic/off) and hold Power + VolDown to return to fastboot
+- 2026-12-15 17:25 USR-04/gemini [r27-54 (F309515B)]: resumed: r27-54 live on 192.168.7.2, capturing SIGSYS and shim diagnostics
