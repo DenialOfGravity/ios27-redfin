@@ -678,7 +678,7 @@ static struct getattrlist_attrtab getattrlistbulk_common_extended_tab[] = {
 	                         ATTR_CMN_USERACCESS | ATTR_CMN_FILEID | \
 	                         ATTR_CMN_PARENTID | ATTR_CMN_RETURNED_ATTRS | \
 	                         ATTR_CMN_DOCUMENT_ID | ATTR_CMN_GEN_COUNT | \
-	                         ATTR_CMN_DATA_PROTECT_FLAGS)
+	                         ATTR_CMN_DATA_PROTECT_FLAGS | ATTR_CMN_FULLPATH)
 
 #define VFS_DFLT_ATTR_CMN_EXT   (ATTR_CMNEXT_PRIVATESIZE | ATTR_CMNEXT_LINKID |  \
 	                         ATTR_CMNEXT_NOFIRMLINKPATH | ATTR_CMNEXT_REALDEVID |  \

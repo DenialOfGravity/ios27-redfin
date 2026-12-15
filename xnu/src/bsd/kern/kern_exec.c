@@ -4452,6 +4452,23 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
 			if ((error = copyin(px_args.attrp, &px_sa, px_sa_offset)) != 0) {
 				goto bad;
 			}
+			/*
+			 * iOS 27 (Darwin 27) libsystem_kernel passes attr_size 0x100 with 8 new bytes after
+			 * psa_sec_flags, shifting the 5 uint32_t tail fields by +8 bytes to offset 0xb4.
+			 * Remap them so throttle_timeout does not alias kqworkloop_hard_limit.
+			 */
+			if (px_args.attr_size == PSA_DARWIN27_SIZE && IS_64BIT_PROCESS(p)) {
+				uint32_t tail[5];
+
+				if ((error = copyin(px_args.attrp + PSA_DARWIN27_TAIL, tail, sizeof(tail))) != 0) {
+					goto bad;
+				}
+				px_sa.psa_crash_count = tail[0];
+				px_sa.psa_throttle_timeout = tail[1];
+				px_sa.psa_kqworkloop_soft_limit = tail[2];
+				px_sa.psa_kqworkloop_hard_limit = tail[3];
+				px_sa.psa_conclave_mem_limit = tail[4];
+			}
 
 			imgp->ip_px_sa = &px_sa;
 		}

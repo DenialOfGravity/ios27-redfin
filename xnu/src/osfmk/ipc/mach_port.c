@@ -2970,10 +2970,6 @@ mach_port_is_connection_for_service(
 		return KERN_INVALID_ARGUMENT;
 	}
 
-	if (!mach_msg_filter_at_least(MACH_MSG_FILTER_CALLBACKS_VERSION_1)) {
-		return KERN_NOT_SUPPORTED;
-	}
-
 	ret = ipc_port_translate_receive(space, service_port_name, &service_port);
 	if (ret) {
 		return ret;
@@ -2983,6 +2979,17 @@ mach_port_is_connection_for_service(
 	if (!ip_is_any_service_port_type(label.io_type)) {
 		ip_mq_unlock_label_put(service_port, &label);
 		return KERN_INVALID_CAPABILITY;
+	}
+
+	/*
+	 * Without the Sandbox kext message-filter callbacks, no service port carries a sandbox
+	 * label; return KERN_SUCCESS with *filter_policy_id = 0 ("nothing to check") rather than
+	 * KERN_NOT_SUPPORTED so iOS 26/27 libxpc does not drop every client check-in.
+	 */
+	if (!mach_msg_filter_at_least(MACH_MSG_FILTER_CALLBACKS_VERSION_1)) {
+		ip_mq_unlock_label_put(service_port, &label);
+		*filter_policy_id = 0;
+		return KERN_SUCCESS;
 	}
 
 	/* Port is locked and active */

@@ -88,7 +88,12 @@
 /* ARM64_TODO: move to higher memory */
 #endif
 #define SHARED_REGION_BASE_ARM64                0x180000000ULL
+#if defined(ARM64_BOARD_CONFIG_SWEET) || defined(SWEET)
+/* iOS 27.3 arm64e DSC spans > 6 GiB (VA 0x180000000..0x311850000 + slide); expand to 8 GiB. */
+#define SHARED_REGION_SIZE_ARM64                0x200000000ULL
+#else
 #define SHARED_REGION_SIZE_ARM64                0x180000000ULL
+#endif
 #define SHARED_REGION_NESTING_BASE_ARM64        SHARED_REGION_BASE_ARM64
 #define SHARED_REGION_NESTING_SIZE_ARM64        SHARED_REGION_SIZE_ARM64
 #define SHARED_REGION_NESTING_MIN_ARM64         ?

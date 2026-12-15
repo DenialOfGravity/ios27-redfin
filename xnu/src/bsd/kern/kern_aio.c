@@ -830,6 +830,20 @@ aio_read(proc_t p, struct aio_read_args *uap, int *retval)
 	return error;
 }
 
+int
+aio_readv(__unused proc_t p, __unused struct aio_readv_args *uap, int *retval)
+{
+	*retval = -1;
+	return ENOTSUP;
+}
+
+int
+aio_writev(__unused proc_t p, __unused struct aio_writev_args *uap, int *retval)
+{
+	*retval = -1;
+	return ENOTSUP;
+}
+
 
 /*
  * aio_return - return the return status associated with the async IO

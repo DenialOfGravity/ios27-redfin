@@ -63,7 +63,13 @@
 #if defined(HAS_APPLE_PAC)
 #include <ptrauth.h>
 #include <arm/misc_protos.h>
+#elif defined(__arm64__)
+#include <ptrauth.h>
 #endif /* defined(HAS_APPLE_PAC) */
+
+#if defined(HAS_APPLE_PAC) || defined(__arm64__)
+#define DYLD_PAGER_ARM64E_FIXUPS 1
+#endif
 
 
 /* For speculation macros */
@@ -557,7 +563,7 @@ fixupPage32(
 	return KERN_SUCCESS;
 }
 
-#if defined(HAS_APPLE_PAC)
+#if DYLD_PAGER_ARM64E_FIXUPS
 /*
  * Sign a pointer needed for fixups.
  */
@@ -576,6 +582,18 @@ signPointer(
 		*signedAddr = 0;
 		return KERN_SUCCESS;
 	}
+#if !defined(HAS_APPLE_PAC)
+	(void)loc;
+	(void)addrDiv;
+	(void)diversity;
+	(void)pager;
+	if (key > ptrauth_key_asdb) {
+		return KERN_FAILURE;
+	}
+	/* Non-PAC arm64: leave arm64e chained fixup pointers unsigned. */
+	*signedAddr = unsignedAddr;
+	return KERN_SUCCESS;
+#else /* !defined(HAS_APPLE_PAC) */
 
 	uint64_t extendedDiscriminator = diversity;
 	if (addrDiv) {
@@ -601,6 +619,7 @@ signPointer(
 		return KERN_FAILURE;
 	}
 	return KERN_SUCCESS;
+#endif /* !defined(HAS_APPLE_PAC) */
 }
 
 /*
@@ -813,7 +832,7 @@ fixupCachePageAuth64(
 	} while (valid_chain);
 	return KERN_SUCCESS;
 }
-#endif /* defined(HAS_APPLE_PAC) */
+#endif /* DYLD_PAGER_ARM64E_FIXUPS */
 
 
 /*
@@ -922,7 +941,7 @@ fixup_page(
 	 * Route to the appropriate fixup routine
 	 */
 	switch (hdr->mwli_pointer_format) {
-#if defined(HAS_APPLE_PAC)
+#if DYLD_PAGER_ARM64E_FIXUPS
 	case DYLD_CHAINED_PTR_ARM64E:
 		fixupPageAuth64(userVA, contents, pager, segInfo, pageIndex, false);
 		break;
@@ -933,7 +952,7 @@ fixup_page(
 	case DYLD_CHAINED_PTR_ARM64E_SHARED_CACHE:
 		fixupCachePageAuth64(userVA, contents, pager, segInfo, pageIndex);
 		break;
-#endif /* defined(HAS_APPLE_PAC) */
+#endif /* DYLD_PAGER_ARM64E_FIXUPS */
 	case DYLD_CHAINED_PTR_64:
 		fixupPage64(userVA, contents, link_info, segInfo, pageIndex, false);
 		break;

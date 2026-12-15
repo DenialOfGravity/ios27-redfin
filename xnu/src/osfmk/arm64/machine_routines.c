@@ -475,9 +475,25 @@ ml_feature_supported(uint64_t feature_bit)
  * Indicates whether we allow EL0 to read the virtual timebase (CNTVCT_EL0)
  * as a continuous time source (e.g. from mach_continuous_time)
  */
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+/* 1 = virtualize 19.2 MHz QTimer at 24 MHz (5/4 read, 4/5 decrementer, USER_TIMEBASE_NONE) */
+int sweet_tb24 = 0;
+
+static inline uint64_t
+sweet_tb_up(uint64_t hw)
+{
+	return __probable(sweet_tb24) ? hw + (hw >> 2) : hw;
+}
+#endif
+
 boolean_t
 user_cont_hwclock_allowed(void)
 {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (sweet_tb24) {
+		return FALSE;   /* EL0 cannot scale the 19.2 MHz counter */
+	}
+#endif
 #if HAS_CONTINUOUS_HWCLOCK
 	return TRUE;
 #else
@@ -499,6 +515,11 @@ user_cont_hwclock_allowed(void)
 uint8_t
 user_timebase_type(void)
 {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (sweet_tb24) {
+		return USER_TIMEBASE_NONE;      /* EL0 reads trap to sleh.c for 5/4 scaling */
+	}
+#endif
 #if HAS_ACNTVCT
 	return USER_TIMEBASE_NOSPEC_APPLE;
 #elif HAS_APPLE_GENERIC_TIMER
@@ -2476,6 +2497,13 @@ ml_set_decrementer(uint32_t dec_value)
 	assert(ml_get_interrupts_enabled() == FALSE);
 	cdp->cpu_decrementer = dec_value;
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/* Convert 24 MHz kernel ticks to 19.2 MHz hardware decrementer ticks (round up: never early). */
+	if (sweet_tb24) {
+		dec_value = (uint32_t)(((uint64_t)dec_value * 4 + 4) / 5);
+	}
+#endif
+
 	if (cdp->cpu_set_decrementer_func) {
 		cdp->cpu_set_decrementer_func(dec_value);
 	} else {
@@ -2490,7 +2518,11 @@ ml_set_decrementer(uint32_t dec_value)
 static inline uint64_t
 speculative_timebase(void)
 {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	return sweet_tb_up(__builtin_arm_rsr64(KERNEL_CNTVCT_EL0));
+#else
 	return __builtin_arm_rsr64(KERNEL_CNTVCT_EL0);
+#endif
 }
 
 /**
@@ -2502,7 +2534,11 @@ static inline uint64_t
 nonspeculative_timebase(void)
 {
 #if   __ARM_ARCH_8_6__
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	return sweet_tb_up(__builtin_arm_rsr64(KERNEL_CNTVCTSS_EL0));
+#else
 	return __builtin_arm_rsr64(KERNEL_CNTVCTSS_EL0);
+#endif
 #else
 	// ISB required by ARMV7C.b section B8.1.2 & ARMv8 section D6.1.2
 	// "Reads of CNT[PV]CT[_EL0] can occur speculatively and out of order relative
@@ -2619,6 +2655,13 @@ ml_get_decrementer(void)
 		assert(wide_val == (uint64_t)dec);
 	}
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/* Convert remaining positive 19.2 MHz ticks back to 24 MHz kernel ticks. */
+	if (sweet_tb24 && (int32_t)dec > 0) {
+		dec += dec / 4;
+	}
+#endif
+
 	return dec;
 }
 
@@ -2676,6 +2719,12 @@ _enable_timebase_event_stream(uint32_t bit_index)
 	}
 
 	uint64_t cntkctl = __builtin_arm_rsr64(KERNEL_CNTKCTL_EL1);
+
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/* Clear any EL0 timer access bits left enabled by the bootloader/hypervisor before applying policy. */
+	cntkctl &= ~(uint64_t)(CNTKCTL_EL1_EVENTI_MASK | CNTKCTL_EL1_PL0PCTEN | CNTKCTL_EL1_PL0VCTEN |
+	    CNTKCTL_EL1_PL0VTEN | CNTKCTL_EL1_PL0PTEN);
+#endif
 
 	cntkctl |= (bit_index << CNTKCTL_EL1_EVENTI_SHIFT);
 	cntkctl |= CNTKCTL_EL1_EVNTEN;
@@ -2762,6 +2811,11 @@ wfe_timeout_configure(void)
 		events_per_sec = USEC_PER_SEC;
 	}
 	ticks_per_sec = gPEClockFrequencyInfo.timebase_frequency_hz;
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (sweet_tb24) {
+		ticks_per_sec = gPEClockFrequencyInfo.dec_clock_rate_hz;
+	}
+#endif
 	ticks_per_event = ticks_per_sec / events_per_sec;
 
 	/* Bit index of next power of two greater than ticks_per_event */

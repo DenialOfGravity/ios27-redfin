@@ -276,6 +276,14 @@ typedef struct _posix_spawnattr {
 } *_posix_spawnattr_t;
 
 /*
+ * Darwin 27 / iOS 27's struct _posix_spawnattr (attr_size 0x100) inserts 8 bytes after psa_sec_flags;
+ * psa_crash_count, psa_throttle_timeout, psa_kqworkloop_soft_limit, psa_kqworkloop_hard_limit, and
+ * psa_conclave_mem_limit follow starting at offset 0xb4 (remapped in posix_spawn()).
+ */
+#define PSA_DARWIN27_SIZE  0x100
+#define PSA_DARWIN27_TAIL  0xb4
+
+/*
  * Task Sec flags, psa_sec_flags
  */
 __options_decl(posix_spawn_secflag_options, uint16_t, {

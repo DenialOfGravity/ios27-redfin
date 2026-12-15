@@ -146,6 +146,26 @@ pe_identify_machine(boot_args * bootArgs)
 		}
 	}
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/*
+	 * iOS 27 assumes an Apple 24 MHz timebase (125/3 ns/tick). On SM7250's 19.2 MHz QTimer,
+	 * virtualize the kernel timebase at 24 MHz (5/4 counter read, 4/5 decrementer write,
+	 * USER_TIMEBASE_NONE + EL0 CNTVCT/CNTFRQ trap emulation in sleh.c).
+	 * Keep dec_clock_rate_hz at the hardware 19.2 MHz for WFE event-stream configuration.
+	 * Boot-arg tb24=0 (or sweettb24=0) disables virtualization and keeps native 19.2 MHz.
+	 */
+	if (gPEClockFrequencyInfo.timebase_frequency_hz == 19200000) {
+		extern int sweet_tb24;
+		uint32_t tb24 = 1;
+		(void)PE_parse_boot_argn("tb24", &tb24, sizeof(tb24));
+		(void)PE_parse_boot_argn("sweettb24", &tb24, sizeof(tb24));
+		if (tb24 != 0) {
+			gPEClockFrequencyInfo.timebase_frequency_hz = 24000000;
+			sweet_tb24 = 1;
+		}
+	}
+#endif /* ARM64_BOARD_CONFIG_SWEET */
+
 	/* Set the num / den pairs form the hz values. */
 	gPEClockFrequencyInfo.bus_clock_rate_num = gPEClockFrequencyInfo.bus_clock_rate_hz;
 	gPEClockFrequencyInfo.bus_clock_rate_den = 1;
