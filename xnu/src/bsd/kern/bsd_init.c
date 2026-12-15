@@ -711,6 +711,11 @@ bsd_init(void)
 	sweet_hfs_register();
 #endif
 
+#if SWEET_APFS
+	extern void sweet_apfs_register(void);
+	sweet_apfs_register();
+#endif
+
 #if CONFIG_PROC_UUID_POLICY
 	/* Initial proc_uuid_policy subsystem */
 	bsd_init_kprintf("calling proc_uuid_policy_init()\n");
