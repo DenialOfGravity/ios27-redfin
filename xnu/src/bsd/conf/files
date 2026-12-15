@@ -149,6 +149,19 @@ bsd/sweet_hfs/core/rangelist.c		optional sweet_hfs
 bsd/sweet_hfs/hfs_encodings/hfs_encodinghint.c	optional sweet_hfs
 bsd/sweet_hfs/hfs_encodings/hfs_encodings.c	optional sweet_hfs
 bsd/sweet_hfs/sweet_hfs_iokit.c		optional sweet_hfs
+bsd/miscfs/apfs/apfs_deflate.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_zbitmap.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_lib.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_write.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_store.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_vfsops.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_vnops.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_node.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_w.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_bt.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_fsw.c		optional sweet_apfs
+bsd/miscfs/apfs/apfs_rw.c		optional sweet_apfs
+bsd/miscfs/apfs/sweet_apfs_glue.c	optional sweet_apfs
 bsd/dev/munge.c 			optional config_requires_u32_munging
 bsd/dev/unix_startup.c			standard
 

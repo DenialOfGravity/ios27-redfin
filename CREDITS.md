@@ -18,7 +18,10 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
 - **HakiOS** (OOSEX GANG, <https://github.com/oosexgang/hakios-xnu-kernel>, MIT / APSL-2.0) and
   **Pixel 4a `sunfish-27`** (lopro104, <https://github.com/lopro104/hakios_kernel_google_sunfish> &
   <https://github.com/lopro104/hakios_device_google_sunfish>, MIT / APSL-2.0): `pacstrip.c`, `fips26.py`,
-  `HakiosMetal` AIR 2.9 / Liquid Glass work, and Darwin 26/27 bring-up techniques.
+  in-kernel R/W APFS VFS module (`xnu/src/bsd/miscfs/apfs/`), `HakiosMetal` AIR 2.9 / Liquid Glass work,
+  and Darwin 26/27 bring-up techniques.
+- **libdeflate** (Eric Biggers & Google LLC, MIT) and **libzbitmap** (Corellium LLC / Ernesto A. Fernández,
+  MIT): decompression libraries bundled inside `xnu/src/bsd/miscfs/apfs/`.
 - **Project Relish / ios-guacamole** (coreycusick, <https://github.com/project-relish/ProjectRelish> &
   <https://github.com/coreycusick/ios-guacamole>, MIT / APSL-2.0): SM8150 `xnu-12377` + `Sweet*` iOS 27
   bridge design (`tb24`, `spawnattr27`, `pac-emul`, `swap27`, `apple80211-scan27`, `passcode`, `cell1`),
