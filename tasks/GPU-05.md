@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | GPU-05/antigravity |
 | Branch | `task/GPU-05` (worktree `~/wt27/GPU-05`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (unblocks VectorKit 128-slice `ImageCopy` atlas/tile passes in iOS 27.3 Apple Maps without failing command buffers) / 2/5 |
@@ -45,3 +45,4 @@ Allow `ImageCopy` / render-pass draws into layout-compatible uncompressed textur
 - VectorKit's `usage=0x1` attachment turns out to be a block-compressed (ASTC/BC) or read-only IOSurface format that hardware MRT cannot write directly without a compute/blit fallback.
 
 ## Result log
+- 2026-12-15 23:58 GPU-05/antigravity [r27-55 (B371D859)]: starting: read learnings hmetal L7-L9, display L2-L3, macho L1; inspecting VectorKit usage=0x1 render-target refusal path
