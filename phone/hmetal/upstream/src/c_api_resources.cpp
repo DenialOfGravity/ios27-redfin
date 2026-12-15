@@ -1072,6 +1072,28 @@ int hakios_metal_texture_memoryless(hakios_metal_texture* t) {
     if (t->purge != nullptr) return t->purge->memoryless ? 1 : 0;
     return t->texture != nullptr && t->texture->memoryless() ? 1 : 0;
 }
+int hakios_metal_texture_allow_render_target(hakios_metal_texture* t) {
+    if (t == nullptr) {
+        lastError = "null texture";
+        return -1;
+    }
+    std::string why;
+    auto live = liveTex(t);
+    if (live == nullptr) {
+        lastError = "texture could not be materialized";
+        return -1;
+    }
+    if (!live->allowRenderTarget(&why)) {
+        lastError = std::move(why);
+        return -1;
+    }
+    t->desc.usage |= kTextureUsageRenderTarget;
+    if (t->purge != nullptr) {
+        std::lock_guard<std::mutex> g(t->purge->m);
+        t->purge->desc.usage |= kTextureUsageRenderTarget;
+    }
+    return 0;
+}
 uint64_t hakios_metal_texture_resource_id(hakios_metal_texture* t) { return t->purge != nullptr ? t->resId : t->texture->resourceId(); }
 uint64_t hakios_metal_sampler_resource_id(hakios_metal_sampler* s) { return s->sampler.id; }
 

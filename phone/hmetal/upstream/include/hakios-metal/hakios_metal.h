@@ -296,6 +296,9 @@ unsigned hakios_metal_texture_iosurface(hakios_metal_texture *texture);   /* its
 /* (redfin memless) TEXTURE was asked for with MTLStorageModeMemoryless (ON 1): its contents live only while a pass draws
  * into it (HM_MEMLESS, HM_MEMLESS_LOG) */
 void hakios_metal_texture_set_memoryless(hakios_metal_texture *texture, int on);
+/* (GPU-05) Lazily promote a linear, uncompressed, non-UBWC colour texture to render-target usage.
+ * Returns 0 on success, -1 with hakios_metal_error() set if the texture's layout/format cannot be a render target. */
+int hakios_metal_texture_allow_render_target(hakios_metal_texture *texture);
 /* (GPU-12) HM_MEMLESS_LAZY: create a MTLStorageModeMemoryless 2D or 2DMultisample texture without
  * allocating a GPU BO until first bind (render pass / copy / view). Returns NULL on invalid shape/format. */
 hakios_metal_texture *hakios_metal_texture_new_memoryless(hakios_metal_device *d, unsigned type, unsigned pixelFormat,

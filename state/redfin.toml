@@ -272,14 +272,14 @@ owner = "0:0"
 # Bundle directories: every file with its sha256; apply installs the whole bundle from source.
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-04-a220ddda0d/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-05-d0a23a12d7/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-04"
-sha = "a220ddda0d"
+ref = "task/GPU-05"
+sha = "d0a23a12d7"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "024496d9d66b463d608f3014abc500b3666d4f660087182f7180d97a7740ada5", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "e4f0c797298d00f8e70b7b72a190f68ae9ba07d9827f0b21e80631c69acba99a", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.
