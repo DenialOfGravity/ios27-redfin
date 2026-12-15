@@ -1218,7 +1218,16 @@ rw_clone_tree(struct apfs_rwmount *rm, vnode_t svp, vnode_t dvp, uint32_t flags,
 		struct clone_names cn = { .room = 1u << 20 };
 
 		list = work->next;
-		cn.buf = kalloc_data(cn.room, Z_WAITOK | Z_NOFAIL);
+		cn.buf = kalloc_data(cn.room, Z_WAITOK);
+		if (cn.buf == NULL) {
+			if (error == 0) {
+				error = ENOMEM;
+			}
+			vnode_put(work->src);
+			vnode_put(work->dst);
+			kfree_type(struct clone_dir, work);
+			continue;
+		}
 		if (error == 0) {
 			rw_lock_shared(rm);
 			error = apfs_fs_readdir(&rm->rm_v, NODE(work->src)->n_id, APFS_COOKIE_FIRST, clone_names_cb, &cn);
@@ -2284,7 +2293,11 @@ apfs_rw_listxattr(struct vnop_listxattr_args *ap)
 			lx.buf = NULL;
 		}
 		lx.room = lx.used + 256;
-		lx.buf = kalloc_data(lx.room, Z_WAITOK | Z_NOFAIL);
+		lx.buf = kalloc_data(lx.room, Z_WAITOK);
+		if (lx.buf == NULL) {
+			error = ENOMEM;
+			break;
+		}
 	}
 	if (error == 0) {
 		if (ap->a_uio == NULL) {
@@ -2449,7 +2462,15 @@ apfs_rw_mount_internal(mount_t mp, vnode_t devvp, const char *path, int volume, 
 	rm->rm_devblock = devblock;
 	rm->rm_volume = volume < 0 ? 0 : volume;
 	rm->rm_owns_devvp = owns_devvp;
-	rm->rm_hash = kalloc_type(struct apfs_rwnode *, APFS_RW_HASH, Z_WAITOK | Z_ZERO | Z_NOFAIL);
+	rm->rm_hash = kalloc_type(struct apfs_rwnode *, APFS_RW_HASH, Z_WAITOK | Z_ZERO);
+	if (rm->rm_hash == NULL) {
+		rw_free(rm);
+		if (owns_devvp) {
+			(void)VNOP_CLOSE(devvp, FREAD | FWRITE, ctx);
+			vnode_put(devvp);
+		}
+		return ENOMEM;
+	}
 	rm->rm_dev.ctx = rm;
 	rm->rm_dev.read = rw_dev_read;
 	rm->rm_dev.read_data = rw_dev_read;
