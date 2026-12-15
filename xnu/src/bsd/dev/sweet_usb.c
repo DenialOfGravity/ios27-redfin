@@ -2296,8 +2296,8 @@ ud_sync_bounded(int timeout_ms)
  * pixels (0..1079, 0..2279): "tap X Y", "swipe X1 Y1 X2 Y2 MS" (finger 9,
  * so a real finger is not disturbed). For driving the UI from the Mac.
  */
-static void sweet_hid_touch(__unused int finger, __unused int down, __unused int x, __unused int y) {}
-static void sweet_hid_key(__unused int key, __unused int down) {}
+extern void sweet_hid_touch(int finger, int down, int x, int y);
+extern void sweet_hid_key(int key, int down);
 static int sweet_motion_rot(__unused int o, __unused uint32_t secs) { return 0; }
 static void sweet_motion_fakes_stop(void) {}
 

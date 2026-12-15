@@ -9675,7 +9675,10 @@ sweet_frameq_boot(void)
 static int
 sweet_scan_tribuf_default(void)
 {
-	return sweet_frameq_boot() ? 2 : ((sweet_fbx & SWEET_FBX_TRIBUF) != 0);
+	/* USR-03: iOS 27.3 QuartzCore can_update_ polls SwapWait(shownSwap, 0x80000001) to
+	 * release the prior page; tribuf=2 (pollRel) returns kIOReturnBusy with no cap and
+	 * deadlocks with pages_available=0. Default to tribuf=1 (busy only until latched). */
+	return (sweet_frameq_boot() || (sweet_fbx & SWEET_FBX_TRIBUF) != 0) ? 1 : 0;
 }
 
 extern "C" int sweet_scan_gate_get(int what);
