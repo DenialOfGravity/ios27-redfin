@@ -107,19 +107,21 @@ for k in kern.version kern.uuid kern.bootargs kern.osversion hw.memsize; do
 	v=$(sctl $k 2>/dev/null) && echo "H${TAB}$k${TAB}${v#*: }"
 done
 
-# roots: real path first (find does not follow a symlinked root), the name the manifest uses second
+# roots: real path first (find does not follow a symlinked root), the name the manifest uses second.
+# Optional roots (marked with a leading '?') are dumped when present without emitting an error when absent.
 MG=/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches
 ROOTS="/private/var/local=/var/local
-/System/Library/Extensions/SweetMetal2.bundle=/System/Library/Extensions/SweetMetal2.bundle
-/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver=/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver
-/System/Library/VideoDecoders/ExampleIPB.videodecoder=/System/Library/VideoDecoders/ExampleIPB.videodecoder
+/System/Library/Extensions/HakiosMetal.bundle=/System/Library/Extensions/HakiosMetal.bundle
+?/System/Library/Extensions/SweetMetal2.bundle=/System/Library/Extensions/SweetMetal2.bundle
+?/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver=/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver
+?/System/Library/VideoDecoders/ExampleIPB.videodecoder=/System/Library/VideoDecoders/ExampleIPB.videodecoder
 /System/Library/xpc=/System/Library/xpc
-/Applications/SweetControl.app=/Applications/SweetControl.app
+?/Applications/SweetControl.app=/Applications/SweetControl.app
 $MG=$MG
-/usr/lib/libBKDM1.dylib=/usr/lib/libBKDM1.dylib
-/System/Library/LaunchDaemons/com.apple.biometrickitd.mesa.plist=/System/Library/LaunchDaemons/com.apple.biometrickitd.mesa.plist"
+?/usr/lib/libBKDM1.dylib=/usr/lib/libBKDM1.dylib
+?/System/Library/LaunchDaemons/com.apple.biometrickitd.mesa.plist=/System/Library/LaunchDaemons/com.apple.biometrickitd.mesa.plist"
 # ignored (pruned) dirs under /var/local: scratch area, caches, test output, live modem EFS
-IGN='./scratch ./tmp ./m2v-cache ./hmetal/cache ./hmetal/log ./hmetal/dump ./fw/rmtfs'
+IGN='./scratch ./tmp ./m2v-cache ./hmetal/cache ./hmetal/cache-seed ./hmetal/log ./hmetal/dump ./fw/rmtfs'
 # flag dirs: small text files here are dumped (contents)
 FLAGDIRS='/var/local:. /var/local:./hmetal /var/local:./hmetal/ca /var/local:./sweetctl'
 
@@ -129,7 +131,12 @@ prune_expr() {	# the find arguments that prune the ignored dirs: -path A -o -pat
 }
 
 echo "$ROOTS" | while IFS='=' read -r real name; do
-	[ -e "$real" ] || { echo "E${TAB}no root $real"; continue; }
+	opt=0
+	case $real in \?*) opt=1; real=${real#\?};; esac
+	if [ ! -e "$real" ]; then
+		[ $opt = 1 ] || echo "E${TAB}no root $real"
+		continue
+	fi
 	echo "R${TAB}$name${TAB}$real"
 	if [ -f "$real" ]; then
 		$T stat -c "f|%a|%u|%g|%s|%Y" "$real" 2>/dev/null | while IFS='|' read -r t mo u g sz mt; do
@@ -194,7 +201,8 @@ for fd in $FLAGDIRS; do
 done
 # Info.plist of the bundles (versions; the PC parses XML or binary plists)
 cd /
-for b in /System/Library/Extensions/SweetMetal2.bundle /System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver \
+for b in /System/Library/Extensions/HakiosMetal.bundle /System/Library/Extensions/SweetMetal2.bundle \
+	/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver \
 	/Applications/SweetControl.app /private/var/local/hmetal/lib/HakiosMetal.bundle /private/var/local/hmetal/lib/SweetMetal2.bundle \
 	/private/var/local/hmetal/ca/HakiosMetal.bundle; do
 	f=$b/Info.plist; [ -f "$f" ] || continue

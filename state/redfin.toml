@@ -1,27 +1,537 @@
-# Desired state of the ios27-redfin Pixel 5 phone. Edit in git, then `pa27 state apply`.
+# Desired state of the redfin phone. Edit in git, then `state apply` (tools/agent/state.py, state/README.md).
 [meta]
 schema = 1
 device = "redfin"
 ios = "27.3 (24C69)"
-note = "Initial ios27-redfin manifest enabling pa27 put / state tracking for Phase 3 bring-up."
+adopted = "2026-12-15T22:02:48Z"
+from_dump = "state/snapshots/2026-12-15T2202Z-adopt.dump"
+note = "bootstrapped by state.py adopt; source = \"unknown\" entries need a decision (resolve or retire)"
 
+# What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
+[boot]
+image = "r27-55"
+base = "r27-53"
+kernel_dir = "builds/xnu/task_USR-04-4bdb8dbe1b"
+kernel_branch = "task/USR-04"
+kernel_sha = "4bdb8dbe1b7e0b6a4ed592bac2f74dd109b2878f"
+kernel_uuid = "B371D859-F182-34EE-BF3E-48C28FB4A0BC"
+cmdline_file = "r27-55.cmdline"
+bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 sweetblmin=512 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2"
+
+# Paths state.py may write (roots) and how the dump is read. Outside roots or under firmware: apply refuses.
 [managed]
 roots = [
   "/var/local",
   "/System/Library/Extensions/HakiosMetal.bundle",
   "/System/Library/Extensions/SweetMetal2.bundle",
+  "/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver",
   "/System/Library/xpc",
+  "/Applications/SweetControl.app",
+  "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches",
 ]
 ignore = [
   "*.st-prev",
   "*.st-reverted",
   "/var/local/scratch/*",
   "/var/local/tmp/*",
+  "/var/local/m2v-cache/*",
   "/var/local/hmetal/cache/*",
+  "/var/local/hmetal/cache-seed/*",
   "/var/local/hmetal/log/*",
   "/var/local/hmetal/dump/*",
+  "/var/local/fw/rmtfs/*",
 ]
 volatile = [
+  "*.log",
+  "*.out",
+  "/var/local/wland.log.prev",
+  "/var/local/cell.status",
+  "/var/local/wland.boot",
+  "/var/local/wland.ipa",
+  "/var/local/hmetal/ca/bbd-hm.starts",
+  "/var/local/hmetal/ca/bbd-hm",
   "/var/local/hmetal/intent/*",
   "/var/local/hmetal/trips/*",
+  "/var/local/sweetctl/changes.log",
+  "/var/local/modem-profiles-*.bak",
+  "/var/local/ipa-ulflt.bin",
+  "/var/local/sensd-probe.log",
+  "/var/local/sweetmon.key",
+  "/var/local/sweethud",
+  "*.log.[0-9]",
+  "/var/local/hmetal/m2-fallback",
+  "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/*",
 ]
+stock = [
+  "/System/Library/xpc/extensions.plist",
+  "/System/Library/xpc/extensions.plist.sig",
+  "/System/Library/xpc/foreground_user_endpoints.plist",
+  "/System/Library/xpc/launchd.plist.sig",
+]
+firmware = [
+  "/var/local/fw",
+  "/var/local/fw/*",
+  "/var/local/hexagon",
+  "/var/local/hexagon/*",
+  "/dev/*",
+]
+secret = [
+  "/var/local/abp-policy.conf*",
+  "/var/local/modem-profiles-*",
+  "/var/local/etc/dropbear/*",
+  "*.key",
+  "*MobileGestalt*",
+  "/var/local/fw/rmtfs/*",
+]
+nohash = [
+  "./SweetMetal2.bundle.*",
+  "./RedwoodAudio.driver.*",
+  "./knowngood-r5au1s",
+  "./knowngood-r5au1s/*",
+  "./hmetal/ca/HakiosMetal.bundle.*",
+  "./hmetal/ca/shim.*",
+  "./hexagon.t*",
+  "./launchd.plist.*",
+  "./wland.log.*",
+  "./btd.log.*",
+  "./*.text",
+  "./*.nv12",
+  "./*.pre-*",
+]
+scratch = "/var/local/scratch"
+
+# Applied at every boot: generated into /var/local/sweet-sysctl.conf (read by /var/local/bin/sweet-early.sh, launchd job org.iosonpixel.sweetearly). apply also sets the running value. Empty since KMV-08: the baseline values are kernel defaults ([sysctl_expect]); put a key here only for a boot override the kernel does not default to.
+[sysctl]
+
+# Runtime values diff checks but that are NOT written to the conf (kernel defaults, boot-args); apply sets them with sctl.
+[sysctl_expect]
+
+# Processes expected up. restart = the command apply runs after installing something that names this process.
+[[process]]
+name = "launchd"
+
+[[process]]
+name = "SpringBoard"
+
+[[process]]
+name = "backboardd"
+
+[[process]]
+name = "wifid"
+
+[[process]]
+name = "configd"
+
+[[process]]
+name = "locationd"
+
+[[process]]
+name = "dropbearmulti"
+restart = "-"
+note = "ssh: never restarted by state.py"
+
+
+# Single files. source = PF-relative path of the build output (builds/<target>/<ref>-<sha10>/NAME), agent/stage/..., "stock" (Apple, untouched) or "unknown" (provenance not found: resolve or retire).
+[[file]]
+path = "/System/Library/xpc/launchd.plist"
+source = "unknown"
+sha256 = "53d04ed2b34687947d2dde20e3eb6a387099b53c5291d8b72ef3abd0a93fa3d2"
+mode = "644"
+owner = "0:0"
+restart = "reboot"
+
+[[file]]
+path = "/var/local/bin/dash"
+source = "unknown"
+sha256 = "65fcd654d27ca3f961ab5195d871686c7fcf2e4043e722b0631b2f39bf9e89da"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/bin/dropbearmulti"
+source = "unknown"
+sha256 = "ed448e730eaffdf5ef1323b10a1b7e68c68c2524c126fd66c5ae2c34bcf35d90"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/bin/hakios-metal-probe"
+source = "builds/hmetal/task_GPU-01/hakios-metal-probe"
+sha256 = "7aa4b474e6ade8b5fd8857494d2edaf7ff65aa971bee78f9fb685c50adfb5d18"
+mode = "755"
+owner = "0:0"
+target = "hmetal"
+ref = ""
+sha = ""
+
+[[file]]
+path = "/var/local/bin/hmbench"
+source = "builds/hmetal-mesa/task_GPU-03-8124423408/bench/hmbench"
+sha256 = "630e74f305ad8bab0debc10cad3d7f168e42a739cc698fce7df3b54c9c195a6d"
+mode = "755"
+owner = "0:0"
+target = "hmetal-mesa"
+ref = "task/GPU-03"
+sha = "8124423408"
+
+[[file]]
+path = "/var/local/bin/hmbench.metallib"
+source = "builds/hmetal-mesa/task_GPU-03-8124423408/bench/hmbench.metallib"
+sha256 = "4985f93a044a9fddd62f09454933289d766825618ff437afbd67cbd0df4dbe0b"
+mode = "644"
+owner = "0:0"
+target = "hmetal-mesa"
+ref = "task/GPU-03"
+sha = "8124423408"
+
+[[file]]
+path = "/var/local/bin/lsreg"
+source = "unknown"
+sha256 = "af3f5837ef8fe7f3f603dd76aaac04a5d5a149a4a4de2567dd92b8c05ab51c77"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/bin/oslog"
+source = "unknown"
+sha256 = "c4fc04699e1b86e7e554298c1d6004d9f05e0c5da3471e952ae0ab5ae65eb081"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/bin/pmem-dump"
+source = "scratch/pmem-dump"
+sha256 = "f386d7abfc3999d4e671b1c6ea7a5ef39f2cf29de01c07895dfd6e7b3710bf4c"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/bin/prefs"
+source = "unknown"
+sha256 = "10a99f3039aa7c79cdcc9b0de8bcf00f6205447231757659a56975b429090e82"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/bin/pstack"
+source = "unknown"
+sha256 = "d2475f15f483914aae9adf06090a64b5808a1fd06963b59a7e4f44c6d251311d"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/bin/psx"
+source = "unknown"
+sha256 = "e63ab6343e0cda4a4dfbb3fb2f864da56d1beed41690734e94493c38baad5034"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/bin/sctl"
+source = "unknown"
+sha256 = "4f0342c3c049ea0992e32e45efacbef4b7c087d07b71a6bf3e928fd5ffd5ce40"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/bin/toybox"
+source = "unknown"
+sha256 = "ef41ae0e891f508283ae281ff190f8a8e6f198d72696d9ed44af6454a45b5fa9"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/lib/ios27-shims/sweet_backlight_shim.dylib"
+source = "unknown"
+sha256 = "e2a4f13baaa3292e3b7ecbbb23edbe2c63b1f83882c6e768db20e6b7867a1063"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/lib/ios27-shims/sweet_cb_barrier.dylib"
+source = "unknown"
+sha256 = "16c6d68d7fa1d21e7078001b63efe63806018f38b33fc7d103c4e1e2b2be2754"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/lib/ios27-shims/sweet_mad_shim.dylib"
+source = "unknown"
+sha256 = "f566cd32d7794a136af8596a279fadc7e46f8f6a8dfacaf1561d4ae329015649"
+mode = "755"
+owner = "0:0"
+
+[[file]]
+path = "/var/local/lib/ios27-shims/sweet_poster_shim.dylib"
+source = "unknown"
+sha256 = "9f203ea00d6e7fe6fdde4cec2ff798aa938e3786d9a93452a649232df1aa5213"
+mode = "755"
+owner = "0:0"
+
+
+# Bundle directories: every file with its sha256; apply installs the whole bundle from source.
+[[bundle]]
+path = "/System/Library/Extensions/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-03-8124423408/bench/HakiosMetal.bundle"
+target = "hmetal-mesa"
+ref = "task/GPU-03"
+sha = "8124423408"
+restart = "backboardd"
+CFBundleIdentifier = "org.redfin.hakios-metal-bench"
+CFBundleVersion = "1"
+files = { HakiosMetal = "26c6b5d473c856628bf2c2996b0433c514bf77b12541dfa4678802ae556f4d59", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+
+
+# Symlinks.
+[[link]]
+path = "/var/local/bin/base64"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/basename"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/cat"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/chmod"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/chown"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/cp"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/cut"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/date"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/dirname"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/dropbear"
+target = "dropbearmulti"
+
+[[link]]
+path = "/var/local/bin/dropbearkey"
+target = "dropbearmulti"
+
+[[link]]
+path = "/var/local/bin/egrep"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/env"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/false"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/find"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/grep"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/head"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/id"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/kill"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/ln"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/ls"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/mkdir"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/mktemp"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/mv"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/nc"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/pwd"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/readlink"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/realpath"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/rm"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/scp"
+target = "dropbearmulti"
+
+[[link]]
+path = "/var/local/bin/sed"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/sha256sum"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/sleep"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/sort"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/stat"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/tail"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/tar"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/tee"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/test"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/touch"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/tr"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/true"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/uname"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/uniq"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/wc"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/bin/zcat"
+target = "/var/local/bin/toybox"
+
+[[link]]
+path = "/var/local/hmetal/lib/HakiosMetal.bundle"
+target = "/System/Library/Extensions/HakiosMetal.bundle"
+
+
+# Small config/flag/env files with their content (content wins; sha256 only for secret or redacted files: never their content).
+[[flag]]
+path = "/var/local/hmetal/env"
+content = """
+# /var/local/hmetal/env (GPU-36 cleaned): read by m2shim in every HakiosMetal process.
+# KEY=V        backboardd only
+# *:KEY=V      every HakiosMetal process (backboardd too)
+# NAME:KEY=V   process NAME (getprogname)
+# Proven global features are compiled defaults since GPU-36 (HM_CULL=2, HM_DEADFILL=2, HM_PLUG_FAST=1,
+# HM_DRAW_SKIP=all, HM_NOUC=1, HM_XR_REUSE=1, HM_BLEND_OPT=1, HM_PASS_FLUSH=lazy, HM_PASS_STATIC=1,
+# HM_PASS_MERGE=1, HM_FETCH_ORDER=1, HM_GMEM=auto, HM_MEMLESS=1, HM_UBWC_MEMLESS=1, HM_SCRATCH_FOLD=1,
+# HM_ZERO_UNBOUND=1, HM_CA_B3A8=1, HM_CB_PAD=2, HM_FS_WAVE64_NOTEX=1, HAKIOS_METAL_LISTING=0, HM_XR_CHECK=0).
+
+# Global CoreAnimation prefs & telemetry
+*:HM_CA_DEEP_FB=0
+*:HM_CA_FB_COMPRESSION=0
+*:HM_CA_IOSURFACE_COMPRESSION=0
+*:HM_POOL_LOG=30
+*:HM_PREWARM=0
+HM_PREWARM=1
+
+# backboardd: display scanout, defer, async specialization, scoped UBWC RTs, GPU-35 light barriers & cull
+HM_UBWC_DISPLAY=1
+HM_DEFER=1
+HM_GATE_FLAG=1
+backboardd:HM_SPEC_ASYNC=1
+backboardd:HM_UBWC_RT=1
+backboardd:HM_UBWC_MIN=500x500
+backboardd:HM_UBWC_ZERO=12288
+backboardd:HM_RT_CACHE=32
+backboardd:HM_RT_CACHE_IDLE_S=10
+backboardd:HM_RT_CACHE_SLACK=100
+backboardd:HM_POOL_KEEP_MB=16
+backboardd:HM_FETCH_LIGHT=1
+backboardd:HM_FETCH_ORDER=3
+backboardd:HM_BARRIER_LIGHT=1
+backboardd:HM_CLEAR_DCE=2
+backboardd:HM_CULL=3
+
+# Safari / WebKit.GPU (never set HM_CA_B3A8=0 here)
+com.apple.WebKit.GPU:HM_RT_CACHE=24
+com.apple.WebKit.GPU:HM_RT_CACHE_SLACK=100
+com.apple.WebKit.GPU:HM_RT_CACHE_IDLE_S=10
+com.apple.WebKit.GPU:HM_POOL_KEEP_MB=8
+
+# Maps (GMEM auto,128 + depth; 64 MB RT cache fits 42.2 MB MSAA + 14.1 MB depth)
+Maps:HM_GMEM=auto,128
+Maps:HM_GMEM_DEPTH=1
+Maps:HM_TEX_CACHE_ALL=1
+Maps:HM_RT_CACHE=64
+Maps:HM_RT_CACHE_SLACK=100
+Maps:HM_RT_CACHE_IDLE_S=10
+Maps:HM_POOL_KEEP_MB=8
+Maps:HM_BUF_CACHE=1
+
+# Photos (full-screen 1125x2436 depth/stencil pass into GMEM)
+MobileSlideShow:HM_GMEM=auto,128
+MobileSlideShow:HM_GMEM_DEPTH=1
+"""
+mode = "644"
+
+
+# Must NOT exist. diff lists them while present; `apply --retire` moves them to /var/local/scratch/retired-DATE/.
