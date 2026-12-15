@@ -51,7 +51,7 @@ static void sweet_usb_gadget_start(vm_offset_t dwc, bool cold_boot);
 extern ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
 extern bool sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg);
 extern volatile int sweet_display_off;
-uint32_t sweet_pm_idle_flags;
+extern uint32_t sweet_pm_idle_flags;
 #define DWC3_IRQ_INTID  (32u + 240u)
 
 #define GCC_PA                          0x00100000

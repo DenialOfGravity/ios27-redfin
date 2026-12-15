@@ -68,6 +68,8 @@ static void sweet_log_start(void);
 extern void sweet_sample_start(void);
 extern void sweet_cpufreq_init(void);
 extern void sweet_pmem_init(void);
+extern void sweet_keys_init(void);
+extern void sweet_sects_init(void);
 extern void sweet_usb_probe(void);
 
 #define REG_CAP         0x00
@@ -2450,6 +2452,8 @@ sweet_ufs_init(void)
 	sweet_sample_start();
 	sweet_cpufreq_init();
 	sweet_pmem_init();
+	sweet_keys_init();
+	sweet_sects_init();
 	sweet_usb_probe();
 	return 0;
 }

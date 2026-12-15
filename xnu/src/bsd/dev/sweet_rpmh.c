@@ -1350,7 +1350,7 @@ sweet_rpmh_sw_flush(void)
 	return err;
 }
 
-volatile int sweet_display_off;
+extern volatile int sweet_display_off;
 void sweet_rpmh_sw_tick(void);
 void
 sweet_rpmh_sw_tick(void)
