@@ -189,6 +189,32 @@ pick_host() {	# -> 192.168.7.2 (USB) or the Wi-Fi address
 ssh_to() { local h=$1; shift; timeout "${PA_SSH_TIMEOUT:-300}" ssh -i ~/.ssh/redfin-claude -o StrictHostKeyChecking=no \
 	-o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o LogLevel=ERROR -o BatchMode=yes "root@$h" "$@"; }
 
+# Dual-boot OS version guard (iOS 16 = Darwin 22.x on sda19 vs iOS 27 = Darwin >= 25.x on sda20).
+pa27_phone_os() {	# prints: "ios27 <rel>" | "ios16 <rel>" | "unknown"
+	local h rel maj
+	h=$(pick_host 2>/dev/null || echo 192.168.7.2)
+	rel=$(timeout 5 ssh -i ~/.ssh/redfin-claude -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+		-o ConnectTimeout=3 -o LogLevel=ERROR -o BatchMode=yes "root@$h" \
+		'/var/local/bin/sctl kern.osrelease 2>/dev/null || uname -r 2>/dev/null' 2>/dev/null \
+		| grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+	[ -n "$rel" ] || { echo "unknown"; return 0; }
+	maj=${rel%%.*}
+	if [ "$maj" -ge 25 ] 2>/dev/null; then echo "ios27 $rel"
+	else echo "ios16 $rel"; fi
+}
+pa27_require_ios27() {
+	[ "${PA27_ALLOW_WRONG_OS:-0}" = 1 ] && return 0
+	local info kind rel
+	info=$(pa27_phone_os)
+	read -r kind rel <<<"$info"
+	if [ "$kind" = ios16 ]; then
+		echo "pa27: REFUSED '$act': phone is running iOS 16 (Darwin $rel), not iOS 27 (Darwin >= 25)." >&2
+		echo "  Use ~/bin/pa for iOS 16, or RAM-boot iOS 27 (ufsroot=ios27) first. Override: PA27_ALLOW_WRONG_OS=1" >&2
+		return 78
+	fi
+	return 0
+}
+
 pa_put() {	# -> state.py put --temp (state lock, cycle check, managed roots, firmware refused)
 	local l= r= m= kg= rc
 	while [ $# -gt 0 ]; do case $1 in --kg) kg=$2; shift 2;; *) if [ -z "$l" ]; then l=$1; elif [ -z "$r" ]; then r=$1; else m=$1; fi; shift;; esac; done
@@ -260,7 +286,7 @@ pa_snap() {
 	now=$(curl -s -m 3 localhost:8765/api/now 2>/dev/null)
 	local fb; fb=$(HMFB_HOST=$h hmfb_run status 2>/dev/null | hmfb_render short 2>/dev/null)
 	ph=$(ssh_to "$h" "/var/local/bin/dash -s" <<EOF 2>&1
-for n in kern.uuid kern.boottime $names; do o=\$(/var/local/bin/sctl \$n 2>/dev/null) && echo "\$o" || echo "\$n: (none)"; done
+for n in kern.uuid kern.osrelease kern.boottime $names; do o=\$(/var/local/bin/sctl \$n 2>/dev/null) && echo "\$o" || echo "\$n: (none)"; done
 [ -f /var/local/hmetal/env ] && echo "hmetal_env: \$($PTF sha256sum /var/local/hmetal/env | $PT cut -c1-8)"
 [ -f /var/local/sweetctl/boot.conf ] && echo "boot.conf: \$($PTF tr '\n' ' ' < /var/local/sweetctl/boot.conf)"
 echo "disk: \$($PT df -h /private/var | $PT tail -1)"
@@ -279,7 +305,13 @@ kv = {}
 for line in ph.splitlines():
     if ': ' in line:
         k, v = line.split(': ', 1); kv[k.strip()] = v.strip()
-out = {'boot': os.environ.get('ST', ''), 'host': host, 'phone': kv, 'metal': [l for l in os.environ.get('FB', '').splitlines() if l.strip()] or ['metal: unknown (no answer)']}
+osrel = kv.get('kern.osrelease', '')
+try:
+    _maj = int(osrel.split('.')[0]) if osrel and osrel[0].isdigit() else 0
+except Exception:
+    _maj = 0
+os_label = f"iOS 27 (Darwin {osrel})" if _maj >= 25 else (f"WRONG OS: iOS 16 (Darwin {osrel})" if _maj > 0 else "unknown")
+out = {'boot': os.environ.get('ST', ''), 'os': os_label, 'host': host, 'phone': kv, 'metal': [l for l in os.environ.get('FB', '').splitlines() if l.strip()] or ['metal: unknown (no answer)']}
 if now:
     link = now.get('link') or {}; mem = now.get('mem') or {}; cpu = now.get('cpu') or {}
     procs = now.get('procs') or {}
@@ -311,7 +343,7 @@ if os.environ['JSON']:
 elif os.environ.get('SHORT'):
     m = out.get('monitor') or {}
     print(out['boot'])
-    print(f"phone via {host}; kern.uuid {kv.get('kern.uuid', '(no ssh answer)')[:36]}")
+    print(f"phone via {host}; os {out['os']}; kern.uuid {kv.get('kern.uuid', '(no ssh answer)')[:36]}")
     for l in out['metal']: print(l)
     if m:
         print(f"  uptime {m.get('uptime_s')} s, link {m.get('link')}, temp max {m.get('temp_max')}, thermal {m.get('thermal')}, cpu {m.get('cpu_avg')}")
@@ -321,7 +353,7 @@ elif os.environ.get('SHORT'):
     print("  (full: pa snap)")
 else:
     print(out['boot'])
-    print(f"phone via {host}")
+    print(f"phone via {host}; os {out['os']}")
     for l in out['metal']: print(l)
     for k, v in kv.items(): print(f"  {k}: {v[:150]}")
     if not kv: print("  (no ssh answer)\n  " + ph[:300])
@@ -909,6 +941,21 @@ pa_run_scoped() {
 	fi
 }
 pa_dispatch() {
+# Dual-boot OS guard: refuse mutating on-device actions if the phone is currently booted into iOS 16 (Darwin < 25).
+case $act in
+	put|revert|keep|sh|fallback|wake|sleep|tap|tap-ui|swipe|key|phone|phonew|putw|install-*)
+		pa27_require_ios27 || return $?;;
+	disp|perf)
+		[ -n "${1:-}" ] && [ "$1" != status ] && { pa27_require_ios27 || return $?; };;
+	state)
+		[[ ${1:-} =~ ^(apply|set|revert|put)$ ]] && { pa27_require_ios27 || return $?; };;
+	overlay)
+		[[ ${1:-} =~ ^(add|put|set|drop|suspend|resume)$ ]] && { pa27_require_ios27 || return $?; };;
+	files)
+		[[ ${1:-} =~ ^(put|mkdir|chmod|link)$ ]] && { pa27_require_ios27 || return $?; };;
+	mon)
+		[ "${1:-}" = install ] && { pa27_require_ios27 || return $?; };;
+esac
 # Outer-boundary resource locks (HK-05): hold screen.lock across the whole wake/sleep/shot/tap/swipe/key sequence,
 # and hold shared train/perf locks across live phone reads so reboots & perf benches drain cleanly.
 if [ "${PA_INNER_LOCKED:-0}" != 1 ]; then
@@ -932,6 +979,12 @@ if [ "${PA_INNER_LOCKED:-0}" != 1 ]; then
 fi
 case $act in
 	help|-h|--help) pa_help "${1:-}";;
+	os)	local _info _k _r; _info=$(pa27_phone_os); read -r _k _r <<<"$_info"
+		case $_k in
+			ios27) echo "iOS 27 (Darwin $_r)";;
+			ios16) echo "WRONG OS: iOS 16 (Darwin $_r) — use ~/bin/pa or RAM-boot iOS 27 (ufsroot=ios27)";;
+			*) echo "unknown (phone not reachable over SSH)";;
+		esac;;
 	start)	local resume= a2=()
 		for x in "$@"; do [ "$x" = --resume ] && resume=1 || a2+=("$x"); done
 		PF="$P" P="$P" python3 -I "$T/phonelog.py" start "${a2[@]}" || return

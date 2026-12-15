@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Build the minimal Apple Device Tree that the SWEET xnu needs to boot on flame.
+"""Build the minimal Apple Device Tree that SWEET xnu-12377 needs to boot iOS 27.3 on redfin (Pixel 5).
 
-Only what the early boot path actually reads (see docs/history/ios-sweet/NOTES.md); every
-MMIO address comes from the flame (Pixel 4, SM8150) live FDT. The kernel's
-built-in drivers still match the Redmi names (xiaomi,sweet, qcom,kryo470,
-sweet,display), so those stay next to the flame ones.
-Usage:  mkadt.py OUT.adt [--dump] [--qemu] [--highmem] [--camera] [--flash] [--backlight] [--gamut]
+Target identity is iPhone 11 Pro (iPhone12,3 / D421AP, A13 t8030), matching the 24C69 IPSW userland
+(1125x2436 @3x OLED, 60 Hz, no Dynamic Island, exclaves disabled). Pixel 5 SM7250 MMIO addresses and
+xiaomi,sweet / google,flame compat strings are kept for SweetPlatformExpert matching.
+Usage:  mkadt.py OUT.adt [--adt D421AP.adt] [--dump] [--qemu] [--highmem] [--camera] [--flash] [--backlight] [--gamut] [--mesa]
 """
 import hashlib, os, struct, sys
 
@@ -49,18 +48,31 @@ QEMU_VTIMER_INTID = 27
 
 BOOT_MANIFEST_HASH = hashlib.sha384(b'sweet boot manifest').digest()
 
-# The iOS userland is the iPhone X (iPhone10,3 / D22AP) IPSW. MobileGestalt
-# derives product type, device class, home-button-less UI, artwork etc. from
-# the root identity and /product of the real D22AP device tree. That tree is
-# an Apple artifact (kept out of git): extract it from the IPSW with
-#   tools/remotezip.py URL DeviceTree.d22ap.im4p DIR
-#   ipsw img4 im4p extract DIR/Firmware/all_flash/DeviceTree.d22ap.im4p -o d22ap.adt
-D22AP_ADT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../research/ipsw-x/d22ap.adt')
+# The iOS 27.3 (24C69) userland is iPhone 11 Pro (iPhone12,3 / D421AP). MobileGestalt
+# derives product type, device class, home-button-less UI, artwork etc. from the root
+# identity and /product of the real D421AP device tree (kept out of git).
+def _default_d421ap_adt():
+    env_p = os.environ.get('D421AP_ADT', '').strip()
+    if env_p:
+        return os.path.expanduser(env_p)
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (
+        os.path.expanduser('~/redfin27-work/d421ap.adt'),
+        os.path.expanduser('~/redfin-work/ipsw-27.3/d421ap.adt'),
+        os.path.join(here, '../research/ipsw-27.3/d421ap.adt'),
+    ):
+        if os.path.exists(cand):
+            return cand
+    return os.path.expanduser('~/redfin-work/ipsw-27.3/d421ap.adt')
 
 
-def d22ap_product(path=D22AP_ADT):
-    """/product properties of the real D22AP tree, without the syscfg
+D421AP_ADT = _default_d421ap_adt()
+
+
+def d421ap_product(path=None):
+    """/product properties of the real D421AP tree, without the syscfg
     placeholders iBoot would fill in (flag bit set) and the node bookkeeping."""
+    path = path or D421AP_ADT
     if not os.path.exists(path):
         print(f'warning: {path} missing, no /product node', file=sys.stderr)
         return None
@@ -71,10 +83,11 @@ def d22ap_product(path=D22AP_ADT):
     raise SystemExit(f'{path}: no /product node')
 
 
-def d22ap_product_child(child, path=D22AP_ADT):
-    """Properties of /product/CHILD of the real D22AP tree (None if missing). /product/haptics
+def d421ap_product_child(child, path=None):
+    """Properties of /product/CHILD of the real D421AP tree (None if missing). /product/haptics
     ("closed-loop", MobileGestalt's DeviceSupportsClosedLoopHaptics) makes iOS play its haptics as
     waveforms on the Actuator audio device (HackiOS mkidentity.py); without it UIKit plays none."""
+    path = path or D421AP_ADT
     if not os.path.exists(path):
         return None
     root, _ = adt.parse(open(path, 'rb').read())
@@ -86,12 +99,13 @@ def d22ap_product_child(child, path=D22AP_ADT):
                     return [(k, v) for k, f, v in g.props if not f and k not in ('name', 'AAPL,phandle')]
     return None
 
-def d22ap_backlight(max_nits, path=D22AP_ADT):
-    """--backlight (redfin 0973, opt-in): the D22AP tree's /backlight node (max-nit-value, Nits2DAC and marketing
+def d421ap_backlight(max_nits, path=None):
+    """--backlight (redfin 0973, opt-in): the D421AP tree's /backlight node (max-nit-value, Nits2DAC and marketing
     tables, restriction factors), for anything in the userland that reads the panel's nits from the device tree.
     max-nit-value, aab-constraint-lmax and LmaxProduct (16.16) are redfin's panel (S6E3HC2, 500 nits, as
-    SweetFramebuffer.cpp's 500 nits <-> level 1023), not the iPhone X's; LminProduct (2 nits) and LmidProduct (155)
-    stay. The function-* references (iBoot callbacks into nodes we do not have) are left out."""
+    SweetFramebuffer.cpp's 500 nits <-> level 1023); LminProduct and LmidProduct stay.
+    The function-* references (iBoot callbacks into nodes we do not have) are left out."""
+    path = path or D421AP_ADT
     if not os.path.exists(path):
         print(f'warning: {path} missing, no /backlight node', file=sys.stderr)
         return None
@@ -100,7 +114,6 @@ def d22ap_backlight(max_nits, path=D22AP_ADT):
         if dict((k, v) for k, f, v in c.props).get('name') == b'backlight\0':
             props = [(k, v) for k, f, v in c.props
                      if not f and k not in ('name', 'AAPL,phandle') and not k.startswith('function-')]
-            # nits (u32) and 16.16 nits: the panel's maximum instead of the iPhone X's 750 / 674 / 675
             over = {'max-nit-value': struct.pack('<I', max_nits), 'aab-constraint-lmax': struct.pack('<I', max_nits),
                     'LmaxProduct': struct.pack('<I', max_nits << 16)}
             return [(k, over.get(k, v)) for k, v in props]
@@ -163,7 +176,7 @@ def node(name, props=(), children=()):
     return n
 
 
-def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backlight=False, gamut=False, mesa=False):
+def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backlight=False, gamut=False, mesa=False, adt_path=None):
     """qemu=True: same tree, but with QEMU virt's GIC addresses and CNTFRQ (tools/legacy/qemu-sweet.py).
     camera=True: /arm-io/isp (Camera.app on the home screen); flash=True: /product/camera flash
     (the flashlight in Control Center). See CAMERA below.
@@ -180,8 +193,8 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
         ('dram-size', u64(mem_size)),
         ('random-seed', seed),
         ('debug-enabled', u32(1)),
-        ('firmware-version', cstr('flame-shim')),
-        ('system-firmware-version', cstr('flame-shim')),
+        ('firmware-version', cstr('redfin27-shim')),
+        ('system-firmware-version', cstr('redfin27-shim')),
         # iBoot's SHA-384 of the boot manifest; /sbin/mount -P 1 exits unless
         # it exists (bind mounts /private/preboot/<hex>/usr/standalone/firmware,
         # tolerating a missing directory). Fixed stand-in value.
@@ -196,11 +209,9 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
         ('display-scale', u32(3)),
         # XNU derives IOPlatformUUID (gethostuuid) from these on arm; without
         # them CFPreferences cannot use kCFPreferencesCurrentHost (no ByHost
-        # files), so e.g. DataMigration never records LastSystemVersion and
-        # migrates on every boot. Synthetic ECID (not the phone's); chip-id
-        # of the A11 that the iPhone X userland expects.
+        # Synthetic ECID (not the phone's); chip-id of Apple A13 (t8030) for D421AP / iPhone12,3.
         ('unique-chip-id', struct.pack('<Q', SWEET_ECID)),
-        ('chip-id', u32(0x8015)),
+        ('chip-id', u32(0x8030)),
         # Security status as on a dev-fused, undemoted board (tuple 0,0,1,1):
         # MobileGestalt reads these from /chosen, and mobileactivationd's
         # DeviceType then takes its native "Hactivation" branch (state
@@ -335,32 +346,36 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
         ('opposed-power-vol-buttons', u32(1)),
     ])
 
-    product_props = d22ap_product()
-    # --gamut (from ios-topaz 3eacb48 / HackiOS 40e4ddc): the iPhone X says 'P3', so MobileGestalt answers
-    # HasExtendedColorDisplay and WebKit draws page tiles into 10-bit surfaces ('w30r', 'b3a8'); HackiOS's
-    # kernel lacked them (blank Safari). Opt-in here because kernel 0124 already provides them to WebContent
-    # (Safari works with Metal v2) and sRGB changes what every app is told about the display: try it only
-    # if Safari/Photos pages are blank again, or to drop the 0124 10-bit special case.
+    product_props = d421ap_product(adt_path)
+    # Explicitly disable exclaves on SM7250 (no SPTM/exclaves hardware).
+    if product_props is not None:
+        _over = {'exclaves-enabled': u32(0), 'has-exclaves': u32(0)}
+        product_props = [(k, _over.get(k, v)) for k, v in product_props]
+        _keys = {k for k, _ in product_props}
+        for _k, _v in _over.items():
+            if _k not in _keys:
+                product_props.append((_k, _v))
+    # --gamut (from ios-topaz 3eacb48 / HackiOS 40e4ddc): P3 -> sRGB opt-in.
     if gamut and product_props:
         product_props = [(k, cstr('sRGB') if k == 'artwork-display-gamut' else v) for k, v in product_props]
-    haptics = d22ap_product_child('haptics')
+    haptics = d421ap_product_child('haptics', adt_path)
     product_children = [node('haptics', [ph()] + haptics)] if haptics else []
     if flash or camera:
         product_children.append(product_camera_node(ph, flash))
     product = [node('product', [ph()] + product_props, product_children)] if product_props else []
-    bl_props = d22ap_backlight(500) if backlight else None
+    bl_props = d421ap_backlight(500, adt_path) if backlight else None
     if bl_props:
         product.append(node('backlight', [ph()] + bl_props))
 
-    # Identity of the iPhone X whose userland runs here: compatible[0] is
-    # hw.model/hw.target (D22AP), model is hw.machine/hw.product
-    # (iPhone10,3). 'xiaomi,sweet' stays for SweetPlatformExpert matching.
+    # Identity of iPhone 11 Pro (iPhone12,3 / D421AP) whose 24C69 userland runs here:
+    # compatible[0] is hw.model/hw.target (D421AP), model is hw.machine/hw.product
+    # (iPhone12,3). 'xiaomi,sweet' stays for SweetPlatformExpert matching.
     return node('device-tree', [
         ph(),
-        ('compatible', cstr('D22AP') + cstr('iPhone10,3') + cstr('xiaomi,sweet') + cstr('google,flame') + cstr('qcom,sm8150') + cstr('AppleARM')),
-        ('model', cstr('iPhone10,3')),
-        ('target-type', cstr('D22')),
-        ('target-sub-type', cstr('D22AP')),
+        ('compatible', cstr('D421AP') + cstr('iPhone12,3') + cstr('xiaomi,sweet') + cstr('google,flame') + cstr('qcom,sm8150') + cstr('AppleARM')),
+        ('model', cstr('iPhone12,3')),
+        ('target-type', cstr('D421')),
+        ('target-sub-type', cstr('D421AP')),
         ('manufacturer', cstr('Apple Inc.')),
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
@@ -368,9 +383,13 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
 
 
 if __name__ == '__main__':
+    adt_path = None
+    if '--adt' in sys.argv:
+        i = sys.argv.index('--adt')
+        adt_path = sys.argv[i + 1]
     root = build(qemu='--qemu' in sys.argv, highmem='--highmem' in sys.argv,
                  camera='--camera' in sys.argv, flash='--flash' in sys.argv, backlight='--backlight' in sys.argv,
-                 gamut='--gamut' in sys.argv, mesa='--mesa' in sys.argv)
+                 gamut='--gamut' in sys.argv, mesa='--mesa' in sys.argv, adt_path=adt_path)
     blob = adt.serialize(root)
     open(sys.argv[1], 'wb').write(blob)
     if '--dump' in sys.argv:
