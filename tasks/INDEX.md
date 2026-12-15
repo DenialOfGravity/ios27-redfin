@@ -3,6 +3,14 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
+## todo (3)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
+| [FS-02](FS-02.md) | Migrate Pixel 5 iOS 27.3 rootfs / `/private/var` from HFS+ to in-kernel APFS (`FS-01`) | unassigned | tier 1 of 4 | 5/5 (native APFS semantics for iOS 27.3 `containermanagerd`/`lsd`/`PosterBoard`/`usermanagerd`, drops HFS+ workarounds and `clonefile` errors) / 3/5 | medium (non-destructive image/volume test first, then owner-approved `sda20` cutover and live boot verification via `pa27`) | yes (explicit approval required before formatting or replacing the live `sda20` `ios27` partition; image-backed / RAM testing needs no approval) | FS-01, USR-03 |
+| [USR-04](USR-04.md) | iOS 27.3 SpringBoard, Notification Centre, PosterBoard & First-Party App Stability | unassigned | tier 1 of 4 | 5/5 (turns bootable Lock Screen/Home Screen into a stable, usable daily-interactive iOS 27.3 UI with working apps & wallpapers) / 3/5 | heavy (live `pa27` crash capture, `pstack`/`oslog` inspection, touch/gesture tests, and OLED screenshot verification) | no (RAM-only boot + rootfs userland updates via `pa27`) | USR-03 |
+| [SYS-01](SYS-01.md) | Port remaining Pixel 5 (SM7250) hardware subsystems from `ios-redfin` (iOS 16) to `ios27-redfin` (iOS 27.3) | unassigned | tier 2 of 4 | 5/5 (brings Pixel 5 iOS 27.3 to hardware parity with `ios-redfin`: sensors/ALS, charger, Wi-Fi, BT, audio, camera, video, cellular, haptics, NFC, Touch ID) / 5/5 | heavy (staged kernel builds, firmware/daemon deployment, and live subsystem verification via `pa27`) | yes (staged hardware checks such as unplugged battery/charger test, Wi-Fi/BT pairing, audio/camera/call/fingerprint tests) | KRN-04, DSP-01, GPU-01, USR-03 |
+
 ## done (7)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
