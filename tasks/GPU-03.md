@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | GPU-03/mcp |
 | Branch | `task/GPU-03` (worktree `~/wt27/GPU-03`) |
 | Priority | tier 2 of 4 |
@@ -54,3 +54,4 @@ Align Mesa 25.0.7 and `HakiosMetal` on Adreno 620's real silicon limits (`fibers
 ## Result log
 - 2026-12-15 21:54 GPU-03/mcp [r27-55 (B371D859)]: starting: read learnings hmetal L1-L5, springboard L1, display L1-L2; contradicted stale hmetal L1; created wt27/GPU-03; next: inspect QuartzCore/RenderBox metallibs, patch Mesa A620 freedreno_devices.py, and harden compute/gfxIbos
 - 2026-12-15 22:20 GPU-03/mcp [r27-55 (B371D859)]: hmesa rebuilt with ir3-a620-devinfo.patch (reg_size_vec4=64, fibers_per_sp=4096); 4 A620 fixtures updated (maxReg 11->7); A620 MESA=1 host tests 446/446 + 18/18 + 223/223 + m2shim_test pass; RenderBox (24/24 VS, 20/58 FS) & QuartzCore (39/39 VS, 154/156 FS, 8/54 CS) sweeps clean; next: build hmetal-mesa & cold-boot verification
+- 2026-12-15 23:07 GPU-03/mcp [r27-55 (B371D859)]: merged: task/GPU-03 (9356e4d): patched Mesa 25.0.7 A620 limits (reg_size_vec4=64, fibers_per_sp=4096) + makeCompiler() parity check + cache format 8 (compute_average_luma back to 1024 threads); hardened compute barrier & gfxIbos hole checks (446+18+223+m2shim A620 MESA=1 tests, RenderBox/QuartzCore sweeps); verified cold-boot r27-55 with cleared IconsCache + first-party apps on Metal (0 SMMU faults/resets, kern.sweet_ubwc_disp=1); state diff: no drift (18 files, 1 bundles, 1 flags, 0 sysctls, 7 processes)
