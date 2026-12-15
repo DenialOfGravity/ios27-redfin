@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | GPU-03/mcp |
 | Branch | `task/GPU-03` (worktree `~/wt27/GPU-03`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (aligns Mesa 25.0.7 ir3 codegen with A620 64-vec4/4096-fiber silicon, prevents illegal THREAD128 & barrier deadlocks, verifies uncached icon & first-party app Metal rendering, and restores zero state drift) / 3/5 |
@@ -52,3 +52,4 @@ Align Mesa 25.0.7 and `HakiosMetal` on Adreno 620's real silicon limits (`fibers
 - A first-party app crash or visual regression traces to a non-GPU subsystem (e.g., missing iOS 27 daemon/entitlement/network/location service) unrelated to `HakiosMetal`.
 
 ## Result log
+- 2026-12-15 21:54 GPU-03/mcp [r27-55 (B371D859)]: starting: read learnings hmetal L1-L5, springboard L1, display L1-L2; contradicted stale hmetal L1; created wt27/GPU-03; next: inspect QuartzCore/RenderBox metallibs, patch Mesa A620 freedreno_devices.py, and harden compute/gfxIbos
