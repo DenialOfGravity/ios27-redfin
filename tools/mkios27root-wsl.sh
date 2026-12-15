@@ -373,14 +373,10 @@ for b in dash dropbearmulti toybox oslog psx pstack lsreg prefs; do
 		inst_file 0 0 0755 "$USERLAND_DIR/$b" "$R/private/var/local/bin/$b"
 	fi
 done
-if [ -x "$R/private/var/local/bin/dropbearmulti" ]; then
+if [ -f "$R/private/var/local/bin/dropbearmulti" ] && [ ! -e "$R/private/var/local/bin/dropbear" ] && [ ! -L "$R/private/var/local/bin/dropbear" ]; then
 	ln -sf dropbearmulti "$R/private/var/local/bin/dropbear"
 	ln -sf dropbearmulti "$R/private/var/local/bin/dropbearkey"
 	ln -sf dropbearmulti "$R/private/var/local/bin/scp"
-fi
-if [ -x "$R/private/var/local/bin/dash" ] && [ ! -e "$R/bin/sh" ] && [ ! -L "$R/bin/sh" ]; then
-	mkdir -p "$R/bin"
-	ln -s /var/local/bin/dash "$R/bin/sh"
 fi
 if [ -f "$SSH_PUBKEY" ]; then
 	for h in root:0:0 mobile:501:501; do
@@ -692,6 +688,12 @@ if mf:
         f.writelines(m_lines)
 print(f'overlay archive applied: {len(m_lines)} entries')
 PYEOF
+fi
+
+if [ -f "$R/private/var/local/bin/dash" ] && [ ! -e "$R/bin/sh" ] && [ ! -L "$R/bin/sh" ]; then
+	mkdir -p "$R/bin"
+	ln -s /var/local/bin/dash "$R/bin/sh"
+	[ -n "$MANIFEST" ] && printf '120777\t0\t0\tbin/sh\t/var/local/bin/dash\n' >> "$MANIFEST"
 fi
 
 if [ "$FS" = "hfs" ]; then
