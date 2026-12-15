@@ -35,7 +35,7 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
   MIT): decompression libraries bundled inside `xnu/src/bsd/miscfs/apfs/`.
 - **Project Relish / ios-guacamole** (coreycusick, <https://github.com/project-relish/ProjectRelish> &
   <https://github.com/coreycusick/ios-guacamole>, MIT / APSL-2.0): SM8150 `xnu-12377` + `Sweet*` iOS 27
-  bridge design (`tb24`, `spawnattr27`, `pac-emul`, `swap27`, `rename-swap-purgeable`, `cpemul-vfs`,
+  bridge design (`tb24`, `spawnattr27`, `pac-emul`, `swap27`, `hid-abi26`, `rename-swap-purgeable`, `cpemul-vfs`,
   `apple80211-scan27`, `passcode`, `cell1`), `tools/launchd-fips-noverify.py`, and `tools/ios27root/` plists.
 - **Mesa / Freedreno / Turnip** (MIT): Mesa 25.0.7 NIR / ir3 shader compiler backend and Freedreno layout/ISA
   libraries used by `phone/hmetal/` for Adreno 620.
