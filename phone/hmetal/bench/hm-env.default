@@ -1,0 +1,54 @@
+# /var/local/hmetal/env (GPU-36 cleaned): read by m2shim in every HakiosMetal process.
+# KEY=V        backboardd only
+# *:KEY=V      every HakiosMetal process (backboardd too)
+# NAME:KEY=V   process NAME (getprogname)
+# Proven global features are compiled defaults since GPU-36 (HM_CULL=2, HM_DEADFILL=2, HM_PLUG_FAST=1,
+# HM_DRAW_SKIP=all, HM_NOUC=1, HM_XR_REUSE=1, HM_BLEND_OPT=1, HM_PASS_FLUSH=lazy, HM_PASS_STATIC=1,
+# HM_PASS_MERGE=1, HM_FETCH_ORDER=1, HM_GMEM=auto, HM_MEMLESS=1, HM_UBWC_MEMLESS=1, HM_SCRATCH_FOLD=1,
+# HM_ZERO_UNBOUND=1, HM_CA_B3A8=1, HM_CB_PAD=2, HM_FS_WAVE64_NOTEX=1, HAKIOS_METAL_LISTING=0, HM_XR_CHECK=0).
+
+# Global CoreAnimation prefs & telemetry
+*:HM_CA_DEEP_FB=0
+*:HM_CA_FB_COMPRESSION=0
+*:HM_CA_IOSURFACE_COMPRESSION=0
+*:HM_POOL_LOG=30
+*:HM_PREWARM=0
+HM_PREWARM=1
+
+# backboardd: display scanout, defer, async specialization, scoped UBWC RTs, GPU-35 light barriers & cull
+HM_UBWC_DISPLAY=1
+HM_DEFER=1
+HM_GATE_FLAG=1
+backboardd:HM_SPEC_ASYNC=1
+backboardd:HM_UBWC_RT=1
+backboardd:HM_UBWC_MIN=500x500
+backboardd:HM_UBWC_ZERO=12288
+backboardd:HM_RT_CACHE=32
+backboardd:HM_RT_CACHE_IDLE_S=10
+backboardd:HM_RT_CACHE_SLACK=100
+backboardd:HM_POOL_KEEP_MB=16
+backboardd:HM_FETCH_LIGHT=1
+backboardd:HM_FETCH_ORDER=3
+backboardd:HM_BARRIER_LIGHT=1
+backboardd:HM_CLEAR_DCE=2
+backboardd:HM_CULL=3
+
+# Safari / WebKit.GPU (never set HM_CA_B3A8=0 here)
+com.apple.WebKit.GPU:HM_RT_CACHE=24
+com.apple.WebKit.GPU:HM_RT_CACHE_SLACK=100
+com.apple.WebKit.GPU:HM_RT_CACHE_IDLE_S=10
+com.apple.WebKit.GPU:HM_POOL_KEEP_MB=8
+
+# Maps (GMEM auto,128 + depth; 64 MB RT cache fits 42.2 MB MSAA + 14.1 MB depth)
+Maps:HM_GMEM=auto,128
+Maps:HM_GMEM_DEPTH=1
+Maps:HM_TEX_CACHE_ALL=1
+Maps:HM_RT_CACHE=64
+Maps:HM_RT_CACHE_SLACK=100
+Maps:HM_RT_CACHE_IDLE_S=10
+Maps:HM_POOL_KEEP_MB=8
+Maps:HM_BUF_CACHE=1
+
+# Photos (full-screen 1125x2436 depth/stencil pass into GMEM)
+MobileSlideShow:HM_GMEM=auto,128
+MobileSlideShow:HM_GMEM_DEPTH=1
