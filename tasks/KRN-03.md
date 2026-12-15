@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-03` (worktree `~/wt27/KRN-03`) |
 | Priority | tier 1 of 4 |
@@ -49,4 +49,31 @@ Establish and automate Apple-file diff hygiene against `xnu-12377.121.6-base` so
 - A `KRN-01`/`KRN-02` refactor risks destabilizing an already-working boot path (prefer documenting and keeping the working boot intact; defer risky refactors until after `USR-01` reaches SSH).
 
 ## Result log
+
+- **2026-12-15 (`task/KRN-03`, desk-only; `xnu/src/` left untouched to preserve working boot path):**
+  - Audited `xnu/src/` against `xnu-12377.121.6-base` on `main` (`c6bd35c`):
+    - **Added (`A`):** 196 files, `+125,786 / -0` lines (`Sweet*`/`sweet_*`, `sweet_hfs`, `sweet_libpthread`, BearSSL, external headers, `MASTER.arm64.sweet.MacOSX`).
+    - **Modified (`M`):** 69 stock Apple files, `+2,170 / -68` lines (2,238 total churn; 126,952 B / ~124 KB across 8 topic patches).
+    - **Deleted (`D`):** 0 files.
+  - Bucketed all 69 modified stock Apple files into 8 topics (0 in `other`):
+    - `01-build`: 16 files (`+185 / -27`, 21,986 B)
+    - `02-arm64-platform`: 19 files (`+1,132 / -13`, 55,326 B)
+    - `03-iokit-hooks`: 5 files (`+64 / -2`, 5,195 B)
+    - `04-crypto`: 6 files (`+432 / -9`, 18,258 B)
+    - `05-mach`: 3 files (`+34 / -6`, 2,755 B)
+    - `06-vm-shared-region`: 4 files (`+53 / -4`, 5,164 B)
+    - `07-bsd-process`: 10 files (`+139 / -6`, 9,981 B)
+    - `08-vfs-amfi-sandbox`: 6 files (`+131 / -1`, 8,287 B)
+  - Guard breakdown across 69 modified Apple files: 36 `sweet-guarded`, 6 `arch-guarded`, 14 `build/table`, 13 `unguarded` (mostly iOS 27 ABI / Linux-host compat).
+  - Pinned the 6 grandfathered files over 100 changed lines in `tools/xnu-diff-audit.py`'s built-in allowlist (`sleh.c <= 387`, `prng_random.c <= 148`, `pe_serial.c <= 146`, `pe_fiq.c <= 144`, `cpu.c <= 102`, `start.s <= 101`); deferred inline refactor until after `USR-01` per stop-and-report guardrail.
+  - Added executable stdlib-only `tools/xnu-diff-audit.py` supporting topic classification, guard hygiene reporting, top-N largest edits, `--check` budgets (files `<= 85`, churn `<= 3000`, per-file `<= 100` + allowlist, zero `other`/deletes), `--export-patches DIR` with `series` + `manifest.json`, `--verify-rebase` (`git apply --check` both isolated and sequential against `xnu-12377.121.6-base`), and `--json`.
+  - Documented baseline numbers, topic buckets, Apple-file hygiene rules, and pre-merge audit commands in `xnu/README.md`.
+  - **Verification:**
+    - `python3 tools/xnu-diff-audit.py` -> exit 0
+    - `python3 tools/xnu-diff-audit.py --check` -> exit 0 (`[PASS]`, 69/85 files, 2238/3000 churn, all 8 topic patches `iso:OK | seq:OK`)
+    - `python3 tools/xnu-diff-audit.py --export-patches /tmp/krn03-patches` -> exit 0 (8 patches + `series` + `manifest.json`, all `iso:OK | seq:OK`; `/tmp/krn03-patches` cleaned up)
+    - Negative budget checks (`--max-files 60`, `--max-total-lines 1500`, `--no-default-allowlist`) -> exit 1 as expected
+    - `python3 tools/validate-repo.py` -> PASS (17 Python tools, 4 Shell scripts)
+    - `python3 tools/agent/secret-scan.py --staged` -> PASS
+
 
