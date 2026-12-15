@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | GPU-06/antigravity |
 | Branch | `task/GPU-06` (worktree `~/wt27/GPU-06`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 5/5 (cuts pre-submit `hid->submit` `p95 82-195 ms` stalls and `10x-100x` wall-vs-CPU thread starvation by pinning UI/CA/defer threads to 2.2/2.4 GHz A76 cores and removing console/klog hot-path serialization) / 3/5 |
@@ -50,3 +50,4 @@ Pin interactive UI, CoreAnimation, and `hakios.metal.defer` threads onto SM7250'
 - Enabling `kern.sweet_ui_pbind` or specific `sweet_ui_bigcore` bits triggers scheduler lock contention, watchdog timeouts, or thermal throttling above safe limits.
 
 ## Result log
+- 2026-12-16 00:27 GPU-06/antigravity [r27-55 (B371D859)]: starting: read learnings perf L1-L2, hmetal L7-L9, display L2-L3; inspecting ios-redfin sched_prim.c hooks (currently weak stubs in sweet_krn04_stubs.c) and capturing baseline swipe telemetry
