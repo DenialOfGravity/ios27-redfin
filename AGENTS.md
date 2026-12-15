@@ -34,3 +34,4 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
 - `devices/redfin/device.conf` — subsystem status table
 - `tasks/INDEX.md` — active bring-up roadmap and task list
 - `xnu/README.md` — kernel source & base tag conventions
+- `tools/mcp/README.md` — `redfin27-mcp` Linux-native OAuth 2.1 HTTP MCP server for **remote** agents (port `8788`, wraps `pa27`/`ctx27`); local WSL agents should call `pa27`, `ctx27`, and repo tools directly

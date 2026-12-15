@@ -1,0 +1,15 @@
+[Unit]
+Description=redfin27-mcp (OAuth 2.1 Streamable HTTP MCP server for ios27-redfin)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ios27-redfin
+# Optional overrides (REDFIN27_MCP_ISSUER_URL, REDFIN27_MCP_ALLOWED_HOSTS, REDFIN27_MCP_PORT, ...)
+EnvironmentFile=-%h/.config/redfin27-mcp/env
+ExecStart=%h/ios27-redfin/tools/mcp/start.sh
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
