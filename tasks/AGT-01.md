@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | AGT-01/antigravity |
 | Branch | `task/AGT-01` (worktree `~/wt27/AGT-01`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (restores one-command OLED screenshots, screen wake, live klog, and Mesa Metal rebuilds for every agent) / 2/5 |
@@ -51,5 +51,4 @@ Make `pa27 shot`, `pa27 wake`, `pa27 klog`, and `build.sh hmetal-mesa` work out 
 - Fixing `pa27 shot` requires modifying `pmem-dump` on the phone in a way that breaks compatibility with `ios-redfin` (keep `ios-redfin` untouched).
 
 ## Result log
-
-
+- 2026-12-15 18:42 AGT-01/antigravity [r27-55 (B371D859)]: starting: read learnings (display L1-L2, hmetal L1-L3, build L1); fixing xnu-diff-audit advisory metrics, AGENTS.md learnings workflow, PF27 isolation, ccache -MJ, track.py wt27, build.sh hmetal-mesa, ios-cc arm64e, and pa27 shot/wake/klog
