@@ -53,5 +53,4 @@ Root-cause and fix both the RenderBox SMMU `fsr 2` translation faults and `backb
 - A fault traces to an iOS 27 `MTLHeap` / sparse texture / raytracing feature that requires a larger `HakiosMetal` architectural redesign rather than a targeted fix.
 
 ## Result log
-
-
+- 2026-12-15 19:39 GPU-02/gemini [r27-55 (B371D859)]: started; read learnings hmetal L1-L3, springboard L1, display L1-L2; created wt27/GPU-02; next: inspect hmetal/SMMU code & reproduce RenderBox + backboardd faults
