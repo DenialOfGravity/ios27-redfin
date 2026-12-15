@@ -38,3 +38,7 @@ Evidence: GPU-04 320d79f; r27-55 netlog-20261215-223245.txt L21518, L21859-22075
 ### L9 · 2026-12-15 23:49 · DOC/mcp · r27-55 (B371D859) · observed
 /var/local/hmetal is 0755 root:wheel while backboardd runs as mobile (uid 501), so mkdir("/var/local/hmetal/cache", 01777) from backboardd fails with EACCES unless /var/local/hmetal/cache is pre-created 01777 (tools/mkios27root-wsl.sh:515 only created /var/db/hakios-metal-cache), forcing fallback to volatile /var/tmp/hakios-metal-cache. Also on iOS 27.3 (24C69), Photos runs as progname "Photos" (not iOS 16's "MobileSlideShow"), requiring Photos,MobileSlideShow: selectors in /var/local/hmetal/env.
 Evidence: GPU-04 r27-55 ls -la /var/local/hmetal & netlog-20261215-223245.txt L24712 (Photos[4677]: 7 applied)
+
+### L10 · 2026-12-16 00:57 · GPU-08/antigravity · r27-56 (7D94AF52) · observed
+Host hm-seed is built without -DHAKIOS_METAL_NATIVE_ADRENO so scratchFoldOn() defaults to false (codegenFlags()=0 vs phone's 1); mkseed.sh compile must pass HM_SCRATCH_FOLD=1, and harvest/compile must copy mask/*.mask into SEED/mask/ so knownReadMaskCached() hits the read-only seed too (Note: KnownBuffer manifests with non-empty fold still require phone harvest until stageManifestSave persists known->fold).
+Evidence: GPU-08 684d257; r27-56 empty-cache restart: backboardd 138 stages from a seed (172 ms) + 67 read-masks, SpringBoard 39 from a seed (18 ms), 0 compiled
