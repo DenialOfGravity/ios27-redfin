@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | local |
 | Branch | `task/USR-03` (worktree `~/wt27/USR-03`) |
 | Priority | tier 1 of 4 |
@@ -95,3 +95,4 @@ Fix the root cause of `0000 nobody:nobody` container directories, stop the `lsd`
   - **Live touch & button interaction verified:** pure touch swipe-up (`540,2335 -> 540,600`) unlocks Lock Screen → interactive iOS 27.3 Home Screen (Weather & Calendar widgets, full Liquid Glass icon grid including Games, Search pill, Liquid Glass Dock), touch tap on Settings launches `Preferences.app` (and swipe-up returns to Home Screen), and power-button sleep → 52 ms wake (`SWEET FB: display off` → `display on` → GPU `ring me_init` `hwfault 0` → `panel level 0x200`) verified cleanly.
   - Visual screenshots archived locally at `~/ios27-redfin-data/logs/shots/usr03-lockscreen.png`, `~/ios27-redfin-data/logs/shots/usr03-homescreen.png`, and `~/ios27-redfin-data/logs/shots/usr03-settings.png`.
 - **Audits:** `tools/xnu-diff-audit.py --check` (`70/85` files, `2386/3000` churn, all 8 rebase patches OK), `tools/validate-repo.py`, `tools/agent/secret-scan.py --staged`, and `pa27 merge-check USR-03` all PASS.
+- 2026-12-15 13:03 USR-03/gemini [r27-51 (7BB5A163)]: merged: iOS 27.3 Lock Screen & Home Screen live with touch (r27-51, hid-abi26, ACL/VFS compat, tribuf=1, sweetblmin)
