@@ -552,6 +552,15 @@ PE_create_console(void)
 	 */
 	check_for_panic_log();
 
+#if defined(SWEET) && !XNU_TARGET_OS_OSX
+	/* iBoot hands a verbose (-v) boot a text-mode console (v_display 0); shim always passes 1. */
+	{
+		int verbose = 0;
+		if (PE_parse_boot_argn("-v", &verbose, sizeof(verbose))) {
+			PE_state.video.v_display = 0;
+		}
+	}
+#endif
 	if (PE_state.video.v_display) {
 		PE_initialize_console(&PE_state.video, kPEGraphicsMode);
 	} else {

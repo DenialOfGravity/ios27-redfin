@@ -1945,7 +1945,11 @@ pmap_map_bd_with_options(
 
 	switch (options & PMAP_MAP_BD_MASK) {
 	case PMAP_MAP_BD_WCOMB:
+#if defined(SWEET)
+		if (1) {	/* SWEET: Normal NC, as for VM_WIMG_WCOMB below (early io_map before the VM is up) */
+#else
 		if (is_dram_addr(start)) {
+#endif
 			mem_attr = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
 		} else {
 #if HAS_FEAT_XS
@@ -6032,7 +6036,16 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
 		break;
 	case VM_WIMG_WCOMB:
+#if defined(SWEET)
+		/*
+		 * SWEET: write-combined is always Normal Non-Cacheable, as in xnu-8796. The framebuffer and the
+		 * /pram panic log lie outside the kernel's DRAM range, and as Device-GRE (12377's choice for
+		 * non-DRAM) bzero's DC ZVA and any unaligned access fault (ESR 0x96000061, alignment fault).
+		 */
+		if (1) {
+#else
 		if (is_dram_addr(pa)) {
+#endif
 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
 		} else {
 #if HAS_FEAT_XS
