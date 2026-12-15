@@ -1672,6 +1672,12 @@ static const char *const sweet_hfs_apfs_procs[] = {
 	"fileproviderd", "LocalStorageFileProvider", "Files",
 };
 
+#define SWEET_APFS_MARK_PURGEABLE 0xc0084a44UL /* _IOWR('J', 68, uint64_t) */
+#ifndef XATTR_NOSECURITY
+#define XATTR_NOSECURITY 0x0008
+#endif
+extern int vn_setxattr(vnode_t, const char *, uio_t, int, vfs_context_t);
+
 static int
 sweet_hfs_unknown_ioctl(vnode_t vp, u_long cmd, caddr_t data, vfs_context_t ctx)
 {
@@ -1684,7 +1690,20 @@ sweet_hfs_unknown_ioctl(vnode_t vp, u_long cmd, caddr_t data, vfs_context_t ctx)
 	proc_name(proc_pid(vfs_context_proc(ctx)), name, sizeof(name));
 	int error = ENOTTY;
 	const char *how = "ENOTTY";
-	if (IOCGROUP(cmd) == 'J' && sweet_hfs_apfs_compat == 1) {
+	if (cmd == SWEET_APFS_MARK_PURGEABLE && data != NULL) {
+		uint32_t on = 1;
+		(void)PE_parse_boot_argn("sweetpurgeable", &on, sizeof(on));
+		if (on) {
+			uio_t pu = uio_create(1, 0, UIO_SYSSPACE, UIO_WRITE);
+			if (pu != NULL) {
+				uio_addiov(pu, CAST_USER_ADDR_T(data), sizeof(uint64_t));
+				(void)vn_setxattr(vp, "com.apple.sweet.purgeable", pu, XATTR_NOSECURITY, ctx);
+				uio_free(pu);
+			}
+			error = 0;
+			how = "0, purgeable xattr";
+		}
+	} else if (IOCGROUP(cmd) == 'J' && sweet_hfs_apfs_compat == 1) {
 		int fp = 0;
 		for (int i = 0; i < (int)(sizeof(sweet_hfs_apfs_procs) / sizeof(sweet_hfs_apfs_procs[0])); i++) {
 			if (strncmp(name, sweet_hfs_apfs_procs[i], MAXCOMLEN) == 0) {

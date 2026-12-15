@@ -125,6 +125,7 @@ bsd/dev/sweet_fb_sysctl.c		standard
 bsd/dev/sweet_sects.c			standard
 bsd/dev/sweet_keys.c			standard
 bsd/dev/sweet_krn04_stubs.c		standard
+bsd/dev/sweet_vfs_compat.c		standard
 bsd/kern/sweet_amfi.c			standard
 bsd/sweet_hfs/core/BTree.c		optional sweet_hfs
 bsd/sweet_hfs/core/BTreeAllocate.c	optional sweet_hfs
