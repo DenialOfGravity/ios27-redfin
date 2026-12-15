@@ -43,6 +43,10 @@ int sweet_ui_bigcore = 127;
 int sweet_defer_pbind = 1;
 int sweet_ui_pbind = 0;
 
+#ifndef MAX_SCHED_CPUS
+#define MAX_SCHED_CPUS 64
+#endif
+
 volatile uint8_t sweet_ui_cpu_cls[MAX_SCHED_CPUS];
 
 static uint32_t sweet_ui_tagged;
