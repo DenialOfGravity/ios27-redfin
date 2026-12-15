@@ -3,12 +3,13 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## todo (2)
+## todo (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-01](SYS-01.md) | Port remaining Pixel 5 (SM7250) hardware subsystems from `ios-redfin` (iOS 16) to `ios27-redfin` (iOS 27.3) | unassigned | tier 2 of 4 | 5/5 (brings Pixel 5 iOS 27.3 to hardware parity with `ios-redfin`: sensors/ALS, charger, Wi-Fi, BT, audio, camera, video, cellular, haptics, NFC, Touch ID) / 5/5 | heavy (staged kernel builds, firmware/daemon deployment, and live subsystem verification via `pa27`) | yes (staged hardware checks such as unplugged battery/charger test, Wi-Fi/BT pairing, audio/camera/call/fingerprint tests) | KRN-04, DSP-01, GPU-01, USR-03 |
 | [GPU-05](GPU-05.md) | Fix iOS 27.3 Maps VectorKit usage=0x1 texture render-target refusal in ImageCopy passes | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [GPU-06](GPU-06.md) | Enable AMP big-core UI scheduling, quiet hot-path console/klog traces, and benchmark frame pacing | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (13)
 
