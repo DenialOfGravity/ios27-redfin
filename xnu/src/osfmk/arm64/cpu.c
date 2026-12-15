@@ -965,6 +965,20 @@ cpu_start(int cpu)
 #endif
 #endif /* CONFIG_SPTM */
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		{
+			/* The reset path reads these through physical addresses with caches off:
+			 * clean them to PoC by VA, including on coherent builds. */
+			extern uint8_t bootstrap_pagetables[BOOTSTRAP_TABLE_SIZE];
+			CleanPoC_DcacheRegion_Force((vm_offset_t)CpuDataEntries, sizeof(CpuDataEntries));
+			CleanPoC_DcacheRegion_Force((vm_offset_t)cpu_data_ptr, sizeof(cpu_data_t));
+			CleanPoC_DcacheRegion_Force((vm_offset_t)&ResetHandlerData, sizeof(ResetHandlerData));
+			CleanPoC_DcacheRegion_Force((vm_offset_t)BootArgs, sizeof(*BootArgs));
+			CleanPoC_DcacheRegion_Force((vm_offset_t)&cpu_ttep, sizeof(cpu_ttep));
+			CleanPoC_DcacheRegion_Force((vm_offset_t)bootstrap_pagetables, BOOTSTRAP_TABLE_SIZE);
+			__builtin_arm_dsb(DSB_SY);
+		}
+#endif
 		PE_cpu_start_internal(cpu_data_ptr->cpu_id, (vm_offset_t)NULL, (vm_offset_t)NULL);
 
 	}
