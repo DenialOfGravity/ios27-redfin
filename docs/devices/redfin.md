@@ -23,8 +23,8 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 | pacstrip | works | offline arm64e->arm64 rewriter + Cortex-A76 LDAPR/LDAPUR->LDAR + fips26 HMAC verified on 24C69 81-subcache DSC |
 | boot | works | xnu-12377.121.6 cross-build + SM7250 early boot + 8-core SMP (PSCI + PoC flush) + USB Ethernet/netlog |
 | storage | works | UFS (sda20 ios27) + 30 GiB HFS+ rootfs + in-kernel R/W APFS VFS (FS-01) + 8 GiB shared region / Slide Info v5 |
-| userland | works | PID 1 launchd + FIPSPOST + AppleKeyStore + Sandbox/AMFI + Darwin 27 shims/plists (USR-02) + Dropbear SSH |
-| display | works | SweetFramebuffer (iOS 27.3 SwapEnd 0x830 +0x88, MDP direct scanout, UBWC) + SweetSurface (v403) + SweetM2Scaler + SweetHID |
+| userland | works | PID 1 launchd + FIPSPOST + AppleKeyStore + Sandbox/AMFI + SpringBoard Lock Screen & Home Screen (Liquid Glass, USR-03) + Dropbear SSH |
+| display | works | SweetFramebuffer (iOS 27.3 SwapEnd 0x830 +0x88, tribuf=1, sweetblmin, MDP direct scanout, UBWC) + SweetSurface (v403) + SweetM2Scaler + SweetHID |
 | gpu | works | Adreno 620 kernel stack (GMU/ZAP/SMMU/LLCC/DCVS) + HakiosMetal (Mesa 25.0.7, AIR 2.9, iOS 27 SPI, live Metal UI rendering) |
 | audio | missing | 24 MHz timebase (tb24) + ADSP/CS35L41 + post-mediaserverd audiomxd (Phase 4) |
 | wifi | missing | SweetWLAN / apple80211 27.x structs (5528 B scan / 656 B assoc / 540 B event) (Phase 4) |

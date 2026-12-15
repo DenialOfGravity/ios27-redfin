@@ -48,6 +48,122 @@
 
 OSDefineMetaClassAndStructors(IOHIDEvent, OSObject)
 
+/*
+ * SWEET: iOS 26 event layouts. IOKit.framework (23F84) reads the event
+ * service queue with _IOHIDEventCreateWithBytesInternal, which takes each
+ * record as is, and iOS 26 stores Translation, Digitizer and Pointer events
+ * with double coordinates: Digitizer 0xa0 bytes (was 0x68), Translation 0x28
+ * (0x1c), Pointer 0x30 (0x20). Only the public _IOHIDEventCreateWithBytes
+ * converts the old layouts (IOKit 0x197e8ec04), so backboardd read our touch
+ * records as garbage while keyboard events (unchanged) worked. Records are
+ * converted here exactly as that function does. Boot-arg sweethidabi=16 keeps
+ * the old layouts.
+ */
+#include <pexpert/pexpert.h>
+static int sweet_hid_abi = -1;
+
+static bool
+sweet_hid_abi26(void)
+{
+	if (sweet_hid_abi < 0) {
+		int v = 26;
+		PE_parse_boot_argn("sweethidabi", &v, sizeof(v));
+		sweet_hid_abi = v;
+	}
+	return sweet_hid_abi >= 26;
+}
+
+/* IOFixed (s15.16) -> IEEE 754 double bits, integer only (no FP in the kernel). */
+static uint64_t
+sweet_fixed_to_double(int32_t v)
+{
+	if ((uint32_t)v == 0x80000000u) {
+		return 0x7ff8000000000000ULL;   /* as IOKit: NaN */
+	}
+	if (v == 0) {
+		return 0;
+	}
+	uint64_t sign = v < 0 ? (1ULL << 63) : 0;
+	uint64_t m = v < 0 ? (uint64_t)(-(int64_t)v) : (uint64_t)v;
+	int p = 63 - __builtin_clzll(m);
+	uint64_t exp = (uint64_t)(p - 16 + 1023);
+	uint64_t frac = (m << (52 - p)) & ((1ULL << 52) - 1);
+	return sign | (exp << 52) | frac;
+}
+
+static uint32_t
+sweet_event_size26(const IOHIDEventData *d)
+{
+	if (!sweet_hid_abi26()) {
+		return d->size;
+	}
+	switch (d->type) {
+	case kIOHIDEventTypeTranslation: return d->size >= 0x1c ? 0x28 : d->size;
+	case kIOHIDEventTypeDigitizer:   return d->size >= 0x68 ? 0xa0 : d->size;
+	case kIOHIDEventTypePointer:     return d->size >= 0x20 ? 0x30 : d->size;
+	default:                         return d->size;
+	}
+}
+
+#define SW_U32(b, o)  (*(const uint32_t *)((const uint8_t *)(b) + (o)))
+#define SW_I32(b, o)  (*(const int32_t *)((const uint8_t *)(b) + (o)))
+#define SW_PUT32(b, o, v) do { uint32_t _sw = (uint32_t)(v); __builtin_memcpy((uint8_t *)(b) + (o), &_sw, 4); } while (0)
+#define SW_PUT64(b, o, v) do { uint64_t _sw = (uint64_t)(v); __builtin_memcpy((uint8_t *)(b) + (o), &_sw, 8); } while (0)
+#define SW_DBL(dst, doff, src, soff) SW_PUT64(dst, doff, sweet_fixed_to_double(SW_I32(src, soff)))
+
+/* Writes the record for d (sweet_event_size26(d) bytes) to out. */
+static void
+sweet_event_write26(const IOHIDEventData *d, uint8_t *out)
+{
+	uint32_t size = sweet_event_size26(d);
+
+	if (size == d->size) {
+		bcopy(d, out, size);
+		return;
+	}
+	bzero(out, size);
+	SW_PUT32(out, 0, size);
+	SW_PUT32(out, 4, d->type);
+	if (d->type == kIOHIDEventTypeDigitizer) {
+		SW_PUT32(out, 8, SW_U32(d, 8) & 0xfffff);
+	} else {
+		SW_PUT32(out, 8, SW_U32(d, 8));
+	}
+	bcopy((const uint8_t *)d + 12, out + 12, 4);           /* depth, reserved */
+	SW_DBL(out, 16, d, 16);                                 /* x */
+	SW_DBL(out, 24, d, 20);                                 /* y */
+	SW_DBL(out, 32, d, 24);                                 /* z */
+	switch (d->type) {
+	case kIOHIDEventTypePointer:
+		SW_PUT32(out, 40, SW_U32(d, 28));               /* button mask */
+		break;
+	case kIOHIDEventTypeDigitizer: {
+		bcopy((const uint8_t *)d + 28, out + 40, 24);   /* index, type, identity, eventMask, childEventMask, buttonMask */
+		SW_DBL(out, 64, d, 52);                         /* pressure */
+		SW_DBL(out, 72, d, 56);                         /* auxPressure */
+		SW_DBL(out, 80, d, 60);                         /* twist */
+		uint32_t ot = SW_U32(d, 64);
+		SW_PUT32(out, 88, ot);
+		if (ot == 1 || ot == 2) {                       /* polar / quality */
+			SW_DBL(out, 96, d, 68);
+			SW_DBL(out, 104, d, 72);
+			SW_DBL(out, 112, d, 76);
+			SW_DBL(out, 120, d, 80);
+			SW_DBL(out, 128, d, 84);
+			SW_DBL(out, 136, d, 88);
+		} else if (ot == 0) {                           /* tilt */
+			SW_DBL(out, 96, d, 68);
+			SW_DBL(out, 104, d, 72);
+		}
+		bcopy((const uint8_t *)d + 92, out + 144, 8);   /* generationCount, willUpdateMask */
+		SW_PUT32(out, 152, SW_U32(d, 100));             /* didUpdateMask */
+		break;
+	}
+	default:
+		break;
+	}
+}
+
 //==============================================================================
 // IOHIDEvent::initWithCapacity
 //==============================================================================
@@ -711,7 +827,12 @@ IOHIDEvent * IOHIDEvent::absolutePointerEvent(
     
     
     delta = buttonState ^ oldButtonState;
+#if XNU_TARGET_OS_OSX
+    /* 2026-11-22 (SWEET macOS): number each changed button (index was never advanced: a right click said button 1) */
+    for ( index=0; delta; delta>>=1, buttonState>>=1, index++) {
+#else
     for ( index=0; delta; delta>>=1, buttonState>>=1) {
+#endif
         IOHIDEvent * subEvent;
         
         if ( (delta & 0x1) == 0 )
@@ -770,7 +891,12 @@ IOHIDEvent * IOHIDEvent::relativePointerEventWithFixed(
     
     
     delta = buttonState ^ oldButtonState;
+#if XNU_TARGET_OS_OSX
+    /* 2026-11-22 (SWEET macOS): number each changed button (index was never advanced: a right click said button 1) */
+    for ( index=0; delta; delta>>=1, buttonState>>=1, index++) {
+#else
     for ( index=0; delta; delta>>=1, buttonState>>=1) {
+#endif
         IOHIDEvent * subEvent;
         
         if ( (delta & 0x1) == 0 )
@@ -846,7 +972,12 @@ IOHIDEvent * IOHIDEvent::multiAxisPointerEvent(
     data->button.mask   = buttonState;
     
     delta = buttonState ^ oldButtonState;
+#if XNU_TARGET_OS_OSX
+    /* 2026-11-22 (SWEET macOS): number each changed button (index was never advanced: a right click said button 1) */
+    for ( index=0; delta; delta>>=1, buttonState>>=1, index++) {
+#else
     for ( index=0; delta; delta>>=1, buttonState>>=1) {
+#endif
         IOHIDEvent * subEvent;
         
         if ( (delta & 0x1) == 0 )
@@ -1164,13 +1295,22 @@ IOHIDEvent * IOHIDEvent::vendorDefinedEvent(
                                            IOOptionBits            options)
 {
     UInt32      dataLength  = length;
+    UInt32      dataCapacity = dataLength ? ALIGNED_DATA_SIZE(dataLength, sizeof(uint32_t)) : 0;
     IOHIDEvent * me         = new IOHIDEvent;
- 
-    //dataLength = ALIGNED_DATA_SIZE(dataLength, sizeof(uint32_t));
+
+    if (dataLength && !data) {
+        if (me) {
+            me->release();
+        }
+        return NULL;
+    }
   
-    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeVendorDefined, timeStamp, options, dataLength)) {
+    if (me && !me->initWithTypeTimeStamp(kIOHIDEventTypeVendorDefined, timeStamp, options, dataCapacity)) {
         me->release();
         return 0;
+    }
+    if (!me) {
+        return NULL;
     }
 
     IOHIDVendorDefinedEventData *event = (IOHIDVendorDefinedEventData *)me->_data;
@@ -1179,8 +1319,12 @@ IOHIDEvent * IOHIDEvent::vendorDefinedEvent(
     event->usage        = usage;
     event->version      = version;
     event->length       = dataLength;
+    event->size         = (uint32_t)(sizeof(*event) + dataCapacity);
 
-    bcopy(data, event->data, length);
+    if (dataLength) {
+        bzero(event->data, dataCapacity);
+        bcopy(data, event->data, dataLength);
+    }
 
     return me;
 }
@@ -1422,6 +1566,50 @@ void IOHIDEvent::appendChild(IOHIDEvent *childEvent)
     } else {
         _children->setObject(childEvent);
     }
+    /* SWEET: as IOHIDFamily does; iOS 26 IOKit rebuilds the tree from these depths. */
+    if (sweet_hid_abi26() && childEvent && childEvent->_data) {
+        childEvent->_data->depth = (uint8_t)(_data->depth + 1);
+    }
+}
+
+//==============================================================================
+// SWEET: IOHIDEvent::sweetAppend26
+// iOS 26 _IOHIDEventCreateWithBytesInternal (IOKit 0x197e51ff4, flag 0) reads a
+// 0x1c-byte IOHIDSystemQueueElement before EVERY event record, children included
+// (only the legacy public reader skips them after the first); depth links children.
+//==============================================================================
+IOByteCount IOHIDEvent::sweetAppend26(UInt8 * bytes, IOByteCount withLength, UInt64 senderID, UInt32 eventCount)
+{
+    IOHIDSystemQueueElement *qe;
+    IOByteCount size = sizeof(IOHIDSystemQueueElement);
+    uint32_t rs = sweet_event_size26(_data);
+
+    if (withLength < size || rs > withLength - size) {
+        return 0;
+    }
+    qe = (IOHIDSystemQueueElement *)bytes;
+    qe->timeStamp       = _timeStamp;
+    qe->senderID        = _senderID ? _senderID : senderID;
+    qe->options         = _options;
+    qe->attributeLength = 0;
+    qe->eventCount      = eventCount;
+    sweet_event_write26(_data, bytes + size);
+    size += rs;
+
+    if (_children) {
+        for (unsigned int i = 0; i < _children->getCount(); i++) {
+            IOHIDEvent *child = (IOHIDEvent *)_children->getObject(i);
+            if (!child) {
+                continue;
+            }
+            IOByteCount n = child->sweetAppend26(bytes + size, withLength - size, qe->senderID, eventCount);
+            if (!n) {
+                return 0;
+            }
+            size += n;
+        }
+    }
+    return size;
 }
 
 //==============================================================================
@@ -1548,7 +1736,7 @@ size_t IOHIDEvent::getLength()
 //==============================================================================
 IOByteCount IOHIDEvent::getLength(UInt32 * count)
 {
-    IOByteCount length = _data->size;
+    IOByteCount length = sweet_event_size26(_data);
 
     length += sizeof(IOHIDSystemQueueElement);
 
@@ -1561,7 +1749,8 @@ IOByteCount IOHIDEvent::getLength(UInt32 * count)
 
         for(i=0 ;i<childCount; i++) {
             if ( (child = (IOHIDEvent *)_children->getObject(i)) ) {
-                length += child->getLength(count) - sizeof(IOHIDSystemQueueElement);
+                /* SWEET: iOS 26 gives every child its own queue-element header. */
+                length += child->getLength(count) - (sweet_hid_abi26() ? 0 : sizeof(IOHIDSystemQueueElement));
             }
         }
     }
@@ -1579,12 +1768,12 @@ IOByteCount IOHIDEvent::appendBytes(UInt8 * bytes, IOByteCount withLength)
 {
     IOByteCount size = 0;
 
-    size = _data->size;
+    size = sweet_event_size26(_data);
 
     if ( size > withLength )
         return 0;
 
-    bcopy(_data, bytes, size);
+    sweet_event_write26(_data, bytes);
 
     if ( _children )
     {
@@ -1725,6 +1914,10 @@ IOByteCount IOHIDEvent::readBytes(void * bytes, IOByteCount withLength)
     
     if ( withLength < sizeof(IOHIDSystemQueueElement) )
         return 0;
+
+    if (sweet_hid_abi26()) {
+        return sweetAppend26((UInt8 *)bytes, withLength, _senderID, _eventCount);
+    }
     
     queueElement    = (IOHIDSystemQueueElement *)bytes;
 
@@ -1745,6 +1938,18 @@ OSData *IOHIDEvent::createBytes()
     OSData *result = NULL;
     IOHIDSystemQueueElement queueElement = { 0 };
     
+    if (sweet_hid_abi26()) {
+        IOByteCount len = getLength();
+        void *buf = IOMallocZeroData(len);
+        if (!buf) {
+            return NULL;
+        }
+        IOByteCount n = readBytes(buf, len);
+        result = n ? OSData::withBytes(buf, (unsigned int)n) : NULL;
+        IOFreeData(buf, len);
+        return result;
+    }
+
     result = OSData::withCapacity((unsigned int)getLength());
     require(result, exit);
     
@@ -1755,7 +1960,15 @@ OSData *IOHIDEvent::createBytes()
     queueElement.attributeLength   = 0;
     
     result->appendBytes(&queueElement, sizeof(queueElement));
-    result->appendBytes(_data, _data->size);
+    {
+        uint8_t rec[0xa0];
+        if (sweet_event_size26(_data) != _data->size) {
+            sweet_event_write26(_data, rec);
+            result->appendBytes(rec, sweet_event_size26(_data));
+        } else {
+            result->appendBytes(_data, _data->size);
+        }
+    }
     
     require_quiet(_children, exit);
     
@@ -1765,7 +1978,13 @@ OSData *IOHIDEvent::createBytes()
             continue;
         }
         
-        result->appendBytes(child->_data, child->_data->size);
+        if (sweet_event_size26(child->_data) != child->_data->size) {
+            uint8_t rec[0xa0];
+            sweet_event_write26(child->_data, rec);
+            result->appendBytes(rec, sweet_event_size26(child->_data));
+        } else {
+            result->appendBytes(child->_data, child->_data->size);
+        }
     }
     
 exit:

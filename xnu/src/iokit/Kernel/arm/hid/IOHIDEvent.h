@@ -76,6 +76,8 @@ class IOHIDEvent : public OSObject
     bool initWithTypeTimeStamp(IOHIDEventType type, UInt64 timeStamp, IOOptionBits options = 0, IOByteCount additionalCapacity=0);
     IOByteCount getLength(UInt32 * eventCount);
     IOByteCount appendBytes(UInt8 * bytes, IOByteCount withLength);
+    /* SWEET: iOS 26 queue format, one IOHIDSystemQueueElement header per event (children too). */
+    IOByteCount sweetAppend26(UInt8 * bytes, IOByteCount withLength, UInt64 senderID, UInt32 eventCount);
     
     static IOHIDEvent * _axisEvent (    IOHIDEventType          type,
                                         UInt64                  timeStamp,

@@ -52,6 +52,7 @@ DROP_LABELS = {
     'com.apple.cameracaptured',
     'com.apple.PerfPowerServices',
     'com.apple.CommCenter',
+    'com.apple.bluetoothd',  # temp until Phase 4 BT bring-up (prevents CoreBluetooth XPC hang in SpringBoard/chronod)
     'com.apple.ScreenTimeAgent',
     'com.apple.syncdefaultsd',
 }

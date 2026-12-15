@@ -81,6 +81,16 @@
 #include <sys/stat.h>
 #include <sys/vnode_internal.h>
 #include <sys/mount_internal.h>
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+extern int sweet_rename_swap(vfs_context_t, int, user_addr_t, int, user_addr_t, u_int);
+#if CONFIG_PROTECT
+extern uint32_t sweet_cp_emul_visflags(mount_t);
+#else
+#define sweet_cp_emul_visflags(mp) 0u
+#endif
+#else
+#define sweet_cp_emul_visflags(mp) 0u
+#endif
 #include <sys/proc_internal.h>
 #include <sys/kauth.h>
 #include <sys/uio_internal.h>
@@ -3830,7 +3840,7 @@ vfs_get_statfs64(struct mount *mp, struct statfs64 *sfs)
 	sfs->f_fsid = vsfs->f_fsid;
 	sfs->f_owner = vsfs->f_owner;
 	sfs->f_type = mp->mnt_vtable->vfc_typenum;
-	sfs->f_flags = mp->mnt_flag & MNT_VISFLAGMASK;
+	sfs->f_flags = (mp->mnt_flag & MNT_VISFLAGMASK) | sweet_cp_emul_visflags(mp);
 	sfs->f_fssubtype = vsfs->f_fssubtype;
 	sfs->f_flags_ext = vfs_getextflags(mp);
 	vfs_getfstypename(mp, sfs->f_fstypename, MFSTYPENAMELEN);
@@ -10350,6 +10360,18 @@ rename(__unused proc_t p, struct rename_args *uap, __unused int32_t *retval)
 	           AT_FDCWD, uap->to, UIO_USERSPACE, 0);
 }
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+int sweet_renameat_internal(vfs_context_t ctx, int fromfd, user_addr_t from,
+    int tofd, user_addr_t to, enum uio_seg segflg, u_int flags);
+
+int
+sweet_renameat_internal(vfs_context_t ctx, int fromfd, user_addr_t from,
+    int tofd, user_addr_t to, enum uio_seg segflg, u_int flags)
+{
+	return renameat_internal(ctx, fromfd, from, tofd, to, segflg, flags);
+}
+#endif
+
 int
 renameatx_np(__unused proc_t p, struct renameatx_np_args *uap, __unused int32_t *retval)
 {
@@ -10361,8 +10383,15 @@ renameatx_np(__unused proc_t p, struct renameatx_np_args *uap, __unused int32_t 
 		return EINVAL;
 	}
 
-	return renameat_internal(vfs_context_current(), uap->fromfd, uap->from,
-	           uap->tofd, uap->to, UIO_USERSPACE, uap->flags);
+	int error = renameat_internal(vfs_context_current(), uap->fromfd, uap->from,
+	    uap->tofd, uap->to, UIO_USERSPACE, uap->flags);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (error == ENOTSUP && (uap->flags & RENAME_SWAP)) {
+		error = sweet_rename_swap(vfs_context_current(), uap->fromfd, uap->from,
+		    uap->tofd, uap->to, uap->flags & ~RENAME_SWAP);
+	}
+#endif
+	return error;
 }
 
 int
@@ -14532,7 +14561,7 @@ munge_statfs(struct mount *mp, struct vfsstatfs *sfsp,
 		struct user64_statfs sfs;
 		my_size = copy_size = sizeof(sfs);
 		bzero(&sfs, my_size);
-		sfs.f_flags = mp->mnt_flag & MNT_VISFLAGMASK;
+		sfs.f_flags = (mp->mnt_flag & MNT_VISFLAGMASK) | sweet_cp_emul_visflags(mp);
 		sfs.f_type = (short)mp->mnt_vtable->vfc_typenum;
 		sfs.f_reserved1 = (short)sfsp->f_fssubtype;
 		sfs.f_bsize = (user64_long_t)sfsp->f_bsize;
@@ -14558,7 +14587,7 @@ munge_statfs(struct mount *mp, struct vfsstatfs *sfsp,
 		my_size = copy_size = sizeof(sfs);
 		bzero(&sfs, my_size);
 
-		sfs.f_flags = mp->mnt_flag & MNT_VISFLAGMASK;
+		sfs.f_flags = (mp->mnt_flag & MNT_VISFLAGMASK) | sweet_cp_emul_visflags(mp);
 		sfs.f_type = (short)mp->mnt_vtable->vfc_typenum;
 		sfs.f_reserved1 = (short)sfsp->f_fssubtype;
 

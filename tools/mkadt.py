@@ -299,6 +299,8 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
         ph(),
         ('device_type', cstr('sweet-io')),
         ('compatible', cstr('sweet-io') + cstr('arm-io')),
+        # D421AP (A13 t8030) SoC generation; queried by SpringBoard/backboardd via copyDeviceTreeProperty.
+        ('soc-generation', cstr('H12')),
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
         ('ranges', u64(0, SOC_BASE, 0x100000000 - SOC_BASE)),

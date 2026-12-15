@@ -83,6 +83,12 @@
 #include <sys/kauth.h>
 #include <sys/mount.h>
 #include <sys/mount_internal.h>
+#if defined(ARM64_BOARD_CONFIG_SWEET) && CONFIG_PROTECT
+#define SWEET_CP_EMUL 1
+extern void sweet_cp_emul_getattr(vnode_t, struct vnode_attr *, vfs_context_t);
+extern int sweet_cp_emul_setattr(vnode_t, struct vnode_attr *, vfs_context_t);
+extern void sweet_cp_emul_setattr_done(struct vnode_attr *);
+#endif
 #include <sys/time.h>
 #include <sys/disk.h>
 #include <sys/vnode_internal.h>
@@ -3902,6 +3908,11 @@ VNOP_GETATTR(vnode_t vp, struct vnode_attr * vap, vfs_context_t ctx)
 
 	_err = (*vp->v_op[vnop_getattr_desc.vdesc_offset])(&a);
 	DTRACE_FSINFO(getattr, vnode_t, vp);
+#if SWEET_CP_EMUL
+	if (_err == 0) {
+		sweet_cp_emul_getattr(vp, vap, ctx);
+	}
+#endif
 
 	return _err;
 }
@@ -3929,9 +3940,17 @@ VNOP_SETATTR(vnode_t vp, struct vnode_attr * vap, vfs_context_t ctx)
 	a.a_vp = vp;
 	a.a_vap = vap;
 	a.a_context = ctx;
+#if SWEET_CP_EMUL
+	int sweet_cp = sweet_cp_emul_setattr(vp, vap, ctx);
+#endif
 
 	_err = (*vp->v_op[vnop_setattr_desc.vdesc_offset])(&a);
 	DTRACE_FSINFO(setattr, vnode_t, vp);
+#if SWEET_CP_EMUL
+	if (sweet_cp) {
+		sweet_cp_emul_setattr_done(vap);
+	}
+#endif
 
 #if CONFIG_APPLEDOUBLE
 	/*
