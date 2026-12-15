@@ -93,5 +93,5 @@ Audit `~/ref/hakios-xnu-kernel` and `~/ref/hakios_device_google_sunfish` for hig
   - `sweet_cb_barrier.dylib` (51 KB)
   - `sweet_mad_shim.dylib` (50 KB)
 - End-to-end synthetic rootfs test of `tools/ios27root/gen-usr02-patch.py --launchd-plist ... --enable-shims` + POSIX `sh apply-usr02.sh` verified backup creation, all `launchd.plist` edits (`LaunchDaemons` + `LaunchAngels`), all 7 `24C69` plists, `/private/var` dirs/modes (`1777` sticky `hakios-metal-cache`, `0700` `mobile/tmp`), timezone symlinks, and all 4 shim installs.
-- Note: live deployment onto Pixel 5 via `pa27` + `gen-usr02-patch.py` is deferred to the next phone session (`DSP-01` bring-up).
+- Note: live deployment onto Pixel 5 via `pa27` + `gen-usr02-patch.py` was completed and verified across `DSP-01`, `GPU-01`, and `USR-03` (`r27-51`, `kern.uuid 7BB5A163-7656-315B-8447-9E019CA4367C`): all `launchd.plist` patches, `24C69` bring-up plists, `/private/var` skeleton dirs, and all 4 `arm64e`-tagged `ios27-shims` dylibs are deployed and running live on Pixel 5 (`SpringBoard` Lock Screen & Home Screen interactive with touch + `HakiosMetal`).
 
