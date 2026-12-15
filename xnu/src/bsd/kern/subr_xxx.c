@@ -180,6 +180,10 @@ nullsys(void)
 int
 nosys(__unused struct proc *p, __unused struct nosys_args *args, __unused int32_t *retval)
 {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	extern void sweet_nosys_log(struct proc *p);
+	sweet_nosys_log(p);
+#endif
 	if (send_sigsys) {
 		psignal_uthread(current_thread(), SIGSYS);
 	}
