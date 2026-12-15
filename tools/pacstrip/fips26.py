@@ -14,7 +14,7 @@ The values below belong to Darwin 26.6.2 (23G90, iPhone12,1) and to the pacstrip
 For another build (Darwin 27.2, 24B119) or another pacstrip, boot once, read the two lines from the log
 ("In variable" is STORED, "MAC generated" is COMPUTED) and give them as arguments.
 
-PACSTRIP: the pacstrip that resigns, by default arch/arm64/tools/pacstrip (darwin/userland/env.sh builds it).
+PACSTRIP: the pacstrip that resigns, by default ~/redfin27-build/tools/pacstrip (make -C tools/pacstrip builds it).
 Run again over a cache that already has the computed value, it makes the page hashes of those files again:
 a run that stopped between the two steps is finished, not taken for done.
 """
@@ -24,8 +24,11 @@ import sys
 
 STORED = bytes.fromhex('B06786FCC46A8BBCF25DDD5C1CCD33E732292939A0C1CA59BA62F05C634772B2')
 COMPUTED = bytes.fromhex('03BB3661D3F751049F94095E02F1DA842595709E6F8610943C2A6A7626548434')
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PACSTRIP = os.environ.get('PACSTRIP') or os.path.join(REPO, 'arch/arm64/tools/pacstrip')
+BUILD_PACSTRIP = os.path.expanduser('~/redfin27-build/tools/pacstrip')
+LOCAL_PACSTRIP = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pacstrip')
+PACSTRIP = os.environ.get('PACSTRIP') or (
+    BUILD_PACSTRIP if os.access(BUILD_PACSTRIP, os.X_OK) else LOCAL_PACSTRIP
+)
 
 
 def main():
@@ -37,10 +40,12 @@ def main():
         STORED, COMPUTED = bytes.fromhex(sys.argv[2]), bytes.fromhex(sys.argv[3])
     # (before a byte is written: a value replaced and its pages not hashed again is a cache dyld refuses)
     if not os.access(PACSTRIP, os.X_OK):
-        sys.exit(f'fips26: no pacstrip at {PACSTRIP} (darwin/userland/env.sh builds it; or PACSTRIP=FILE)')
+        sys.exit(f'fips26: no pacstrip at {PACSTRIP} (make -C tools/pacstrip builds it; or PACSTRIP=FILE)')
     changed = []
     for name in sorted(os.listdir(directory)):
         path = os.path.join(directory, name)
+        if not os.path.isfile(path):
+            continue
         with open(path, 'r+b') as f:
             data = f.read()
             at = data.find(STORED)
@@ -56,9 +61,12 @@ def main():
         # replaced by an earlier run, which may have stopped before its resign: those files are resigned again
         # (it makes the same hashes of the same pages)
         for name in sorted(os.listdir(directory)):
-            with open(os.path.join(directory, name), 'rb') as f:
+            path = os.path.join(directory, name)
+            if not os.path.isfile(path):
+                continue
+            with open(path, 'rb') as f:
                 if COMPUTED in f.read():
-                    changed.append(os.path.join(directory, name))
+                    changed.append(path)
         if not changed:
             sys.exit('fips26: the stored value is not in this cache')
         print(f'fips26: the computed value is there already ({len(changed)} files): their page hashes made again')
