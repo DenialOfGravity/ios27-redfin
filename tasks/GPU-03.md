@@ -5,29 +5,50 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/GPU-03` (worktree `~/wt27/GPU-03`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | topics this task touches, e.g. `gpu`, `hmetal` (`pa learnings` lists them; `pa learnings --task GPU-03` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/GPU-03` in `xnu/src` |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (aligns Mesa 25.0.7 ir3 codegen with A620 64-vec4/4096-fiber silicon, prevents illegal THREAD128 & barrier deadlocks, verifies uncached icon & first-party app Metal rendering, and restores zero state drift) / 3/5 |
+| Phone use | heavy (cold RAM-boot with cleared `IconsCache` & stage cache, first-party app Metal launch + OLED screenshot verification, and `pa27 state diff` cleanup) |
+| Owner needed | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) |
+| Depends on | GPU-02 |
+| Related | GPU-01, GPU-02, USR-04 |
+| Learnings | `hmetal`, `springboard`, `display` |
+| Visual check | yes (verify uncached Home/Settings icons and first-party apps on Metal via screenshots; keep `kern.sweet_ubwc_disp=1` restored) |
+| Kernel changes | none (all edits in `phone/hmetal/`, `tools/`, and `state/redfin.toml`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Post-merge audit of `GPU-02` (`66e5da4` / `ec98d89`) identified five gaps:
+
+1. **Unpatched Mesa 25.0.7 (`freedreno_devices.py`):** `GPU-02` updated `kChipA620` in `a6xx_compute.hpp` (`fibersPerSp = 4096`, `regSizeVec4 = 64`), but Mesa 25.0.7's `GPUId(620)` row still uses `a6xx_gen1` (`reg_size_vec4 = 96`, `fibers_per_sp = 2048`). Consequently, `ir3` still compiles 33-48 `vec4` fragment/compute shaders as `THREAD128` (`66-96 vec4` per wave-pair, exceeding A620's 64-`vec4` SP register file), under-spills fixed-workgroup barrier compute kernels by 1.5x in `calc_limit_pressure_for_cs_with_barrier()`, and leaves stale `reg_size_vec4 = 96` `.stage` entries in `/var/tmp/hakios-metal-cache`.
+2. **Incomplete `compute::maxLocalThreads()`, `encodeAny()`, and `gfxIbos()`:**
+   - `compute::maxLocalThreads()` (`compute.cpp:91-109`) clamps `wavePairs == 0` up to 1 wave, ignores `branchstack` and `sharedSize` concurrent wave limits (`ir3_get_reg_independent_max_waves`), and rounds down to `pow2` without checking whether `QuartzCore` requires power-of-two caps.
+   - `compute::encodeAny()` does not reject workgroup-barrier (`has_barrier`) dispatches whose wave count exceeds concurrent SP capacity.
+   - `gfxIbos()` (`render_encode.cpp:994-1061`) leaves structural VS-to-`fsIboBase` padding slots at address `0` when `HM_ZERO_UNBOUND=0` instead of unconditionally pointing structural padding at `table + kTableHoleAt`.
+3. **Unverified `glass_background_sdf_cr_lph` / `glass_background_cr_lph` specialization & codegen:** `GPU-02` never swept `QuartzCore`/`RenderBox` metallibs under `reg_size_vec4 = 64` or evaluated `HMPluginResources.m`'s `4096`-word `hakiosKeepFragment:` threshold vs `ArcturusEngineCA.m`'s `1200`-word threshold (`glass_background_cr_lph` is `1600` words, `glass_background_sdf_cr_lph` is `3968` words) and `iconservicesagent` RenderBox buffer-6 specialization exclusion.
+4. **Missing cold-boot, cleared `IconsCache`, and first-party app Metal verification:** `GPU-02` did not reboot with cleared `/var/containers/Shared/SystemGroup/*/Library/Caches/com.apple.IconsCache/*`, and zero first-party apps opened `HakiosMetal` during `GPU-02`'s walkthrough (`MobileCal` tap missed; `MobileTimer` ran on CPU; `Preferences` was not restarted after `HM_SHOWN` expanded).
+5. **Phone state drift & unfinished A635 cleanup:** `pf:state/temp-overrides.json` points to deleted `~/wt27/GPU-02`, `state/redfin.toml` does not track `HakiosMetal.bundle`, stale `hmetal` `L1` was not contradicted, and `ec98d89` left 45 dead A635 `tests/fixtures/*_air.hpp` headers, A635 compilation in `gen-fixtures.sh`, and `&kChipA635` defaults in `gpu.cpp` / `fake_gpu.cpp`.
 
 ## Goal
 
+Align Mesa 25.0.7 and `HakiosMetal` on Adreno 620's real silicon limits (`fibers_per_sp = 4096`, `reg_size_vec4 = 64`), harden compute barrier & 3D IBO hole handling with host regression tests, verify `QuartzCore`/`RenderBox` metallibs + cold-boot uncached icons + first-party apps on Metal with zero SMMU faults/resets, finish A635 host-fixture cleanup, and restore zero `pa27 state diff` drift.
+
 ## Steps
 
-1. 
+1. Patch Mesa 25.0.7 `freedreno_devices.py` (`GPUId(620)`: `fibers_per_sp = 128 * 2 * 16`, `reg_size_vec4 = 64`) via `phone/hmetal/mesa/ir3-a620-devinfo.patch`, assert `dev_info` parity in `compiler.cpp:makeCompiler()`, drop A635 from `gen-fixtures.sh` & dead `tests/fixtures/*_air.hpp`, switch `gChip`/`FakeGpu::defaultChip()` defaults to `kChipA620`, and rebuild `hmesa` + A620 fixtures.
+2. Inspect `QuartzCore` (`compute_average_luma`, `glass_background_*`) and `RenderBox` metallibs via `sweep`, refine `compute::maxLocalThreads()` + `compute::encodeAny()` barrier wave validation (exporting `Kernel::hasBarrier`) + `gfxIbos()` structural gap holes, evaluate `HMPluginResources.m` specialization thresholds / `iconservicesagent` behavior, and add host unit/e2e regression tests.
+3. Build `hmetal-mesa` via `pa27 build hmetal-mesa` (so `PF/builds/` owns the artifact and `HAKIOS_METAL_MESA_ID` invalidates stale `.stage` caches), clear `IconsCache` and `/var/tmp/hakios-metal-cache/*`, deploy, and perform a cold RAM-boot (`r27-55`).
+4. Visually verify Lock Screen, Home Screen icons, Today widgets, CC/NC Liquid Glass transitions, scrolled Settings row icons, and core first-party apps (`Preferences`, `MobileCal`, `MobileTimer`, `Calculator`, `MobileNotes`, `Photos`, `Weather`, `Maps`, `MobileSafari`) opening `HakiosMetal` in `netlog` with 0 SMMU faults and 0 GPU resets.
+5. Record managed phone state in `state/redfin.toml`, clean temporary overrides/backups so `pa27 state diff` reports zero drift, run `validate-repo.py`, `secret-scan.py --staged`, `xnu-diff-audit.py --check`, and `pa27 merge-check GPU-03`.
 
 ## Done when
 
+- Mesa 25.0.7 `fd_dev_info` and `HakiosMetal` `kChipA620` match (`fibers_per_sp = 4096`, `reg_size_vec4 = 64`), enforced at compiler init, and `QuartzCore`/`RenderBox` metallibs sweep cleanly on A620.
+- `compute::maxLocalThreads()`, `compute::encodeAny()`, and `gfxIbos()` handle register/branchstack/shared-memory wave limits, barrier validation, and structural IBO gaps with 100% passing A620 `MESA=1` host tests (`upstream`, `transport`, `e2e`, `m2shim_test`).
+- Cold boot with cleared `IconsCache` + stage cache renders crisp Home & Settings icons, widgets, Liquid Glass transitions, and first-party apps on Adreno 620 with 0 SMMU faults and 0 GPU resets.
+- `pa27 state diff` reports no drift and all repo validation checks pass.
+
 ## Stop and report if
 
-## Result log
+- A first-party app crash or visual regression traces to a non-GPU subsystem (e.g., missing iOS 27 daemon/entitlement/network/location service) unrelated to `HakiosMetal`.
 
+## Result log
