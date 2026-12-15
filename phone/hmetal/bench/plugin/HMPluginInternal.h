@@ -353,6 +353,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 @interface HakiosMetalTexture (HMMsaa)
 - (NSUInteger)hmMsWanted;
 - (void)hmSetMsWanted:(NSUInteger)samples;
+- (BOOL)hmAllowRenderTarget;
 @end
 
 @interface HakiosMetalTexture (HMBlitWB)

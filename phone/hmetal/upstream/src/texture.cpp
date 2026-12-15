@@ -1941,4 +1941,35 @@ std::shared_ptr<Buffer> Texture::ensureLrz(Gpu& gpu, uint32_t* outPitch, uint32_
     return lrzBuf_;
 }
 
+bool Texture::allowRenderTarget(std::string* why) {
+    if ((usage() & kTextureUsageRenderTarget) != 0) return true;
+    if (ubwc_ || staging_ != nullptr) {
+        return refuse(why, "a compressed/UBWC texture cannot be promoted to render-target usage");
+    }
+    if (info_ == nullptr || info_->depth) {
+        return refuse(why, "a depth texture cannot be promoted to colour render-target usage");
+    }
+    if (info_->twoPlane) {
+        return refuse(why, "a two-plane texture cannot be promoted to render-target usage");
+    }
+    if (info_->xr != 0) {
+        return refuse(why, "an extended-range texture cannot be promoted to render-target usage");
+    }
+    if (info_->blockW > 1 || info_->blockH > 1) {
+        return refuse(why, "a block-compressed texture cannot be promoted to render-target usage");
+    }
+    if (desc_.type != TextureType::k2D && desc_.type != TextureType::k2DArray && desc_.type != TextureType::kCube &&
+        desc_.type != TextureType::kCubeArray && desc_.type != TextureType::k3D) {
+        return refuse(why, "texture type " + n(uint32_t(desc_.type)) + " cannot be promoted to render-target usage");
+    }
+    if (desc_.samples != 1) {
+        return refuse(why, "a multisample texture cannot be promoted to render-target usage");
+    }
+    if (pitch_ == 0 || (pitch_ % 64u) != 0 || pitch_ > (0xffffull << 6) || buffer_ == nullptr || buffer_->length() >= (1ull << 32)) {
+        return refuse(why, "the texture's pitch or length does not fit RB_MRT_PITCH / RB_MRT_ARRAY_PITCH");
+    }
+    __atomic_fetch_or(&desc_.usage, kTextureUsageRenderTarget, __ATOMIC_RELEASE);
+    return true;
+}
+
 }  // namespace hakios::metal

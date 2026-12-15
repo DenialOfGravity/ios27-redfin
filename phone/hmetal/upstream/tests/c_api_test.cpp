@@ -559,7 +559,29 @@ TEST(c_api_program_and_draw) {
     CHECK_EQ(hakios_metal_cb_draw(cb, p, &notRt, nullptr, nullptr, 3, 0, 3, 1, nullptr, nullptr, 0, nullptr, nullptr, 0), -1);
     CHECK(strcmp(hakios_metal_error(), "the 64 x 64 RGBA8Unorm texture was made without render-target usage (MTLTextureUsageRenderTarget, 4); a draw needs it") == 0);
     hakios_metal_cb_free(cb);
+    // (GPU-05) Linear uncompressed colour texture promoted via hakios_metal_texture_allow_render_target succeeds
+    CHECK_EQ(hakios_metal_texture_allow_render_target(plain), 0);
+    cb = hakios_metal_cb_new(q);
+    CHECK_EQ(hakios_metal_cb_draw(cb, p, &notRt, nullptr, nullptr, 3, 0, 3, 1, nullptr, nullptr, 0, nullptr, nullptr, 0), 0);
+    hakios_metal_cb_commit(cb, nullptr, nullptr);
+    hakios_metal_cb_wait(cb);
+    CHECK(hakios_metal_cb_status(cb) == HAKIOS_METAL_COMPLETED);
+    hakios_metal_cb_free(cb);
     hakios_metal_texture_free(plain);
+    // (GPU-05) 2DArray BGRA8Unorm_sRGB (format 81) with usage=1 (Maps VectorKit ImageCopy) promotes cleanly
+    hakios_metal_texture* vkArr = hakios_metal_texture_new_layered(d, 3, 81, 64, 64, 4, 1, 1);
+    CHECK(vkArr != nullptr);
+    CHECK_EQ(hakios_metal_texture_allow_render_target(vkArr), 0);
+    hakios_metal_texture_free(vkArr);
+    // (GPU-05) 1D and block-compressed textures must be refused by hakios_metal_texture_allow_render_target
+    hakios_metal_texture* oneD = hakios_metal_texture_new(d, 0, 70, 64, 1, 1);
+    CHECK(oneD != nullptr);
+    CHECK_EQ(hakios_metal_texture_allow_render_target(oneD), -1);
+    hakios_metal_texture_free(oneD);
+    hakios_metal_texture* astc = hakios_metal_texture_new(d, 2, 186, 64, 64, 1);
+    CHECK(astc != nullptr);
+    CHECK_EQ(hakios_metal_texture_allow_render_target(astc), -1);
+    hakios_metal_texture_free(astc);
     struct hakios_metal_render_pass nanClear = {rt, 2, 1, {0, 0, NAN, 1}, {0, 0, 0, 0}, nullptr, 0, 0, 1.0, 0, 7, 0, {}, 0, nullptr, 0, 0, 0, 0, {}, {}, 0, 0, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     cb = hakios_metal_cb_new(q);
     CHECK_EQ(hakios_metal_cb_draw(cb, p, &nanClear, nullptr, nullptr, 3, 0, 3, 1, nullptr, nullptr, 0, nullptr, nullptr, 0), -1);

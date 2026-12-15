@@ -359,7 +359,10 @@ public:
     TextureType type() const { return desc_.type; }
     uint32_t samples() const { return desc_.samples; }   // 1, or a multisample texture's 2 or 4 (each pixel's samples side by side)
     uint32_t depth() const { return desc_.depth; }
-    uint32_t usage() const { return desc_.usage; }
+    uint32_t usage() const { return __atomic_load_n(&desc_.usage, __ATOMIC_ACQUIRE); }
+    // (GPU-05) Lazily promote a linear, uncompressed, non-depth, non-UBWC colour texture to allow render-target draws
+    // (Apple AGX Metal allows ImageCopy draws into ShaderRead-only BGRA8/RGBA8 textures when validation is off).
+    bool allowRenderTarget(std::string* why = nullptr);
     const FormatInfo& info() const { return *info_; }
     uint64_t bytesPerRow() const { return pitch_; }                  // the GPU's pitch
     const SurfacePlane& secondPlane() const { return chroma_; }      // two-plane format's second plane (offset in surface buffer, pitch)

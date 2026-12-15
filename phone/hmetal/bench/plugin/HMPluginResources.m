@@ -883,6 +883,13 @@ HM_REFUSES_OUT_LOUD
 - (NSUInteger)sampleCount           { return _hmMsWanted > 1 ? _hmMsWanted : hakios_metal_texture_samples(_texture); }
 - (NSUInteger)hmMsWanted            { return _hmMsWanted; }   /* (ws-hm-camfix) */
 - (void)hmSetMsWanted:(NSUInteger)samples { _hmMsWanted = samples; }
+- (BOOL)hmAllowRenderTarget
+{
+	if ((_usage & MTLTextureUsageRenderTarget) != 0) return YES;
+	if (_texture == NULL || hakios_metal_texture_allow_render_target(_texture) != 0) return NO;
+	_usage |= MTLTextureUsageRenderTarget;
+	return YES;
+}
 - (BOOL)isFramebufferOnly           { return NO; }    /* every texture here can be read back and written by the processor */
 - (BOOL)allowGPUOptimizedContents   { return _allowGPUOptimizedContents; }
 - (id)parentTexture                 { return _parent; }

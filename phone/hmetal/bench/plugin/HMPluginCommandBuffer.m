@@ -777,10 +777,22 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		if (t == nil) {
 			continue;
 		}
-		if (![t isKindOfClass:[HakiosMetalTexture class]] || ([t usage] & MTLTextureUsageRenderTarget) == 0) {
-			snprintf(why, size, "colour attachment %lu is a %s%s", (unsigned long)i, class_getName(object_getClass(t)),
-				 [t isKindOfClass:[HakiosMetalTexture class]] ? " made without MTLTextureUsageRenderTarget" : ", not a texture of this device");
+		if (![t isKindOfClass:[HakiosMetalTexture class]]) {
+			snprintf(why, size, "colour attachment %lu is a %s, not a texture of this device", (unsigned long)i, class_getName(object_getClass(t)));
 			return NO;
+		}
+		if (([t usage] & MTLTextureUsageRenderTarget) == 0) {
+			const MTLTextureUsage origUsage = [(HakiosMetalTexture *)t usage];
+			if ([(HakiosMetalTexture *)t hmAllowRenderTarget]) {
+				HM_ONCE("render pass: promoted colour attachment %lu (%lux%lu, type %lu, slices %lu, format %lu, usage %#lx) to "
+					"MTLTextureUsageRenderTarget\n", (unsigned long)i, (unsigned long)[t width], (unsigned long)[t height],
+					(unsigned long)[t textureType], (unsigned long)[t arrayLength], (unsigned long)[t pixelFormat],
+					(unsigned long)origUsage);
+			} else {
+				snprintf(why, size, "colour attachment %lu is a %s made without MTLTextureUsageRenderTarget (%s)", (unsigned long)i,
+					 class_getName(object_getClass(t)), hakios_metal_error());
+				return NO;
+			}
 		}
 		/* (a 2D array's layer or a cube's face is its slice, a 3D texture's plane its depth plane: hakios-metal draws
 		 * into that one, and refuses one past the texture's) */
@@ -808,9 +820,17 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		return NO;
 	}
 	if (t0 != nil && ([t0 usage] & MTLTextureUsageRenderTarget) == 0) {
-		snprintf(why, size, "the texture of colour attachment 0 was made with usage %#lx, without MTLTextureUsageRenderTarget (4); a "
-			 "draw into it is refused", (unsigned long)[t0 usage]);
-		return NO;
+		const MTLTextureUsage origUsage = [(HakiosMetalTexture *)t0 usage];
+		if ([(HakiosMetalTexture *)t0 hmAllowRenderTarget]) {
+			HM_ONCE("render pass: promoted colour attachment 0 (%lux%lu, type %lu, slices %lu, format %lu, usage %#lx) to "
+				"MTLTextureUsageRenderTarget\n", (unsigned long)[t0 width], (unsigned long)[t0 height],
+				(unsigned long)[t0 textureType], (unsigned long)[t0 arrayLength], (unsigned long)[t0 pixelFormat],
+				(unsigned long)origUsage);
+		} else {
+			snprintf(why, size, "the texture of colour attachment 0 was made with usage %#lx, without MTLTextureUsageRenderTarget (4); a "
+				 "draw into it is refused (%s)", (unsigned long)origUsage, hakios_metal_error());
+			return NO;
+		}
 	}
 	/* (colour attachment 0's slice or depth plane as the others', below) */
 	if (t0 != nil && !hm_store_of(c0, 0, &pass->store_action, why, size)) {
