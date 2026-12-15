@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | local |
 | Branch | `task/USR-03` (worktree `~/wt27/USR-03`) |
 | Priority | tier 1 of 4 |
 | Value / complexity | 5/5 (takes iOS 27.3 from Apple boot logo/spinner into interactive Lock Screen & Home Screen with live Metal UI) / 3/5 |
@@ -78,3 +78,4 @@ Fix the root cause of `0000 nobody:nobody` container directories, stop the `lsd`
 - `SpringBoard` / `PosterBoard` hits an unimplemented Liquid Glass Metal SPI or AIR 2.9 op once Lock Screen/Home Screen compositing begins (capture the exact shader/selector and log it for a follow-up `GPU-01`/`HakiosMetal` fix).
 
 ## Result log
+- 2026-12-15 11:33 local [r27-42 (F3A2BE0B)]: starting: inspect sweet_hfs 0000 container dirs, lsd/pkd/datamigrator, MobileGestalt screen class, and arm64e shims
