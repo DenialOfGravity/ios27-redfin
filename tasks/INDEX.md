@@ -3,7 +3,7 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## todo (5)
+## todo (6)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -12,6 +12,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [GPU-06](GPU-06.md) | Enable AMP big-core UI scheduling, quiet hot-path console/klog traces, and benchmark frame pacing | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [GPU-07](GPU-07.md) | Mitigate single-ring MercuryPosterExtension GPU contention, IOSurfaceLock waits, and GMU wake hitches | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [GPU-08](GPU-08.md) | Rebuild format-8 cache-seed and provision /var/local/hmetal/cache in rootfs builder | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (13)
 
