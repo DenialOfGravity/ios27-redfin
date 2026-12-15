@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | USR-04/gemini |
 | Branch | `task/USR-04` (worktree `~/wt27/USR-04`) |
 | Priority | tier 1 of 4 |
@@ -83,3 +83,4 @@ Capture and fix the Notification Centre pull-down crash, get core first-party ap
   - `HakiosMetal` `a620` host tests (`MESA=1`): 446 unit + 18 transport + 222 e2e tests, 0 failures.
   - Full cold-boot gesture walkthrough on `r27-55` (Lock → Unlock → Home → CC → NC → Settings → Home → Sleep/Wake) with 0 `SpringBoard`/`backboardd` crashes; `kern.sweet_ubwc_disp=1` restored.
   - Audits passed: `tools/xnu-diff-audit.py --check`, `tools/validate-repo.py`, `tools/agent/secret-scan.py --staged`, `pa27 merge-check USR-04`.
+- 2026-12-15 18:14 USR-04/gemini [r27-55 (B371D859)]: merged task/USR-04 into main: pid_hibernate (#435) fixes NC/CC SIGSYS, kern.sweet_exec_inject, 6 first-party apps verified, PosterBoard 3D Celosia wallpaper on Adreno 620, HM_DENY_WORDS=12288, 4 shims verified on 24C69, 6 crash-looping daemons quieted (r27-55)

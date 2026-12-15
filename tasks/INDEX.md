@@ -3,19 +3,13 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [USR-04](USR-04.md) | iOS 27.3 SpringBoard, Notification Centre, PosterBoard & First-Party App Stability | USR-04/gemini | tier 1 of 4 | 5/5 (turns bootable Lock Screen/Home Screen into a stable, usable daily-interactive iOS 27.3 UI with working apps & wallpapers) / 3/5 | heavy (live `pa27` crash capture, `pstack`/`oslog` inspection, touch/gesture tests, and OLED screenshot verification) | no (RAM-only boot + rootfs userland updates via `pa27`) | USR-03 |
-
 ## todo (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-01](SYS-01.md) | Port remaining Pixel 5 (SM7250) hardware subsystems from `ios-redfin` (iOS 16) to `ios27-redfin` (iOS 27.3) | unassigned | tier 2 of 4 | 5/5 (brings Pixel 5 iOS 27.3 to hardware parity with `ios-redfin`: sensors/ALS, charger, Wi-Fi, BT, audio, camera, video, cellular, haptics, NFC, Touch ID) / 5/5 | heavy (staged kernel builds, firmware/daemon deployment, and live subsystem verification via `pa27`) | yes (staged hardware checks such as unplugged battery/charger test, Wi-Fi/BT pairing, audio/camera/call/fingerprint tests) | KRN-04, DSP-01, GPU-01, USR-03 |
 
-## done (8)
+## done (9)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -24,6 +18,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [GPU-01](GPU-01.md) | Port Adreno 620 kernel GPU stack & update HakiosMetal for iOS 27 Liquid Glass | antigravity | tier 1 of 4 | 5/5 (hardware-accelerated Adreno 620 Metal & CoreAnimation Liquid Glass on iOS 27.3) / 5/5 | heavy (kernel GPU bring-up, `hakios-metal-probe`, `hmbench`, live `SpringBoard` Liquid Glass visual checks via `pa27`) | no (RAM-only boot + rootfs userland deployment via `pa27`) | DSP-01, USR-02 |
 | [KRN-03](KRN-03.md) | Enforce minimal Apple-file XNU diff hygiene and automated rebase audit | unassigned | tier 1 of 4 | 4/5 (keeps `xnu/src` cleanly rebaseable to future Apple XNU / iOS 28 releases) / 2/5 | none (desk-only tooling + git diff audit; light boot smoke test only if code is refactored) | no | KRN-01, KRN-02 |
 | [USR-03](USR-03.md) | Unblock SpringBoard past Apple logo (container perms, lsd/pkd/datamigrator, MobileGestalt, arm64e shims) | local | tier 1 of 4 | 5/5 (takes iOS 27.3 from Apple boot logo/spinner into interactive Lock Screen & Home Screen with live Metal UI) / 3/5 | medium (live `pa27` verification of `containermanagerd`/`lsd`/`pkd`/`datamigrator`/`SpringBoard` + OLED screenshots via `fb-shot.py`) | no (RAM-only boot + rootfs fixes via `pa27`) | DSP-01, GPU-01, USR-02 |
+| [USR-04](USR-04.md) | iOS 27.3 SpringBoard, Notification Centre, PosterBoard & First-Party App Stability | USR-04/gemini | tier 1 of 4 | 5/5 (turns bootable Lock Screen/Home Screen into a stable, usable daily-interactive iOS 27.3 UI with working apps & wallpapers) / 3/5 | heavy (live `pa27` crash capture, `pstack`/`oslog` inspection, touch/gesture tests, and OLED screenshot verification) | no (RAM-only boot + rootfs userland updates via `pa27`) | USR-03 |
 | [FS-01](FS-01.md) | Port HakiOS in-kernel R/W APFS VFS module for iOS 27 /private/var & rootfs | unassigned | tier 2 of 4 | 4/5 (native APFS semantics on `/private/var`, drops HFS+ workarounds) / 4/5 | light (kernel boot + APFS mount/persistence test on a non-destructive image/volume) | yes (explicit approval required before any partition table change; image-backed / RAM testing needs no approval) | KRN-02, USR-01 |
 | [KRN-04](KRN-04.md) | Port remaining ios-redfin core platform, power/thermal, watchdog, and diagnostic kernel modules | unassigned | tier 2 of 4 | 4/5 (prevents `watchdogd` panics, restores SM7250 cpufreq/thermals, enables stall/perf diagnostics for Phase 3 & 4) / 3/5 | light (boot + sysctl/telemetry smoke checks via `pa27`) | no | KRN-02, KRN-03 |
 | [USR-02](USR-02.md) | Cherry-pick HakiOS & sunfish-27 Darwin 27 userland, daemon, and Metal/Arcturus fixes | unassigned | tier 2 of 4 | 4/5 (reuses proven Pixel 4a / HakiOS iOS 27 solutions instead of rediscovering quirks) / 3/5 | light (targeted userland/daemon/Metal verification once `USR-01`/`DSP-01` reach SSH/SpringBoard) | no | USR-01 |
