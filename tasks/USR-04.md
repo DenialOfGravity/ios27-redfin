@@ -64,3 +64,4 @@ Capture and fix the Notification Centre pull-down crash, get core first-party ap
 - 2026-12-15 16:56 local [r27-53 (F309515B)]: starting: inspect live phone state, capture Notification Centre crash, test first-party apps, debug PosterBoard, and audit shims
 - 2026-12-15 17:18 USR-04/gemini [r27-54 (F309515B)]: OWNER ACTION: r27-54 RAM-boot did not enumerate on USB; check screen (early boot/panic/off) and hold Power + VolDown to return to fastboot
 - 2026-12-15 17:25 USR-04/gemini [r27-54 (F309515B)]: resumed: r27-54 live on 192.168.7.2, capturing SIGSYS and shim diagnostics
+- 2026-12-15 17:33 USR-04/gemini [r27-55 (B371D859)]: NC & CC fixed on r27-55 (pid_hibernate #435 + kern.sweet_exec_inject live, SpringBoard PID 29 zero crashes); testing first-party apps next
