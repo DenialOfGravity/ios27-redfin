@@ -43,6 +43,78 @@ SWEET_WEAK void sweet_gpu_dcvs_boost(int why) { (void)why; }
 SWEET_WEAK void sweet_gpu_bus_pm_tick(void) {}
 SWEET_WEAK int sweet_gpu_level_cap(unsigned max_lvl) { (void)max_lvl; return 0; }
 SWEET_WEAK void sweet_gpu_irq_cmd(const char *s, const char *end) { (void)s; (void)end; }
+SWEET_WEAK int sweet_fb_early_retire = 0;
+SWEET_WEAK int sweet_ubwc_disp = 0;
+SWEET_WEAK int sweet_surf_coh_get(void) { return 0; }
+SWEET_WEAK int sweet_gpu_pool_alloc(uint64_t bytes, uint64_t *pa) { (void)bytes; if (pa) *pa = 0; return -1; }
+SWEET_WEAK bool sweet_gpu_fence_done(uint32_t fence) { (void)fence; return true; }
+SWEET_WEAK int sweet_gpu_wait_fence_ns(uint32_t fence, uint64_t timeout_ns) { (void)fence; (void)timeout_ns; return 0; }
+SWEET_WEAK void sweet_gpu_stats_flush(void) {}
+
+/* Weak GPU / MDP / pacing / Phase-4 stubs overridden by GPU-01 and SYS-01. */
+SWEET_WEAK int sweet_display_fit_x = 0, sweet_display_fit_y = 0, sweet_display_fit_w = 0, sweet_display_fit_h = 0;
+SWEET_WEAK uint32_t sweet_vsync_idle_ms = 100, sweet_vsync_idle_pauses = 0, sweet_vsync_idle_resumes = 0, sweet_vsync_idle_held = 0;
+SWEET_WEAK uint32_t sweet_fpc_tlmm_irq(void) { return 0; }
+SWEET_WEAK void sweet_mesa_display(int on) { (void)on; }
+SWEET_WEAK uint32_t sweet_motion_fake_holds(void) { return 0; }
+SWEET_WEAK void sweet_pm_notify_display_changed(int on) { (void)on; }
+SWEET_WEAK void sweet_sensors_wake(void) {}
+SWEET_WEAK void sweet_surf_ledger_adjust(task_t task, int ledger_tag, int no_footprint, int64_t delta_bytes) {
+	(void)task; (void)ledger_tag; (void)no_footprint; (void)delta_bytes;
+}
+SWEET_WEAK kern_return_t sweet_surf_resolve_owner(uint32_t port_name, int is_id_token, task_t *out_task) {
+	(void)port_name; (void)is_id_token; if (out_task) *out_task = TASK_NULL; return KERN_FAILURE;
+}
+SWEET_WEAK int sweet_surf_task_alive(task_t t) { return t != TASK_NULL ? 1 : 0; }
+SWEET_WEAK void sweet_pace_acc_read(uint64_t out[15]) { if (out) memset(out, 0, 15 * sizeof(uint64_t)); }
+SWEET_WEAK uint64_t sweet_pace_cur_thread(void) { return 0; }
+SWEET_WEAK void sweet_pace_sched(int on) { (void)on; }
+SWEET_WEAK void sweet_pace_set_sb(int pid) { (void)pid; }
+SWEET_WEAK void sweet_pace_tick_abs(uint64_t abs) { (void)abs; }
+SWEET_WEAK void sweet_pace_wake_read(uint64_t out[8]) { if (out) memset(out, 0, 8 * sizeof(uint64_t)); }
+
+SWEET_WEAK int sweet_gpu_ready(void) { return 0; }
+SWEET_WEAK int sweet_gpu_cpu_flip(uint64_t pa) { (void)pa; return -1; }
+SWEET_WEAK int sweet_gpu_cpu_target(uint64_t *pa, uint32_t *stride) { (void)pa; (void)stride; return -1; }
+SWEET_WEAK void sweet_gpu_drop_surface(uint32_t id) { (void)id; }
+SWEET_WEAK uint32_t sweet_gpu_fence_of(uint32_t id) { (void)id; return 0; }
+SWEET_WEAK uint32_t sweet_gpu_fence_submitted(void) { return 0; }
+SWEET_WEAK int sweet_gpu_fence_wait_soft(uint32_t fence, uint64_t ns) { (void)fence; (void)ns; return 0; }
+SWEET_WEAK uint32_t sweet_gpu_flip_count(void) { return 0; }
+SWEET_WEAK int sweet_gpu_flip_poll(void) { return 0; }
+SWEET_WEAK int sweet_gpu_is_fb_pa(uint64_t pa) { (void)pa; return 0; }
+SWEET_WEAK void sweet_gpu_layers_stats(char *buf, size_t len) { if (buf && len) buf[0] = '\0'; }
+SWEET_WEAK uint64_t sweet_gpu_map_surface(uint32_t id, uint64_t pa, uint64_t len) { (void)id; (void)pa; (void)len; return 0; }
+SWEET_WEAK void sweet_gpu_mdp_own(int own) { (void)own; }
+SWEET_WEAK int sweet_gpu_panel_dma(uint64_t pa, uint32_t stride) { (void)pa; (void)stride; return -1; }
+SWEET_WEAK void sweet_gpu_panel_reset_front(void) {}
+SWEET_WEAK uint32_t sweet_gpu_panel_stride(void) { return 1080 * 4; }
+SWEET_WEAK void sweet_gpu_pool_free(uint64_t pa, uint64_t bytes) { (void)pa; (void)bytes; }
+SWEET_WEAK int sweet_gpu_present(uint64_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g) {
+	(void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; return -1;
+}
+SWEET_WEAK int sweet_gpu_present_busy(void) { return 0; }
+SWEET_WEAK int sweet_gpu_present_landed(void) { return 1; }
+SWEET_WEAK int sweet_gpu_present_layers(const void *ls, uint32_t n) { (void)ls; (void)n; return -1; }
+SWEET_WEAK int sweet_gpu_present_poll(void) { return 0; }
+SWEET_WEAK uint32_t sweet_gpu_present_tag(void) { return 0; }
+SWEET_WEAK int sweet_gpu_present_visible(void) { return 1; }
+SWEET_WEAK uint64_t sweet_gpu_scan_pa(void) { return 0; }
+SWEET_WEAK uint32_t sweet_gpu_scan_word(uint32_t off) { (void)off; return 0; }
+SWEET_WEAK uint64_t sweet_gpu_scanout_front(void) { return 0; }
+SWEET_WEAK int sweet_gpu_surface_slot(uint32_t id) { (void)id; return -1; }
+
+SWEET_WEAK uint32_t sweet_mdp_rd(uint32_t off) { (void)off; return 0; }
+SWEET_WEAK void sweet_mdp_wr(uint32_t off, uint32_t val) { (void)off; (void)val; }
+SWEET_WEAK int sweet_mdpmmu_acquire(uint64_t pa, uint64_t len, uint32_t *iova) { (void)pa; (void)len; if (iova) *iova = 0; return -1; }
+SWEET_WEAK int sweet_mdpmmu_acquire_rw(uint64_t pa, uint64_t len, uint32_t *iova) { (void)pa; (void)len; if (iova) *iova = 0; return -1; }
+SWEET_WEAK int sweet_mdpmmu_active(void) { return 0; }
+SWEET_WEAK void sweet_mdpmmu_disable(void) {}
+SWEET_WEAK int sweet_mdpmmu_enable(void) { return -1; }
+SWEET_WEAK uint32_t sweet_mdpmmu_faults(void) { return 0; }
+SWEET_WEAK void sweet_mdpmmu_reap(void) {}
+SWEET_WEAK void sweet_mdpmmu_release(uint32_t iova) { (void)iova; }
+SWEET_WEAK void sweet_mdpmmu_status(char *buf, size_t len) { if (buf && len) buf[0] = '\0'; }
 
 SWEET_WEAK void sweet_fb_cmd(const char *s, const char *end) { (void)s; (void)end; }
 SWEET_WEAK void sweet_motion_cmd(const char *s, const char *end) { (void)s; (void)end; }
