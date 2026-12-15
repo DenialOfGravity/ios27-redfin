@@ -594,12 +594,16 @@ def settle(u, bt, source):
     """Compare what the phone runs with what was asked; update booted.json; journal a new boot. -> booted dict."""
     b = seed()
     new_boot = bt and abs((b.get('boottime') or 0) - bt) > 5
-    if not new_boot and b.get('uuid') == u:
+    if not new_boot and b.get('uuid') == u and b.get('state') == 'verified':
         return b, False
     req, rq_at = b.get('requested'), b.get('requested_at') or 0
     exp = image_uuid(req) if req else None
-    # the request belongs to this boot when it came before it (fastboot boot + kernel start: < 10 min)
-    asked = bool(req and b.get('fb_rc') == 0 and bt and rq_at - 30 <= bt <= rq_at + 600)
+    # the request belongs to this boot when it came before it (fastboot boot + kernel start: < 10 min);
+    # tolerate unset RTC (boottime < 2017) during early bring-up when wall-clock hasn't synced yet.
+    rtc_unset = bool(bt and bt < 1_500_000_000)
+    asked = bool(req and b.get('fb_rc') == 0 and bt and (
+        (rq_at - 30 <= bt <= rq_at + 600) or (rtc_unset and rq_at <= now() <= rq_at + 600)
+    ))
     flashed = load(FLASHED)
     if asked and exp == u:
         state, image, msg = 'verified', req, f'{req} verified (kern.uuid {u[:8]})'
@@ -626,7 +630,7 @@ def settle(u, bt, source):
     if state == 'mismatch':
         b['slot_check'] = 'pending'
     save(BOOTED, b)
-    if new_boot:
+    if new_boot or state == 'verified':
         journal('boot-seen', args=image or '?', detail=f'{msg}; up since {hm(bt)}', by=f'{actor()} ({source})')
     return b, new_boot
 
