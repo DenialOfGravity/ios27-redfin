@@ -5,29 +5,51 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/AGT-01` (worktree `~/wt27/AGT-01`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | topics this task touches, e.g. `gpu`, `hmetal` (`pa learnings` lists them; `pa learnings --task AGT-01` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/AGT-01` in `xnu/src` |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (restores one-command OLED screenshots, screen wake, live klog, and Mesa Metal rebuilds for every agent) / 2/5 |
+| Phone use | light (verify `pa27 shot`, `pa27 wake`, `pa27 klog` live against `192.168.7.2`) |
+| Owner needed | no (tooling-only edits in `tools/` and `build.sh`) |
+| Depends on | DSP-01, USR-03 |
+| Related | USR-04, GPU-02, SYS-01 |
+| Learnings | `display`, `hmetal` |
+| Visual check | yes (verify `pa27 shot` saves a valid non-blank PNG of the live display; restore `kern.sweet_ubwc_disp=1` after) |
+| Kernel changes | none |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Several `pa27` and build helpers carried over from `ios-redfin` fail on `ios27-redfin` (`24C69` APFS rootfs):
+
+1. **`pa27 shot` and `pa27 wake` fail/stall:**
+   - They invoke `/var/local/bin/pmem`, which is not installed on the `ios27` APFS rootfs (the rootfs has `/var/local/bin/pmem-dump` instead).
+   - For 1-layer Source Split scanout on Pixel 5 iOS 27.3, the active MDP pipe is **DMA0 (`0x0ae25000`)**, not VIG0 (`0x0ae05000`). Reading DMA0 via `/var/local/bin/pmem-dump` and converting with `tools/agent/fb-shot.py` works cleanly.
+2. **`pa27 klog` fails:**
+   - Errors out because `flame-files.py` is absent in `ios27-redfin`; agents currently have to inspect `/mnt/d/ClaudeProjects/iOS_Pixel5/logs/netlog-*.txt` manually.
+3. **`build.sh hmetal-mesa` path mismatch:**
+   - Looks for `~/redfin27-build/work/hmesa/mesa/hmesa.env`, whereas the actual Mesa 25.0.7 environment file is at `~/redfin27-build/work/hmesa/hmesa.env`.
 
 ## Goal
 
+Make `pa27 shot`, `pa27 wake`, `pa27 klog`, and `build.sh hmetal-mesa` work out of the box on `ios27-redfin`.
+
 ## Steps
 
-1. 
+1. Update `tools/agent/pa` / `tools/agent/fb-shot.py` / `tools/agent/phone-agent.sh` to support `/var/local/bin/pmem-dump` (falling back from `/var/local/bin/pmem` or using `pmem-dump` directly) and probe MDP DMA0 (`0x0ae25000`) alongside VIG0 (`0x0ae05000`) for active direct-scanout buffers.
+2. Fix `pa27 klog` so it reads the active `ios27-redfin` netlog (`netlog-*.txt` / `PF/logs/`) cleanly without requiring `flame-files.py`.
+3. Fix `build.sh hmetal-mesa` to source `work/hmesa/hmesa.env` (checking both `work/hmesa/hmesa.env` and `work/hmesa/mesa/hmesa.env`).
+4. Verify `pa27 shot`, `pa27 wake`, `pa27 klog`, and `bash build.sh hmetal-mesa` live on the phone and host; run `tools/validate-repo.py` and `tools/agent/secret-scan.py --staged`.
 
 ## Done when
 
+- `pa27 shot <name>` captures a verified OLED screenshot of the live iOS 27.3 UI cleanly.
+- `pa27 wake` wakes the display and confirms non-black scanout without stalling.
+- `pa27 klog` prints the live kernel log cleanly.
+- `bash build.sh hmetal-mesa` finds `hmesa.env` and builds `HakiosMetal.bundle` cleanly.
+- `tools/validate-repo.py` and `tools/agent/secret-scan.py --staged` pass.
+
 ## Stop and report if
 
+- Fixing `pa27 shot` requires modifying `pmem-dump` on the phone in a way that breaks compatibility with `ios-redfin` (keep `ios-redfin` untouched).
+
 ## Result log
+
 
