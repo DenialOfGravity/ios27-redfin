@@ -31,9 +31,9 @@ REPO = os.path.expanduser(os.environ.get('CTX_REPO', '~/ios27-redfin'))
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.realpath(__file__)))
 from pf_env import get_pf
 PF = get_pf()
-CACHE = os.path.expanduser('~/.cache/ctx')
+CACHE = os.path.expanduser('~/.cache/ctx27')
 MAXL = int(os.environ.get('CTX_MAX', '200'))
-ALIASES = {'int': 'origin/redfin-int', 'xnu': 'origin/xnu-main'}
+ALIASES = {'int': 'main', 'xnu': 'main'}
 SRC_EXT = ('.c', '.h', '.m', '.mm', '.cpp', '.cc', '.hpp', '.s', '.S', '.py', '.sh', '.patch', '.swift', '.mk', '.md',
            '.txt', '.toml', '.plist', '.json', '.y', '.l', '.defs', '.iig', '.exports', '.cxx')
 
