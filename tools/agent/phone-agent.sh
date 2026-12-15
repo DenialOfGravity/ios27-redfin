@@ -119,8 +119,8 @@ IN=$P/agent/inbox OUT=$P/agent/outbox
 mkdir -p "$IN" "$OUT" "$P/logs"
 USBIPD=$(command -v usbipd.exe || ls "/mnt/c/Program Files/usbipd-win/usbipd.exe" 2>/dev/null || true)
 # The Windows tools first: they see the phone without passing it to WSL (fastboot and TWRP modes).
-FB=$(command -v fastboot.exe || command -v fastboot || true)
-ADB=$(command -v adb.exe || command -v adb || true)
+FB=$(command -v fastboot.exe || ls /mnt/c/platform-tools/fastboot.exe 2>/dev/null || command -v fastboot || true)
+ADB=$(command -v adb.exe || ls /mnt/c/platform-tools/adb.exe 2>/dev/null || command -v adb || true)
 
 # PA_LIB=1 (set by tools/agent/pa): load the functions and run() only; no sudo, no background jobs, no loop.
 if [ -z "${PA_LIB:-}" ]; then
