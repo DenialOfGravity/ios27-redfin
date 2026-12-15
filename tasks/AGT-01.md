@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | AGT-01/antigravity |
 | Branch | `task/AGT-01` (worktree `~/wt27/AGT-01`) |
 | Priority | tier 2 of 4 |
@@ -52,3 +52,4 @@ Make `pa27 shot`, `pa27 wake`, `pa27 klog`, and `build.sh hmetal-mesa` work out 
 
 ## Result log
 - 2026-12-15 18:42 AGT-01/antigravity [r27-55 (B371D859)]: starting: read learnings (display L1-L2, hmetal L1-L3, build L1); fixing xnu-diff-audit advisory metrics, AGENTS.md learnings workflow, PF27 isolation, ccache -MJ, track.py wt27, build.sh hmetal-mesa, ios-cc arm64e, and pa27 shot/wake/klog
+- 2026-12-15 18:53 AGT-01/antigravity [r27-55 (B371D859)]: merged: task/AGT-01 (550afe8): pa27 shot/wake/klog via SSH pmem-dump verified live on r27-55 (agt01-verify-1215-184747.png, kern.sweet_ubwc_disp=1), build.sh hmetal-mesa PASS (446+18+222 tests), PF27 isolation, ccache -MJ strip (100% cacheable), track.py wt27, pa-tidy isolation, AGENTS.md learnings workflow, and advisory xnu-diff-audit headroom
