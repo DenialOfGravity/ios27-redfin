@@ -11752,8 +11752,9 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 	}
 	case kSweetFBSwapEnd: {
 		uint8_t rec[SWEET_FB_SWAP_REC_SIZE];
-		/* iOS 26/27 SwapEnd struct is 0x588/0x6e0 bytes with a +0x48 prefix before the 0x46c payload. */
-		size_t off = (args->structureInputSize >= 0x588) ? 0x48 : 0;
+		/* iOS 16 SwapEnd is 0x46c (+0), iOS 26 is 0x588/0x6e0 (+0x48), iOS 27.3 (24C69) is 0x830 (+0x88). */
+		size_t off = (args->structureInputSize >= 0x830) ? 0x88 :
+		             (args->structureInputSize >= 0x588) ? 0x48 : 0;
 		if (args->structureInputDescriptor != NULL ||
 		    args->structureInputSize < off + SWEET_FB_SWAP_REC_SIZE) {
 			ret = kIOReturnBadArgument;

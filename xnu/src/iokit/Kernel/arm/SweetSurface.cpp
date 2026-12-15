@@ -2153,39 +2153,68 @@ IOSurfaceRootUserClient::addRef(SweetSurface *s, SweetSurfaceRef **refOut, bool 
 		return kIOReturnVMError;
 	}
 	if (s->isBuffer && s->scanSlot == 0) {
+		bool mapped = false;
 		vm_map_t umap = get_task_map(fTask);
-		if (umap == NULL) {
-			ref->release();
-			return kIOReturnVMError;
-		}
-		vm_map_reference(umap);
-		task_reference(fTask);
-		ref->dataMap = umap;
-		ref->task = fTask;
-		mach_vm_offset_t uaddr = 0;
-		if (mach_vm_allocate_kernel(umap, &uaddr, s->allocSize, VM_FLAGS_ANYWHERE,
-		    (vm_tag_t)VM_MEMORY_IOSURFACE) != KERN_SUCCESS || uaddr == 0) {
-			ref->release();
-			return kIOReturnVMError;
-		}
-		ref->dataAddr = uaddr;
-		ref->dataSize = s->allocSize;
+		if (umap != NULL) {
+			mach_vm_offset_t uaddr = 0;
+			if (mach_vm_allocate_kernel(umap, &uaddr, s->allocSize, VM_FLAGS_ANYWHERE,
+			    (vm_tag_t)VM_MEMORY_IOSURFACE) == KERN_SUCCESS && uaddr != 0) {
+				vm_map_reference(umap);
+				task_reference(fTask);
+				ref->dataMap = umap;
+				ref->task = fTask;
+				ref->dataAddr = uaddr;
+				ref->dataSize = s->allocSize;
 
-		sweet_owner_ensure_lock();
-		IOLockLock(sweet_owner_lock);
-		IOMemoryDescriptor *mem = s->memory;
-		if (mem != NULL) {
-			mem->retain();
+				sweet_owner_ensure_lock();
+				IOLockLock(sweet_owner_lock);
+				IOMemoryDescriptor *mem = s->memory;
+				if (mem != NULL) {
+					mem->retain();
+				}
+				IOLockUnlock(sweet_owner_lock);
+				if (mem != NULL) {
+					ref->data = mem->createMappingInTask(fTask, uaddr,
+					    kIOMapOverwrite | kIOMapNoFootprint | s->mapCache);
+					mem->release();
+					if (ref->data != NULL) {
+						mapped = true;
+					} else {
+						(void)mach_vm_deallocate(umap, uaddr, s->allocSize);
+						vm_map_deallocate(umap);
+						task_deallocate(fTask);
+						ref->dataMap = NULL;
+						ref->task = NULL;
+						ref->dataAddr = 0;
+						ref->dataSize = 0;
+					}
+				} else {
+					mapped = true;
+				}
+			}
 		}
-		IOLockUnlock(sweet_owner_lock);
-		if (mem != NULL) {
-			ref->data = mem->createMappingInTask(fTask, uaddr,
-			    kIOMapOverwrite | kIOMapNoFootprint | s->mapCache);
+		if (!mapped) {
+			/* Darwin 25/27 (xnu-12377): fall back to direct IOMemoryDescriptor mapping when overwrite reservation fails. */
+			sweet_owner_ensure_lock();
+			IOLockLock(sweet_owner_lock);
+			IOMemoryDescriptor *mem = s->memory;
+			if (mem != NULL) {
+				mem->retain();
+			}
+			IOLockUnlock(sweet_owner_lock);
+			if (mem == NULL) {
+				ref->release();
+				return kIOReturnVMError;
+			}
+			ref->data = mem->createMappingInTask(fTask, 0,
+			    kIOMapAnywhere | kIOMapNoFootprint | s->mapCache);
 			mem->release();
 			if (ref->data == NULL) {
 				ref->release();
 				return kIOReturnVMError;
 			}
+			ref->dataAddr = ref->data->getAddress();
+			ref->dataSize = s->allocSize;
 		}
 	} else {
 		if (s->memory == NULL) {
@@ -2488,6 +2517,11 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
 		return ret;
 	}
 	ret = returnSurface(s, args);   /* takes the creator's user count */
+	if (ret != kIOReturnSuccess) {
+		char who[32];
+		proc_selfname(who, sizeof(who));
+		IOLog("SWEET SURF: %s returnSurface id %u failed -> 0x%x\n", who, s->id, ret);
+	}
 	s->release();
 	return ret;
 }

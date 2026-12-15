@@ -19,7 +19,13 @@ SWEET_WEAK volatile int sweet_display_off = 0;
 SWEET_WEAK uint32_t sweet_wake_opt = 0;
 SWEET_WEAK int sweet_ui_bigcore = 0;
 SWEET_WEAK int sweet_ui_rebal = 0;
+SWEET_WEAK int sweet_defer_pbind = 0;
+SWEET_WEAK int sweet_ui_pbind = 0;
+SWEET_WEAK uint64_t sweet_xram_gpool_floor = 0;
 SWEET_WEAK uint32_t sweet_pm_idle_flags = 0;
+SWEET_WEAK void thread_bind_cluster_type(void *thread, char cluster_type, bool soft_bound) {
+	(void)thread; (void)cluster_type; (void)soft_bound;
+}
 
 SWEET_WEAK uint64_t sweet_cpu_idle_abs(int cpu) { (void)cpu; return 0; }
 SWEET_WEAK void sweet_ui_appmain_sync(const char *why) { (void)why; }
