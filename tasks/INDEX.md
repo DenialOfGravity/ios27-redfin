@@ -3,12 +3,6 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [GPU-06](GPU-06.md) | Enable AMP big-core UI scheduling, quiet hot-path console/klog traces, and benchmark frame pacing | GPU-06/antigravity | tier 2 of 4 | 5/5 (cuts pre-submit `hid->submit` `p95 82-195 ms` stalls and `10x-100x` wall-vs-CPU thread starvation by pinning UI/CA/defer threads to 2.2/2.4 GHz A76 cores and removing console/klog hot-path serialization) / 3/5 | heavy (A/B `pa27 trace` / swipe benchmarks, sysctl & kernel/plugin tuning, and cold/warm verification on `r27-55`) | no (sysctl / overlay / RAM-boot testing via `pa27`) | GPU-04, KRN-04 |
-
 ## todo (4)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -18,7 +12,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [GPU-08](GPU-08.md) | Rebuild format-8 cache-seed and provision /var/local/hmetal/cache in rootfs builder | unassigned | tier 3 of 4 | 3/5 (eliminates 600+ cold first-boot shader compiles on fresh rootfs images and fixes stale pre-format-8 `/var/local/hmetal/cache-seed`) / 2/5 | light (harvest/verify format-8 stage seed against `r27-55` and confirm `from a seed` hits when `/var/local/hmetal/cache` is empty) | no | GPU-03, GPU-04 |
 | [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |
 
-## done (14)
+## done (15)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -34,5 +28,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [GPU-03](GPU-03.md) | Patch Mesa A620 device limits, harden compute barrier & IBO validation, audit icon/app Metal rendering, and zero state drift | GPU-03/mcp | tier 2 of 4 | 4/5 (aligns Mesa 25.0.7 ir3 codegen with A620 64-vec4/4096-fiber silicon, prevents illegal THREAD128 & barrier deadlocks, verifies uncached icon & first-party app Metal rendering, and restores zero state drift) / 3/5 | heavy (cold RAM-boot with cleared `IconsCache` & stage cache, first-party app Metal launch + OLED screenshot verification, and `pa27 state diff` cleanup) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-02 |
 | [GPU-04](GPU-04.md) | Standalone HMPluginEnv loader, persistent APFS stage caches, CA prefs, and UBWC scanout in HakiosMetal.bundle | GPU-04/mcp | tier 2 of 4 | 5/5 (activates all `/var/local/hmetal/env` performance knobs under `sweetmtl=3` without depending on `SweetMetal2.bundle`: async specialization, RT BO cache, light barriers, UBWC display/RTs, persistent APFS stage caches, and CA deep-FB prefs) / 3/5 | heavy (deploy `HakiosMetal.bundle`, verify cold/warm `backboardd` + app Metal startup, UBWC display scanout, RT cache hits, async specialization, and visual/screenshot integrity) | no (userland `HakiosMetal.bundle` + `/var/local/hmetal` updates via `pa27`) | GPU-03 |
 | [GPU-05](GPU-05.md) | Fix iOS 27.3 Maps VectorKit usage=0x1 texture render-target refusal in ImageCopy passes | GPU-05/antigravity | tier 2 of 4 | 4/5 (unblocks VectorKit 128-slice `ImageCopy` atlas/tile passes in iOS 27.3 Apple Maps without failing command buffers) / 2/5 | medium (deploy `HakiosMetal.bundle`, launch `Maps`, verify 0 render-pass refusals and inspect rendered map tiles/overlays via `pa27 shot`) | no (userland `HakiosMetal.bundle` update via `pa27`) | GPU-04 |
+| [GPU-06](GPU-06.md) | Enable AMP big-core UI scheduling, quiet hot-path console/klog traces, and benchmark frame pacing | GPU-06/antigravity | tier 2 of 4 | 5/5 (cuts pre-submit `hid->submit` `p95 82-195 ms` stalls and `10x-100x` wall-vs-CPU thread starvation by pinning UI/CA/defer threads to 2.2/2.4 GHz A76 cores and removing console/klog hot-path serialization) / 3/5 | heavy (A/B `pa27 trace` / swipe benchmarks, sysctl & kernel/plugin tuning, and cold/warm verification on `r27-55`) | no (sysctl / overlay / RAM-boot testing via `pa27`) | GPU-04, KRN-04 |
 | [KRN-04](KRN-04.md) | Port remaining ios-redfin core platform, power/thermal, watchdog, and diagnostic kernel modules | unassigned | tier 2 of 4 | 4/5 (prevents `watchdogd` panics, restores SM7250 cpufreq/thermals, enables stall/perf diagnostics for Phase 3 & 4) / 3/5 | light (boot + sysctl/telemetry smoke checks via `pa27`) | no | KRN-02, KRN-03 |
 | [USR-02](USR-02.md) | Cherry-pick HakiOS & sunfish-27 Darwin 27 userland, daemon, and Metal/Arcturus fixes | unassigned | tier 2 of 4 | 4/5 (reuses proven Pixel 4a / HakiOS iOS 27 solutions instead of rediscovering quirks) / 3/5 | light (targeted userland/daemon/Metal verification once `USR-01`/`DSP-01` reach SSH/SpringBoard) | no | USR-01 |

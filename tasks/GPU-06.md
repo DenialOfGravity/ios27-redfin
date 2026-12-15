@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | GPU-06/antigravity |
 | Branch | `task/GPU-06` (worktree `~/wt27/GPU-06`) |
 | Priority | tier 2 of 4 |
@@ -51,3 +51,4 @@ Pin interactive UI, CoreAnimation, and `hakios.metal.defer` threads onto SM7250'
 
 ## Result log
 - 2026-12-16 00:27 GPU-06/antigravity [r27-55 (B371D859)]: starting: read learnings perf L1-L2, hmetal L7-L9, display L2-L3; inspecting ios-redfin sched_prim.c hooks (currently weak stubs in sweet_krn04_stubs.c) and capturing baseline swipe telemetry
+- 2026-12-16 00:46 GPU-06/antigravity [r27-56 (7D94AF52)]: merged: task/GPU-06 (5a6f409): ported big-core UI scheduler hooks from ios-redfin into SWEET-owned osfmk/kern/sweet_ui_sched.c (default kern.sweet_ui_bigcore=127: CA display, render-server, hakios.metal.defer, SpringBoard & foreground app main threads pinned to CPU6/7 with minimal sweet-guarded callouts, xnu-diff-audit PASS); quieted hot-path logs (kern.sweet_bl_trace=0, kern.sweet_gpu_pool_log=0, HakiosMetal per-pipeline linked/CA pipeline logs gated behind HM_TRACE); verified on r27-56 (kern.uuid 7D94AF52): hid->submit dropped from p50 24.8-52.4 / p95 126.6-154.8 ms to p50 3.8-16.8 / p95 48.8-112.4 ms, touch->latch p50 113-159 -> 85-122 ms, BLT/GPU_POOL/HM_LINKED/HM_CA_PIPE spam all 0, 0 faults/hangs, state diff zero drift
