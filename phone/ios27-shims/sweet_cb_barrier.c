@@ -131,6 +131,7 @@ cb_try_hook(void)
 		return;
 	}
 	cb_original = (void (*)(id, SEL))method_setImplementation(method, (IMP)cb_barrier_bounded);
+	cb_say("-[CBXpcConnection _sendBarrier] hooked (100 ms cap)");
 }
 
 static void

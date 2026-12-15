@@ -349,11 +349,13 @@ hm_boot_arg_set(const char *what)
 }
 
 /* (hakios ArcturusEngineCA.m) Processes shown the Metal device besides backboardd: poster extensions
- * (MercuryPosterExtension Celosia scene, AegirPoster, CollectionsPoster, etc.), iconservicesagent
- * (RenderBox/IconRendering for iOS 27 Settings & Home Screen icons), WidgetRenderer_Default,
- * SBRendererService, SpringBoard, and core first-party/user apps. Spotlight is excluded by default. */
+ * (MercuryPosterExtension Celosia scene, AegirPoster, CollectionsPoster, etc.) and SBRendererService
+ * (which aborts without a Metal device). iOS 27 RenderBox clients (SpringBoard, iconservicesagent,
+ * WidgetRenderer_Default, and SwiftUI/UIKit apps) trigger SMMU cb1 faults (fsr 2) in RenderBox
+ * uber_vertex buffers (tracked for GPU-02), so they stay on CPU fallback by default; metal_procs=
+ * and metal_all=1 boot-args can still opt them in at runtime. */
 #define HM_POSTERS "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,GradientBackgroundPosterExtension,PhotosPosterProvider,PhotosClockPoster,PhotosMemoriesPoster,ClockPosterExtension,ExtragalacticPoster,WeatherPoster,UnityPoster,Unity2025Poster"
-#define HM_SHOWN   "iconservicesagent,Weather,Maps," HM_POSTERS ",WidgetRenderer_Default,SpringBoard,SBRendererService,Preferences,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
+#define HM_SHOWN   HM_POSTERS ",SBRendererService"
 
 static bool
 hm_listed(const char *list, const char *name)
@@ -412,8 +414,8 @@ hm_shown(const char *name)
 
 - (instancetype)initWithAcceleratorPort:(io_service_t)port
 {
-	/* (hakios) Show Metal to backboardd, poster extensions, iconservicesagent, widgets, SpringBoard,
-	 * and apps (HM_SHOWN / metal_procs= / metal_all=1; metal_not= overrides except backboardd). */
+	/* (hakios) Show Metal to backboardd, poster extensions, SBRendererService, and user-installed apps
+	 * (HM_SHOWN / metal_procs= / metal_all=1; metal_not= overrides except backboardd). */
 	{
 		static int shown = -1;
 		const char *name = getprogname();

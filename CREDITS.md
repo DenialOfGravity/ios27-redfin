@@ -20,7 +20,8 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
 - **HakiOS** (OOSEX GANG, <https://github.com/oosexgang/hakios-xnu-kernel>, MIT / APSL-2.0) and
   **Pixel 4a `sunfish-27`** (lopro104, <https://github.com/lopro104/hakios_kernel_google_sunfish> &
   <https://github.com/lopro104/hakios_device_google_sunfish>, MIT / APSL-2.0): `pacstrip.c`, `fips26.py`,
-  in-kernel R/W APFS VFS module (`xnu/src/bsd/miscfs/apfs/`), `tools/mkapfs.py` (adapted from
+  in-kernel R/W APFS VFS module (`xnu/src/bsd/miscfs/apfs/`), `xnu/src/bsd/dev/sweet_exec_inject.c`
+  (adapted from `kern.exec_inject` in `hakios-xnu-kernel`, APSL-2.0), `tools/mkapfs.py` (adapted from
   `tools/apfs/mkapfs.py`, MIT), `HakiosMetal` / `graphics/arcturus` (MIT)
   core (`phone/hmetal/upstream/`), AIR-to-NIR frontend (`phone/hmetal/mesa/air/`), Mesa ir3/Darwin patches
   (`phone/hmetal/mesa/*.patch`), iOS 27 Liquid Glass Metal SPI & reflection support

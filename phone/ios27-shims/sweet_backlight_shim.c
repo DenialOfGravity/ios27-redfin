@@ -23,6 +23,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
@@ -55,6 +56,13 @@ static long begun;
 static void
 say(const char *text)
 {
+	int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+
+	if (fd >= 0) {
+		(void)write(fd, text, strlen(text));
+		close(fd);
+		return;
+	}
 	(void)write(2, text, strlen(text));
 }
 
