@@ -17,11 +17,8 @@
 #define SWEET                     1
 #define CPMU_PMC_COUNT            10 /* placeholder; Apple KPC is disabled */
 
+/* Homogeneous SMP cluster (matches mkadt.py cluster-type=0; avoids AMP recount_track_cpu_kind mismatch). */
 #define SWEET_SMP_MAX_CPUS        8
-
-#define SWEET_AMP                 1
-#define SWEET_AMP_FIRST_P         6
-#define __ARM_AMP__               1
 
 #define ARM_ARCH_TIMER
 #define __ARM_ARCH__              8
