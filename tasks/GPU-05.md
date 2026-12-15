@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | GPU-05/antigravity |
 | Branch | `task/GPU-05` (worktree `~/wt27/GPU-05`) |
 | Priority | tier 2 of 4 |
@@ -46,3 +46,4 @@ Allow `ImageCopy` / render-pass draws into layout-compatible uncompressed textur
 
 ## Result log
 - 2026-12-15 23:58 GPU-05/antigravity [r27-55 (B371D859)]: starting: read learnings hmetal L7-L9, display L2-L3, macho L1; inspecting VectorKit usage=0x1 render-target refusal path
+- 2026-12-16 00:27 GPU-05/antigravity [r27-55 (B371D859)]: merged: task/GPU-05 (54edd7a): Texture::allowRenderTarget() + hakios_metal_texture_allow_render_target() + HMPluginCommandBuffer promotion for linear uncompressed colour attachments without MTLTextureUsageRenderTarget (rejects UBWC, block-compressed, depth, XR, 1D, MSAA, invalid pitch); all A620 MESA=1 host tests pass (upstream 446/446, transport 18/18, e2e 223/223, hm_env_test, m2shim_test); verified live on r27-55: Maps promotes 900x900 format 81 usage 0x1 attachment with 0 refusals, 0 GPU faults/hangs, linear screenshots verified, kern.sweet_ubwc_disp=1 restored, state diff zero drift
