@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | GPU-04/mcp |
 | Branch | `task/GPU-04` (worktree `~/wt27/GPU-04`) |
 | Priority | tier 2 of 4 |
@@ -53,3 +53,4 @@ Extract a clean, standalone environment, cache, CA-preferences, and `luma-boost`
 
 ## Result log
 - 2026-12-15 23:22 GPU-04/mcp [r27-55 (B371D859)]: starting: read learnings hmetal L1-L7, display L1-L2, springboard L1, macho L1; created wt27/GPU-04; next: implement HMPluginEnv + hm_env_test and verify on r27-55
+- 2026-12-15 23:44 GPU-04/mcp [r27-55 (B371D859)]: merged: task/GPU-04 (320d79f): standalone HMPluginEnv loader (/var/local/hmetal/env, /var/local/hmetal/cache 01777 + two-tier seed cache, CA prefs/HM_XR10, luma-boost) in HakiosMetal.bundle + hm_env_test; verified live on r27-55 (sweetmtl=3): all 3 scanout slots on RGBA UBWC (0 MDP UBWC errors), 0 sync render-thread specialisation stalls (HM_SPEC_ASYNC=1), 211/211 backboardd warm disk-cache hits in 164 ms, 0 GPU faults/resets; state diff: no drift (18 files, 1 bundles, 1 flags, 0 sysctls, 7 processes)

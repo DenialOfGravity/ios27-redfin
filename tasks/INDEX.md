@@ -3,19 +3,13 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [GPU-04](GPU-04.md) | Standalone HMPluginEnv loader, persistent APFS stage caches, CA prefs, and UBWC scanout in HakiosMetal.bundle | GPU-04/mcp | tier 2 of 4 | 5/5 (activates all `/var/local/hmetal/env` performance knobs under `sweetmtl=3` without depending on `SweetMetal2.bundle`: async specialization, RT BO cache, light barriers, UBWC display/RTs, persistent APFS stage caches, and CA deep-FB prefs) / 3/5 | heavy (deploy `HakiosMetal.bundle`, verify cold/warm `backboardd` + app Metal startup, UBWC display scanout, RT cache hits, async specialization, and visual/screenshot integrity) | no (userland `HakiosMetal.bundle` + `/var/local/hmetal` updates via `pa27`) | GPU-03 |
-
 ## todo (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-01](SYS-01.md) | Port remaining Pixel 5 (SM7250) hardware subsystems from `ios-redfin` (iOS 16) to `ios27-redfin` (iOS 27.3) | unassigned | tier 2 of 4 | 5/5 (brings Pixel 5 iOS 27.3 to hardware parity with `ios-redfin`: sensors/ALS, charger, Wi-Fi, BT, audio, camera, video, cellular, haptics, NFC, Touch ID) / 5/5 | heavy (staged kernel builds, firmware/daemon deployment, and live subsystem verification via `pa27`) | yes (staged hardware checks such as unplugged battery/charger test, Wi-Fi/BT pairing, audio/camera/call/fingerprint tests) | KRN-04, DSP-01, GPU-01, USR-03 |
 
-## done (12)
+## done (13)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -29,5 +23,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [FS-01](FS-01.md) | Port HakiOS in-kernel R/W APFS VFS module for iOS 27 /private/var & rootfs | unassigned | tier 2 of 4 | 4/5 (native APFS semantics on `/private/var`, drops HFS+ workarounds) / 4/5 | light (kernel boot + APFS mount/persistence test on a non-destructive image/volume) | yes (explicit approval required before any partition table change; image-backed / RAM testing needs no approval) | KRN-02, USR-01 |
 | [GPU-02](GPU-02.md) | Fix iOS 27 RenderBox SMMU faults and backboardd Liquid Glass glass_background_sdf resets | unassigned | tier 2 of 4 | 4/5 (unlocks full Adreno 620 GPU acceleration for SpringBoard, iconservicesagent, WidgetRenderer_Default, and SwiftUI/UIKit apps + eliminates heavy Liquid Glass transition resets) / 4/5 | heavy (live `pa27` Metal/SMMU fault debugging, `HM_HANG_DUMP` traces, `metal_procs=` opt-in tests, and OLED screenshot verification) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-01, USR-04 |
 | [GPU-03](GPU-03.md) | Patch Mesa A620 device limits, harden compute barrier & IBO validation, audit icon/app Metal rendering, and zero state drift | GPU-03/mcp | tier 2 of 4 | 4/5 (aligns Mesa 25.0.7 ir3 codegen with A620 64-vec4/4096-fiber silicon, prevents illegal THREAD128 & barrier deadlocks, verifies uncached icon & first-party app Metal rendering, and restores zero state drift) / 3/5 | heavy (cold RAM-boot with cleared `IconsCache` & stage cache, first-party app Metal launch + OLED screenshot verification, and `pa27 state diff` cleanup) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-02 |
+| [GPU-04](GPU-04.md) | Standalone HMPluginEnv loader, persistent APFS stage caches, CA prefs, and UBWC scanout in HakiosMetal.bundle | GPU-04/mcp | tier 2 of 4 | 5/5 (activates all `/var/local/hmetal/env` performance knobs under `sweetmtl=3` without depending on `SweetMetal2.bundle`: async specialization, RT BO cache, light barriers, UBWC display/RTs, persistent APFS stage caches, and CA deep-FB prefs) / 3/5 | heavy (deploy `HakiosMetal.bundle`, verify cold/warm `backboardd` + app Metal startup, UBWC display scanout, RT cache hits, async specialization, and visual/screenshot integrity) | no (userland `HakiosMetal.bundle` + `/var/local/hmetal` updates via `pa27`) | GPU-03 |
 | [KRN-04](KRN-04.md) | Port remaining ios-redfin core platform, power/thermal, watchdog, and diagnostic kernel modules | unassigned | tier 2 of 4 | 4/5 (prevents `watchdogd` panics, restores SM7250 cpufreq/thermals, enables stall/perf diagnostics for Phase 3 & 4) / 3/5 | light (boot + sysctl/telemetry smoke checks via `pa27`) | no | KRN-02, KRN-03 |
 | [USR-02](USR-02.md) | Cherry-pick HakiOS & sunfish-27 Darwin 27 userland, daemon, and Metal/Arcturus fixes | unassigned | tier 2 of 4 | 4/5 (reuses proven Pixel 4a / HakiOS iOS 27 solutions instead of rediscovering quirks) / 3/5 | light (targeted userland/daemon/Metal verification once `USR-01`/`DSP-01` reach SSH/SpringBoard) | no | USR-01 |
