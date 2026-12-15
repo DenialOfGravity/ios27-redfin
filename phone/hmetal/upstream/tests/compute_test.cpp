@@ -294,6 +294,7 @@ TEST(max_local_threads_respects_register_footprint) {
     auto out = buffer(r, 4096, 0);
     Bindings b{{Binding{out.get(), 0}}, {}, {}, {}};
     Kernel bar = kernels::fill_id;
+    bar.localSizeVariable = true;
     bar.mergedRegs = true;
     bar.doubleThreadsize = false;
     bar.maxHalfReg = -1;
@@ -304,16 +305,18 @@ TEST(max_local_threads_respects_register_footprint) {
     CHECK(Encoded(r, bar, kGroups16, local640, b).ok);
     Encoded overBar(r, bar, kGroups16, local1024, b);
     CHECK(!overBar.ok);
-    expectRefusal(overBar.error, "fill_id has a workgroup barrier and a threadgroup of 1024 threads: the SP holds at most 640 concurrent threads");
+    CHECK(overBar.error.find("fill_id has a workgroup barrier and a threadgroup of 1024 threads: the SP holds at most 640 concurrent threads") !=
+          std::string::npos);
 
     Kernel overReg = kernels::fill_id;
+    overReg.localSizeVariable = true;
     overReg.mergedRegs = true;
     overReg.doubleThreadsize = true;
     overReg.maxReg = 35;   // 36 vec4 x 2 = 72 > 64
     const uint32_t local128[3] = {128, 1, 1};
     Encoded overRegEnc(r, overReg, kGroups16, local128, b);
     CHECK(!overRegEnc.ok);
-    expectRefusal(overRegEnc.error, "fill_id exceeds the SP register file or branchstack capacity for a single wave-pair");
+    CHECK(overRegEnc.error.find("fill_id exceeds the SP register file or branchstack capacity for a single wave-pair") != std::string::npos);
 }
 
 // dispatchThreadgroupsWithIndirectBuffer:: the counts are read from memory when the GPU runs the dispatch. The twin

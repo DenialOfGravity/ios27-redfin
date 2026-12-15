@@ -131,15 +131,16 @@ ir3_compiler* makeCompiler() {
     // is read through one); held for the life of the process, as the compiler is
     static const bool glslInit = [] { glsl_type_singleton_init_or_ref(); return true; }();
     (void)glslInit;
-    const fd_dev_info* info = fd_dev_info_raw(&id);
+    const struct ::fd_dev_info* info = ::fd_dev_info_raw(&id);
     const a6xx::ChipInfo& c = a6xx::chip();
-    if (info == nullptr || info->a6xx.reg_size_vec4 != c.regSizeVec4 || info->fibers_per_sp != c.fibersPerSp ||
-        info->wave_granularity != c.waveGranularity || info->cs_shared_mem_size != c.csSharedMemSize) {
+    if (info == nullptr || uint32_t(info->a6xx.reg_size_vec4) != c.regSizeVec4 || uint32_t(info->fibers_per_sp) != c.fibersPerSp ||
+        uint32_t(info->wave_granularity) != c.waveGranularity || uint32_t(info->cs_shared_mem_size) != c.csSharedMemSize) {
         std::fprintf(stderr,
-                     "hakios-metal: Mesa fd_dev_info mismatch for chip %#x: Mesa(reg_size_vec4=%u fibers_per_sp=%u "
+                     "hakios-metal: Mesa fd_dev_info mismatch for chip %#llx: Mesa(reg_size_vec4=%u fibers_per_sp=%u "
                      "wave_granularity=%u shared=%u) vs ChipInfo(%u %u %u %u)\n",
-                     id.chip_id, info ? info->a6xx.reg_size_vec4 : 0u, info ? info->fibers_per_sp : 0u,
-                     info ? info->wave_granularity : 0u, info ? info->cs_shared_mem_size : 0u,
+                     (unsigned long long)id.chip_id, info ? unsigned(info->a6xx.reg_size_vec4) : 0u,
+                     info ? unsigned(info->fibers_per_sp) : 0u, info ? unsigned(info->wave_granularity) : 0u,
+                     info ? unsigned(info->cs_shared_mem_size) : 0u,
                      c.regSizeVec4, c.fibersPerSp, c.waveGranularity, c.csSharedMemSize);
         std::abort();
     }
