@@ -7,8 +7,8 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
+| [GPU-03](GPU-03.md) | Patch Mesa A620 device limits, harden compute barrier & IBO validation, audit icon/app Metal rendering, and zero state drift | unassigned | tier 2 of 4 | 4/5 (aligns Mesa 25.0.7 ir3 codegen with A620 64-vec4/4096-fiber silicon, prevents illegal THREAD128 & barrier deadlocks, verifies uncached icon & first-party app Metal rendering, and restores zero state drift) / 3/5 | heavy (cold RAM-boot with cleared `IconsCache` & stage cache, first-party app Metal launch + OLED screenshot verification, and `pa27 state diff` cleanup) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-02 |
 | [SYS-01](SYS-01.md) | Port remaining Pixel 5 (SM7250) hardware subsystems from `ios-redfin` (iOS 16) to `ios27-redfin` (iOS 27.3) | unassigned | tier 2 of 4 | 5/5 (brings Pixel 5 iOS 27.3 to hardware parity with `ios-redfin`: sensors/ALS, charger, Wi-Fi, BT, audio, camera, video, cellular, haptics, NFC, Touch ID) / 5/5 | heavy (staged kernel builds, firmware/daemon deployment, and live subsystem verification via `pa27`) | yes (staged hardware checks such as unplugged battery/charger test, Wi-Fi/BT pairing, audio/camera/call/fingerprint tests) | KRN-04, DSP-01, GPU-01, USR-03 |
-| [GPU-03](GPU-03.md) | Patch Mesa A620 device limits, harden compute barrier & IBO validation, audit icon/app Metal rendering, and zero state drift | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (11)
 
