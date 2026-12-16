@@ -3,14 +3,19 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## todo (4)
+## doing (1)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
+| [NET-02](NET-02.md) | Fix 60s wifid Not Primary Interface (1005) disassociate loop and iOS 27.3 Apple80211 event layouts | NET-02/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+
+## todo (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-09](GPU-09.md) | Compositor frame pacing: backboardd little-core placement, long single IBs, swap-chain depth, and perf tooling gaps | unassigned | tier 2 of 4 | 4/5 (the remaining ~7-9% of transition frames at 3+ vsyncs and a ~24 ms median frame at only ~25% GPU busy) / 3/5 | heavy (transition-bench A/B runs, per-thread CPU-cluster telemetry, IB timing) | no | GPU-07 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
-| [NET-02](NET-02.md) | Fix 60s wifid Not Primary Interface (1005) disassociate loop and iOS 27.3 Apple80211 event layouts | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (22)
 
