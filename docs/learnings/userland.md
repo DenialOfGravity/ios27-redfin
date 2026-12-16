@@ -13,3 +13,7 @@ Evidence: USR-05 9492bc7; r27-68 netlog-20261216-034347: 0 BlastDoor exits in 11
 ### L3 · 2026-12-16 03:59 · USR-05/claude · r27-68 (0295B52C) · observed
 terminusd traps (sig 5) right after 'SWEET Sandbox: terminusd privilege 10004 denied' (PRIV_NET_PRIVILEGED_NECP_POLICIES): mpo_priv_grant must grant entitled network privs (com.apple.private.necp.policies/.match, network.statistics, socket-delegate, interface-control, traffic-class) as Sandbox.kext does. Remaining denials (1002 GLOBAL_PROC_INFO, 12010/12011 skywalk observe, 1007 darkboot) did not crash anything.
 Evidence: USR-05 9492bc7; r27-68: 0 terminusd exits
+
+### L4 · 2026-12-16 11:23 · SYS-03/claude · r27-70 (376FC232) · observed
+iOS 27.3 locationd burns 87-99% of a core all boot: one thread (thread #2 of 15) spins in libsystem_pthread _pthread_yield_to_enqueuer_4dispatch <- libdispatch (tsample/pstack + a2s symbolication), i.e. a dispatch queue drain waiting forever for an enqueuer thread that never publishes its item. Also raises SoC temp (61 -> 73 C). Not yet root-caused (candidates: the enqueuer is a suspended/never-scheduled thread, or a SweetHIDDeviceMotion/locationd client wait, see hid L2).
+Evidence: r27-70 tsample 449 200 2000 (thread #2 94.9%), pstack 449, a2s 0x190b8664c 0x1c01c4f80; pa snap top CPU locationd 99%
