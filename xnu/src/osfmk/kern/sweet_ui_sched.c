@@ -5,7 +5,7 @@
  * Ported from ios-redfin (1041 / 1106 / 1121 / 1164) into a standalone SWEET-owned file so
  * stock Apple scheduler files carry only tiny guarded callouts.
  *
- * kern.sweet_ui_bigcore bitmask (default 127):
+ * kern.sweet_ui_bigcore bitmask (default 63; GPU-09: bit 64 off, see below and kern.sweet_ui_rebal):
  *   1  com.apple.coreanimation.display* (class 1)
  *   2  com.apple.coreanimation.render-server* (class 2)
  *   4  split: display tries CPU6 first, render-server/appmain try CPU7 first
@@ -44,7 +44,12 @@ extern int task_pid(task_t task);
 extern lck_mtx_t tasks_threads_lock;
 extern queue_head_t tasks;
 
-int sweet_ui_bigcore = 127;
+/*
+ * GPU-09 r27-74/75 transition-bench (rebal 3, 3 rounds each, share of active frames at 3+ vsyncs): mask 127 7.7/7.3/7.4 %,
+ * 63 6.2/6.2/7.8/6.8 %, 255 (SpringBoard only) 9.5/7.8 %. With 64 the display threads still ran 21-26 % on A55s,
+ * with 63 10-21 %. App launch / in-app scrolling was not measured: set 64 (or 64|128) to tag app main threads again.
+ */
+int sweet_ui_bigcore = 63;
 int sweet_defer_pbind = 1;
 int sweet_ui_pbind = 0;
 
@@ -263,7 +268,7 @@ sweet_ui_appmain_sync(const char *why)
 
 /*
  * GPU-09: kern.sweet_ui_rebal MASK (ios-redfin 1163; sysctl in bsd/dev/sweet_cpufreq.c, boot-arg sweetuirebal=N;
- * default 0 = off). Interim until a native AMP/Edge topology (KRN-02 keeps one homogeneous SMP pset).
+ * default 3, 0 = off). Interim until a native AMP/Edge topology (KRN-02 keeps one homogeneous SMP pset).
  *
  * This kernel runs Clutch with one pset for all 8 CPUs, so sweet_ui_choose_processor()'s idle CPU6/7 is only an
  * IPI target: the thread waits in the pset-shared clutch hierarchy, and an A55 already in thread_select takes it
@@ -291,7 +296,7 @@ sweet_ui_appmain_sync(const char *why)
 extern uint32_t sched_clutch_thread_run_bucket_incr(thread_t, sched_bucket_t);
 extern uint32_t sched_clutch_thread_run_bucket_decr(thread_t, sched_bucket_t);
 
-int sweet_ui_rebal;
+int sweet_ui_rebal = 3;          /* GPU-09: default hold + pull (r27-74: 3+ vsync frames 13.7 % -> 7.5 %) */
 uint64_t sweet_rebal_pull_mask;                 /* A55s with a pull pending (pset lock) */
 static uint8_t sweet_rebal_pull_tgt[2];         /* per big core (CPU6, CPU7): A55 cpu + 1 of its pull in flight */
 static uint64_t sweet_rebal_pull_at[2];
