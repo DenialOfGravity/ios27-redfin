@@ -2592,6 +2592,16 @@ thread_select(thread_t          thread,
 		bool bound_elsewhere     = thread->bound_processor != PROCESSOR_NULL && thread->bound_processor != processor;
 
 		bool avoid_processor     = !is_yielding && SCHED(avoid_processor_enabled) && SCHED(thread_avoid_processor)(processor, thread, *reason);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		{
+			/* GPU-09: kern.sweet_ui_rebal pull pending for this CPU: the tagged thread goes back through thread_setrun */
+			extern uint64_t sweet_rebal_pull_mask;
+			extern bool sweet_rebal_pull_take(processor_t processor, thread_t thread, bool still_running);
+			if (__improbable(sweet_rebal_pull_mask != 0) && sweet_rebal_pull_take(processor, thread, still_running && !is_yielding)) {
+				avoid_processor = true;
+			}
+		}
+#endif
 
 		bool ok_to_run_realtime_thread = sched_ok_to_run_realtime_thread(pset, processor, true);
 
@@ -3059,6 +3069,12 @@ thread_invoke(
 	assert((thread->state & (TH_RUN | TH_WAIT | TH_UNINT | TH_TERMINATE | TH_TERMINATE2)) == TH_RUN);
 	assert(thread->bound_processor == PROCESSOR_NULL || thread->bound_processor == processor);
 	thread_assert_runq_null(thread);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (__improbable(thread->sched_flags & (TH_SFLAG_SWEET_SOFTBIND | TH_SFLAG_SWEET_PULLED))) {
+		extern void sweet_rebal_dispatched(thread_t thread, processor_t processor);
+		sweet_rebal_dispatched(thread, processor);      /* GPU-09: the rebal hold ends here */
+	}
+#endif
 
 	/* Update SFI class based on other factors */
 	thread->sfi_class = sfi_thread_classify(thread);
@@ -3643,6 +3659,10 @@ thread_dispatch(
 			if (__improbable(thread->sched_flags & TH_SFLAG_SWEET_UI_ANY)) {
 				extern void sweet_ui_account(thread_t thread, processor_t processor);
 				sweet_ui_account(thread, processor);
+			}
+			if (__improbable(thread->sched_flags & TH_SFLAG_SWEET_SOFTBIND)) {
+				extern void sweet_rebal_unbind(thread_t thread, int why);
+				sweet_rebal_unbind(thread, 3);  /* GPU-09: safety net (thread_invoke already cleared it) */
 			}
 #endif
 
@@ -5534,6 +5554,12 @@ thread_setrun(
 	thread_assert_runq_null(thread);
 
 	simple_lock_assert(&sched_available_cores_lock, LCK_ASSERT_NOTOWNED);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (__improbable(thread->sched_flags & TH_SFLAG_SWEET_SOFTBIND)) {
+		extern void sweet_rebal_unbind(thread_t thread, int why);
+		sweet_rebal_unbind(thread, 4);          /* GPU-09: requeued before it ran: choose again */
+	}
+#endif
 
 #if CONFIG_PREADOPT_TG
 	/* We know that the thread is not in the runq by virtue of being in this
@@ -5624,6 +5650,15 @@ thread_setrun(
 		SCHED_DEBUG_CHOOSE_PROCESSOR_KERNEL_DEBUG_CONSTANT_IST(MACHDBG_CODE(DBG_MACH_SCHED, MACH_SCHED_CHOOSE_PROCESSOR) | DBG_FUNC_NONE,
 		    (uintptr_t)thread_tid(thread), (uintptr_t)-1, processor->cpu_id, processor->state, 0);
 		assert((pset_available_cpu_count(pset) > 0) || (processor->state != PROCESSOR_OFF_LINE && processor->is_recommended));
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		{
+			extern int sweet_ui_rebal;
+			if (__improbable(sweet_ui_rebal & 1) && (thread->sched_flags & TH_SFLAG_SWEET_UI_ANY)) {
+				extern void sweet_rebal_hold(thread_t thread, processor_t processor, sched_options_t *options);
+				sweet_rebal_hold(thread, processor, &options);  /* GPU-09: pset and thread locked */
+			}
+		}
+#endif
 	} else {
 		/*
 		 *	Bound case:
@@ -5816,6 +5851,16 @@ csw_check_locked(
 	if (result != AST_NONE) {
 		return check_reason | result | (thread_is_eager_preempt(thread) ? AST_URGENT : AST_NONE);
 	}
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		/* GPU-09: kern.sweet_ui_rebal pull from an idle big core (consumed in thread_select) */
+		extern uint64_t sweet_rebal_pull_mask;
+		extern bool sweet_rebal_pull_pending(processor_t processor, thread_t thread);
+		if (__improbable(sweet_rebal_pull_mask != 0) && sweet_rebal_pull_pending(processor, thread)) {
+			return check_reason | AST_PREEMPT | AST_URGENT;
+		}
+	}
+#endif
 
 	/*
 	 * Same for avoid-processor
@@ -6520,6 +6565,15 @@ processor_idle(
 			}
 		}
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		{
+			extern int sweet_ui_rebal;
+			if (__improbable(sweet_ui_rebal & 2) && processor->cpu_id >= 6) {
+				extern void sweet_rebal_idle_pull(processor_t processor);
+				sweet_rebal_idle_pull(processor);       /* GPU-09: before every WFI of CPU6/7 (no locks held) */
+			}
+		}
+#endif
 		IDLE_KERNEL_DEBUG_CONSTANT(
 			MACHDBG_CODE(DBG_MACH_SCHED, MACH_IDLE) | DBG_FUNC_NONE, (uintptr_t)thread_tid(thread), rt_runq_count(pset), SCHED(processor_runq_count)(processor), -1, 0);
 

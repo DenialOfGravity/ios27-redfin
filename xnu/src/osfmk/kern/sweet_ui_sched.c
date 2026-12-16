@@ -255,10 +255,238 @@ sweet_ui_appmain_sync(const char *why)
 	lck_mtx_unlock(&tasks_threads_lock);
 }
 
+/*
+ * GPU-09: kern.sweet_ui_rebal MASK (ios-redfin 1163; sysctl in bsd/dev/sweet_cpufreq.c, boot-arg sweetuirebal=N;
+ * default 0 = off). Interim until a native AMP/Edge topology (KRN-02 keeps one homogeneous SMP pset).
+ *
+ * This kernel runs Clutch with one pset for all 8 CPUs, so sweet_ui_choose_processor()'s idle CPU6/7 is only an
+ * IPI target: the thread waits in the pset-shared clutch hierarchy, and an A55 already in thread_select takes it
+ * before the A76 leaves WFI. A burst that started on an A55 then stays there after a big core goes idle.
+ * GPU-07 r27-70: display threads were placed on an idle big core ~4700 times in 5 s yet ran 555 ms on A55s vs
+ * 397 ms on CPU6/7 (few, long A55 runs).
+ *
+ *   1 hold: thread_setrun, unbound case: when choose_processor gave a tagged thread (class on in
+ *     kern.sweet_ui_bigcore, below RT) an idle, recommended CPU6/7, bind it to that CPU for this one enqueue
+ *     (bound_processor + TH_SFLAG_SWEET_SOFTBIND): it waits on that CPU's bound run queue, which no other CPU
+ *     dequeues, and the wakeup IPI is immediate (SCHED_REBALANCE). The bind is set and cleared only while the thread
+ *     is on no run queue: cleared when it is dispatched (thread_invoke, any CPU), when it is queued again before it
+ *     ran (thread_setrun entry) and, as a safety net, when it goes off core (thread_dispatch). Clutch does not count
+ *     bound threads in their clutch bucket group (SCHED_CLUTCH_THREAD_ELIGIBLE), so the hold takes the runnable
+ *     thread's count out and the unbind puts it back if it is still runnable. RT threads are never held.
+ *   2 pull: CPU6/7 about to WFI (processor_idle): the longest-running A55 running a tagged thread (>= 200 us, below
+ *     RT) gets a pull bit (sweet_rebal_pull_mask, pset lock) and a REBALANCE IPI; csw_check_locked preempts it and
+ *     thread_select treats it as avoid_processor, so the thread goes back through thread_setrun -> choose_processor
+ *     (idle big core, held there with bit 1). One pull in flight per big core and per A55; expires after 2 ms.
+ *     Only A55 -> big moves, never back: no ping-pong.
+ * With the mask 0 every hook is one flag/word test. Line every 5 s while the mask is not 0:
+ *   SWEET UI: rebal 5s: hold set N ran-on-target N ran-elsewhere N cleared-on-block N | pull sent N landed-big N |
+ *   mode M | requeued N expired N
+ */
+extern uint32_t sched_clutch_thread_run_bucket_incr(thread_t, sched_bucket_t);
+extern uint32_t sched_clutch_thread_run_bucket_decr(thread_t, sched_bucket_t);
+
+int sweet_ui_rebal;
+uint64_t sweet_rebal_pull_mask;                 /* A55s with a pull pending (pset lock) */
+static uint8_t sweet_rebal_pull_tgt[2];         /* per big core (CPU6, CPU7): A55 cpu + 1 of its pull in flight */
+static uint64_t sweet_rebal_pull_at[2];
+static uint64_t sweet_rebal_abs_200us, sweet_rebal_abs_2ms;
+/* 0 hold set, 1 ran-on-target, 2 ran-elsewhere, 3 cleared-on-block, 4 requeued, 5 pull sent, 6 landed-big, 7 expired */
+static uint32_t sweet_rebal_st[8];
+
+/* sweet_ui_cpu_cls value -> its kern.sweet_ui_bigcore class bit (1 render-server 2, 2 display 1, 3 app main 64) */
+static inline int
+sweet_ui_cls_bit(uint8_t cls)
+{
+	return cls == 1 ? 2 : (cls == 2 ? 1 : (cls == 3 ? 64 : 0));
+}
+
+static inline bool
+sweet_rebal_cls_on(uint32_t sflags)
+{
+	int ui = ((sflags & TH_SFLAG_SWEET_UI_DISPLAY) ? 1 : 0) | ((sflags & TH_SFLAG_SWEET_UI_RS) ? 2 : 0) |
+	    ((sflags & TH_SFLAG_SWEET_UI_APPMAIN) ? 64 : 0);
+	return (ui & os_atomic_load(&sweet_ui_bigcore, relaxed)) != 0;
+}
+
+int sweet_ui_rebal_set(int value, const char *why);
+int
+sweet_ui_rebal_set(int value, const char *why)
+{
+	if (value < 0 || value > 3) {
+		return -1;
+	}
+	os_atomic_store(&sweet_ui_rebal, value, relaxed);
+	printf("SWEET UI: rebal %d (%s; 1 hold tagged threads on the idle big core choose_processor gave them, "
+	    "2 pull them off an A55 when CPU6/7 idles; 0 off)\n", value, why);
+	return 0;
+}
+
+/* thread locked, on no run queue: end a hold (why: sweet_rebal_st index) */
+void sweet_rebal_unbind(thread_t thread, int why);
+void
+sweet_rebal_unbind(thread_t thread, int why)
+{
+	thread->sched_flags &= ~TH_SFLAG_SWEET_SOFTBIND;
+	thread->bound_processor = PROCESSOR_NULL;
+	if ((thread->state & (TH_RUN | TH_IDLE)) == TH_RUN) {
+		sched_clutch_thread_run_bucket_incr(thread, thread->th_sched_bucket);   /* counted again */
+	}
+	os_atomic_inc(&sweet_rebal_st[why], relaxed);
+}
+
+/* thread_setrun, unbound case, after choose_processor: thread and the processor's pset locked, on no run queue */
+void sweet_rebal_hold(thread_t thread, processor_t processor, sched_options_t *options);
+void
+sweet_rebal_hold(thread_t thread, processor_t processor, sched_options_t *options)
+{
+	if (processor->cpu_id < 6 || processor->state != PROCESSOR_IDLE || !processor->is_recommended ||
+	    thread->bound_processor != PROCESSOR_NULL || thread->sched_pri >= BASEPRI_RTQUEUES ||
+	    (thread->state & (TH_RUN | TH_IDLE)) != TH_RUN || !sweet_rebal_cls_on(thread->sched_flags)) {
+		return;
+	}
+	sched_clutch_thread_run_bucket_decr(thread, thread->th_sched_bucket);   /* bound threads are not counted */
+	thread->bound_processor = processor;
+	thread->sched_flags |= TH_SFLAG_SWEET_SOFTBIND;
+	*options |= SCHED_REBALANCE;    /* processor_setrun: SCHED_IPI_EVENT_REBALANCE, not a deferred IPI */
+	os_atomic_inc(&sweet_rebal_st[0], relaxed);
+}
+
+/* thread_invoke: the thread is about to run on processor (thread locked, on no run queue) */
+void sweet_rebal_dispatched(thread_t thread, processor_t processor);
+void
+sweet_rebal_dispatched(thread_t thread, processor_t processor)
+{
+	if (thread->sched_flags & TH_SFLAG_SWEET_SOFTBIND) {
+		sweet_rebal_unbind(thread, thread->bound_processor == processor ? 1 : 2);
+	}
+	if (thread->sched_flags & TH_SFLAG_SWEET_PULLED) {
+		thread->sched_flags &= ~TH_SFLAG_SWEET_PULLED;
+		if (processor->cpu_id >= 6) {
+			os_atomic_inc(&sweet_rebal_st[6], relaxed);
+		}
+	}
+}
+
+/* csw_check_locked (pset locked): a pull is pending for this CPU and the running thread may take it */
+bool sweet_rebal_pull_pending(processor_t processor, thread_t thread);
+bool
+sweet_rebal_pull_pending(processor_t processor, thread_t thread)
+{
+	return processor->cpu_id < 64 && bit_test(sweet_rebal_pull_mask, processor->cpu_id) &&
+	       thread->sched_pri < BASEPRI_RTQUEUES && sweet_rebal_cls_on(thread->sched_flags);
+}
+
+/* thread_select (pset and thread locked): take this CPU's pending pull; true = the current thread leaves */
+bool sweet_rebal_pull_take(processor_t processor, thread_t thread, bool still_running);
+bool
+sweet_rebal_pull_take(processor_t processor, thread_t thread, bool still_running)
+{
+	int cpu = processor->cpu_id;
+	if (cpu >= 64 || !bit_test(sweet_rebal_pull_mask, cpu)) {
+		return false;
+	}
+	bit_clear(sweet_rebal_pull_mask, cpu);
+	for (int b = 0; b < 2; b++) {
+		if (sweet_rebal_pull_tgt[b] == cpu + 1) {
+			sweet_rebal_pull_tgt[b] = 0;            /* the big core may pull again */
+		}
+	}
+	if (!still_running || thread->sched_pri >= BASEPRI_RTQUEUES || !sweet_rebal_cls_on(thread->sched_flags)) {
+		return false;
+	}
+	thread->sched_flags |= TH_SFLAG_SWEET_PULLED;
+	return true;
+}
+
+/* processor_idle on CPU6/7 before WFI: splsched, no locks held */
+void sweet_rebal_idle_pull(processor_t processor);
+void
+sweet_rebal_idle_pull(processor_t processor)
+{
+	int b = processor->cpu_id - 6;
+	if (b < 0 || b > 1) {
+		return;
+	}
+	if (sweet_rebal_abs_2ms == 0) {
+		nanoseconds_to_absolutetime(200 * NSEC_PER_USEC, &sweet_rebal_abs_200us);
+		nanoseconds_to_absolutetime(2 * NSEC_PER_MSEC, &sweet_rebal_abs_2ms);
+	}
+	uint64_t now = mach_absolute_time();
+	if (sweet_rebal_pull_tgt[b] != 0 && now - sweet_rebal_pull_at[b] < sweet_rebal_abs_2ms) {
+		return;                                 /* one pull in flight per big core (unlocked peek) */
+	}
+	int mode = os_atomic_load(&sweet_ui_bigcore, relaxed);
+	bool any = false;
+	for (int i = 0; i < 6; i++) {
+		uint8_t cls = sweet_ui_cpu_cls[i];
+		if (cls != 0 && (sweet_ui_cls_bit(cls) & mode)) {
+			any = true;
+			break;
+		}
+	}
+	if (!any) {
+		return;
+	}
+	processor_set_t pset = processor->processor_set;
+	processor_t q = PROCESSOR_NULL;
+	sched_ipi_type_t ipi = SCHED_IPI_NONE;
+	pset_lock(pset);
+	if (processor->state == PROCESSOR_IDLE && processor->is_recommended) {
+		if (sweet_rebal_pull_tgt[b] != 0) {
+			if (now - sweet_rebal_pull_at[b] < sweet_rebal_abs_2ms) {
+				goto out;
+			}
+			bit_clear(sweet_rebal_pull_mask, sweet_rebal_pull_tgt[b] - 1);  /* expired: never taken */
+			sweet_rebal_pull_tgt[b] = 0;
+			os_atomic_inc(&sweet_rebal_st[7], relaxed);
+		}
+		for (int i = 0; i < 6; i++) {
+			processor_t p = processor_array[i];
+			uint8_t cls = sweet_ui_cpu_cls[i];
+			if (p == PROCESSOR_NULL || p->processor_set != pset || p->state != PROCESSOR_RUNNING || cls == 0 ||
+			    !(sweet_ui_cls_bit(cls) & mode) || p->current_pri >= BASEPRI_RTQUEUES ||
+			    bit_test(sweet_rebal_pull_mask, i) || p->last_dispatch > now ||
+			    now - p->last_dispatch < sweet_rebal_abs_200us) {
+				continue;
+			}
+			if (q == PROCESSOR_NULL || p->last_dispatch < q->last_dispatch) {
+				q = p;                          /* the longest-running one */
+			}
+		}
+		if (q != PROCESSOR_NULL) {
+			bit_set(sweet_rebal_pull_mask, q->cpu_id);
+			sweet_rebal_pull_tgt[b] = (uint8_t)(q->cpu_id + 1);
+			sweet_rebal_pull_at[b] = now;
+			ipi = sched_ipi_action(q, THREAD_NULL, SCHED_IPI_EVENT_REBALANCE);
+			os_atomic_inc(&sweet_rebal_st[5], relaxed);
+		}
+	}
+out:
+	pset_unlock(pset);
+	if (q != PROCESSOR_NULL) {
+		sched_ipi_perform(q, ipi);
+	}
+}
+
+static void
+sweet_ui_rebal_log(void)
+{
+	uint32_t s[8];
+	for (int k = 0; k < 8; k++) {
+		s[k] = os_atomic_xchg(&sweet_rebal_st[k], 0, relaxed);
+	}
+	if (os_atomic_load(&sweet_ui_rebal, relaxed) == 0) {
+		return;
+	}
+	printf("SWEET UI: rebal 5s: hold set %u ran-on-target %u ran-elsewhere %u cleared-on-block %u | pull sent %u "
+	    "landed-big %u | mode %d | requeued %u expired %u\n", s[0], s[1], s[2], s[3], s[5], s[6], sweet_ui_rebal, s[4], s[7]);
+}
+
 void sweet_ui_bigcore_log(void);
 void
 sweet_ui_bigcore_log(void)
 {
+	sweet_ui_rebal_log();
 	uint64_t r[2][2], ms[2][2];
 	for (int c = 0; c < 2; c++) {
 		for (int b = 0; b < 2; b++) {
