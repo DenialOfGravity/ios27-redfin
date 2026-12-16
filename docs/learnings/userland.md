@@ -17,3 +17,7 @@ Evidence: USR-05 9492bc7; r27-68: 0 terminusd exits
 ### L4 · 2026-12-16 11:23 · SYS-03/claude · r27-70 (376FC232) · observed
 iOS 27.3 locationd burns 87-99% of a core all boot: one thread (thread #2 of 15) spins in libsystem_pthread _pthread_yield_to_enqueuer_4dispatch <- libdispatch (tsample/pstack + a2s symbolication), i.e. a dispatch queue drain waiting forever for an enqueuer thread that never publishes its item. Also raises SoC temp (61 -> 73 C). Not yet root-caused (candidates: the enqueuer is a suspended/never-scheduled thread, or a SweetHIDDeviceMotion/locationd client wait, see hid L2).
 Evidence: r27-70 tsample 449 200 2000 (thread #2 94.9%), pstack 449, a2s 0x190b8664c 0x1c01c4f80; pa snap top CPU locationd 99%
+
+### L5 · 2026-12-16 12:21 · SYS-03/claude · r27-71 (461ACBA8) · observed
+pimg PID (phone/tools, SYS-03) lists a process's non-shared-cache images with load addresses from dyld_all_image_infos: the way to find plugins (e.g. audiomxd's /Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin) whose strings grep of the dyld cache never finds. /Library lives on the system DMG (mnt-sys/root/Library).
+Evidence: pimg 122 on r27-71
