@@ -381,7 +381,15 @@ to_fastboot_any() {
 	local w; w=$(curl -s -m 2 localhost:8765/api/now 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["link"].get("wifi_host") or "")' 2>/dev/null)
 	w=${w:-${WIFI_HOST:?set WIFI_HOST in ~/.config/ios27-redfin/env}}
 	ping -c 1 -W 2 "$w" >/dev/null 2>&1 || { echo "to-fastboot: no USB and no answer on Wi-Fi $w"; return 1; }
-	echo "to-fastboot: no USB (boot from the flashed slot?): sweetctl reboot over Wi-Fi $w"
+	# USB-01: a wedged USB link (bulk IN stuck) comes back with a soft reattach; then the USB kernel reboot works.
+	# `sweetctl reboot` over Wi-Fi stalled twice on iOS 27 (tooling learning), so it is the last resort.
+	# (On a flashed-slot boot the controller is off: the sysctl fails at once and we fall through.)
+	echo "to-fastboot: no USB: soft reattach over Wi-Fi $w, then the USB kernel reboot"
+	timeout 25 ssh -i ~/.ssh/redfin-claude -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 \
+		-o LogLevel=ERROR -o BatchMode=yes "root@$w" /var/local/bin/sctl kern.sweet_usb_reattach 1 >/dev/null 2>&1
+	local i; for i in $(seq 1 15); do phone_up && break; sleep 2; done
+	if phone_up; then (cd "$REPO" && timeout 20 python3 -I tools/flame-cmd.py --wait 2 reboot) 2>&1 | tail -3; return 0; fi
+	echo "to-fastboot: USB still down (boot from the flashed slot?): sweetctl reboot over Wi-Fi $w"
 	timeout 20 ssh -i ~/.ssh/redfin-claude -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 \
 		-o LogLevel=ERROR -o BatchMode=yes "root@$w" /var/local/bin/sweetctl reboot >/dev/null 2>&1
 	return 0
