@@ -5,6 +5,7 @@
 # Plain arm64 executables load fine on iOS 27.3 (the arm64e/stroff fix-up is only for dylibs loaded into arm64e
 # processes: learnings macho L1). Usage is at the top of each source:
 #   psx      processes without /proc; psx -k NAME kills     pstack   PID: thread backtraces
+#   pimg     PID [-a]: loaded images (non-shared-cache by default) with load addresses
 #   tprobe   clocks, timed waits, per-process thread scheduling/QoS (-t NAME|PID)
 #   tsample  PID|NAME [SAMPLES] [INTERVAL_US] [THREAD]: Mach stack-sampling profiler
 #   pvm      PID [TOP]: footprint, compressed, regions by VM tag and the largest regions
@@ -12,7 +13,7 @@
 #   netsvc   SystemConfiguration network service for an IF    nettest  DNS, TCP, then HTTPS
 #   oslog    stream the unified log                           prefs    CFPreferences read/write (no defaults)
 #   oslogshow FROM_EPOCH TO_EPOCH [-l] [PROC...]: the persisted unified log (log show)
-#   sctl     NAME [INT|0xHEX|STRING]: read/write a sysctl
+#   sctl     NAME [INT|0xHEX|STRING]: read/write a sysctl     mgask    KEY...: MobileGestalt answers
 #   autolock get|never|SECONDS: Settings > Auto-Lock          membw/memwarn  memory bandwidth / pressure probes
 #   pmem/pmemsnap  physical memory reads (/dev/pmem)          surfinuse  IOSurface use counts
 #   imgdump  shared-cache code / dlsym lookups                a2s      shared-cache address -> image+symbol (pstack)
@@ -45,7 +46,8 @@ build() {	# NAME SOURCE [FLAGS...]
 	[ -f "out/$name" ] || { echo "FAILED: $name"; return 1; }
 	sign "$name"
 }
-for c in membw memwarn pmem pmemsnap pstack pvm psx sctl sweetstate sweettrace tprobe tsample a2s; do build $c $c.c; done
+build mgask mgask.c -framework CoreFoundation
+for c in membw memwarn pimg pmem pmemsnap pstack pvm psx sctl sweetstate sweettrace tprobe tsample a2s; do build $c $c.c; done
 for m in autolock nettest openapp oslog oslogshow prefs xtrafetch; do build $m $m.m -fobjc-arc -framework Foundation; done
 build lsreg lsreg.m -fobjc-arc -framework Foundation -framework MobileCoreServices
 build netsvc netsvc.m -fobjc-arc -framework Foundation -framework SystemConfiguration

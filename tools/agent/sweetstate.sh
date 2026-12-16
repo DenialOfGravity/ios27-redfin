@@ -119,6 +119,7 @@ ROOTS="/private/var/local=/var/local
 ?/Applications/SweetControl.app=/Applications/SweetControl.app
 $MG=$MG
 ?/usr/lib/libBKDM1.dylib=/usr/lib/libBKDM1.dylib
+?/private/var/mobile/Library/Preferences/com.apple.audio.virtualaudio.plist=/var/mobile/Library/Preferences/com.apple.audio.virtualaudio.plist
 ?/System/Library/LaunchDaemons/com.apple.biometrickitd.mesa.plist=/System/Library/LaunchDaemons/com.apple.biometrickitd.mesa.plist"
 # ignored (pruned) dirs under /var/local: scratch area, caches, test output, live modem EFS
 IGN='./scratch ./tmp ./m2v-cache ./hmetal/cache ./hmetal/cache-seed ./hmetal/log ./hmetal/dump ./fw/rmtfs'
