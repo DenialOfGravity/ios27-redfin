@@ -3,12 +3,13 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## todo (2)
+## todo (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-03](SYS-03.md) | Complete subsystem userland wire-ups and hands-on hardware verification | unassigned | tier 2 of 4 | 5/5 (turns ported kernel subsystems into verified end-to-end daily features with owner hands-on sign-off) / 3/5 | heavy (live end-to-end hardware tests across audio, haptics, Bluetooth, Wi-Fi, camera, video, Touch ID, NFC, and sensors via `pa27`) | yes (hands-on feedback for speaker/mic quality, haptic feel, BT pairing/A2DP, camera/torch, Touch ID/passcode enrollment, and unplugged battery/charger test) | SYS-01 |
 | [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
+| [GPU-09](GPU-09.md) | Compositor frame pacing: backboardd little-core placement, long single IBs, swap-chain depth, and perf tooling gaps | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (19)
 
