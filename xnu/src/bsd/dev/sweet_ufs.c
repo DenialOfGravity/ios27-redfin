@@ -2480,6 +2480,11 @@ sweet_ufs_init(void)
 		extern void sweet_touchid_init(void);
 		extern void sweet_abp_init(void);
 		extern void sweet_loc_init(void);
+		extern void sweet_vmmu_init(void);
+		extern void sweet_venus_init(void);
+		extern void sweet_torch_init(void);
+		extern void sweet_cam_init(void);
+		extern void sweet_icp_init(void);
 		extern void sweet_audio_init(void);
 		extern void sweet_voicedev_init(void);
 		extern void redwood_adsp_init(void);
@@ -2498,6 +2503,11 @@ sweet_ufs_init(void)
 		sweet_wlan_init();
 		sweet_abp_init();
 		sweet_loc_init();
+		sweet_vmmu_init();
+		sweet_venus_init();
+		sweet_torch_init();
+		sweet_cam_init();
+		sweet_icp_init();
 	}
 	sweet_usb_probe();
 	return 0;

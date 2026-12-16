@@ -32,4 +32,6 @@ iokit/Kernel/arm/SweetABP.cpp						optional iokitcpp
 iokit/Kernel/arm/SweetNFC.cpp						optional iokitcpp
 iokit/Kernel/arm/SweetMesa.cpp						optional iokitcpp
 iokit/Kernel/arm/SweetACM.cpp						optional iokitcpp
+iokit/Kernel/arm/SweetVideoMMU.cpp					optional iokitcpp
+iokit/Kernel/arm/SweetVenus.cpp						optional iokitcpp
 
