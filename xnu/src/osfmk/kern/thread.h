@@ -591,6 +591,8 @@ struct thread {
 #define TH_SFLAG_PROMOTE_REASON_MASK    (TH_SFLAG_RW_PROMOTED | TH_SFLAG_WAITQ_PROMOTED | TH_SFLAG_EXEC_PROMOTED | TH_SFLAG_FLOOR_PROMOTED)
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 #define TH_SFLAG_SWEET_UI_APPMAIN       0x04000000      /* SpringBoard / foreground app main thread */
+#define TH_SFLAG_SWEET_PULLED           0x08000000      /* GPU-09: preempted off an A55 by a kern.sweet_ui_rebal pull */
+#define TH_SFLAG_SWEET_SOFTBIND         0x10000000      /* GPU-09: bound_processor set by kern.sweet_ui_rebal hold (one enqueue) */
 #define TH_SFLAG_SWEET_UI_DISPLAY       0x20000000      /* com.apple.coreanimation.display* / hakios.metal.defer* */
 #define TH_SFLAG_SWEET_UI_RS            0x40000000      /* com.apple.coreanimation.render-server* */
 #define TH_SFLAG_SWEET_UI_MASK          (TH_SFLAG_SWEET_UI_DISPLAY | TH_SFLAG_SWEET_UI_RS)

@@ -268,7 +268,7 @@ sysctl_sweet_ui_bigcore SYSCTL_HANDLER_ARGS
 	if (error || !changed) {
 		return error;
 	}
-	if (value < 0 || value > 127) {
+	if (value < 0 || value > 255) {
 		return EINVAL;
 	}
 	int old = sweet_ui_bigcore;
@@ -276,15 +276,16 @@ sysctl_sweet_ui_bigcore SYSCTL_HANDLER_ARGS
 	printf("SWEET UI: bigcore %d (1041: 1 CA display threads, 2 render-server threads on CPU6/7: idle, else preempt lower; "
 	    "1106: 4 display gold / render-server prime first, 8 no preempting the other class, 16 preempt equal priority; "
 	    "1121: 32 hakios.metal.defer* threads named from now on are display class; "
-	    "1164: 64 main thread of SpringBoard / the foreground app, after display, before render-server)\n",
+	    "1164: 64 main thread of SpringBoard / the foreground app, after display, before render-server; "
+	    "GPU-09: 128 app main = SpringBoard only, not every darwin-role-foreground task)\n",
 	    value);
-	if ((old ^ value) & 64) {
+	if ((old ^ value) & (64 | 128)) {
 		sweet_ui_appmain_sync("sysctl");      /* 1164: after the store */
 	}
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_ui_bigcore, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
-    0, 0, sysctl_sweet_ui_bigcore, "I", "SWEET UI: CA threads on the big cores (1 display, 2 render-server; 0 off; 1106: 4 split, 8 no cross, 16 equal pri; 1121: 32 hakios.metal.defer* as display; 1164: 64 SpringBoard / foreground app main thread)");
+    0, 0, sysctl_sweet_ui_bigcore, "I", "SWEET UI: CA threads on the big cores (1 display, 2 render-server; 0 off; 1106: 4 split, 8 no cross, 16 equal pri; 1121: 32 hakios.metal.defer* as display; 1164: 64 SpringBoard / foreground app main thread; GPU-09: 128 with 64: SpringBoard only)");
 
 /*
  * 1163, interim until native AMP/Edge scheduling; remove with the AMP topology work: kern.sweet_ui_rebal MASK
