@@ -278,13 +278,13 @@ owner = "0:0"
 
 [[file]]
 path = "/var/local/bin/bluetool"
-source = "builds/ios27-userland/task_SYS-03-4e0f9bbb54/var/local/bin/bluetool"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/bluetool"
 sha256 = "4901b13f7e64bdaad50fcf54afb7ba542fe5125281a944c0ecc046a5b52688fe"
 mode = "755"
 owner = "0:0"
 target = "ios27-userland"
 ref = "task/SYS-03"
-sha = "4e0f9bbb54"
+sha = "6db4dbe54c"
 
 [[file]]
 path = "/var/local/lib/SweetHaptics.dylib"
@@ -588,3 +588,400 @@ mode = "644"
 
 
 # Must NOT exist. diff lists them while present; `apply --retire` moves them to /var/local/scratch/retired-DATE/.
+
+# SYS-03: the iOS 16 on-phone debugging tools (phone/tools, phone/sweetctl), built by ios27-userland
+
+[[file]]
+path = "/var/local/bin/a2s"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/a2s"
+sha256 = "8905997bce47f384756d4a5b830918d6bb1dd6f98373c47f8190098b607bd17a"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/autolock"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/autolock"
+sha256 = "845c99d35b90e04168644a1f120f898228f79813dd3b7ab5a88feec6c88324a7"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/imgdump"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/imgdump"
+sha256 = "bca7b4b1d4d98a8ca9870fc38415adbcc1039624a369f531502a761c6668232a"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/membw"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/membw"
+sha256 = "f63030ee31b4e44b458fb4da77d506d9c076d3d925c942c4d29d1d5b2c54e389"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/memwarn"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/memwarn"
+sha256 = "35d5a333c9a74eb17def84c18d3d7c32650ac6f3ce3d4b30ceb38456717a5120"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/netsvc"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/netsvc"
+sha256 = "c8ebf9b8d845748dbcf682715ab542d453978ca0b57a3fd715f4fb9d8dbd1a85"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/nettest"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/nettest"
+sha256 = "a8bf5d0ac8c225e2328819c2355f4599e2baeda4f7b6f1d9cf8d47b9597e591a"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/openapp"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/openapp"
+sha256 = "d28d9026c9ee9f108c17b25cb97be839e86e2fea3717506a632d61240c38358b"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/oslogshow"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/oslogshow"
+sha256 = "9c7de464d99b45947d1368fcbe22fd9d16399c5f2653339742e6a603606fc7d3"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/pmem"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/pmem"
+sha256 = "b2ef216328a80dcd2d35269b29fc8c8568bc1b000ff5ea22591d4c52b7afe528"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/pmemsnap"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/pmemsnap"
+sha256 = "9be762d9a457f5ce26736ee21f764789bef9e746cdd1a0cb497517511edd3fbb"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/pvm"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/pvm"
+sha256 = "305b43c5dc4ab7785d16519d486da1fe1ae7fdee11766396c1cc240735134b3a"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/surfinuse"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/surfinuse"
+sha256 = "278079d94a5e28c9d215b528e372088200dc7de0a9cd91c31f9948042bba556f"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/sweetctl"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/sweetctl"
+sha256 = "300f47f3184f72a6790567e59101cb6d59aa5850588b500babfb30fb0fdd1ef2"
+mode = "4755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/sweetmon"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/sweetmon"
+sha256 = "eab5afb6d9a344708413b4a4fa894f739f3686acd2c617da14cd18f2079a98b3"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+restart = "sweetmon"
+
+[[file]]
+path = "/var/local/bin/sweetstate"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/sweetstate"
+sha256 = "2bd24fa9b043d5cefe19aae880597f0660fc453e5c24d0c1ed580aa5932f6891"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/sweettrace"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/sweettrace"
+sha256 = "e712acb7491fa72366fc243049ff15eb40e67bfdbd0d55897fab731bac3f4cab"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/toybox-full"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/toybox-full"
+sha256 = "5be5ec4a60bc2d25be28e7299172fc37ece9ce1b7f1596799497d953ef8499b8"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/tprobe"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/tprobe"
+sha256 = "1e9b86502c633857a30f3150700270de8d664250cb3b2466cd4a669a1ab93a4d"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/tsample"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/tsample"
+sha256 = "5b791fe400446bcf065efe71d8f8c33471c7bb005d009d82659775318f694b57"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/uiprobe"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/uiprobe"
+sha256 = "f14636065e5ca3bd4e51a622e483f8ab3c9c71f6079d6e4174c73d92f07f6908"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/xtrafetch"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/xtrafetch"
+sha256 = "93f13de120b795ab35e814de297d22d1fc7a46569b903de6c28116e6c59c07f2"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[link]]
+path = "/var/local/bin/xargs"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/strings"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/dd"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/df"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/du"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/printf"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/echo"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/hexdump"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/killall"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/which"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/seq"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/timeout"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/expr"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/md5sum"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/sha1sum"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/xxd"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/od"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/file"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/watch"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/time"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/nohup"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/printenv"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/cmp"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/comm"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/paste"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/split"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/tac"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/rev"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/yes"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/iconv"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/readelf"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/uuidgen"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/hostname"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/w"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/who"
+target = "/var/local/bin/toybox-full"
+
+[[link]]
+path = "/var/local/bin/flock"
+target = "/var/local/bin/toybox-full"
+
+[[file]]
+path = "/var/local/bin/mic_test"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/mic_test"
+sha256 = "40a31d3da96df6b6e596d6b4c0a4cd54db252285704b467f18f3d9201ae14d95"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/avplay"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/avplay"
+sha256 = "204de3a88724bdb0dc66266d067ad6d71267298e139ffb5ca9643dc022a7f8d3"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"
+
+[[file]]
+path = "/var/local/bin/vtdecode"
+source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/vtdecode"
+sha256 = "8f940dd6b4173e236b968c79cb2e1cd186031c383cdeaeffce0dc0a42e7974c1"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "6db4dbe54c"

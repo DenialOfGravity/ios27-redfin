@@ -1,0 +1,81 @@
+#!/bin/bash
+# SYS-03: the iOS 16 (ios-redfin phone/tools, 2026-12-16) on-phone debugging tools, rebuilt for iOS 27.3 with the
+# localbuild toolchain (ios-cc, iPhoneOS27 SDK), signed ad hoc (with NAME-ents.plist when there is one), into out/.
+# Called by `tools/agent/localbuild/build.sh ios27-userland`, which installs out/* into /var/local/bin.
+# Plain arm64 executables load fine on iOS 27.3 (the arm64e/stroff fix-up is only for dylibs loaded into arm64e
+# processes: learnings macho L1). Usage is at the top of each source:
+#   psx      processes without /proc; psx -k NAME kills     pstack   PID: thread backtraces
+#   tprobe   clocks, timed waits, per-process thread scheduling/QoS (-t NAME|PID)
+#   tsample  PID|NAME [SAMPLES] [INTERVAL_US] [THREAD]: Mach stack-sampling profiler
+#   pvm      PID [TOP]: footprint, compressed, regions by VM tag and the largest regions
+#   openapp  BUNDLE_ID [URL]: launch an app                   lsreg    LaunchServices registration (no uicache)
+#   netsvc   SystemConfiguration network service for an IF    nettest  DNS, TCP, then HTTPS
+#   oslog    stream the unified log                           prefs    CFPreferences read/write (no defaults)
+#   oslogshow FROM_EPOCH TO_EPOCH [-l] [PROC...]: the persisted unified log (log show)
+#   sctl     NAME [INT|0xHEX|STRING]: read/write a sysctl
+#   autolock get|never|SECONDS: Settings > Auto-Lock          membw/memwarn  memory bandwidth / pressure probes
+#   pmem/pmemsnap  physical memory reads (/dev/pmem)          surfinuse  IOSurface use counts
+#   imgdump  shared-cache code / dlsym lookups                a2s      shared-cache address -> image+symbol (pstack)
+#   uiprobe  onscreen AX targets (pa ui)                      xtrafetch  GNSS XTRA download
+#   sweettrace  kdebug trace for tools/agent/sweet-trace.py (pa trace / pa session)
+#   sweetstate  state-dump helper (kern.sweet_* sysctls, process start times, mapped bundles)
+#   sweetmon    monitor daemon: samples, klog tail, kdebug traces over TCP 5150 (pa mon-*, pa snap, pa crashdump)
+#   sweetctl + SweetControl.app (phone/sweetctl): setuid root helper (pa fallback, pa perf --restart, to-fastboot)
+#   toybox-full  toybox 0.8.11 macos_defconfig + the applets the pinned bootstrap toybox lacks (xargs, killall, ...)
+#   mic_test (ios-redfin phone/audio)  record the default input, peak/RMS per second (SYS-03 mic check)
+#   avplay / vtdecode (ios-redfin phone/video)  AVPlayer / VideoToolbox decode probes (SYS-03 video check)
+# Left out of the iOS 16 list: expt/exq/runmigrator/imgtest (one-off probes), pdptest (xnu-1075 pdp_ip) and simpin
+# (talks to the iOS 16 wland daemon; cellular is SYS-02) kept as source, the venus/qsee/fpc component builds (camera/video/Touch ID wire-ups have their own steps).
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT=$(cd ../.. && pwd)
+CC="${IOS_CC:-$ROOT/work/userland/bin/ios-cc}"
+[ -x "$CC" ] || CC="$HOME/redfin-build/toolchain/lb-bin/ios-cc"
+[ -x "$CC" ] || CC="$HOME/redfin27-build/toolchain/lb-bin/ios-cc"
+rm -rf out; mkdir -p out
+quiet() { grep -v -e "was built for newer 'iOS' version" -e "does not support linking for platform iOS" || true; }
+sign() {	# NAME
+	if [ -f "$1-ents.plist" ]; then codesign -f -s - --entitlements "$1-ents.plist" "out/$1"
+	else codesign -f -s - "out/$1"; fi
+}
+build() {	# NAME SOURCE [FLAGS...]
+	local name=$1 src=$2
+	shift 2
+	"$CC" -O2 -Wall "$@" -o "out/$name" "$src" 2>&1 | quiet
+	[ -f "out/$name" ] || { echo "FAILED: $name"; return 1; }
+	sign "$name"
+}
+for c in membw memwarn pmem pmemsnap pstack pvm psx sctl sweetstate sweettrace tprobe tsample a2s; do build $c $c.c; done
+for m in autolock nettest openapp oslog oslogshow prefs xtrafetch; do build $m $m.m -fobjc-arc -framework Foundation; done
+build lsreg lsreg.m -fobjc-arc -framework Foundation -framework MobileCoreServices
+build netsvc netsvc.m -fobjc-arc -framework Foundation -framework SystemConfiguration
+build uiprobe uiprobe.m -fobjc-arc -framework Foundation -framework CoreGraphics
+build surfinuse surfinuse.c -framework IOSurface -framework CoreFoundation
+build imgdump imgdump.c -lobjc
+build mic_test mic_test.m -fobjc-arc -framework Foundation -framework AVFoundation -framework AudioToolbox -framework CoreFoundation
+build avplay avplay.m -fobjc-arc -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore
+build vtdecode vtdecode.m venus_h264.c -fobjc-arc -framework Foundation -framework AVFoundation -framework VideoToolbox -framework CoreMedia -framework CoreVideo
+build sweetmon sweetmon.c lz4/lz4.c -DSWEETMON_VERSION="\"$(git rev-parse --short HEAD 2>/dev/null || date +%F)\""
+# SweetControl.app + setuid sweetctl
+bash ../sweetctl/build.sh
+cp ../sweetctl/out/sweetctl out/sweetctl
+# toybox-full: the source tarball is cached by the userland target (TOYBOX_TGZ overrides)
+TGZ=${TOYBOX_TGZ:-$(ls "$HOME"/redfin27-build/src/dl/toybox-0.8.11.tar.gz "$HOME"/redfin-build/src/dl/toybox-0.8.11.tar.gz 2>/dev/null | head -1 || true)}
+if [ -n "$TGZ" ]; then
+	TB=$PWD/out/.toybox; rm -rf "$TB"; mkdir -p "$TB"
+	( cd "$TB" && tar xzf "$TGZ" && cd toybox-0.8.11 &&
+	  mkdir -p ios-inc/sys &&
+	  printf '#include <sys/ioctl.h>\n#include <stdint.h>\n#define DKIOCGETBLOCKSIZE _IOR(%s, 24, uint32_t)\n#define DKIOCGETBLOCKCOUNT _IOR(%s, 25, uint64_t)\n' "'d'" "'d'" > ios-inc/sys/disk.h &&
+	  make -s macos_defconfig HOSTCC=cc >/dev/null &&
+	  for c in GREP EGREP FGREP TR SORT SORT_FLOAT KILLALL SEQ TEST EXPR WHICH TIMEOUT XARGS STRINGS HEXDUMP DD; do
+		sed -i "s/^# CONFIG_$c is not set/CONFIG_$c=y/" .config; grep -q "^CONFIG_$c=" .config || echo "CONFIG_$c=y" >> .config
+	  done &&
+	  { yes '' | make -s oldconfig HOSTCC=cc >/dev/null 2>&1 || true; } &&
+	  CC="$CC" HOSTCC=cc CFLAGS="-I$PWD/ios-inc -Wno-deprecated-declarations" LDOPTIMIZE=-Wl,-dead_strip STRIP=strip \
+		make -s -j"$(nproc)" toybox 2>&1 | quiet &&
+	  cp toybox ../../toybox-full ) && codesign -f -s - out/toybox-full || echo "WARN toybox-full failed"
+	rm -rf "$TB"
+else
+	echo "WARN toybox-full: no toybox-0.8.11.tar.gz in */src/dl"
+fi
+ls -l out

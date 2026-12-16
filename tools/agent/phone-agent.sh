@@ -93,7 +93,7 @@
 #                              started by itself when the agent starts and when the phone's USB network comes up)
 #   mon ARGS                   the collector's API: trace NAME [kdebug|prof] [SECS] [k=v ...] | stop | snap | traces
 #                              | wait [SECS] | link usb|wifi|auto | speed [MB] | frames on|off | klog-pa PA | rate MS
-#   mon install                files put the newest builds/userland/*/sweetmon -> /var/local/bin/sweetmon 755, the key
+#   mon install                (iOS 27: the binary comes from state/redfin.toml) the key
 #                              agent/sweetmon.key -> /var/local/sweetmon.key (600, ssh), then start `sweetmon -D`
 #   netlog-start / netlog-stop / netlog-status   kernel NETLOG receiver (UDP 6666, tools/agent/netlog-rx.py,
 #                              50 ms cadence + polled stall/bark dumps -> logs/netlog-*.txt; auto-started by agent)
@@ -857,16 +857,13 @@ run_action() {	# one request line
 	mon)
 		read -r verb args <<<"$rest"
 		if [ "$verb" = install ]; then
-			local d bin
-			d=$(ls -dt "$P"/builds/userland/*/ 2>/dev/null | while read -r x; do [ -f "$x/sweetmon" ] && { echo "$x"; break; }; done)
-			[ -n "$d" ] || { echo "no builds/userland/*/sweetmon"; return 1; }
-			bin=${d%/}/sweetmon; echo "sweetmon from ${bin#$P/}"
+			# SYS-03 (iOS 27.3): the binary is a [[file]] of state/redfin.toml (built by ios27-userland), deployed by
+			# `state apply` / `pa put`; tools/flame-files.py of the iOS 16 tree does not exist here. This installs the key
+			# and starts the daemon.
 			[ -f "$P/agent/sweetmon.key" ] || python3 -I "$MON" --root "$P" --make-key
-			# never over the live file (cs_invalid_page, state/README.md): new name, then mv; the old one -> .pre-mon
-			(cd "$REPO" && timeout 300 python3 -I tools/flame-files.py put "$bin" /var/local/bin/sweetmon.st-new 755) || return 1
-			timeout 30 "${PSSH[@]}" 'T=/var/local/bin/toybox; cd /var/local/bin && { [ -e sweetmon ] && $T cp -p sweetmon sweetmon.pre-mon; $T mv -f sweetmon.st-new sweetmon && $T ls -l sweetmon; }' || return 1
+			timeout 30 "${PSSH[@]}" '[ -x /var/local/bin/sweetmon ]' || { echo "no /var/local/bin/sweetmon on the phone: pa state apply (or pa put builds/ios27-userland/*/var/local/bin/sweetmon)"; return 1; }
 			timeout 30 "${PSSH[@]}" 'umask 077; cat > /var/local/sweetmon.key; chmod 600 /var/local/sweetmon.key' < "$P/agent/sweetmon.key" || return 1
-			timeout 30 "${PSSH[@]}" '/var/local/bin/sweetmon -D </dev/null >/dev/null 2>&1; sleep 1; ls -l /var/local/sweetmon.key'
+			timeout 30 "${PSSH[@]}" '/var/local/bin/psx -k sweetmon >/dev/null 2>&1; /var/local/bin/sweetmon -D </dev/null >/dev/null 2>&1; sleep 1; ls -l /var/local/sweetmon.key'
 			echo "key installed, sweetmon -D started"
 			return 0
 		fi

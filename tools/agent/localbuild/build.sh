@@ -270,7 +270,7 @@ build_hmetal-mesa() {
 }
 
 # ---- ios27-userland (USR-05: the iOS 27.3 rootfs userland that has no other target; no CI workflow) ----
-# phone/ios27-shims, phone/audio (RedwoodAudio.driver), phone/bt (bluetool), phone/haptics (SweetHaptics.dylib)
+# phone/ios27-shims, phone/audio (RedwoodAudio.driver), phone/bt (bluetool), phone/haptics (SweetHaptics.dylib), phone/tools (debug tools)
 # (all rebuilt: bit-identical), launchd.plist (tools/ios27root/gen-launchd-plist.py from the IPSW's stock
 # plist: IOS27_SYS_ROOT, default ~/redfin27-work/mnt-sys/root = apfs-fuse mount of the 24C69 system DMG) and the pinned
 # bootstrap binaries of tools/agent/localbuild/ios27-bootstrap.sha256 (sha-checked imports). SHA256SUMS lists
@@ -287,6 +287,12 @@ build_ios27-userland() {
 	cp -R phone/audio/out/RedwoodAudio.driver "$U/System/Library/Audio/Plug-Ins/HAL/"
 	install -m755 phone/bt/out/bluetool "$U/var/local/bin/bluetool"
 	install -m755 phone/haptics/out/SweetHaptics.dylib "$U/var/local/lib/SweetHaptics.dylib"
+	# SYS-03: the iOS 16 on-phone debugging tools (phone/tools: sweetmon, sweettrace, sweetctl, pvm, tsample, ...,
+	# toybox-full). A name that is also a pinned bootstrap import below keeps the pinned binary (it is overwritten).
+	bash phone/tools/build.sh || return 1
+	local t
+	for t in phone/tools/out/*; do [ -f "$t" ] && install -m755 "$t" "$U/var/local/bin/${t##*/}"; done
+	chmod 4755 "$U/var/local/bin/sweetctl"
 	local sys=${IOS27_SYS_ROOT:-$HOME/redfin27-work/mnt-sys/root}
 	[ -f "$sys/System/Library/xpc/launchd.plist" ] || { say "no stock launchd.plist under $sys (mount the 24C69 system DMG: apfs-fuse)"; return 1; }
 	python3 -I tools/ios27root/gen-launchd-plist.py "$sys/System/Library/xpc/launchd.plist" "$U/System/Library/xpc/launchd.plist" || return 1
