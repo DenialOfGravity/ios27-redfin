@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | paused |
 | Owner | SYS-03/claude |
 | Branch | `task/SYS-03` (worktree `~/wt27/SYS-03`) |
 | Priority | tier 2 of 4 |
@@ -51,3 +51,4 @@ Finish userland wire-ups for every `SYS-01` subsystem, run a structured hands-on
 - 2026-12-16 10:01 SYS-03/claude [r27-70 (376FC232)]: paused: state hygiene merged (task/SYS-03 5222d3e, 0 drift); remaining needs owner hands-on (BT/audio/haptics/sensors/camera/Touch ID) or a fresh session (locationd SIGBUS, chronod SIGABRT, camera tables)
 - 2026-12-16 10:28 SYS-03/claude [r27-70 (376FC232)]: owner hands-on 12-16 (r27-70): (1) ringtone sound takes ages on first play, and doesn't play at all when haptics are set to default; (2) BT earphones pair, audio comes through but a bit glitchy, ringtone still heard on phone speaker; (3) haptics don't happen; (4) Camera app missing from Home (opening from CC launches it then crashes), torch toggle missing everywhere
 - 2026-12-16 10:37 SYS-03/claude [r27-70 (376FC232)]: findings on owner report (r27-70): (a) Camera.app hidden + no flashlight: r27-70 ADT has no /arm-io/isp and no /product/camera (mkadt --camera/--flash never used); adding them alone would show a crashing Camera and a dead torch button: the iOS16 path (phone/audio camera_device.c/inject_media.c in mediaserverd, FigFlashlight -> kern.sweet_torch) is not ported. (b) haptics: ADT /product/haptics closed-loop present, IOAudio2 publishes Actuator, but 0 actuator writes all boot (no StartIO): iOS never opens the actuator; SweetHaptics UIKit hooks produced 0 kern.sweet_haptic pulses after the boot buzz. (c) ReportCrash saves no .ips (AKS sel 142 -> 0xe00002c7). (d) BT: SCO (mSBC over HCI) opened 5x 10:25-10:26, no kernel errors; A2DP glitch needs live test. (e) phone hung 10:34:07 (no panic) during pa shot right after opening Sounds & Haptics; awaiting owner hard reset
+- 2026-12-16 10:51 SYS-03/claude [r27-70 (376FC232)]: handoff: claude session ends here. Phone HUNG since 10:34:07 (needs owner Power+Vol-Down to fastboot, then pa27 boot r27-70). Next: check whether Settings > Sounds & Haptics alone hangs it (vs pa shot pmem read); oslog audiomxd+Preferences during ringtone preview to see why the Actuator is never opened; live A2DP test; ReportCrash AKS sel 142; camera/torch port (iOS16 camera_device.c/inject_media.c) as its own task
