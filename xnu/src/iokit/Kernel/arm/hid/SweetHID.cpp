@@ -407,6 +407,8 @@ SweetHIDButtons::start(IOService *provider)
 	return true;
 }
 
+extern "C" void sweet_gpu_prewake(int why);       /* GPU-07: bsd/dev/sweet_gpu.c */
+
 void
 SweetHIDButtons::key(UInt32 usage, bool down)
 {
@@ -576,7 +578,6 @@ sweetTouchStat(IOLock *lock, const bool *fingersDown, int finger, bool was, bool
 }
 
 extern "C" void sweet_cpufreq_boost(int why);     /* 0970: bsd/dev/sweet_cpufreq.c */
-extern "C" void sweet_gpu_prewake(int why);       /* GPU-07: bsd/dev/sweet_gpu.c */
 extern "C" void sweet_touch_trace_event(uint64_t irq, uint64_t hid);     /* 1107 */
 extern "C" uint32_t sweet_pace_trace;                                   /* 1114: SweetFramebuffer.cpp */
 extern "C" void sweet_pace_trace_touch(int finger, bool down, bool was, uint64_t now);
