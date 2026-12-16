@@ -5,7 +5,8 @@
 #   tools/agent/usb-wedge-repro.sh [N=10] [SIZE_MB=30]
 #   env: PMEM=1 also runs `pa27 klog` (pmem-dump) every 5 s next to the pulls; GIVEUP_S=90 no-growth limit per pull;
 #        MANUAL=1 soft-reattaches over Wi-Fi when a stall does not recover by itself (to keep the run going).
-# Output: $P/logs/usb01/RUN/ (pull files are deleted after their size check; repro.log, state-*.txt).
+# Output: $P/logs/usb01/RUN/ (pull files are deleted after their size check; repro.log, state-*.txt, hosterr.txt =
+# the host interface's rx error counters each time one moves).
 set -u
 pa() { "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pa" "$@"; }	# pa27 of this checkout, never ~/bin/pa (iOS 16)
 N=${1:-10}; MB=${2:-30}; STALL_S=${STALL_S:-5}; GIVEUP_S=${GIVEUP_S:-90}
@@ -28,12 +29,22 @@ log "run $RUN: $N x $MB MB from $SRC, stall after ${STALL_S}s without growth, gi
 usb_ok || { log "USB link down at start: not running"; exit 1; }
 PA_LINK=usb pa sh "test -s $SRC || dd if=/dev/urandom of=$SRC bs=1048576 count=$MB 2>/dev/null; toybox stat -c %s $SRC" | tail -1 | tee -a "$LOG"
 phone_state usb "$OUT/state-start.txt"; log "host: $(host_stats)"
+# host error counters every 0.25 s, a line when one moves: the interface is gone ~1 s after the phone reattaches
+( prev=; while :; do
+	i=$(host_if)
+	if [ -n "$i" ]; then
+		cur="$i"; for c in rx_errors rx_length_errors rx_over_errors rx_crc_errors rx_frame_errors rx_fifo_errors rx_missed_errors rx_dropped; do
+			cur="$cur $c=$(cat /sys/class/net/$i/statistics/$c 2>/dev/null)"; done
+		[ "$cur" != "$prev" ] && echo "$(date +%T.%N | cut -c1-12) $cur" >>"$OUT/hosterr.txt"; prev=$cur
+	fi
+	sleep 0.25
+done ) & spid=$!
 kpid=
 if [ "${PMEM:-0}" = 1 ]; then
 	( while :; do PA_LINK=usb timeout 60 pa klog >/dev/null 2>&1; sleep 5; done ) & kpid=$!
 	log "pmem-dump loop pid $kpid"
 fi
-trap '[ -n "$kpid" ] && kill $kpid 2>/dev/null; pkill -P $$ 2>/dev/null' EXIT
+trap 'kill $spid 2>/dev/null; [ -n "$kpid" ] && kill $kpid 2>/dev/null; pkill -P $$ 2>/dev/null' EXIT
 
 tot_b=0; tot_s=0; stalls=0; auto=0; fails=0
 for i in $(seq 1 "$N"); do
