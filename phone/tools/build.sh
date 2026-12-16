@@ -51,7 +51,6 @@ build uiprobe uiprobe.m -fobjc-arc -framework Foundation -framework CoreGraphics
 build surfinuse surfinuse.c -framework IOSurface -framework CoreFoundation
 build imgdump imgdump.c -lobjc
 build sweetmon sweetmon.c lz4/lz4.c -DSWEETMON_VERSION="\"$(git rev-parse --short HEAD 2>/dev/null || date +%F)\""
-install -m755 sweetstate.sh out/sweetstate.sh
 # SweetControl.app + setuid sweetctl
 bash ../sweetctl/build.sh
 cp ../sweetctl/out/sweetctl out/sweetctl
