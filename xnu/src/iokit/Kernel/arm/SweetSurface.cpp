@@ -874,15 +874,16 @@ sweet_surface_layout(SweetSurface *s, OSDictionary *props)
 	 */
 	bool one_plane = false;
 	/*
-	 * flame: only for WebKit's content process, which draws its tiles with CoreGraphics on the CPU and
-	 * reads the format back (its 'w30r' tiles stayed white otherwise). Clients that render the 10-bit
-	 * format they asked for (CA's software renderer in chronod, Metal in widget extensions such as
-	 * NewsToday2) write it into the BGRA surface: white widgets, garbled colours. Boot-arg
-	 * sweetsurf10=0 never remaps, =2 always does.
+	 * USR-06: default sweetsurf10=0 (no 10-bit -> BGRA remap). HakiosMetal, SweetFramebuffer, and
+	 * SweetM2Scaler natively support 'w30r'/'b3a8'. Remapping 'w30r'/'b3a8' to 'BGRA' in
+	 * com.apple.WebKit.GPU breaks CA::CG::IOSurfaceContext::create_delegate(), which relies on
+	 * IOSurfaceGetPixelFormat() returning 'w30r'/'b3a8' to override WebCore's 16bpc/64bpp CGContext
+	 * format (fmt=13, 8 bpp) down to 4/5 bpp; otherwise copy_cgimage() aborts on allocSize < data_size.
+	 * Boot-arg sweetsurf10=1 restores the legacy WebKit remap, =2 always remaps.
 	 */
 	static int remap10 = -1;
 	if (remap10 < 0) {
-		uint32_t v = 1;
+		uint32_t v = 0;
 		PE_parse_boot_argn("sweetsurf10", &v, sizeof(v));
 		remap10 = (int)v;
 	}
