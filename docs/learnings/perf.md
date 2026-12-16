@@ -21,3 +21,7 @@ Evidence: logs/crashes/fpsbench-pace-r66-20261216-033149 (netlog ends at the 3rd
 ### L5 · 2026-12-16 04:33 · GPU-07/claude · r27-70 (376FC232) · observed
 GMU slumber wake (~285 ms a6_wake) can be pre-kicked from SweetHID key/touch-down while display is off (sweet_gpu_prewake -> DCVS thread); needs a 1 s slumber hold or the DCVS idle counter re-slumbers right after the kick. Cut key-down->GPU-ready 372->251 ms on r27-70; the a6_wake itself still costs ~285 ms.
 Evidence: task/GPU-07 1cc1e81; transition-bench.tsv ab-off-r70-2 vs ab-on33-r70-2
+
+### L6 · 2026-12-16 04:33 · GPU-07/claude · r27-70 (376FC232) · observed
+Kernel pacing of background renderers (MercuryPoster*/WidgetRenderer*) in sweet_gpu_submit_v2 while backboardd submitted <150 ms ago (own-fence wait + 33 ms min interval, kern.sweet_bg_gpu_pace_ms) halves poster GPU time during transitions (7.0->3.7-5.8 s per 90 s bench) and cuts 3+vsync active frames ~13%->10%; the remaining hitches come from single non-preemptible 65-100 ms IBs (backboardd/SpringBoard), not the poster. IOSurfaceLock waits (surf_coh) did not reproduce on r27-68/70.
+Evidence: transition-bench.tsv r70 rows; kern.sweet_bg_gpu_pace_stats paced 448 depth waits 216
