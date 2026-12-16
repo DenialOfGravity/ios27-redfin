@@ -85,7 +85,8 @@ learning). Every wedge so far ended with the owner holding Power + Vol-.
 
 ## Result
 
-**Root cause: host side, not fixable from the phone.** Seen at every wedge (14 in 4.7 GB of pulls, rtr-0005/0006/0007):
+**Root cause: host side, not fixable from the phone.** Seen at every wedge (14 in 5.6 GB of pulls with auto-reattach on, rtr-0005/0006/0007; one per ~400 MB on average,
+from 18 s apart to none in 1.26 GB):
 the host's cdc_ether gets exactly one RX URB error (`statistics/rx_errors` +1; length, overrun, CRC and frame errors 0,
 so it is a URB status from usbipd-win), and then nobody polls bulk IN again. On the phone, the batch TRBs before that
 point are done, the next frames are untouched (HWO set), and the TX FIFO holds them (`GDBGFIFOSPACE` TxFIFO 1: 3 of 388
@@ -116,7 +117,7 @@ so measuring a rate of one wedge per 130-470 MB would take hours, and the eviden
   - rtr-0006: 2202 MB of pulls, 9 wedges, all 9 `stuck, reattaching ... tx fifo loaded`. Every pull resumed by
     itself, 6.3-10.6 s after the host noticed, with no failed pull.
   - With a pmem-dump loop alongside: 944 MB, 2 wedges, both recovered.
-  - Over the whole session: 4.7 GB of pulls, 14 wedges, 1 owner action needed: none.
+  - Over the whole session: 5.6 GB of pulls with auto-reattach on, 14 wedges, all recovered; owner actions: none.
 - verified (userland): 10 `pa27 trace` sessions in a row (rtr-0007) finished with rc 0 and no wedge. These were light
   traces (idle screen, 4 s); the heavy GPU-09 traces are covered by the pull runs.
 - `to-fastboot` from a wedged link, with auto-reattach turned off for the test: Wi-Fi reattach, then USB reboot,
