@@ -129,7 +129,6 @@ bsd/dev/sweet_vfs_compat.c		standard
 bsd/dev/sweet_exec_inject.c		standard
 bsd/dev/sweet_charger.c			standard
 bsd/dev/sweet_files.c			standard
-bsd/dev/sweet_guard.c			standard
 bsd/dev/sweet_wakeprof.c		standard
 bsd/dev/sweet_haptic.c			standard
 bsd/dev/sweet_motion.c			standard
