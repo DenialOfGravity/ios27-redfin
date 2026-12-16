@@ -48,7 +48,8 @@
 #include <kern/sched_prim.h>
 #include <kern/thread_call.h>               /* 1140: deferred persona NTF */
 #include <kern/task.h>                      /* 1141: current_task() */
-#include <vm/vm_shared_region.h>            /* 1141: nfcd's dyld shared region (slide) */
+#include <vm/vm_shared_region.h>
+#include <vm/vm_shared_region_xnu.h>            /* 1141: nfcd's dyld shared region (slide) */
 #include <libkern/libkern.h>
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>

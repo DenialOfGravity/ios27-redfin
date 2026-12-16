@@ -294,6 +294,38 @@ pc_pbkdf2(const uint8_t *pw, uint32_t pwlen, const uint8_t *salt, uint32_t saltl
 	bzero(&s, sizeof(s));
 }
 
+static void
+pc_hmac(const uint8_t *k, uint32_t kl, const uint8_t *a, uint32_t al, const uint8_t *b, uint32_t bl, uint8_t out[32])
+{
+	uint8_t key[64] = { 0 }, ipad[64], opad[64], inner[32];
+	struct pc_sha s;
+	if (kl > 64) {
+		pc_sha_init(&s);
+		pc_sha_update(&s, k, kl);
+		pc_sha_final(&s, key);
+	} else if (kl > 0) {
+		memcpy(key, k, kl);
+	}
+	for (int i = 0; i < 64; i++) {
+		ipad[i] = key[i] ^ 0x36;
+		opad[i] = key[i] ^ 0x5c;
+	}
+	pc_sha_init(&s);
+	pc_sha_update(&s, ipad, 64);
+	if (al) pc_sha_update(&s, a, al);
+	if (bl) pc_sha_update(&s, b, bl);
+	pc_sha_final(&s, inner);
+	pc_sha_init(&s);
+	pc_sha_update(&s, opad, 64);
+	pc_sha_update(&s, inner, 32);
+	pc_sha_final(&s, out);
+	bzero(key, sizeof(key));
+	bzero(ipad, sizeof(ipad));
+	bzero(opad, sizeof(opad));
+	bzero(inner, sizeof(inner));
+	bzero(&s, sizeof(s));
+}
+
 void
 sweet_pc_hkdf32(const uint8_t *ikm, uint32_t ikml, const uint8_t *salt, uint32_t saltl, const uint8_t *info,
     uint32_t infol, uint8_t out[32])

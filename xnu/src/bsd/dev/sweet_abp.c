@@ -73,6 +73,7 @@
 #include <mach/vm_param.h>
 #include <mach/vm_attributes.h>
 #include <vm/vm_map.h>
+#include <vm/vm_map_xnu.h>
 #include <libkern/libkern.h>
 #include "sweet_bb.h"
 
