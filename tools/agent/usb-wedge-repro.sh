@@ -44,13 +44,14 @@ if [ "${PMEM:-0}" = 1 ]; then
 	( while :; do PA_LINK=usb timeout 60 pa klog >/dev/null 2>&1; sleep 5; done ) & kpid=$!
 	log "pmem-dump loop pid $kpid"
 fi
-trap 'kill $spid 2>/dev/null; [ -n "$kpid" ] && kill $kpid 2>/dev/null; pkill -P $$ 2>/dev/null' EXIT
+trap 'kill $spid 2>/dev/null; [ -n "$kpid" ] && kill $kpid 2>/dev/null; [ -n "${pid:-}" ] && kill -- -$pid 2>/dev/null; pkill -P $$ 2>/dev/null' EXIT
 
 tot_b=0; tot_s=0; stalls=0; auto=0; fails=0
 for i in $(seq 1 "$N"); do
 	f=$OUT/pull-$i.bin; rm -f "$f" "$f.part"
 	t0=$(date +%s.%N)
-	PA_LINK=usb pa get "$SRC" "$REL/pull-$i.bin" >"$OUT/pull-$i.out" 2>&1 & pid=$!
+	# own process group: giving up must also end palock's child ssh, or its shared lock blocks `pa27 to-fastboot`
+	PA_LINK=usb setsid "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pa" get "$SRC" "$REL/pull-$i.bin" >"$OUT/pull-$i.out" 2>&1 & pid=$!
 	last=0; still=0; stall_at=; stalled=0; res=""
 	while kill -0 $pid 2>/dev/null; do
 		sleep 1
@@ -72,7 +73,7 @@ for i in $(seq 1 "$N"); do
 				phone_state wifi "$OUT/state-$i-$stalls.txt" &
 			fi
 			if [ "$still" -ge "$GIVEUP_S" ]; then
-				log "pull $i: no growth for ${GIVEUP_S}s: giving up on this pull"; kill $pid 2>/dev/null; pkill -P $pid 2>/dev/null
+				log "pull $i: no growth for ${GIVEUP_S}s: giving up on this pull"; kill -- -$pid 2>/dev/null; kill $pid 2>/dev/null
 				res="$res stall@$last-FAILED"; fails=$((fails + 1)); break
 			fi
 		fi
