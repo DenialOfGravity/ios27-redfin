@@ -13,3 +13,7 @@ Evidence: tools/agent/track.py REPO/commit_to_main; AGT-02 tests ran with REPO_M
 ### L3 · 2026-12-16 14:51 · AGT-02/claude · r27-73 (002308F4) · inferred
 phone-agent.sh's inbox action 'files put|get|read' calls tools/flame-files.py, which does not exist in ios27-redfin (only tools/flame-cmd.py does), so inbox file requests from old iOS 16 bench scripts cannot work; use pa27 put/get and pa27 shot (pmem-dump over SSH) instead.
 Evidence: tools/agent/phone-agent.sh files) case; ls tools/ (no flame-files.py) at a980f21
+
+### L4 · 2026-12-16 14:51 · AGT-02/claude · r27-73 (002308F4) · observed
+Each repo's phone-agent.sh watcher logs any boot it did not request through its own pa as 'UNEXPECTED BOOT (no pa boot before it)' in its own journal. So an ios-redfin (iOS 16) watcher left running during iOS 27 work fills /mnt/d/.../iOS_Pixel5/logs/journal.jsonl with iOS 27 boots of 'unknown kernel'; run only ~/ios27-redfin/tools/agent/phone-agent.sh.
+Evidence: iOS 16 journal 2026-12-15: 33 UNEXPECTED BOOT lines by phone-agent (agent) while iOS 27 r27-4x..5x booted; ps shows only the ios27 watcher on 12-16
