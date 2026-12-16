@@ -57,3 +57,10 @@ After a cold `pa27 boot`, the phone is on the saved network with no owner action
   storing the password in a file.
 
 ## Result log
+- 2026-12-16 (GPU-09/claude, r27-76): the owner joined the network by hand on the previous boot; after a fastboot
+  reset + `pa27 boot r27-76`, en0 is `status: inactive` 2+ min after USB came up (`kern.sweet_wifi_sig` 35). There is
+  **no `/var/preferences/com.apple.wifi.known-networks.plist`** and no file matching `*known*network*` under
+  `/var/preferences`, `/var/mobile/Library/Preferences` or `/var/db`; only `SystemConfiguration/com.apple.wifi.plist`
+  (4801 bytes, mtime 1970). The phone clock is at 1970 (no NTP without Wi-Fi). So candidate 1 is the lead: the join is
+  not saved at all (wifid cannot write its known-networks store, or writes it somewhere a RAM boot resets). Next: wifid
+  oslog during a manual join (write errors / sandbox denials), and where iOS 27.3 wifid keeps known networks.
