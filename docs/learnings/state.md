@@ -13,3 +13,7 @@ Evidence: USR-05 50f65b6: sha 93b4b86cf438 generated == phone
 ### L3 · 2026-12-16 10:01 · SYS-03/claude · r27-70 (376FC232) · observed
 Firmware trees (/var/local/fw, /var/local/hexagon) are tracked as [[bundle]] source=firmware-copy (per-file sha256 only, never written by state.py). Runtime-rewritten files inside them must be [managed].volatile: modem /var/local/fw/rw/* and the ADSP SEE registry's persist/sensors/registry/registry/sns_reg_config (rewritten every boot; the other 85 registry files stay byte-identical to the deployed hexagon.tgz). state.py bundle diff now skips volatile/ignore paths.
 Evidence: task/SYS-03; state.py --manifest wt diff: no drift on r27-70
+
+### L4 · 2026-12-16 12:48 · SYS-03/claude · r27-73 (002308F4) · observed
+pa cycle (and exp, mon-start, reload, ...) is FORWARDed to the running phone-agent.sh, i.e. main's checkout and main's environment: a worktree's tools/agent/mkimage.py edits and env vars (MKIMAGE_ADT_*) are silently not used. For worktree image changes run the worktree's mkimage.py directly (P=PF=~/ios27-redfin-data REPO=$PWD python3 -I tools/agent/mkimage.py NAME KDIR BASE), then pa to-fastboot + pa boot NAME.
+Evidence: r27-72 (cycle, no ADT edit) vs r27-73 (direct mkimage, README 'ADT edit /product/camera flash=1')
