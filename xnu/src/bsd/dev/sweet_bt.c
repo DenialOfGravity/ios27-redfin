@@ -1689,11 +1689,21 @@ bt_handle_host_pkt(const struct bt_h4 *cp)
 		if (bt_vsc_mode >= 1 && (op == 0xfe3bu || op == 0xfe47u)) {
 			/*
 			 * iOS 27.3 bluetoothd (MobileBluetooth-2702.6) sends Broadcom EnhancedProfilingStats
-			 * VSC 0xfe3b/0xfe47. WCN3998 collides on 0xfe3b and replies status=0x00 with a short
-			 * payload, triggering AssertFail bcm_vsc.c:1019 (ByteStream_NumReadBytesAvail >= 4)
-			 * while unpacking 0xd4 bytes. Returning status=0x01 makes bluetoothd skip unpacking.
+			 * VSC 0xfe3b/0xfe47 when starting LE scan and requires status=0x00 with 0xd4 (212)
+			 * bytes of stats payload; status=0x01 fails LE scan start (reason 701 -> exit 1),
+			 * and a short status=0x00 reply hits AssertFail bcm_vsc.c:1019.
 			 */
-			bt_local_cc(op, 0x01);
+			uint8_t e[3 + 4 + 0xd4];
+			memset(e, 0, sizeof(e));
+			e[0] = H4_EVT;
+			e[1] = EV_CMD_COMPLETE;
+			e[2] = 4 + 0xd4;
+			e[3] = 1;
+			e[4] = (uint8_t)op;
+			e[5] = (uint8_t)(op >> 8);
+			e[6] = 0x00;
+			sweet_btbridge_to_host(e, sizeof(e));
+			bt.fake_cnt++;
 			return;
 		}
 		if (bt_vsc_mode >= 1 && op >= 0x2035u && op <= 0x204au) {
