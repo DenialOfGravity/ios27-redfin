@@ -16,7 +16,7 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 
 ## Subsystems
 
-10 works, 2 partial, 4 missing (of 16).
+11 works, 4 partial, 2 missing (of 17).
 
 | Subsystem | State | Notes |
 |---|---|---|
@@ -30,9 +30,10 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 | haptics | works | DRV2624 LRA over QUPv3 SE9 I2C + PM7250B GPIO1 (sweet_haptic, kern.sweet_haptic) + SweetHaptics.dylib (SYS-01 Stage A) |
 | audio | works | Hexagon ADSP booted (37.7 ms, GLINK IPCRTR+apr_audio_svc, 11 QRTR services) + CS35L41 + sweet_audio/sound/guard/mic/voice + SweetAudio2 + /dev/redwood-audio/fastrpc (SYS-01 Stage C) |
 | bluetooth | works | WCN3998 in-kernel bring-up (sweet_bt + sweet_geniuart SE5 3 Mbps + crbtfw32/crnv32 + sweet_btbridge + SweetBTNub + bluetool, kern.sweet_bt_ready=1; re-enabling bluetoothd next) |
+| nfc | works | ST54J probed over SE7 I2C (sweet_nfc + SweetNFC, NCI 0x20, fw 0x02037831, CORE_INIT ok, kern.sweet_nfc_id=4) (SYS-01 Stage E) |
 | sensors | partial | SweetHID* + /dev/redwood-motion + kernel SEE worker live on ADSP QRTR SNS 400 (mag_cal/gyro_cal online; physical sensors await /var/local/hexagon registry) |
 | wifi | partial | sweet_wlan + flame_wlan + redwood_apple80211 27.x (5528/656/540 B + kern_event cluster) + RedwoodWLAN ported (SMMU/rails/crypto ok; WLFW QMI awaits MPSS/modem.mdt in Stage E) |
+| cellular | partial | sweet_mpss + sweet_bb (IPCC INTID 261) + sweet_efs + sweet_ipa + sweet_pdp + sweet_qmux + sweet_ssr + sweet_abp/SweetABP + sweet_loc ported (QMP acked, kern.sweet_mqrtr_aux=1, kern.sweet_qmux_pds=1; awaits modem.mdt + CommCenter) |
+| touchid | partial | sweet_fpc + sweet_fpcd + sweet_qsee + sweet_passcode + iOS 27 SweetACM (AES-256-GCM/HKDF-SHA256 mode 2) + SweetMesa ported (opt-in via sweettouchid/sweetpasscode; awaits owner enrollment test) |
 | camera | missing | SweetCam / Titan 175 ICP + cameracaptured/applecamerad (Phase 4) |
 | video | missing | SweetVenus H.264/HEVC10 + VideoToolbox (Phase 4) |
-| cellular | missing | SweetABP / QMI modem bridge (Phase 4) |
-| touchid | missing | SweetMesa / QSEECOM / passcode ACM GCM unwrap (Phase 4) |
