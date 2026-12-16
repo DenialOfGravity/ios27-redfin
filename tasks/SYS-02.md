@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/SYS-02` (worktree `~/wt27/SYS-02`) |
 | Priority | tier 3 of 4 |
@@ -44,3 +44,4 @@ Audit and adapt `D22AP` (`iPhone10,3`) assumptions in `xnu/src/`, `tools/mkadt.p
 
 ## Result log
 - 2026-12-16 18:47 SYS-02/gemini [r27-80 (7F8B7903)]: read learnings bluetooth L1-2, hid L1-2, userland L1-6, audio L1-3, ios16/cellular L1-5. Verified (userland) on r27-79/r27-80: IODeviceTree:/baseband + /product/baseband-chipset=mav17 + libTelephonyUtilDynamic/shouldBoot COW patches -> MobileGestalt HasBaseband=true BasebandClass=3 BasebandChipset=mav17, locationd libARI 87-99% CPU spin eliminated (0.0% CPU), CommCenter loads libBasebandManager.dylib + libBasebandCommandDriversQMI.dylib + libCommCenterMCommandDrivers.dylib, reaches kStarted/Engaged, opens qmux1/qmux2/refs on SweetABP. Audited remaining D22AP vs D421AP deltas (BT n88 intentional for UART WCN3998, NFC needs sweetnfc=3, camera/ISP in SYS-04, Mesa opt-in). Remaining for live SIM traffic: iOS 27 libmav_ipc_router_dynamic (IPC Router) framing in sweet_qmux.c (or iPhone13,2 D53gAP Mav20 migration). Next: merge task/SYS-02 into main.
+- 2026-12-16 18:47 SYS-02/gemini [r27-80 (7F8B7903)]: merged: task/SYS-02 (6ffb2b2) into main; r27-79/r27-80 verified (userland): MobileGestalt HasBaseband=true/BasebandClass=3/BasebandChipset=mav17, locationd libARI spin eliminated (0.0% CPU), CommCenter QMI/Mav17 bound to SweetABP (qmux1/qmux2/refs open, kStarted/Engaged); documented libmav_ipc_router_dynamic IPC Router delta and iPhone13,2 (D53gAP) / iPhone14,5 (D17AP) migration path

@@ -3,16 +3,15 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## todo (4)
+## todo (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-09](GPU-09.md) | Compositor frame pacing: backboardd little-core placement, long single IBs, swap-chain depth, and perf tooling gaps | unassigned | tier 2 of 4 | 4/5 (the remaining ~7-9% of transition frames at 3+ vsyncs and a ~24 ms median frame at only ~25% GPU busy) / 3/5 | heavy (transition-bench A/B runs, per-thread CPU-cluster telemetry, IB timing) | no | GPU-07 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
-| [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
 | [USR-06](USR-06.md) | Fix Safari com.apple.WebKit.GPU SIGABRT ('a problem occurred') | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
-## done (23)
+## done (24)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -37,5 +36,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [SYS-03](SYS-03.md) | Complete subsystem userland wire-ups and hands-on hardware verification | SYS-03/claude | tier 2 of 4 | 5/5 (turns ported kernel subsystems into verified end-to-end daily features with owner hands-on sign-off) / 3/5 | heavy (live end-to-end hardware tests across audio, haptics, Bluetooth, Wi-Fi, camera, video, Touch ID, NFC, and sensors via `pa27`) | yes (hands-on feedback for speaker/mic quality, haptic feel, BT pairing/A2DP, camera/torch, Touch ID/passcode enrollment, and unplugged battery/charger test) | SYS-01 |
 | [USR-02](USR-02.md) | Cherry-pick HakiOS & sunfish-27 Darwin 27 userland, daemon, and Metal/Arcturus fixes | unassigned | tier 2 of 4 | 4/5 (reuses proven Pixel 4a / HakiOS iOS 27 solutions instead of rediscovering quirks) / 3/5 | light (targeted userland/daemon/Metal verification once `USR-01`/`DSP-01` reach SSH/SpringBoard) | no | USR-01 |
 | [GPU-08](GPU-08.md) | Rebuild format-8 cache-seed and provision /var/local/hmetal/cache in rootfs builder | unassigned | tier 3 of 4 | 3/5 (eliminates 600+ cold first-boot shader compiles on fresh rootfs images and fixes stale pre-format-8 `/var/local/hmetal/cache-seed`) / 2/5 | light (harvest/verify format-8 stage seed against `r27-55` and confirm `from a seed` hits when `/var/local/hmetal/cache` is empty) | no | GPU-03, GPU-04 |
+| [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
 | [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |
 | [NET-02](NET-02.md) | Fix 60s wifid Not Primary Interface (1005) disassociate loop and iOS 27.3 Apple80211 event layouts | NET-02/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
