@@ -2801,8 +2801,9 @@ sweet_bb_init(void)
 	if (v & (SBB_QMUX | SBB_SVC | SBB_BOOT | SBB_DATA)) { /* Phase 1/3/1076: kernel router, services, boot and IPA need the kernel link */
 		v |= SBB_LINK;
 	}
-	/* TEL-12: default SBB_REALBOOT on when kernel QMUX is active so CommCenter runs unmodified (sweetrealboot=0 restores fake-boot patch). */
-	uint32_t realboot = 1;
+	/* SYS-02: iOS 27.3 iPhone12,3 ships ICE19.Release.bbfw (no Mav17.Release.bbfw), so default SBB_REALBOOT off
+	 * and use sweetabp & 2 fake-boot in CommCenter (pass sweetrealboot=1 to opt into BHI/Sahara real boot). */
+	uint32_t realboot = 0;
 	PE_parse_boot_argn("sweetrealboot", &realboot, sizeof(realboot));
 	if (realboot) {
 		if (v & SBB_QMUX) {

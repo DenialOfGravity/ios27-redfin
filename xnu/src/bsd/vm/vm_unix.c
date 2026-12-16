@@ -1236,6 +1236,9 @@ SYSCTL_INT(_vm, OID_AUTO, shared_region_persistence, CTLFLAG_RW | CTLFLAG_LOCKED
  * ENOMEM	shared region is empty
  * EFAULT	bad address for "start_address"
  */
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+extern void sweet_abp_dyld_hook(void *p, uint64_t cache_start);
+#endif
 int
 shared_region_check_np(
 	__unused struct proc                    *p,
@@ -1320,6 +1323,12 @@ shared_region_check_np(
 				error = copyout(&start_address,
 				    (user_addr_t) uap->start_address,
 				    sizeof(start_address));
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+				if (error == 0) {
+					/* SYS-02 / redfin 1061: QMI/Mav17 radio selection + ABM fake boot in CommCenter/locationd */
+					sweet_abp_dyld_hook(p, start_address);
+				}
+#endif
 				if (error != 0) {
 					SHARED_REGION_TRACE_ERROR(
 						("shared_region: %p [%d(%s)] "
