@@ -68,6 +68,13 @@ def parse(path, t0, t1):
     sc = dict(latched=0, v1=0, v2=0, v3=0, v4=0, max_ms=0.0, p95=[], s2l_max_us=0, s2l=[], chain_max=0,
               act=0, act_v2=0, act_v3=0, act_v4=0, act_p50=[])
     wake = dict(keys=[], on=[], gpu=[])           # key-down while off -> display on / GPU awake (ms)
+    # GPU-09: on-CPU ms per class on gold (CPU6) / prime (CPU7) / little (CPU0-5), and kern.sweet_ui_rebal counters
+    cpu = dict(display=[0, 0, 0], rs=[0, 0, 0], appmain=[0, 0, 0], rebal=[0] * 8)
+    re_b2 = re.compile(r'SWEET UI: bigcore2 5s: ms gold/prime/little: display (\d+)/(\d+)/(\d+) '
+                       r'render-server (\d+)/(\d+)/(\d+)')
+    re_am = re.compile(r'SWEET UI: appmain 5s: ms gold/prime/little (\d+)/(\d+)/(\d+)')
+    re_rb = re.compile(r'SWEET UI: rebal 5s: hold set (\d+) ran-on-target (\d+) ran-elsewhere (\d+) cleared-on-block '
+                       r'(\d+) \| pull sent (\d+) landed-big (\d+) \| mode \d+ \| requeued (\d+) expired (\d+)')
     re_key = re.compile(r'SWEET HID: key 0x30 down')
     re_on = re.compile(r'SWEET FB: display (on|off)')
     re_wk = re.compile(r'SWEET GPU: wake: done in (\d+) ms')
@@ -100,6 +107,23 @@ def parse(path, t0, t1):
                 wake['gpu'].append((t - pend[0]) * 1000)
                 pend[2] = True
                 continue
+            m = re_b2.search(line)
+            if m:
+                v = [int(x) for x in m.groups()]
+                for i in range(3):
+                    cpu['display'][i] += v[i]
+                    cpu['rs'][i] += v[3 + i]
+                continue
+            m = re_am.search(line)
+            if m:
+                for i in range(3):
+                    cpu['appmain'][i] += int(m.group(1 + i))
+                continue
+            m = re_rb.search(line)
+            if m:
+                for i in range(8):
+                    cpu['rebal'][i] += int(m.group(1 + i))
+                continue
             m = re_gpu.search(line)
             if m:
                 gpu['n'] += 1
@@ -130,7 +154,20 @@ def parse(path, t0, t1):
                 sc['s2l'].append(int(m.group(2)))
                 sc['s2l_max_us'] = max(sc['s2l_max_us'], int(m.group(3)))
                 sc['chain_max'] = max(sc['chain_max'], int(m.group(5)))
-    return gpu, sc, wake
+    return gpu, sc, wake, cpu
+
+
+def cpu_cols(cpu):
+    def one(name, v):
+        t = max(sum(v), 1)
+        return f'{name} {v[0]}/{v[1]}/{v[2]}ms ({100 * v[2] / t:.0f}% little)'
+    rb = cpu['rebal']
+    out = (f"cpu g/p/l {one('display', cpu['display'])} {one('rs', cpu['rs'])} "
+           f"{one('appmain', cpu['appmain'])}")
+    if any(rb):
+        out += (f"\trebal hold {rb[0]} on-target {rb[1]} elsewhere {rb[2]} | pull {rb[4]} landed {rb[5]} "
+                f"requeued {rb[6]} expired {rb[7]}")
+    return out
 
 
 def main():
@@ -158,7 +195,7 @@ def main():
                 time.sleep(wait)
         a.t1 = time.time()
         time.sleep(7)                               # let the last 5 s lines arrive
-    gpu, sc, wake = parse(a.netlog or latest_netlog(), a.t0, a.t1)
+    gpu, sc, wake, cpu = parse(a.netlog or latest_netlog(), a.t0, a.t1)
     dur = max(a.t1 - a.t0, 1)
     n = max(sc['latched'], 1)
     hitch = sc['v3'] + sc['v4']
@@ -177,7 +214,7 @@ def main():
            f"hitch3+ {hitch} ({100 * hitch / n:.1f}%)\t4+ {sc['v4']}\tworst {sc['max_ms']:.1f}ms\t"
            f"p95max {max(sc['p95'] or [0]):.1f}ms\tswap->latch avg {s2l_avg:.1f} max {sc['s2l_max_us'] / 1000:.1f}ms\t"
            f"chain<= {sc['chain_max']}\tgpu busy {gpu['busy_ms']}ms ({100 * gpu['busy_ms'] / (dur * 1000):.0f}%)\t"
-           f"longest IB {gpu['longest_us'] / 1000:.1f}ms\t{procs}")
+           f"longest IB {gpu['longest_us'] / 1000:.1f}ms\t{cpu_cols(cpu)}\t{procs}")
     print(row)
     if before:
         for k, v in before.items():
