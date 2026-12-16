@@ -10,7 +10,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
 UP="$REPO/phone/hmetal/upstream"
-M=${HMESA_DIR:-$HOME/redfin-build/work/hmesa/mesa}
+M=${HMESA_DIR:-$HOME/redfin27-build/work/hmesa/mesa}	# GPU-09: the iOS 27 build tree (was ~/redfin-build, the iOS 16 one)
 MESA_SRC=${MESA_SRC:-$M/src-host/mesa-25.0.7}
 MESA_BUILD=${MESA_BUILD:-$M/build-host}
 BIN=${IR3SWEEP_BIN:-/tmp/ir3sweep-a620}
@@ -54,7 +54,8 @@ if [ "$need_build" -eq 1 ]; then
 		$MESA_BUILD/src/c11/impl/libmesa_util_c11.a"
 	CORE="$UP/src/pm4.cpp $UP/src/gpu.cpp $UP/src/command.cpp $UP/src/compute.cpp \
 		$UP/src/texture.cpp $UP/src/render.cpp $UP/src/link.cpp $UP/src/compiler.cpp \
-		$UP/src/metallib.cpp $UP/src/c_api.cpp $UP/src/fake_gpu.cpp"
+		$UP/src/metallib.cpp $UP/src/c_api.cpp $UP/src/fake_gpu.cpp \
+		$UP/src/c_api_resources.cpp $UP/src/render_encode.cpp $UP/src/texture_codecs.cpp $UP/src/compiler_cache.cpp"
 	g++ -std=c++17 -O2 -DHAKIOS_METAL_MESA -I"$UP/include" $DEFS $INCS \
 		-o "$BIN" "$HERE/ir3sweep.cpp" $CORE \
 		-Wl,--start-group $ARCHIVES -Wl,--end-group -lz -lm -lpthread
