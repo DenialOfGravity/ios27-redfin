@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | AGT-02/claude |
 | Branch | `task/AGT-02` (worktree `~/wt27/AGT-02`) |
 | Priority | tier 2 of 4 |
@@ -47,3 +47,4 @@ copy; owner told about the iOS 16 watcher and any autostart.
 
 ## Result log
 - 2026-12-16 14:30 AGT-02/claude [r27-73 (002308F4)]: started; read learnings state L1-4, build L1 (hmetal L8-10 shown by the template placeholder: not relevant); worktree ~/wt27/AGT-02
+- 2026-12-16 14:51 AGT-02/claude [r27-73 (002308F4)]: merged: task/AGT-02 (3747999) into main (a980f21): AGENTS.md verification levels (human-verified / verified userland / verified driver) + learnings rules for every agent; docs/learnings/README.md + ios16/ mirror (29 topics); pa27 learn refuses state text, close-out needs a learning or --no-new-learnings; pa27 warns without PA_ACTOR; bench/prof scripts and 4 Python tools resolve the iOS 27 workspace and this checkout's pa (no ~/bin/pa, no iOS_Pixel5, no fake default actors). Verified (host): gates exercised on a scratch clone, test_hk05 11/11, validate-repo ok; bench scripts not run on the phone. iOS 16 watcher was not running and has no autostart. Learnings: tooling L-new x4, build L1 confirmed.

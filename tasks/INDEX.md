@@ -3,12 +3,6 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [AGT-02](AGT-02.md) | Agent discipline: verification levels, actor warning, bench path hygiene, iOS 16 learnings mirror, learnings quality gate | AGT-02/claude | tier 2 of 4 | 4/5 (every later session reads better learnings, says how it verified, and is attributed in the journal) / 2/5 | none (host tooling and docs only) | no | nothing |
-
 ## todo (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -17,7 +11,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
 
-## done (20)
+## done (21)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -28,6 +22,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [USR-03](USR-03.md) | Unblock SpringBoard past Apple logo (container perms, lsd/pkd/datamigrator, MobileGestalt, arm64e shims) | local | tier 1 of 4 | 5/5 (takes iOS 27.3 from Apple boot logo/spinner into interactive Lock Screen & Home Screen with live Metal UI) / 3/5 | medium (live `pa27` verification of `containermanagerd`/`lsd`/`pkd`/`datamigrator`/`SpringBoard` + OLED screenshots via `fb-shot.py`) | no (RAM-only boot + rootfs fixes via `pa27`) | DSP-01, GPU-01, USR-02 |
 | [USR-04](USR-04.md) | iOS 27.3 SpringBoard, Notification Centre, PosterBoard & First-Party App Stability | USR-04/gemini | tier 1 of 4 | 5/5 (turns bootable Lock Screen/Home Screen into a stable, usable daily-interactive iOS 27.3 UI with working apps & wallpapers) / 3/5 | heavy (live `pa27` crash capture, `pstack`/`oslog` inspection, touch/gesture tests, and OLED screenshot verification) | no (RAM-only boot + rootfs userland updates via `pa27`) | USR-03 |
 | [AGT-01](AGT-01.md) | Fix pa27 shot/wake/klog and build.sh hmetal-mesa path on ios27-redfin | AGT-01/antigravity | tier 2 of 4 | 4/5 (restores one-command OLED screenshots, screen wake, live klog, and Mesa Metal rebuilds for every agent) / 2/5 | light (verify `pa27 shot`, `pa27 wake`, `pa27 klog` live against `192.168.7.2`) | no (tooling-only edits in `tools/` and `build.sh`) | DSP-01, USR-03 |
+| [AGT-02](AGT-02.md) | Agent discipline: verification levels, actor warning, bench path hygiene, iOS 16 learnings mirror, learnings quality gate | AGT-02/claude | tier 2 of 4 | 4/5 (every later session reads better learnings, says how it verified, and is attributed in the journal) / 2/5 | none (host tooling and docs only) | no | nothing |
 | [FS-01](FS-01.md) | Port HakiOS in-kernel R/W APFS VFS module for iOS 27 /private/var & rootfs | unassigned | tier 2 of 4 | 4/5 (native APFS semantics on `/private/var`, drops HFS+ workarounds) / 4/5 | light (kernel boot + APFS mount/persistence test on a non-destructive image/volume) | yes (explicit approval required before any partition table change; image-backed / RAM testing needs no approval) | KRN-02, USR-01 |
 | [GPU-02](GPU-02.md) | Fix iOS 27 RenderBox SMMU faults and backboardd Liquid Glass glass_background_sdf resets | unassigned | tier 2 of 4 | 4/5 (unlocks full Adreno 620 GPU acceleration for SpringBoard, iconservicesagent, WidgetRenderer_Default, and SwiftUI/UIKit apps + eliminates heavy Liquid Glass transition resets) / 4/5 | heavy (live `pa27` Metal/SMMU fault debugging, `HM_HANG_DUMP` traces, `metal_procs=` opt-in tests, and OLED screenshot verification) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-01, USR-04 |
 | [GPU-03](GPU-03.md) | Patch Mesa A620 device limits, harden compute barrier & IBO validation, audit icon/app Metal rendering, and zero state drift | GPU-03/mcp | tier 2 of 4 | 4/5 (aligns Mesa 25.0.7 ir3 codegen with A620 64-vec4/4096-fiber silicon, prevents illegal THREAD128 & barrier deadlocks, verifies uncached icon & first-party app Metal rendering, and restores zero state drift) / 3/5 | heavy (cold RAM-boot with cleared `IconsCache` & stage cache, first-party app Metal launch + OLED screenshot verification, and `pa27 state diff` cleanup) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-02 |
