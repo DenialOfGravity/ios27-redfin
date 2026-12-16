@@ -5,29 +5,44 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/SYS-03` (worktree `~/wt27/SYS-03`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | topics this task touches, e.g. `gpu`, `hmetal` (`pa learnings` lists them; `pa learnings --task SYS-03` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/SYS-03` in `xnu/src` |
+| Priority | tier 2 of 4 |
+| Value / complexity | 5/5 (turns ported kernel subsystems into verified end-to-end daily features with owner hands-on sign-off) / 3/5 |
+| Phone use | heavy (live end-to-end hardware tests across audio, haptics, Bluetooth, Wi-Fi, camera, video, Touch ID, NFC, and sensors via `pa27`) |
+| Owner needed | yes (hands-on feedback for speaker/mic quality, haptic feel, BT pairing/A2DP, camera/torch, Touch ID/passcode enrollment, and unplugged battery/charger test) |
+| Depends on | SYS-01 |
+| Related | SYS-02, USR-05 |
+| Learnings | `bluetooth`, `hid`, `apfs` |
+| Visual check | yes |
+| Kernel changes | optional (small wire-up fixes on `task/SYS-03` in `xnu/src` if uncovered during testing) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+All `SYS-01` Stages A–E kernel drivers are ported and booted on `r27-66` (Wi-Fi, Bluetooth, Audio, Haptics, 6/6 Sensors, NFC, MPSS/IPA/CommCenter, Camera/Torch/ICP, Venus/VMMU). Several remaining userland wire-ups and owner hands-on hardware checks are still needed to reach daily-driver verification:
+
+1. **Camera & Video userland wire-up:** Generate/stage `camera-imx363.tab` / `camera-imx481.tab` / `camera-imx355.tab`, wire `cameracaptured` / `vtvenus` (VideoToolbox -> `SweetVenus`), and verify live camera preview/capture, torch toggle, and hardware H.264/HEVC video playback.
+2. **Hands-on Bluetooth verification:** Test scanning, pairing, and A2DP/HFP audio with a real BT accessory (confirming `bluetoothd` + `bluetool` + `sweet_bt.c` `0xfe3b` fix end-to-end).
+3. **Hands-on Audio, Haptics & Sensors:** Verify stereo speaker loudness/balance, microphone recording, `SweetHaptics.dylib` tactile feedback in SpringBoard/Preferences, auto-brightness/proximity/compass/rotation, and unplugged battery/charger discharge/charge curves.
+4. **Touch ID & Passcode (opt-in):** Test `sweettouchid=1` / `sweetpasscode` enrollment and unlock with `SweetMesa` + `SweetACM` (AES-256-GCM mode 2).
+5. **State hygiene:** Promote or clear `temp_overrides` (`launchd.plist`, `SweetHaptics.dylib`, `bluetool`, `RedwoodAudio.driver`) into `state/redfin.toml` and verify clean `pa27 state diff`.
 
 ## Goal
 
+Finish userland wire-ups for every `SYS-01` subsystem, run a structured hands-on hardware verification pass with the owner, record any bugs/quirks found, and leave `state/redfin.toml` clean.
+
 ## Steps
 
-1. 
+1. Run hands-on verification checklist with the owner: Wi-Fi throughput/roaming, BT scan/pair/audio, stereo speakers & mic, haptics feel, 6/6 sensors (rotation/ALS/prox/compass), NFC tag read, and unplugged charger/battery check.
+2. Stage camera sensor tables (`camera-*.tab`), wire `vtvenus` / `SweetVenus` VideoToolbox playback, and verify hardware video decode + camera/torch probe.
+3. Test opt-in Touch ID / passcode (`sweettouchid=1` / `SweetACM`) if owner approves.
+4. Reconcile `temp_overrides` into `state/redfin.toml` and update `devices/redfin/device.conf` + `docs/devices/redfin.md`.
 
 ## Done when
 
+- Owner signs off on hands-on hardware checks for Wi-Fi, BT, Audio, Haptics, Sensors, Camera/Torch, and Video (with any `D22AP`/`D421AP` deltas deferred to `SYS-02`).
+- `state/redfin.toml` has zero stale `temp_overrides` from `SYS-01` bring-up.
+
 ## Stop and report if
 
-## Result log
+- Any hardware test reveals a thermal, electrical, or firmware-level fault (e.g., speaker amp overcurrent, torch thermal trip, or boot-slot risk).
 
+## Result log
