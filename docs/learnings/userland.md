@@ -9,3 +9,7 @@ Evidence: netlog-20261215-172809.txt (500+ spawns) vs netlog-20261215-180415.txt
 ### L2 · 2026-12-16 03:59 · USR-05/claude · r27-68 (0295B52C) · observed
 iOS 27.3 BlastDoor (Messages/IDSBlastDoorService) calls sandbox_check(getpid(), NULL, 0) in BlastDoorServer.resume(sandboxID:) and fatalError("BlastDoor cannot run unsandboxed.") (SIGTRAP, sig 5) on 0. They are sandboxed at exec by entitlement com.apple.private.sandbox.profile:embedded (no op 0/1/30 syscall), so the stand-in must answer op 2 NULL from that entitlement; boot-arg sweetsbreport=1 alone does NOT help. No .ips is written (ReportCrashService AKS sel 142 fails + 'Too many corpses'): disassemble the 24C69 shared cache (ipsw dyld disass) instead.
 Evidence: USR-05 9492bc7; r27-68 netlog-20261216-034347: 0 BlastDoor exits in 11 min vs ~15 on r27-66/67
+
+### L3 · 2026-12-16 03:59 · USR-05/claude · r27-68 (0295B52C) · observed
+terminusd traps (sig 5) right after 'SWEET Sandbox: terminusd privilege 10004 denied' (PRIV_NET_PRIVILEGED_NECP_POLICIES): mpo_priv_grant must grant entitled network privs (com.apple.private.necp.policies/.match, network.statistics, socket-delegate, interface-control, traffic-class) as Sandbox.kext does. Remaining denials (1002 GLOBAL_PROC_INFO, 12010/12011 skywalk observe, 1007 darkboot) did not crash anything.
+Evidence: USR-05 9492bc7; r27-68: 0 terminusd exits
