@@ -542,6 +542,55 @@ sweet_sandboxed_is(pid_t pid)
 	return found;
 }
 
+/*
+ * USR-05 (2026-12-16): processes sandboxed by their signature, not by a syscall. On iOS the Sandbox kext applies
+ * the profile named by an entitlement at exec (com.apple.private.sandbox.profile[:embedded], seatbelt-profiles),
+ * so no op 0/1/30 ever reaches this stand-in and sweet_sandboxed_mark() never sees them. iOS 27.3 BlastDoor
+ * (BlastDoorServer.resume(sandboxID:), BlastDoor/Sandbox.swift) asks sandbox_check(getpid(), NULL, 0) and calls
+ * fatalError("BlastDoor cannot run unsandboxed.") on 0: MessagesBlastDoorService / IDSBlastDoorService died with
+ * EXC_BREAKPOINT (signal 5) on every unpack, 15-20 relaunches and ReportCrashService runs per 20 min. Such a
+ * process now counts as sandboxed for the no-operation check (as ios-redfin 1292 did for seatbelt-profiles).
+ * Boot-arg sweetsbprofile=0 turns this off.
+ */
+static TUNABLE(uint32_t, sweet_sb_profile, "sweetsbprofile", 1);
+static const char *const sweet_sb_profile_ents[] = {
+	"com.apple.private.sandbox.profile:embedded",
+	"com.apple.private.sandbox.profile",
+	"seatbelt-profiles",
+};
+
+static bool
+sweet_sandboxed_by_entitlement(pid_t pid)
+{
+	if (pid <= 0 || !sweet_sb_profile) {
+		return false;
+	}
+	proc_t p = proc_find(pid);
+	if (p == NULL) {
+		return false;
+	}
+	bool found = false;
+	void *ent = sweet_proc_entitlements(p);
+	for (unsigned i = 0; ent != NULL && !found && i < sizeof(sweet_sb_profile_ents) / sizeof(sweet_sb_profile_ents[0]); i++) {
+		void *obj = sweet_entitlements_copy_object(ent, sweet_sb_profile_ents[i]);
+		if (obj != NULL) {
+			osobject_release(obj);
+			found = true;
+		}
+	}
+	proc_rele(p);
+	if (found) {
+		static uint32_t said;
+		if (said < 16) {
+			said++;
+			char name[32];
+			proc_name(pid, name, sizeof(name));
+			printf("SWEET Sandbox: %s[%d] sandboxed (entitlement)\n", name, pid);
+		}
+	}
+	return found;
+}
+
 static int
 sweet_sandbox_check(user_addr_t arg)
 {
@@ -549,7 +598,7 @@ sweet_sandbox_check(user_addr_t arg)
 	if (copyin(arg, args, sizeof(args)) != 0 || args[0] == 0) {
 		return 0;
 	}
-	if (args[2] != 0 || !sweet_sandboxed_is((pid_t)args[1])) {
+	if (args[2] != 0 || !(sweet_sandboxed_is((pid_t)args[1]) || sweet_sandboxed_by_entitlement((pid_t)args[1]))) {
 		return 0;               /* an operation, or not sandboxed: allowed (*result stays 0) */
 	}
 	uint64_t one = 1;
@@ -858,6 +907,32 @@ sweet_sandbox_priv_grant(kauth_cred_t cred __unused, int priv)
 	 */
 	if (priv == PRIV_SKYWALK_REGISTER_USER_PIPE) {
 		return 0;
+	}
+	/*
+	 * USR-05 (2026-12-16): network privileges by entitlement, as the Sandbox kext grants them on iOS. terminusd
+	 * (NetworkRelay) opens an NECP session and asserts it got one: PRIV_NET_PRIVILEGED_NECP_POLICIES denied ->
+	 * EXC_BREAKPOINT (signal 5) right after "terminusd privilege 10004 denied", relaunched every ~15 s at boot.
+	 * Only the entitled process gets each one; everything else is still refused (and logged) below.
+	 */
+	static const struct {
+		int priv;
+		const char *ent;
+	} sweet_priv_ents[] = {
+		{ PRIV_NET_PRIVILEGED_TRAFFIC_CLASS, "com.apple.private.network.traffic-class" },
+		{ PRIV_NET_PRIVILEGED_SOCKET_DELEGATE, "com.apple.private.network.socket-delegate" },
+		{ PRIV_NET_INTERFACE_CONTROL, "com.apple.private.network.interface-control" },
+		{ PRIV_NET_PRIVILEGED_NETWORK_STATISTICS, "com.apple.private.network.statistics" },
+		{ PRIV_NET_PRIVILEGED_NECP_POLICIES, "com.apple.private.necp.policies" },
+		{ PRIV_NET_PRIVILEGED_NECP_MATCH, "com.apple.private.necp.match" },
+	};
+	for (unsigned i = 0; i < sizeof(sweet_priv_ents) / sizeof(sweet_priv_ents[0]); i++) {
+		if (sweet_priv_ents[i].priv == priv) {
+			void *ent = sweet_proc_entitlements(current_proc());
+			if (ent != NULL && sweet_entitlements_bool(ent, sweet_priv_ents[i].ent)) {
+				return 0;
+			}
+			break;
+		}
 	}
 	char name[20];
 	proc_selfname(name, sizeof(name));
