@@ -26,10 +26,13 @@ been run on iOS 27 yet and may need fixes. Update the column when you run one. U
 - **Trace volume.** An unfiltered sweettrace records ~730k kdebug events in 30 s (235 MB) and pulling that raw over
   the USB-Ethernet gadget wedged the link. sweettrace 3 drops scheduler noise by default and `pa trace` pulls an LZ4
   copy. Keep traces short (≤30 s) and do not pass `-A` unless you need every sched event (learning `tooling`).
-- **The USB-Ethernet link can wedge** under heavy bulk-IN (usb L1), even pulling a 27 MB LZ4 trace (rtr-0002,
-  `gpu09-c1`: stuck at 6.9 MB, `tx_busy=1`, link U0). Keep the phone on Wi-Fi: `PA_LINK=wifi pa27 sh 'sctl
-  kern.sweet_usb_reattach 1'` brings USB back in ~15 s. Do **not** use `pa27 to-fastboot` while USB is down: its Wi-Fi
-  path (`sweetctl reboot`) stalls the phone until the owner holds Power + Vol-.
+- **The USB-Ethernet link wedges** about once per 130-470 MB of phone-to-host traffic (usb L1-L3: the host gets one
+  URB error and stops polling bulk IN). Kernels with USB-01 (`kern.sweet_usb_autoreattaches` exists) see it after 3 s
+  and soft-reattach by themselves. The link is back about 10 s after the wedge, and an in-flight `pa27 get` / trace
+  pull usually resumes. On older kernels, keep the phone on Wi-Fi and run
+  `PA_LINK=wifi pa27 sh 'sctl kern.sweet_usb_reattach 1'` by hand. `pa27 to-fastboot` with USB down now tries that
+  reattach first; it only falls back to the Wi-Fi `sweetctl reboot`, which can stall the phone until the owner holds
+  Power + Vol-, when USB stays down.
 - **Scripts must call `pa27`.** A bare `pa` in a script is `~/bin/pa`, the iOS 16 tool; `prof.sh`, `abshots.sh` and
   the other scripts here define `pa()` as this checkout's `tools/agent/pa`.
 - **Screenshots with UBWC.** `pa27 shot` reads garbage from a UBWC-compressed scanout. Set
