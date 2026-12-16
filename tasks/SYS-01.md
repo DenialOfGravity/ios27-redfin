@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | SYS-01/antigravity |
 | Branch | `task/SYS-01` (worktree `~/wt27/SYS-01`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 5/5 (brings Pixel 5 iOS 27.3 to hardware parity with `ios-redfin`: sensors/ALS, charger, Wi-Fi, BT, audio, camera, video, cellular, haptics, NFC, Touch ID) / 5/5 |
@@ -81,3 +81,4 @@ Port the remaining Pixel 5 SM7250 kernel drivers (`xnu/src/bsd/dev/` & `xnu/src/
 
 ## Result log
 - 2026-12-16 01:03 SYS-01/antigravity [r27-56 (7D94AF52)]: read learnings (hid L1, macho L1); inventoried Stage A kernel & userland files from ios-redfin; confirmed Stage A1 (SweetBattery, sweet_charger, sweet_haptic, sweet_motion, sweet_files, sweet_guard, sweet_wakeprof + phone/haptics) has zero Stage C/E deps, while sweet_sensors depends on sweet_adsp QRTR (Stage C) and sweet_loc depends on sweet_bb/qmux (Stage E) / porting Stage A1+A2 kernel drivers and phone/haptics
+- 2026-12-16 01:28 SYS-01/antigravity [r27-58 (448F7830)]: Stage A merged (r27-58, kern.uuid 448F7830-5CAB-3353-917C-35065C068875): SweetBattery real PM7250B fuel gauge (43%, 3868 mV, +214 mA, 27.9 C), sweet_charger (SDP 900 mA ICL / 2000 mA FCC / BCL), sweet_haptic (DRV2624 id 0x3, LRA pulse verified), sweet_motion + 7 SweetHID* sensor personalities (/dev/redwood-motion + backboardd ALS/Orientation/Accel attached; DeviceMotion/SPUTimesync deferred to Stage C), sweet_wakeprof (kern.sweet_wake_opt=123, wake_top/irq_top live), sweet_files (tcp 2223), SweetHaptics.dylib built for arm64e / next: Stage B (Wi-Fi + Bluetooth) or Stage C (Audio + SLPI QRTR sensd + hid-abi26 motion)
