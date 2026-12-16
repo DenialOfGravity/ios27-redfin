@@ -152,6 +152,7 @@ enum SA2Role {
 /* ---- Shared cross-device state (Speaker <-> Actuator haptic decoupling, Codec Receiver <-> Speaker yield) ---- */
 static uint64_t gTicksPerSec;
 
+#define SA2_CODEC_MIC_CHANNELS 4u /* Bottom, Front, Back, hidden Bottom (iOS 27 N51 record route) */
 #define SA2_SPK_BLOCKS    64u
 #define SA2_SPK_AUDIBLE   64
 #define SA2_HAP_ACTIVE    1000
@@ -770,7 +771,7 @@ IOAudio2Device::initRole(SA2Role role)
 		fUID = "Codec";
 		fSampleRate = 48000u;
 		fRingFrames = 16384u;
-		fInStreamID  = 1u; fInChannels  = 1u;
+		fInStreamID  = 1u; fInChannels  = SA2_CODEC_MIC_CHANNELS;
 		fOutStreamID = 2u; fOutChannels = 2u;
 		break;
 	case kRoleBasebandVoice:
@@ -948,6 +949,48 @@ IOAudio2Device::clockTimerCb(thread_call_param_t p0, __unused thread_call_param_
 		self->updateClockLocked(mach_absolute_time());
 	}
 	IOLockUnlock(self->fLock);
+}
+
+/* Read up to frames mono mic samples and interleave them into nch channels. */
+static uint32_t
+sa2_mic_fill(int16_t *dst, uint32_t frames, uint32_t nch, int *peak)
+{
+	int16_t tmp[512];
+	uint32_t total = 0, done = 0;
+	if (nch == 0) {
+		return 0;
+	}
+	while (done < frames) {
+		uint32_t chunk = frames - done;
+		if (chunk > 512u) {
+			chunk = 512u;
+		}
+		uint32_t got = sweet_mic_kernel_read(tmp, chunk);
+		if (got < chunk) {
+			bzero(tmp + got, (size_t)(chunk - got) * sizeof(int16_t));
+		}
+		int16_t *o = dst + (size_t)done * nch;
+		for (uint32_t i = 0; i < chunk; i++) {
+			int16_t v = tmp[i];
+			int a = v < 0 ? -(int)v : (int)v;
+			if (a > *peak) {
+				*peak = a;
+			}
+			for (uint32_t c = 0; c < nch; c++) {
+				o[i * nch + c] = v;
+			}
+		}
+		total += got;
+		done += chunk;
+		if (got < chunk) {
+			/* mic ring drained: the rest of this request stays silent */
+			if (done < frames) {
+				bzero(dst + (size_t)done * nch, (size_t)(frames - done) * nch * sizeof(int16_t));
+			}
+			break;
+		}
+	}
+	return total;
 }
 
 IOReturn
@@ -1353,30 +1396,15 @@ IOAudio2Device::doIO(bool isInput, uint32_t numFrames, uint64_t sampleTime, uint
 			return kIOReturnSuccess;
 		}
 		if (fRole == kRoleCodec) {
-			int16_t *p1 = fInBuf + startFrame;
-			uint32_t got1 = sweet_mic_kernel_read(p1, first);
-			if (got1 < first) {
-				bzero(p1 + got1, (size_t)(first - got1) * sizeof(int16_t));
-			}
-			for (uint32_t i = 0; i < got1; i++) {
-				int v = p1[i] < 0 ? -(int)p1[i] : (int)p1[i];
-				if (v > fMicPeak) {
-					fMicPeak = v;
-				}
-			}
+			/*
+			 * iOS 27 RoutingHandler_Record_N51 refuses the built-in mic route unless
+			 * the Codec exposes >= one input channel per mic sub-port (Bottom/Front/
+			 * Back/hidden Bottom).  Fan the single sweet_mic channel out to all of them.
+			 */
+			uint32_t got1 = sa2_mic_fill(fInBuf + (size_t)startFrame * fInChannels, first, fInChannels, &fMicPeak);
 			uint32_t got2 = 0;
 			if (second > 0) {
-				int16_t *p2 = fInBuf;
-				got2 = sweet_mic_kernel_read(p2, second);
-				if (got2 < second) {
-					bzero(p2 + got2, (size_t)(second - got2) * sizeof(int16_t));
-				}
-				for (uint32_t i = 0; i < got2; i++) {
-					int v = p2[i] < 0 ? -(int)p2[i] : (int)p2[i];
-					if (v > fMicPeak) {
-						fMicPeak = v;
-					}
-				}
+				got2 = sa2_mic_fill(fInBuf, second, fInChannels, &fMicPeak);
 			}
 			fMicFrames += numFrames;
 			fMicHeard += got1 + got2;
