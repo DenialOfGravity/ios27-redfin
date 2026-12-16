@@ -14,3 +14,7 @@ Evidence: GPU-01 r27-41 live SwapEnd dump; USR-03 r27-51 commits 28edc99 & 3b20f
 ### L3 · 2026-12-15 23:49 · DOC/mcp · r27-55 (B371D859) · observed
 kern.sweet_ubwc_disp=1 alone leaves scanout linear (0x237ff, ubwc 0); hardware RGBA UBWC scanout (0x800237ff, MDSS decoder v4, UBWC_STATIC 0x41e, hbb 14) only activates once backboardd starts with HM_UBWC_DISPLAY=1 and allocates new scanout slots (0 MDP UBWC errors). While UBWC scanout is live, pa27 shot outputs hatched "NOT READ: UBWC-compressed" frames because pmem-dump has no UBWC decompress verb; set kern.sweet_ubwc_disp=0 + restart backboardd for raw screenshots, then restore 1 + restart backboardd.
 Evidence: GPU-04 r27-55 netlog-20261215-223245.txt L21859-22075, L30924-31124; gpu04-ubwc-live-1215-233627 vs gpu04-vis-cc-1215-234118
+
+### L4 · 2026-12-16 04:33 · GPU-07/claude · r27-70 (376FC232) · observed
+gpu_display_opp_sync() must not take sweet_gpu_lock when the DCVS thread owns OPP (dcvs_on&1): the display-on ioctl otherwise blocks behind a6_wake (~285 ms), delaying panel-on.
+Evidence: task/GPU-07 1cc1e81 sweet_gpu.c gpu_display_opp_sync
