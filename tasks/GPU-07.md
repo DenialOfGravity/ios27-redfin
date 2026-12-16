@@ -50,3 +50,4 @@ Prevent non-compositor Metal clients (`MercuryPosterExtension`, `WidgetRenderer_
 - Hardware multi-ring preemption (A6xx ring 0 vs ring 1/2) is required to isolate 17 ms single-IB poster draws and proves too invasive for a small `sweet_gpu.c` change without splitting into a dedicated kernel ring-preemption task.
 
 ## Result log
+- 2026-12-16 04:33 GPU-07/claude [r27-70 (376FC232)]: read learnings perf L2-4, hmetal, display, surface. Done: prewake+lock-free opp sync+bg pacing, A/B on r27-70, visual ok, UBWC restored. Next: merge
