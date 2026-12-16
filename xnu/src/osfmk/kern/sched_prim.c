@@ -1065,6 +1065,13 @@ thread_go(
 	assert(ml_get_interrupts_enabled() == false);
 
 	if (thread_unblock(thread, wresult)) {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		extern int sweet_wake_prof;
+		extern void sweet_wake_prof_go(thread_t thread, wait_result_t wr);
+		if (__improbable(sweet_wake_prof)) {
+			sweet_wake_prof_go(thread, wresult);
+		}
+#endif
 #if SCHED_TRACE_THREAD_WAKEUPS
 		backtrace(&thread->thread_wakeup_bt[0],
 		    (sizeof(thread->thread_wakeup_bt) / sizeof(uintptr_t)), NULL,

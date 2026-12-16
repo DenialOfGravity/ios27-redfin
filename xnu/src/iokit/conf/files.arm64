@@ -23,4 +23,5 @@ iokit/Kernel/arm/hid/IOHIDEventServiceQueue.cpp				optional iokitcpp
 iokit/Kernel/arm/hid/IOHIDEventServiceUserClient.cpp			optional iokitcpp
 iokit/Kernel/arm/hid/IOHIDResource.cpp					optional iokitcpp
 iokit/Kernel/arm/SweetFramebuffer.cpp					optional iokitcpp
+iokit/Kernel/arm/SweetBattery.cpp					optional iokitcpp
 

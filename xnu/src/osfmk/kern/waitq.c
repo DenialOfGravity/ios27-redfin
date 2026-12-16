@@ -1410,6 +1410,13 @@ waitq_assert_wait64_locked(waitq_t waitq,
 		}
 
 		waitq_stats_count_wait(waitq);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		extern int sweet_wake_prof;
+		extern void sweet_wake_prof_wait(thread_t thread, event64_t ev);
+		if (__improbable(sweet_wake_prof)) {
+			sweet_wake_prof_wait(thread, wait_event);
+		}
+#endif
 	}
 
 	/* unlock the thread */
