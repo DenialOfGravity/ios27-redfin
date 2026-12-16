@@ -80,3 +80,4 @@ Port the remaining Pixel 5 SM7250 kernel drivers (`xnu/src/bsd/dev/` & `xnu/src/
 - A stage requires owner physical interaction (e.g. unplugged charger run, Wi-Fi/BT pairing, SIM/call test, fingerprint enrollment) — checkpoint `--state blocked` with exact owner instructions.
 
 ## Result log
+- 2026-12-16 01:03 SYS-01/antigravity [r27-56 (7D94AF52)]: read learnings (hid L1, macho L1); inventoried Stage A kernel & userland files from ios-redfin; confirmed Stage A1 (SweetBattery, sweet_charger, sweet_haptic, sweet_motion, sweet_files, sweet_guard, sweet_wakeprof + phone/haptics) has zero Stage C/E deps, while sweet_sensors depends on sweet_adsp QRTR (Stage C) and sweet_loc depends on sweet_bb/qmux (Stage E) / porting Stage A1+A2 kernel drivers and phone/haptics
