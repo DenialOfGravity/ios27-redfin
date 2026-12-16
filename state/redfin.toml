@@ -5,7 +5,7 @@ device = "redfin"
 ios = "27.3 (24C69)"
 adopted = "2026-12-15T22:02:48Z"
 from_dump = "state/snapshots/2026-12-15T2202Z-adopt.dump"
-note = "bootstrapped by state.py adopt; source = \"unknown\" entries need a decision (resolve or retire)"
+note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown\" entry (builds/ios27-userland)"
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
@@ -134,22 +134,22 @@ note = "ssh: never restarted by state.py"
 # Single files. source = PF-relative path of the build output (builds/<target>/<ref>-<sha10>/NAME), agent/stage/..., "stock" (Apple, untouched) or "unknown" (provenance not found: resolve or retire).
 [[file]]
 path = "/System/Library/xpc/launchd.plist"
-source = "unknown"
-sha256 = "53d04ed2b34687947d2dde20e3eb6a387099b53c5291d8b72ef3abd0a93fa3d2"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/System/Library/xpc/launchd.plist"
+sha256 = "93b4b86cf4389b34a170064b610a7dc71876078999b984710e7a2520dd8e5590"
 mode = "644"
 owner = "0:0"
 restart = "reboot"
 
 [[file]]
 path = "/var/local/bin/dash"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/dash"
 sha256 = "65fcd654d27ca3f961ab5195d871686c7fcf2e4043e722b0631b2f39bf9e89da"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/bin/dropbearmulti"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/dropbearmulti"
 sha256 = "ed448e730eaffdf5ef1323b10a1b7e68c68c2524c126fd66c5ae2c34bcf35d90"
 mode = "755"
 owner = "0:0"
@@ -186,84 +186,84 @@ sha = "a220ddda0d"
 
 [[file]]
 path = "/var/local/bin/lsreg"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/lsreg"
 sha256 = "af3f5837ef8fe7f3f603dd76aaac04a5d5a149a4a4de2567dd92b8c05ab51c77"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/bin/oslog"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/oslog"
 sha256 = "c4fc04699e1b86e7e554298c1d6004d9f05e0c5da3471e952ae0ab5ae65eb081"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/bin/pmem-dump"
-source = "scratch/pmem-dump"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/pmem-dump"
 sha256 = "f386d7abfc3999d4e671b1c6ea7a5ef39f2cf29de01c07895dfd6e7b3710bf4c"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/bin/prefs"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/prefs"
 sha256 = "10a99f3039aa7c79cdcc9b0de8bcf00f6205447231757659a56975b429090e82"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/bin/pstack"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/pstack"
 sha256 = "d2475f15f483914aae9adf06090a64b5808a1fd06963b59a7e4f44c6d251311d"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/bin/psx"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/psx"
 sha256 = "e63ab6343e0cda4a4dfbb3fb2f864da56d1beed41690734e94493c38baad5034"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/bin/sctl"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/sctl"
 sha256 = "4f0342c3c049ea0992e32e45efacbef4b7c087d07b71a6bf3e928fd5ffd5ce40"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/bin/toybox"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/toybox"
 sha256 = "ef41ae0e891f508283ae281ff190f8a8e6f198d72696d9ed44af6454a45b5fa9"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/lib/ios27-shims/sweet_backlight_shim.dylib"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/lib/ios27-shims/sweet_backlight_shim.dylib"
 sha256 = "e2a4f13baaa3292e3b7ecbbb23edbe2c63b1f83882c6e768db20e6b7867a1063"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/lib/ios27-shims/sweet_cb_barrier.dylib"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/lib/ios27-shims/sweet_cb_barrier.dylib"
 sha256 = "16c6d68d7fa1d21e7078001b63efe63806018f38b33fc7d103c4e1e2b2be2754"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/lib/ios27-shims/sweet_mad_shim.dylib"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/lib/ios27-shims/sweet_mad_shim.dylib"
 sha256 = "f566cd32d7794a136af8596a279fadc7e46f8f6a8dfacaf1561d4ae329015649"
 mode = "755"
 owner = "0:0"
 
 [[file]]
 path = "/var/local/lib/ios27-shims/sweet_poster_shim.dylib"
-source = "unknown"
+source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/lib/ios27-shims/sweet_poster_shim.dylib"
 sha256 = "9f203ea00d6e7fe6fdde4cec2ff798aa938e3786d9a93452a649232df1aa5213"
 mode = "755"
 owner = "0:0"
