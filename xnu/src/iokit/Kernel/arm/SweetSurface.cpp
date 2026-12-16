@@ -892,9 +892,22 @@ sweet_surface_layout(SweetSurface *s, OSDictionary *props)
 	    strcmp(who, "com.apple.WebKit.WebContent") == 0 ||
 	    strcmp(who, "com.apple.WebKit.GPU") == 0 ||
 	    strcmp(who, "MobileSafari") == 0));
-	if (s->pixelFormat == 0x26424741u || s->pixelFormat == 0x26773372u) {
-		/* iOS 27 lossless formats ('&BGA', '&w3r'): remap to single-plane uncompressed BGRA to avoid CA OOM/SIGBUS. */
+	if (s->pixelFormat == 0x26424741u) {
+		/* iOS 27 lossless BGRA ('&BGA'): remap to single-plane uncompressed BGRA to avoid CA OOM/SIGBUS. */
 		s->pixelFormat = 0x42475241u;
+		s->bytesPerElement = 4;
+		s->elementWidth = 1;
+		s->elementHeight = 1;
+		one_plane = true;
+	} else if (s->pixelFormat == 0x26773372u) {
+		/*
+		 * USR-06: iOS 27 lossless w30r ('&w3r'): strip lossless compression to single-plane uncompressed
+		 * 'w30r' (not 'BGRA'). CA::CG::IOSurfaceContext::create_delegate only overrides CG's 16bpc/64bpp
+		 * format when IOSurfaceGetPixelFormat is 'w30r'/'b3a8'; remapping '&w3r' to 'BGRA' leaves
+		 * drawable->fmt=13 (8 bpp) on a 4-bpp surface, tripping copy_cgimage()'s allocSize >= data_size
+		 * assert (com.apple.WebKit.GPU SIGABRT -> Safari "A problem repeatedly occurred").
+		 */
+		s->pixelFormat = 0x77333072u;
 		s->bytesPerElement = 4;
 		s->elementWidth = 1;
 		s->elementHeight = 1;
