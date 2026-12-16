@@ -54,5 +54,15 @@ def get_pf(default: str = "") -> str:
     return default or os.path.expanduser("~/ios27-redfin-data")
 
 
+def env_pf(*keys: str) -> str:
+    """the first of KEYS (default PF27, PF, P) set in the environment that is not iOS 16's workspace ('' if none).
+    ~/.bashrc / ~/.profile export ios-redfin's PF/P into every shell: never let a tool write there."""
+    for k in keys or ("PF27", "PF", "P"):
+        v = os.environ.get(k, "")
+        if v and not _is_ios16_pf(v):
+            return v
+    return ""
+
+
 def get_wifi_host(default: str = "") -> str:
     return get_env("WIFI_HOST", default)

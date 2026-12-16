@@ -37,7 +37,7 @@ import sys
 import time
 
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.realpath(__file__)))
-from pf_env import get_pf as _get_pf
+from pf_env import get_pf as _get_pf, env_pf as _env_pf
 DEFAULT_PF = _get_pf()
 DEFAULT_LOCK_DIR = '/tmp/pa-locks'
 MAX_TTL_S = 600
@@ -46,7 +46,7 @@ DEFAULT_WAIT_S = 300
 
 
 def pf_dir() -> str:
-    return os.environ.get('PF') or os.environ.get('P') or DEFAULT_PF
+    return _env_pf('PF', 'P') or DEFAULT_PF
 
 
 def lock_dir() -> str:

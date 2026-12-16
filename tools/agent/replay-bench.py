@@ -40,8 +40,10 @@ _s = importlib.util.spec_from_file_location('touch_replay', os.path.join(HERE, '
 tr = importlib.util.module_from_spec(_s)
 _s.loader.exec_module(tr)
 
-P = os.environ.get('P') or sys.exit('replay-bench: $P not set (source tools/agent/pf-env.sh)')
-PA = os.environ.get('PA_BIN', os.path.expanduser('~/bin/pa'))
+sys.path.insert(0, HERE)
+from pf_env import env_pf, get_pf
+P = env_pf('P', 'PF') or get_pf()     # never iOS 16's workspace (~/.bashrc exports it)
+PA = os.environ.get('PA_BIN', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pa'))  # pa27 of this checkout
 HOME_APPS = {'SpringBoard', 'Spotlight'}
 DUMP_EVERY_S = 15.0
 IDLE_MIN_S = 0.9            # a dump (ssh + sctl, ~0.3-0.6 s) only in an idle gap at least this long

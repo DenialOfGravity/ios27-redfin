@@ -12,7 +12,7 @@ steps and sources as `.github/workflows/{shim,userland,metal2,xnu}.yml`; Linux t
 
 ## Use (from `device_bash`)
 
-    cd $HOME/mnt/iOS_Pixel5/agent
+    . tools/agent/pf-env.sh; cd "$PF/agent"          # the iOS 27 workspace (pf-env.sh resolves it)
     ask(){ echo "$2" > inbox/$1.req; for i in $(seq ${3:-60}); do [ -f outbox/$1.out ] && break; sleep 1; done; cat outbox/$1.out 2>/dev/null || echo "no-answer $1"; }
     ask k1-x "build xnu ws-q-quickwins"       # TARGET shim|userland|metal2|xnu, REF branch or commit (default redfin-qol)
 

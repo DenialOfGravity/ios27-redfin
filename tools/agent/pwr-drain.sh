@@ -15,7 +15,7 @@
 set -euo pipefail
 
 . "$(dirname "$(readlink -f "$0")")/pf-env.sh"
-PA=${PA:-$HOME/bin/pa}
+PA=${PA:-$(cd "$(dirname "$(readlink -f "$0")")" && pwd)/pa}
 REMOTE_SCRIPT=/var/tmp/pwr-drain-phone.sh
 REMOTE_PID=/var/tmp/pwr-drain.pid
 REMOTE_META=/var/tmp/pwr-drain.meta

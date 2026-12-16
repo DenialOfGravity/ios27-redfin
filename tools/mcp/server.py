@@ -166,7 +166,7 @@ def _reply_cap_s() -> int:
 
 mcp = MCPServer(
     name="redfin27-mcp",
-    title="Redfin iOS_Pixel5 MCP",
+    title="Redfin iOS 27 MCP",
     description=(
         "OAuth-protected MCP server for redfin-pa, redfin-ctx, docs, screenshots, "
         "sandboxed files, and background builds."
@@ -175,7 +175,12 @@ mcp = MCPServer(
         "Call redfin_guide() first if unfamiliar. Conserve per-turn tool calls: use batch_read(calls=[...]) for "
         "read-only batches (fs_read/fs_search/fs_list/ctx_run/redfin_doc) and batch(calls=[...]) when mixing writes/pa_run/run_shell. Prefer ctx_run(args, root='repo'|'TASK'|'redfin27-build') "
         "over chunked fs_read, and fs_search before fs_read. Pass task='TASK' on pa_run/pa_start_job/pa_shot for "
-        "multi-agent attribution, and use job('status', job_id, wait_s=90) to wait on builds/jobs (never short polls or shell sleep loops)."
+        "multi-agent attribution, and use job('status', job_id, wait_s=90) to wait on builds/jobs (never short polls or shell sleep loops). "
+        "Project rules bind you like every local agent: read redfin_doc('agents') (AGENTS.md) before your first task, "
+        "especially 'Learnings: what to record' and 'Verification levels'. Before working out how something behaves, "
+        "pa_run(['learnings','--grep',RE]) (iOS 27 entries plus the read-only iOS 16 mirror). Close every session with "
+        "pa_run(['learn',TOPIC,TEXT,'--evidence',E]) about how something works (never state like 'X works now'); "
+        "a done/paused/blocked checkpoint is refused without one unless you pass --no-new-learnings WHY."
     ),
     auth_server_provider=provider,
     auth=AuthSettings(
@@ -680,7 +685,7 @@ def _render_login_html(
 <body>
   <div class="card">
     <h1>Authorize redfin27-mcp Access</h1>
-    <p class="sub">Grant an AI client access to iOS_Pixel5 (<code>pa</code>, <code>ctx</code>, files, and builds).</p>
+    <p class="sub">Grant an AI client access to the iOS 27 workspace (<code>pa</code>, <code>ctx</code>, files, and builds).</p>
     {err_html}
     <div class="meta">
       <div><span class="label">Client:</span> <strong>{html.escape(client_name)}</strong></div>
@@ -957,8 +962,12 @@ def redfin_guide() -> str:
             "  Userland env: source ~/ios27-redfin/tools/agent/localbuild/env.sh && export PATH=\"$LBIN:$PATH\"",
             "  Scratch: use root='scratch' (fast ext4), not /tmp or git worktrees.",
             "  Logs: avoid recursive grep over logs/; use pa_run(['klog'|'digest',...]) or fs_search on one file.",
+            "Rules (redfin_doc('agents') = AGENTS.md; same for every agent):",
+            "  Read before you guess: pa_run(['learnings','--grep',RE]) searches iOS 27 + the [iOS 16] mirror (leads, less certain).",
+            "  Learnings explain how things work (prerequisites, ABIs, addresses, cause -> effect), never state; close-out needs one.",
+            "  Say how you verified: human-verified (owner confirmed) > verified (userland, seen from iOS) > verified (driver).",
             "Safety:",
-            "  Session: pa_run(['start','TASK','--agent','<you>'], task='TASK') + ['snap','--short']; finish: ['overlay','drop','TASK'] + ['end','TASK'].",
+            "  Session: pa_run(['start','TASK','--agent','<you>'], task='TASK') + ['snap','--short']; finish: ['learn',...] + ['checkpoint','TASK','...','--state','done|paused'] + ['overlay','drop','TASK'] + ['end','TASK'].",
             "  Never flash ABL/XBL/TZ/modem/firmware or relock bootloader. Pushes checked by tools/hooks/pre-push.",
             "  Flash only via pa_run(['flash-boot',NAME]) after owner runs `pa approve flash-boot NAME`; never fastboot flash.",
         ]

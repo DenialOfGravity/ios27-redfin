@@ -32,27 +32,70 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
 
 ## Task, Learnings & Session Workflow
 
-- **Start every task with `pa27 start <ID> --agent <you>`** (and set `PA_ACTOR=<ID>/<you>`): registers a
-  concurrent session and automatically prints the relevant `docs/learnings/` entries from the task's
-  `Learnings` row. For host-only tasks, still run `pa27 learnings --task <ID>` (or `pa27 learnings` for the
-  index, `pa27 learnings TOPIC`, `--grep RE`) before starting — do not read every file in `docs/learnings/`.
-  Name the entries you read (or "none relevant") in your first `pa27 checkpoint`.
-- **Write learnings as you discover them:** whenever you hit a non-obvious iOS 27.3 quirk, ABI delta, dead
-  end, or root cause, record it immediately with
-  `pa27 learn TOPIC "concise finding" --evidence "command, commit, or image"` (or `--confirm N` /
-  `--contradict N "why"`). Hints are not facts — verify before relying on one.
-- **Checkpoints & merging:** commit WIP on `task/<ID>` in `~/wt27/<ID>` and run
-  `pa27 checkpoint <ID> "done / next"` at milestones. When done, merge `task/<ID>` into `main` (which runs
-  `pa27 merge-check <ID>`), close with `pa27 checkpoint <ID> "merged: ..." --state done`, run `pa27 end <ID>`,
-  and remove the merged worktree (`git worktree remove ~/wt27/<ID> && git branch -d task/<ID>`).
+These rules bind every agent the same way: Claude, Gemini, Antigravity, Codex and remote agents on `redfin27-mcp`
+(`CLAUDE.md` and `GEMINI.md` only import this file). The `pa27` gates below enforce the core of them.
+
+- **Start every task with `pa27 start <ID> --agent <you>`, then `export PA_ACTOR=<ID>/<you>`** in the shell that runs
+  every later `pa27` call. Without it actions, checkpoints and learnings are recorded as `local` and nobody can tell
+  who did what; `pa27` prints a warning on every such call. `pa27 start` registers a concurrent session and prints the
+  learnings named in the task's `Learnings` row. Host-only tasks still start this way.
+- **Read before you guess.** Before working out how a daemon, driver, API, ABI, address or boot step behaves, run
+  `pa27 learnings --grep RE` (and `pa27 learnings TOPIC`): another session may have figured it out already. It
+  searches the iOS 27 entries and the iOS 16.7 mirror in `docs/learnings/ios16/` (tagged `[iOS 16]`). iOS 16 entries
+  are leads, less certain on iOS 27.3: ABIs, struct layouts, daemon prerequisites and our port have changed. Check
+  one before relying on it, then record the iOS 27 result (still holds, or not) as a new entry citing
+  `ios16/TOPIC L<n>`. Name the entries you read (or "none relevant") in your first `pa27 checkpoint`.
+- **Checkpoints & merging:** commit WIP on `task/<ID>` in `~/wt27/<ID>` and run `pa27 checkpoint <ID> "done / next"`
+  at milestones. When done, merge `task/<ID>` into `main` (which runs `pa27 merge-check <ID>`), close with
+  `pa27 checkpoint <ID> "merged: ..." --state done`, run `pa27 end <ID>`, and remove the merged worktree
+  (`git worktree remove ~/wt27/<ID> && git branch -d task/<ID>`).
+- **Close out every session with what you learned.** A checkpoint with `--state done|paused|blocked` is refused unless
+  the task wrote a learning (or a `--contradict`) since its last close-out. Before you stop, ask: what did I not know
+  when I started that the next session would otherwise rediscover? Record it. If there truly was nothing (a docs-only
+  change, say), pass `--no-new-learnings "WHY"`; that reason is kept in the task log.
 - **Diff audit headroom:** `python3 tools/xnu-diff-audit.py --check` enforces structural rebaseability
   (zero deleted stock files, zero uncategorized `other` files, clean `git apply --check`); file count /
   churn / per-file limits are advisory headroom metrics to watch occasionally (not hard caps unless
   `--strict-budgets` is passed).
 
+### Learnings: what to record
+
+A learning explains **how a system or subsystem works**, so a later session can reason with it. It does not track
+state. `pa27 learn` refuses short status lines, and entries that open with what was done ("Fixed", "Ported", "Merged").
+
+- Worth recording: "service X needs Y registered (or file Z present) before it launches, or it crash-loops with ...";
+  "this API/selector takes these parameters / this struct is N bytes with field F at +0x..";
+  "this memory range must never be reclaimed / this zone cannot be written because ..."; "A waits on B, so C hangs";
+  "this log line means ..."; a dead end and why it fails; a tool quirk that cost you time.
+- Not a learning: "sound works now", "haptics verified", "merged task/X", "ported Y". That is state or progress
+  and goes in `pa27 checkpoint`.
+- Lead with the mechanism, name the iOS 27 binary/service/sysctl/address exactly, and give `--evidence` (the command,
+  log, commit or image that shows it). Use `--status inferred|guess` honestly when you did not observe it.
+- When `pa27 learn` lists related entries, `--confirm N` one that says the same thing instead of adding a duplicate,
+  and `--contradict N "why"` one that turned out wrong. Never edit entries, and never edit `docs/learnings/ios16/`.
+
+### Verification levels
+
+Say how each claim was checked, in checkpoints, task logs and reports:
+
+- **human-verified**: the owner confirmed it hands-on (felt the haptic, heard the audio, saw the camera preview).
+  Only the owner's word makes something human-verified; quote or name what they confirmed.
+- **verified (userland)**: seen working from iOS itself: the app, daemon, framework or UI does the thing (a screenshot,
+  `oslog`, `pa27 ui`, an app or API result). This is the preferred agent standard.
+- **verified (driver)**: a kernel probe, sysctl, klog line or register read shows the driver is up. Necessary but not
+  sufficient: SYS-01 reported haptics, camera and torch "verified live" from driver probes, and none of them worked
+  from iOS until SYS-03.
+
+You decide which level is good enough to move to the next step; the owner does not want to check everything by hand.
+Do not call something "working" or "done" at driver level only. Write it as "driver-verified, iOS side unchecked" so
+the next session knows what is left. Ask for a hands-on check (`OWNER ACTION`) only where only a human can judge
+(sound, feel, image quality, pairing with the owner's devices).
+
 ## Docs & Tracking
 
-- `docs/learnings/INDEX.md` — live topic index of hard-won iOS 27.3 bring-up hints (`pa27 learnings`)
+- `docs/learnings/INDEX.md` — live topic index of hard-won iOS 27.3 bring-up hints (`pa27 learnings`);
+  `docs/learnings/README.md` — what a learning is; `docs/learnings/ios16/` — read-only iOS 16.7 mirror
+  (`tools/agent/mirror-ios16-learnings.py`)
 - `docs/ios27-bringup.md` — iOS 27.3 vs 16.7 gap analysis and architecture notes
 - `devices/redfin/device.conf` — subsystem status table
 - `tasks/INDEX.md` — active bring-up roadmap and task list

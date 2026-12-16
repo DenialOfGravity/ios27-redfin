@@ -17,7 +17,7 @@ The phone agent starts the collector by itself, both when the agent starts and w
 Wi-Fi works too: once the collector has seen the phone over USB, it remembers the phone's Wi-Fi address.
 To start it by hand in WSL:
 
-    python3 ~/ios-redfin/tools/agent/sweetmon/collector.py
+    python3 tools/agent/sweetmon/collector.py        # from the ios27-redfin checkout
 
 Then open **http://localhost:8765/** in a Windows browser. WSL2 forwards localhost to Windows by default.
 

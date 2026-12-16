@@ -1,6 +1,6 @@
 #!/bin/bash
 # GPU-01 per-pass profile: HM_TRACE=2 + draw timestamps, a ring dump before/after each scene, pulled to OUT
-export PA_ACTOR=${PA_ACTOR:-GPU-01/claude}
+[ -n "${PA_ACTOR:-}" ] || echo "$(basename "$0"): PA_ACTOR is not set: phone actions will be journalled as 'local'" >&2
 cd ~/ios27-redfin || exit 1
 . "$(dirname "$(readlink -f "$0")")/../pf-env.sh"
 OUT=${OUT:-$P/logs/hmt/${PROF_TAG:-gpu01}-prof-$(date +%m%d-%H%M)}

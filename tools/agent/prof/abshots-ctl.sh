@@ -1,8 +1,8 @@
 #!/bin/bash
 # abshots-ctl.sh (GPU-05) KEY V LABEL: noise control for abshots.sh -- one restart with KEY=V and the display linear, then
 # two App Library screenshots a few seconds apart (same process, same setting): what differs between them is noise.
-export PA_ACTOR=${PA_ACTOR:-GPU-05/claude}
-P=~/bin/pa
+[ -n "${PA_ACTOR:-}" ] || echo "$(basename "$0"): PA_ACTOR is not set: phone actions will be journalled as 'local'" >&2
+P="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)/pa"	# pa27 of this checkout, never ~/bin/pa (iOS 16)
 KEY=$1; V=$2; L=${3:-ctl}
 ENV=/var/local/hmetal/env
 $P state set $ENV:HM_UBWC_DISPLAY 0 --temp | tail -1

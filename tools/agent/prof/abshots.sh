@@ -3,8 +3,8 @@
 # (HM_UBWC_DISPLAY=0, temp: a compressed one cannot be read raw), then per value of /var/local/hmetal/env:KEY a render-
 # server restart and screenshots of home page 1, Control Center and the App Library (logs/shots/LABEL-KEY=V-*.png), and
 # at the end both put back (pa revert) and the server restarted. Compare: abshots-diff.py.
-export PA_ACTOR=${PA_ACTOR:-GPU-05/claude}
-P=~/bin/pa
+[ -n "${PA_ACTOR:-}" ] || echo "$(basename "$0"): PA_ACTOR is not set: phone actions will be journalled as 'local'" >&2
+P="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)/pa"	# pa27 of this checkout, never ~/bin/pa (iOS 16)
 KEY=$1; VALS=$2; L=${3:-ab}
 ENV=/var/local/hmetal/env
 $P state set $ENV:HM_UBWC_DISPLAY 0 --temp | tail -1

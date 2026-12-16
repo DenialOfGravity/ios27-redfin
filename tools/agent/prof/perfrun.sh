@@ -1,15 +1,17 @@
 #!/bin/bash
 # perfrun.sh (GPU-04) "SEL" W.. -- set the GPU counter selection, run each hmbench workload (60 frames), print
 # the counters' deltas per workload (named). Needs hmbench + hmbench.metallib in /var/local/scratch (pa files put).  e.g. perfrun.sh "RBBM:0,SP:0,SP:1,SP:6" W8 W10
-export PA_ACTOR=${PA_ACTOR:-GPU-04/claude}
+T=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)	# tools/agent of this checkout; pa = pa27, never ~/bin/pa (iOS 16)
+PA="$T/pa"
+[ -n "${PA_ACTOR:-}" ] || echo "perfrun: PA_ACTOR is not set: phone actions will be journalled as 'local'" >&2
 SEL=$1; shift
-~/bin/pa mon gpuperf "$SEL" >/dev/null 2>&1
+"$PA" mon gpuperf "$SEL" >/dev/null 2>&1
 for w in "$@"; do
-	out=$(~/bin/pa sh "/var/local/bin/sctl kern.sweet_gpuperf; cd /var/local/scratch && ${HMENV:-} ./hmbench --device hm --only $w --lib /var/local/scratch/hmbench.metallib --frames 60 2>&1 | grep -E '^RESULT  hm'; /var/local/bin/sctl kern.sweet_gpuperf" 2>&1)
-	python3 - "$w" "$out" <<'EOF'
+	out=$("$PA" sh "/var/local/bin/sctl kern.sweet_gpuperf; cd /var/local/scratch && ${HMENV:-} ./hmbench --device hm --only $w --lib /var/local/scratch/hmbench.metallib --frames 60 2>&1 | grep -E '^RESULT  hm'; /var/local/bin/sctl kern.sweet_gpuperf" 2>&1)
+	python3 - "$w" "$out" "$T/sweetmon/a6xx-perfcntrs.json" <<'EOF'
 import sys, re, json
 w, out = sys.argv[1], sys.argv[2]
-g = json.load(open(__import__('os').path.expanduser('~/ios-redfin/tools/agent/sweetmon/a6xx-perfcntrs.json')))['groups']
+g = json.load(open(sys.argv[3]))['groups']
 lines = [l for l in out.splitlines() if l.startswith('kern.sweet_gpuperf')]
 res = [l for l in out.splitlines() if l.startswith('RESULT')]
 def parse(l):
