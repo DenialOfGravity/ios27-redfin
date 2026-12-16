@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | USR-06/antigravity |
 | Branch | `task/USR-06` (worktree `~/wt27/USR-06`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-16 19:09 USR-06/antigravity [r27-80 (7F8B7903)]: read learnings (surface L1, hmetal L2, ios16/metal L5, ios16/display L21, ios16/gpu L26); root-caused Safari WebKit.GPU SIGABRT in CA::CG::IOSurfaceDrawable::copy_cgimage (assert IOSurfaceGetAllocSize >= data_size) to SweetSurface.cpp remapping '&w3r' to 'BGRA' instead of 'w30r'; committed fix on task/USR-06; next: build kernel and boot r27-79
