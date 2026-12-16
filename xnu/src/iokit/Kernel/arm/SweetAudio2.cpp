@@ -1557,7 +1557,7 @@ IOAudio2DeviceUserClient::sendConfigChangeNotif(uint64_t data0)
 	msg.notif.type           = kSA2NotifConfigChange;
 	msg.notif.data[0]        = data0;
 	kern_return_t kr = mach_msg_send_from_kernel_with_options(&msg.hdr, sizeof(msg),
-	    MACH_SEND_TIMEOUT, MACH_MSG_TIMEOUT_NONE);
+	    static_cast<mach_msg_option64_t>(MACH_SEND_TIMEOUT), MACH_MSG_TIMEOUT_NONE);
 	IOLockUnlock(fNotifLock);
 	return kr == MACH_MSG_SUCCESS;
 }
