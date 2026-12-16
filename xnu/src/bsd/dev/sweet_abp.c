@@ -479,22 +479,24 @@ sweet_abp_init(void)
  * iPhone12,3 (D421AP) ships Intel ICE19 (ARI) in libTelephonyUtilDynamic's hardcoded model table,
  * while keeping full Qualcomm QMI support in libBasebandManager.dylib, libBasebandCommandDriversQMI.dylib,
  * and libCommCenterMCommandDrivers.dylib. For CommCenter, CommCenterMobileHelper, and locationd:
- *   1. _TelephonyRadiosGetRadio       (0x1a7e84964) -> mov w0, #9; ret     (Mav20: QMuxPendingRequestLimitCount=100; Mav17=5 returns 0 and stalls QMux!)
+ *   1. _TelephonyRadiosGetRadio       (0x1a7e84964) -> mov w0, #5; ret     (Mav17)
  *   2. _TelephonyRadiosGetRadioVendor (0x1a7e849ac) -> mov w0, #1; ret     (Qualcomm / Maverick)
- *   3. _TelephonyRadiosGetProduct     (0x1a7ec0b3c) -> mov w0, #0x64; ret  (D53gAP / Mav20)
- * And for CommCenter when sweetabp & 2 (fake boot, SBB_REALBOOT off):
- *   4. capabilities::abs::shouldBoot  (0x1cfc873b0) -> mov w0, #0; ret     (skip .bbfw download)
+ *   3. _TelephonyRadiosGetProduct     (0x1a7ec0b3c) -> mov w0, #0x40; ret  (D22AP)
+ * And for CommCenter:
+ *   4. capabilities::radio::QMuxPendingRequestLimitCount (0x1cfca3f00) -> mov w0, #0x32; ret (50; Mav17=5 returns 0!)
+ *   5. capabilities::abs::shouldBoot  (0x1cfc873b0) -> mov w0, #0; ret     (skip .bbfw download when sweetabp & 2)
  */
 
 #define DSC27_GETRADIO_VA       0x1a7e84964ULL
 #define DSC27_GETVENDOR_VA      0x1a7e849acULL
 #define DSC27_GETPRODUCT_VA     0x1a7ec0b3cULL
+#define DSC27_QMUXLIMIT_VA      0x1cfca3f00ULL
 #define DSC27_SHOULDBOOT_VA     0x1cfc873b0ULL
 
 static const uint32_t dsc27_getradio_expect[6] = {
 	0x9021f3e8, 0xf9451108, 0xb100051f, 0x54000081, 0x9021f3e8, 0xb9480500
 };
-static const uint32_t dsc27_getradio_patch[2] = { 0x52800120u, 0xd65f03c0u };   /* mov w0, #9; ret (Mav20) */
+static const uint32_t dsc27_getradio_patch[2] = { 0x528000a0u, 0xd65f03c0u };   /* mov w0, #5; ret (Mav17) */
 
 static const uint32_t dsc27_getvendor_expect[6] = {
 	0x9021f3e8, 0xf9451108, 0xb100051f, 0x54000081, 0x9021f3e8, 0xb9480d00
@@ -504,7 +506,12 @@ static const uint32_t dsc27_getvendor_patch[2] = { 0x52800020u, 0xd65f03c0u };  
 static const uint32_t dsc27_getproduct_expect[6] = {
 	0x9021f208, 0xf9451108, 0xb100051f, 0x54000081, 0x9021f208, 0xb9480100
 };
-static const uint32_t dsc27_getproduct_patch[2] = { 0x52800c80u, 0xd65f03c0u }; /* mov w0, #0x64; ret (D53gAP/Mav20) */
+static const uint32_t dsc27_getproduct_patch[2] = { 0x52800800u, 0xd65f03c0u }; /* mov w0, #0x40; ret (D22AP) */
+
+static const uint32_t dsc27_qmuxlimit_expect[6] = {
+	0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0x900f23c8, 0x912a2108
+};
+static const uint32_t dsc27_qmuxlimit_patch[2] = { 0x52800640u, 0xd65f03c0u };  /* mov w0, #50; ret */
 
 static const uint32_t dsc27_shouldboot_expect[6] = {
 	0xf00f2488, 0x91142108, 0x08dffd08, 0x36000088, 0xf00f2488, 0x39514900 /* pacstrip: ldaprb -> ldarb */
@@ -610,12 +617,16 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 	}
 	uint64_t slide = cache_start - map0;
 
-	/* Select Qualcomm Mav20 (radio=9, vendor=1, product=0x64 D53gAP) instead of D421AP's Intel ICE19 (ARI). */
-	abp_patch_dsc2(p, name, slide, DSC27_GETRADIO_VA, dsc27_getradio_expect, dsc27_getradio_patch, "GetRadio=Mav20");
+	/* Select Qualcomm Mav17 (radio=5, vendor=1, product=0x40 D22AP) instead of D421AP's Intel ICE19 (ARI). */
+	abp_patch_dsc2(p, name, slide, DSC27_GETRADIO_VA, dsc27_getradio_expect, dsc27_getradio_patch, "GetRadio=Mav17");
 	abp_patch_dsc2(p, name, slide, DSC27_GETVENDOR_VA, dsc27_getvendor_expect, dsc27_getvendor_patch, "GetVendor=QMI");
-	abp_patch_dsc2(p, name, slide, DSC27_GETPRODUCT_VA, dsc27_getproduct_expect, dsc27_getproduct_patch, "GetProduct=D53");
+	abp_patch_dsc2(p, name, slide, DSC27_GETPRODUCT_VA, dsc27_getproduct_expect, dsc27_getproduct_patch, "GetProduct=D22");
 
-	if (!is_cc || !(sweet_abp_flags & ABP_BIT_FAKEBOOT)) {
+	if (!is_cc) {
+		return;
+	}
+	abp_patch_dsc2(p, name, slide, DSC27_QMUXLIMIT_VA, dsc27_qmuxlimit_expect, dsc27_qmuxlimit_patch, "QMuxLimit=50");
+	if (!(sweet_abp_flags & ABP_BIT_FAKEBOOT)) {
 		return;
 	}
 	abm_count++;
