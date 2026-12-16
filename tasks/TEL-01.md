@@ -54,3 +54,4 @@ After `SYS-02` (`r27-80`), MobileGestalt resolves `HasBaseband=true`, `BasebandC
 - Migrating to `iPhone13,2` (`D53gAP`) requires rebuilding the live `sda20` rootfs (get explicit owner approval before modifying or replacing `sda20`).
 
 ## Result log
+- 2026-12-17 00:11 TEL-01/antigravity [rtr-0007 (10A42217)]: Started TEL-01 worktree; read learnings cellular L1-L2, ios16/cellular L1-L5, userland L1-L6, display L1-L4 / next: inspect sweet_qmux.c/sweet_abp.c and disassemble libmav_ipc_router_dynamic.dylib
