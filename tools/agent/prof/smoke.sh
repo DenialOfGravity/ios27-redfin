@@ -2,8 +2,8 @@
 # smoke.sh (GPU-05) LABEL: ~12 min of use after a graphics change -- the v4 bench once, the Metal apps (Photos, Camera,
 # Maps, Safari, Settings) opened and closed twice, 15 home-page swipe rounds with Control Center, a sleep/wake; then the
 # kernel log's panic/CRASH counts, the Metal fallback list and the processes that must be up.
-export PA_ACTOR=${PA_ACTOR:-GPU-05/claude}
-PA=${PA_BIN:-$HOME/bin/pa}	# not P: pa reads P (the project folder) from the environment
+[ -n "${PA_ACTOR:-}" ] || echo "$(basename "$0"): PA_ACTOR is not set: phone actions will be journalled as 'local'" >&2
+PA=${PA_BIN:-$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)/pa}	# not P: pa reads P (the project folder) from the environment
 L=${1:-smoke}
 t0=$(date +%s)
 $PA klog --tail 1 2>&1 | grep -iE "panic|crash" | head -2

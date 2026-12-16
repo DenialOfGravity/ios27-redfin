@@ -11,8 +11,8 @@
 #   MOSAIC_SAVE=/tmp/golden.tsv tools/agent/prof/mosaic.sh
 #   MOSAIC_GOLDEN=/tmp/golden.tsv tools/agent/prof/mosaic.sh "HM_UBWC_MEMLESS=1"
 set -euo pipefail
-export PA_ACTOR=${PA_ACTOR:-GPU-09/antigravity}
-PA=${PA_BIN:-$HOME/bin/pa}
+[ -n "${PA_ACTOR:-}" ] || echo "$(basename "$0"): PA_ACTOR is not set: phone actions will be journalled as 'local'" >&2
+PA=${PA_BIN:-$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)/pa}
 BIN=${MOSAIC_BIN:-/var/local/scratch/hmbench}
 LIB=${MOSAIC_LIB:-/var/local/scratch/hmbench.metallib}
 SZ=${MOSAIC_SIZE:-360x640}

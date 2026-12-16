@@ -1,9 +1,9 @@
 # g9-diff.py A B: per screen max/mean abs diff and pixels >2, full and without the status bar (top 150 rows)
-import sys,numpy as np
+import os,sys,numpy as np
 from PIL import Image
-P='/sessions/'  # unused
-import os
-base=os.path.expanduser('~/mnt/iOS_Pixel5/logs/bench/')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pf_env import get_pf  # the iOS 27 workspace (never iOS 16's)
+base=os.path.join(get_pf(), 'logs', 'bench', '')
 for s in ('settings','cc','home','safari','photos'):
     fa=base+f'p4-g9-{sys.argv[1]}-{s}.png'; fb=base+f'p4-g9-{sys.argv[2]}-{s}.png'
     if not (os.path.exists(fa) and os.path.exists(fb)): print(s,'missing');continue

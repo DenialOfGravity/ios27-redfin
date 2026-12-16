@@ -166,7 +166,7 @@ def _reply_cap_s() -> int:
 
 mcp = MCPServer(
     name="redfin27-mcp",
-    title="Redfin iOS_Pixel5 MCP",
+    title="Redfin iOS 27 MCP",
     description=(
         "OAuth-protected MCP server for redfin-pa, redfin-ctx, docs, screenshots, "
         "sandboxed files, and background builds."
@@ -680,7 +680,7 @@ def _render_login_html(
 <body>
   <div class="card">
     <h1>Authorize redfin27-mcp Access</h1>
-    <p class="sub">Grant an AI client access to iOS_Pixel5 (<code>pa</code>, <code>ctx</code>, files, and builds).</p>
+    <p class="sub">Grant an AI client access to the iOS 27 workspace (<code>pa</code>, <code>ctx</code>, files, and builds).</p>
     {err_html}
     <div class="meta">
       <div><span class="label">Client:</span> <strong>{html.escape(client_name)}</strong></div>
