@@ -31,6 +31,7 @@
 #include <kern/locks.h>
 #include <kern/misc_protos.h>
 #include <kern/policy_internal.h>
+#include <kern/recount.h>
 #include <os/atomic_private.h>
 
 struct proc;
@@ -480,6 +481,24 @@ sweet_ui_rebal_log(void)
 	}
 	printf("SWEET UI: rebal 5s: hold set %u ran-on-target %u ran-elsewhere %u cleared-on-block %u | pull sent %u "
 	    "landed-big %u | mode %d | requeued %u expired %u\n", s[0], s[1], s[2], s[3], s[5], s[6], sweet_ui_rebal, s[4], s[7]);
+}
+
+/*
+ * GPU-09 (ios-redfin 0961): idle time of one CPU (mach absolute time) for the SWEET CPUFREQ busy % and the DVFS
+ * governor (bsd/dev/sweet_cpufreq.c); 0 if the CPU does not exist. Until GPU-09 only sweet_krn04_stubs.c's weak
+ * stub existed (always 0), so every "SWEET CPUFREQ: busy" line read 0 and cf_gov_tick saw no load.
+ */
+uint64_t sweet_cpu_idle_abs(int cpu);
+uint64_t
+sweet_cpu_idle_abs(int cpu)
+{
+	if (cpu < 0 || cpu >= MAX_SCHED_CPUS || processor_array[cpu] == PROCESSOR_NULL) {
+		return 0;
+	}
+	struct recount_usage usage = { 0 };
+	uint64_t idle = 0;
+	recount_processor_usage(&processor_array[cpu]->pr_recount, &usage, &idle);
+	return idle;
 }
 
 void sweet_ui_bigcore_log(void);
