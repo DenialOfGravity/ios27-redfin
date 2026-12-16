@@ -13,6 +13,10 @@
  *  16  equal-priority preemption of untagged threads on CPU6/7
  *  32  hakios.metal.defer* tagged as display class
  *  64  SpringBoard & TASK_FOREGROUND_APPLICATION main thread (class 3, app main)
+ * 128  (GPU-09, with 64) app main = SpringBoard's main thread only. On iOS 27.3 RunningBoard gives darwin role
+ *      TASK_FOREGROUND_APPLICATION to many UI-hosting extensions and daemons too (MercuryPosterExtension and the other
+ *      poster extensions, WidgetRenderer, InputUI, AccessibilityUIServer, kbd, systemstatusd, ...), so bit 64 alone
+ *      puts their main threads on CPU6/7 next to backboardd's display / render-server threads.
  */
 
 #include <pexpert/arm64/board_config.h>
@@ -196,7 +200,8 @@ sweet_ui_appmain_task_locked(task_t task, const char *why, bool sweep)
 	const char *name = bp != NULL ? proc_name_address((struct proc *)bp) : "?";
 	int role = task->effective_policy.tep_role;
 	bool want = (mode & 64) && task->active && bp != NULL &&
-	    (role == TASK_FOREGROUND_APPLICATION || strncmp(name, "SpringBoard", sizeof("SpringBoard")) == 0);
+	    ((role == TASK_FOREGROUND_APPLICATION && !(mode & 128)) ||
+	    strncmp(name, "SpringBoard", sizeof("SpringBoard")) == 0);
 	bool first = true;
 	thread_t t;
 	queue_iterate(&task->threads, t, thread_t, task_threads) {
