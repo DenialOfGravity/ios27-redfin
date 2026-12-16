@@ -474,35 +474,103 @@ sweet_abp_init(void)
 	sweet_abp_apply(on);
 }
 
-/* ---- fake boot: capabilities::bb::abm::shouldBoot() -> 0 in CommCenter ---- */
+/* ---- SYS-02 / 1061: iOS 27.3 (24C69 iPhone12,3) dyld shared cache baseband patches ----
+ *
+ * iPhone12,3 (D421AP) ships Intel ICE19 (ARI) in libTelephonyUtilDynamic's hardcoded model table,
+ * while keeping full Qualcomm QMI support in libBasebandManager.dylib, libBasebandCommandDriversQMI.dylib,
+ * and libCommCenterMCommandDrivers.dylib. For CommCenter, CommCenterMobileHelper, and locationd:
+ *   1. _TelephonyRadiosGetRadio       (0x1a7e84964) -> mov w0, #5; ret     (Mav17)
+ *   2. _TelephonyRadiosGetRadioVendor (0x1a7e849ac) -> mov w0, #1; ret     (Qualcomm / Maverick)
+ *   3. _TelephonyRadiosGetProduct     (0x1a7ec0b3c) -> mov w0, #0x40; ret  (D22AP)
+ * And for CommCenter when sweetabp & 2 (fake boot, SBB_REALBOOT off):
+ *   4. capabilities::abs::shouldBoot  (0x1cfc873b0) -> mov w0, #0; ret     (skip .bbfw download)
+ */
 
-#define ABM_SHOULDBOOT_VA       0x1ae1df4a8ULL          /* unslid cache VA, iOS 16.7 20H392 iPhone10,3 */
-#define ABM_PATCH_WORD          6                        /* 0x1ae1df4c0: mov w0, #0x1 */
-#define ABM_INSN_RET1           0x52800020u
-#define ABM_INSN_RET0           0x52800000u
-static const uint32_t abm_expect[10] = {
-	0xa9bf7bfd,     /* stp fp, lr, [sp, #-0x10]! */
-	0x910003fd,     /* mov fp, sp */
-	0xf019f5c8,     /* adrp x8, sOnce@page */
-	0xf9421908,     /* ldr x8, [x8, #0x430] */
-	0xb100051f,     /* cmn x8, #1 */
-	0x54000081,     /* b.ne +0x10 (dispatch_once) */
-	0x52800020,     /* mov w0, #1   <- becomes mov w0, #0 */
-	0xa8c17bfd,     /* ldp fp, lr, [sp], #0x10 */
-	0xd65f03c0,     /* ret */
-	0xf019f5c0,     /* adrp x0, sOnce@page */
+#define DSC27_GETRADIO_VA       0x1a7e84964ULL
+#define DSC27_GETVENDOR_VA      0x1a7e849acULL
+#define DSC27_GETPRODUCT_VA     0x1a7ec0b3cULL
+#define DSC27_SHOULDBOOT_VA     0x1cfc873b0ULL
+
+static const uint32_t dsc27_getradio_expect[6] = {
+	0x9021f3e8, 0xf9451108, 0xb100051f, 0x54000081, 0x9021f3e8, 0xb9480500
 };
+static const uint32_t dsc27_getradio_patch[2] = { 0x528000a0u, 0xd65f03c0u };   /* mov w0, #5; ret */
+
+static const uint32_t dsc27_getvendor_expect[6] = {
+	0x9021f3e8, 0xf9451108, 0xb100051f, 0x54000081, 0x9021f3e8, 0xb9480d00
+};
+static const uint32_t dsc27_getvendor_patch[2] = { 0x52800020u, 0xd65f03c0u };  /* mov w0, #1; ret */
+
+static const uint32_t dsc27_getproduct_expect[6] = {
+	0x9021f208, 0xf9451108, 0xb100051f, 0x54000081, 0x9021f208, 0xb9480100
+};
+static const uint32_t dsc27_getproduct_patch[2] = { 0x52800800u, 0xd65f03c0u }; /* mov w0, #0x40; ret */
+
+static const uint32_t dsc27_shouldboot_expect[6] = {
+	0xf00f2488, 0x91142108, 0x08dffd08, 0x36000088, 0xf00f2488, 0x39514900 /* pacstrip: ldaprb -> ldarb */
+};
+static const uint32_t dsc27_shouldboot_patch[2] = { 0x52800000u, 0xd65f03c0u }; /* mov w0, #0; ret */
 
 static int abm_state;                   /* 0 never tried, 1 patched, 2 already patched, 3 skipped (1071 real boot), < 0 failed step */
 static uint32_t abm_skipped;
 static int abm_pid;
 static uint32_t abm_count;
 
-static void
-abm_words(const char *what, const uint32_t *w)
+static int
+abp_patch_dsc2(proc_t p, const char *who, uint64_t slide, uint64_t unslid_va,
+    const uint32_t expect[6], const uint32_t patch[2], const char *label)
 {
-	printf("SWEET ABP: fake boot: %s %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n", what,
-	    w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9]);
+	int pid = proc_selfpid();
+	uint64_t fn = unslid_va + slide;
+	uint32_t w[6], back[2] = { 0, 0 };
+
+	if (copyin((user_addr_t)fn, w, sizeof(w))) {
+		printf("SWEET ABP: %s pid %d: cannot read %s at 0x%llx: refused\n", who, pid, label, fn);
+		return -3;
+	}
+	bool already = (w[0] == patch[0] && w[1] == patch[1]);
+	bool matched = true;
+	for (int i = 0; i < 6; i++) {
+		if (w[i] != expect[i] && !(i < 2 && already)) {
+			matched = false;
+		}
+	}
+	if (!matched) {
+		printf("SWEET ABP: %s pid %d: %s at 0x%llx differs (%08x %08x %08x %08x): refused\n",
+		    who, pid, label, fn, w[0], w[1], w[2], w[3]);
+		return -4;
+	}
+	if (already) {
+		return 2;
+	}
+	if (!cs_allow_invalid(p)) {
+		printf("SWEET ABP: %s pid %d: %s cs_allow_invalid refused\n", who, pid, label);
+		return -5;
+	}
+	vm_map_t map = current_map();
+	uint64_t pmask = (uint64_t)vm_map_page_mask(map);
+	uint64_t pg = fn & ~pmask;
+	uint64_t pend = ((fn + 8 - 1) & ~pmask) + pmask + 1;
+	kern_return_t kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+	if (kr != KERN_SUCCESS) {
+		printf("SWEET ABP: %s pid %d: %s vm_protect(COPY|rw) 0x%llx failed (%d)\n", who, pid, label, pg, kr);
+		return -6;
+	}
+	int ce = copyout(patch, (user_addr_t)fn, 8);
+	kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+	if (ce || kr != KERN_SUCCESS) {
+		printf("SWEET ABP: %s pid %d: %s write %d / vm_protect(r-x) %d failed\n", who, pid, label, ce, kr);
+		return -7;
+	}
+	vm_machine_attribute_val_t v = MATTR_VAL_CACHE_SYNC;
+	kr = mach_vm_machine_attribute(map, fn, 8, MATTR_CACHE, &v);
+	if (copyin((user_addr_t)fn, back, sizeof(back)) || back[0] != patch[0] || back[1] != patch[1]) {
+		printf("SWEET ABP: %s pid %d: %s read-back %08x %08x mismatch\n", who, pid, label, back[0], back[1]);
+		return -8;
+	}
+	printf("SWEET ABP: %s pid %d: patched %s at 0x%llx (%08x %08x, cache sync %d)\n",
+	    who, pid, label, fn, back[0], back[1], kr);
+	return 1;
 }
 
 void
@@ -510,101 +578,56 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 {
 	proc_t p = (proc_t)pv;
 	char name[32];
-	if (!(sweet_abp_flags & ABP_BIT_FAKEBOOT) || cache_start == 0) {
+	if (!(sweet_abp_flags & (ABP_BIT_SERVICES | ABP_BIT_FAKEBOOT)) || cache_start == 0) {
 		return;
 	}
 	proc_selfname(name, (int)sizeof(name));
-	if (strcmp(name, "CommCenter") != 0) {
-		return;
-	}
-	if (sweet_bb & SBB_REALBOOT) {  /* 1071: real ABM boot: no page patch */
-		if (abm_skipped++ < 4) {
-			printf("SWEET ABM: CommCenter pid %d: shouldBoot() left alone (sweetbb & 0x40, real boot)\n", proc_selfpid());
-		}
-		abm_state = 3;
+	bool is_cc = (strcmp(name, "CommCenter") == 0);
+	bool is_telephony = is_cc || (strcmp(name, "CommCenterMobileHelper") == 0) || (strcmp(name, "locationd") == 0);
+	if (!is_telephony) {
 		return;
 	}
 	int pid = proc_selfpid();
 	uint8_t hdr[0x20];
 	uint64_t map0 = 0;
-	uint32_t w[10], back = 0;
-	int st = 0;
-	kern_return_t kr = KERN_SUCCESS;
-	abm_count++;
 	if (copyin((user_addr_t)cache_start, hdr, sizeof(hdr)) || memcmp(hdr, "dyld_v1", 7) != 0) {
-		printf("SWEET ABP: fake boot: pid %d: no dyld cache header at 0x%llx: refused\n", pid, cache_start);
-		st = -1;
-		goto out;
+		printf("SWEET ABP: %s pid %d: no dyld cache header at 0x%llx: refused\n", name, pid, cache_start);
+		if (is_cc) {
+			abm_state = -1;
+			abm_pid = pid;
+		}
+		return;
 	}
 	uint32_t moff;
 	memcpy(&moff, hdr + 0x10, sizeof(moff));
 	if (moff < 0x18 || moff > 0x1000 || copyin((user_addr_t)(cache_start + moff), &map0, sizeof(map0))) {
-		printf("SWEET ABP: fake boot: pid %d: bad mapping offset 0x%x: refused\n", pid, moff);
-		st = -2;
-		goto out;
+		printf("SWEET ABP: %s pid %d: bad mapping offset 0x%x: refused\n", name, pid, moff);
+		if (is_cc) {
+			abm_state = -2;
+			abm_pid = pid;
+		}
+		return;
 	}
 	uint64_t slide = cache_start - map0;
-	uint64_t fn = ABM_SHOULDBOOT_VA + slide;
-	if (copyin((user_addr_t)fn, w, sizeof(w))) {
-		printf("SWEET ABP: fake boot: pid %d: cannot read shouldBoot at 0x%llx (slide 0x%llx): refused\n", pid, fn, slide);
-		st = -3;
-		goto out;
+
+	/* Select Qualcomm Mav17 (radio=5, vendor=1, product=0x40 D22AP) instead of D421AP's Intel ICE19 (ARI). */
+	abp_patch_dsc2(p, name, slide, DSC27_GETRADIO_VA, dsc27_getradio_expect, dsc27_getradio_patch, "GetRadio=Mav17");
+	abp_patch_dsc2(p, name, slide, DSC27_GETVENDOR_VA, dsc27_getvendor_expect, dsc27_getvendor_patch, "GetVendor=QMI");
+	abp_patch_dsc2(p, name, slide, DSC27_GETPRODUCT_VA, dsc27_getproduct_expect, dsc27_getproduct_patch, "GetProduct=D22");
+
+	if (!is_cc || !(sweet_abp_flags & ABP_BIT_FAKEBOOT)) {
+		return;
 	}
-	bool same = true;
-	for (int i = 0; i < 10; i++) {
-		if (w[i] != abm_expect[i] && !(i == ABM_PATCH_WORD && w[i] == ABM_INSN_RET0)) {
-			same = false;
+	abm_count++;
+	if (sweet_bb & SBB_REALBOOT) {
+		if (abm_skipped++ < 4) {
+			printf("SWEET ABM: CommCenter pid %d: shouldBoot() left alone (sweetbb & 0x40, real boot)\n", pid);
 		}
+		abm_state = 3;
+		abm_pid = pid;
+		return;
 	}
-	if (!same) {
-		printf("SWEET ABP: fake boot: pid %d: shouldBoot at 0x%llx (cache 0x%llx, slide 0x%llx) differs: refused\n",
-		    pid, fn, cache_start, slide);
-		abm_words("found   ", w);
-		abm_words("expected", abm_expect);
-		st = -4;
-		goto out;
-	}
-	if (w[ABM_PATCH_WORD] == ABM_INSN_RET0) {
-		printf("SWEET ABP: fake boot: pid %d: shouldBoot at 0x%llx already returns 0\n", pid, fn);
-		st = 2;
-		goto out;
-	}
-	if (!cs_allow_invalid(p)) {
-		printf("SWEET ABP: fake boot: pid %d: cs_allow_invalid refused: refused\n", pid);
-		st = -5;
-		goto out;
-	}
-	vm_map_t map = current_map();
-	uint64_t pmask = (uint64_t)vm_map_page_mask(map);
-	uint64_t pg = (fn + 4 * ABM_PATCH_WORD) & ~pmask;
-	uint64_t pend = pg + pmask + 1;
-	kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-	if (kr != KERN_SUCCESS) {
-		printf("SWEET ABP: fake boot: pid %d: vm_protect(COPY|rw) of 0x%llx failed (%d)\n", pid, pg, kr);
-		st = -6;
-		goto out;
-	}
-	uint32_t ret0 = ABM_INSN_RET0;
-	int ce = copyout(&ret0, (user_addr_t)(fn + 4 * ABM_PATCH_WORD), sizeof(ret0));
-	kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
-	if (ce || kr != KERN_SUCCESS) {
-		printf("SWEET ABP: fake boot: pid %d: write %d / vm_protect(r-x) %d failed\n", pid, ce, kr);
-		st = -7;
-		goto out;
-	}
-	vm_machine_attribute_val_t v = MATTR_VAL_CACHE_SYNC;
-	kr = mach_vm_machine_attribute(map, fn + 4 * ABM_PATCH_WORD, 4, MATTR_CACHE, &v);
-	if (copyin((user_addr_t)(fn + 4 * ABM_PATCH_WORD), &back, sizeof(back)) || back != ABM_INSN_RET0) {
-		printf("SWEET ABP: fake boot: pid %d: read-back 0x%08x: patch not in place\n", pid, back);
-		st = -8;
-		goto out;
-	}
-	printf("SWEET ABP: fake boot: pid %d CommCenter: shouldBoot() at 0x%llx (cache 0x%llx, slide 0x%llx) now returns 0 "
-	    "(word 0x%llx 0x%08x -> 0x%08x, private copy of page 0x%llx, cache sync %d, csflags 0x%llx)\n", pid, fn, cache_start,
-	    slide, fn + 4 * ABM_PATCH_WORD, ABM_INSN_RET1, back, pg, kr, (unsigned long long)proc_getcsflags(p));
-	st = 1;
-out:
-	abm_state = st;
+	abm_state = abp_patch_dsc2(p, name, slide, DSC27_SHOULDBOOT_VA, dsc27_shouldboot_expect, dsc27_shouldboot_patch, "shouldBoot=0");
 	abm_pid = pid;
 }
 

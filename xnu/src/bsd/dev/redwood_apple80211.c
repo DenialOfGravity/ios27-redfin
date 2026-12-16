@@ -139,7 +139,7 @@ struct apple80211_scan_request {
 	uint32_t short_ssid, unused_3;
 };
 
-/* SCAN_RESULT (11) and CURRENT_NETWORK (103): 1164 bytes */
+/* SCAN_RESULT (11) and CURRENT_NETWORK (103): 2280 bytes on iOS 27 (was 1164 on iOS 16.5) */
 struct apple80211_scan_result {
 	uint32_t version;
 	struct apple80211_channel channel;
@@ -153,7 +153,10 @@ struct apple80211_scan_result {
 	uint32_t age_ms;
 	uint8_t flags, unused_2;
 	uint16_t elements_length;               /* comes in as the room there is */
-	uint8_t elements[1024];
+	uint8_t elements[2048];
+	uint8_t reserved_27[0x8d0 - (0x8c + 2048)];
+	uint64_t timestamp;                     /* +0x8d0: CLOCK_MONOTONIC_RAW ns (CoreWiFi CWFScanResult age) */
+	uint8_t tail_27[0x8e8 - 0x8d8];
 };
 
 /* ASSOCIATE (20): 592 bytes; of what follows the key (the RSN element wifid built, flags) nothing is used */
@@ -201,12 +204,12 @@ struct apple80211_rssi_changed {
 	uint8_t has_beacons, has_firmware_counts, unused_2[2];
 	uint32_t firmware_tx_fail, firmware_tx_retrans, firmware_tx_frames;
 	uint32_t tx_rate, tx_fallback_rate, rx_rate;    /* Mbit/s */
-	uint8_t rest[0xb4 - 0x4c];
+	uint8_t rest[0x250 - 0x4c];                     /* iOS 27.3 CoreWiFi expects 592 (0x250) bytes (was 0xb4 on iOS 16.5) */
 };
 
-_Static_assert(sizeof(struct apple80211_rssi_changed) == 0xb4 && offsetof(struct apple80211_rssi_changed, tx_fail) == 0x14 &&
+_Static_assert(sizeof(struct apple80211_rssi_changed) == 0x250 && offsetof(struct apple80211_rssi_changed, tx_fail) == 0x14 &&
     offsetof(struct apple80211_rssi_changed, has_beacons) == 0x30 && offsetof(struct apple80211_rssi_changed, tx_rate) == 0x40,
-    "the RSSI event as iOS 16.5 reads it");
+    "the RSSI event as iOS 27.3 CoreWiFi reads it");
 _Static_assert(sizeof(struct apple80211_assoc) == 592 && offsetof(struct apple80211_assoc, key) == 0x48,
     "the association request as iOS 16.5 has it");
 _Static_assert(sizeof(struct apple80211_link_changed) == 32 && offsetof(struct apple80211_link_changed, reason) == 0x14,
@@ -217,9 +220,10 @@ _Static_assert(sizeof(struct apple80211_channels_info) == 10016 && offsetof(stru
 _Static_assert(sizeof(struct apple80211_scan_request) == 5456 && offsetof(struct apple80211_scan_request, channels) == 0x48 &&
     offsetof(struct apple80211_scan_request, flags) == 0x1308 && offsetof(struct apple80211_scan_request, names) == 0x1318,
     "the scan request as iOS 16.5 has it");
-_Static_assert(sizeof(struct apple80211_scan_result) == 1164 && offsetof(struct apple80211_scan_result, ssid_length) == 0x60 &&
-    offsetof(struct apple80211_scan_result, age_ms) == 0x84 && offsetof(struct apple80211_scan_result, elements) == 0x8c,
-    "a scan's result as iOS 16.5 has it");
+_Static_assert(sizeof(struct apple80211_scan_result) == 2280 && offsetof(struct apple80211_scan_result, ssid_length) == 0x60 &&
+    offsetof(struct apple80211_scan_result, age_ms) == 0x84 && offsetof(struct apple80211_scan_result, elements) == 0x8c &&
+    offsetof(struct apple80211_scan_result, timestamp) == 0x8d0,
+    "a scan's result as iOS 27.3 IO80211 reads it");
 
 /* Apple80211's events (APPLE80211_M_...) */
 /* TEL-08: Apple80211 SoftAP / virtual interface / hostapd layouts (verified against iOS 16.7 IO80211 & hostapd) */
@@ -426,8 +430,8 @@ give_network(const struct apple80211req *request, const struct redwood_sta_bss *
 	if (result == NULL) {
 		return ENOMEM;
 	}
-	if (request->req_len >= sizeof(*result) && copyin(request->req_data, result, offsetof(struct apple80211_scan_result,
-	    elements)) == 0) {
+	if (request->req_len >= offsetof(struct apple80211_scan_result, elements) &&
+	    copyin(request->req_data, result, offsetof(struct apple80211_scan_result, elements)) == 0) {
 		asked_room = result->elements_length;
 		room = result->elements_length < room ? result->elements_length : room;
 	}
@@ -446,6 +450,12 @@ give_network(const struct apple80211req *request, const struct redwood_sta_bss *
 	result->ssid_length = bss->ssid_length;
 	memcpy(result->ssid, bss->ssid, bss->ssid_length);
 	result->age_ms = bss->age_ms;
+	{
+		uint64_t now_ns = 0, age_ns = (uint64_t)bss->age_ms * NSEC_PER_MSEC;
+
+		absolutetime_to_nanoseconds(mach_continuous_time(), &now_ns);
+		result->timestamp = now_ns > age_ns ? now_ns - age_ns : now_ns;
+	}
 	result->elements_length = (uint16_t)(bss->elements_length <= room ? bss->elements_length : 0);
 	memcpy(result->elements, bss->elements, result->elements_length);
 	/* 0188: what the caller had room for and what it got (once a scan; drops up to 10 times a run) */
@@ -635,6 +645,18 @@ get(struct apple80211req *request)
 		request->req_val = state->phase == REDWOOD_STA_JOINED ? 4 : state->phase == REDWOOD_STA_JOINING ? 2 :
 		    state->phase == REDWOOD_STA_SCANNING ? 1 : 0;
 		break;
+	case 14: {                              /* PHY_MODE: supported (11a/b/g/n/ac) and active mode */
+		struct {
+			uint32_t version, supported, active;
+		} answer = {
+			.version = 1,
+			.supported = 0x9e,      /* 11a | 11b | 11g | 11n | 11ac */
+			.active = state->phase == REDWOOD_STA_JOINED ? (state->bss.frequency >= 5000 ? 0x80 : 0x10) : 0,
+		};
+
+		error = give(request, &answer, sizeof(answer));
+		break;
+	}
 	case 1:                                 /* its name; the length goes back in the request */
 		if (state->phase != REDWOOD_STA_JOINED) {
 			error = ENXIO;
@@ -890,6 +912,8 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 		snprintf(said, said_size, " (virt delete)");
 		return sweet_wlan_ap_delete();
 	}
+	case 564:                               /* NET-02: _Apple80211FilterMonitoringEvent (33B event mask); refusing skips SCDynamicStoreCreate in wifid */
+		return accepting() ? 0 : EOPNOTSUPP;
 	case 383: {                             /* 0188: not built; its first 64 bytes once a run, to learn what it is */
 		static bool shown;
 		uint8_t head[64];

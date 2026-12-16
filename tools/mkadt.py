@@ -364,9 +364,11 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
     ])
 
     product_props = d421ap_product(adt_path)
-    # Explicitly disable exclaves on SM7250 (no SPTM/exclaves hardware).
+    # Explicitly disable exclaves on SM7250 (no SPTM/exclaves hardware), and
+    # override baseband-chipset from D421AP's 'ice19' (Intel ARI) to 'mav17'
+    # (Qualcomm QMI) so MobileGestalt / locationd / CommCenter match SweetABP/QMUX.
     if product_props is not None:
-        _over = {'exclaves-enabled': u32(0), 'has-exclaves': u32(0)}
+        _over = {'exclaves-enabled': u32(0), 'has-exclaves': u32(0), 'baseband-chipset': cstr('mav17')}
         product_props = [(k, _over.get(k, v)) for k, v in product_props]
         _keys = {k for k, _ in product_props}
         for _k, _v in _over.items():

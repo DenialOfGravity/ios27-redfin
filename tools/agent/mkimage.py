@@ -215,6 +215,20 @@ def main():
                 cam.props = [p for p in cam.props if p[0] != 'flash'] + [('flash', 0, struct.pack('<I', 1))]
                 adt = adtlib.serialize(root)
                 adt_note = (adt_note + '; ' if adt_note else 'ADT edit     ') + '/product/camera flash=1 (MKIMAGE_ADT_FLASH=1)'
+        bb_chip = os.environ.get('MKIMAGE_ADT_BB', '').strip()
+        if bb_chip:
+            # SYS-02: override /product/baseband-chipset (e.g. ice19 -> mav17) so MobileGestalt/locationd/CommCenter match SweetABP/QMUX.
+            sys.path.insert(0, mp_dir)
+            import adt as adtlib
+            root, _ = adtlib.parse(adt)
+            prod = next((c for c in root.children if c.name == 'product'), None)
+            if prod is None:
+                die('MKIMAGE_ADT_BB: the base ADT has no /product')
+            want = bb_chip.encode('ascii') + b'\0'
+            if prod.prop('baseband-chipset') != want:
+                prod.props = [p for p in prod.props if p[0] != 'baseband-chipset'] + [('baseband-chipset', 0, want)]
+                adt = adtlib.serialize(root)
+                adt_note = (adt_note + '; ' if adt_note else 'ADT edit     ') + f'/product/baseband-chipset={bb_chip} (MKIMAGE_ADT_BB={bb_chip})'
         adt_override = os.environ.get('MKIMAGE_ADT', '').strip()
         if adt_override:
             adt_p = os.path.expanduser(adt_override)
