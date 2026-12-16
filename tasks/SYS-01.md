@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | SYS-01/antigravity |
 | Branch | `task/SYS-01` (worktree `~/wt27/SYS-01`) |
 | Priority | tier 2 of 4 |
@@ -89,3 +89,4 @@ Port the remaining Pixel 5 SM7250 kernel drivers (`xnu/src/bsd/dev/` & `xnu/src/
 - 2026-12-16 02:00 SYS-01/antigravity [r27-61 (5555EED7)]: Stage E merged (r27-61, kern.uuid 5555EED7-9E75-3341-9139-1060CDF1698A): ST54J NFC probed live (NCI 0x20, fw 0x02037831, CORE_INIT ok, kern.sweet_nfc_id=4); MPSS QMP acked + IPCC INTID 261 attached (kern.sweet_mqrtr_aux=1, kern.sweet_qmux_pds=1); Touch ID/QSEE/Passcode + iOS 27 SweetACM (AES-256-GCM/HKDF-SHA256 mode 2) + SweetMesa + SweetABP + sweet_loc ported and wired / next: Stage D (Video Venus + Camera/Torch)
 - 2026-12-16 02:29 SYS-01/antigravity [r27-63 (44329373)]: merged r27-63: Wi-Fi (WPA2+DHCP+NTP), Stereo Speakers+Audio2+RedwoodAudio.driver, 6/6 physical ADSP SEE sensors, SweetHaptics.dylib, MPSS+IPA+Baseband verified live; BT WCN3998+bluetool up, iOS 27 bluetoothd bcm_vsc.c:1019 assert on 0xfe37/0xfe29/0xfe3b logged in docs/learnings/bluetooth.md. Next: fix BT bcm_vsc or Stage D Camera/Video.
 - 2026-12-16 02:45 SYS-01/antigravity [r27-65 (B55E85FC)]: read bluetooth L1; merged r27-65: fixed iOS 27.3 bluetoothd bcm_vsc.c:1019 crash (0xfe3b/0xfe47 0xd4-byte CC in sweet_bt.c, 0 crashes, 373+ HCI pkts) and restored CommCenter in launchd.plist (stripped _LimitLoadToDeviceTree; 31 XPC clients online). Next: CommCenter D421AP baseband-to-QMUX binding or Stage D Camera/Video.
+- 2026-12-16 03:04 SYS-01/antigravity [r27-66 (1B1BE6EE)]: read bluetooth L1/L2; merged Stage D (r27-66): sweet_cam + sweet_torch + sweet_icp (Titan 175 M1 probe_ok in 39 ms, PING_ACK ok, 0 faults) + sweet_venus/SweetVenus + sweet_vmmu/SweetVideoMMU verified live alongside Wi-Fi, BT, Audio, Haptics, 6/6 Sensors, NFC, MPSS/IPA, and CommCenter. Spun off D22AP vs D421AP adaptation into SYS-02. All SYS-01 stages (A-E) complete.
