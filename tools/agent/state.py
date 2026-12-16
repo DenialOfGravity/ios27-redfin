@@ -803,8 +803,8 @@ def compute_diff(m, d):
         bad = []
         for rel, h in bd.get('files', {}).items():
             q = p + '/' + rel
-            if 'file:' + q in temp:
-                continue
+            if 'file:' + q in temp or gmatch(q, volatile) or gmatch(q, ignore):
+                continue  # (SYS-03) runtime-written files inside a bundle (modem fw/rw, sensors registry): presence only
             if q not in d.files:
                 bad.append(f'{rel} missing')
             elif d.sha.get(q) and d.sha[q] != h:
@@ -812,7 +812,7 @@ def compute_diff(m, d):
         retired_paths = {r['path'] for r in m.get('retired', [])}
         extra = [q[len(p) + 1:] for q, x in d.files.items() if q.startswith(p + '/') and x['type'] == 'f'
                  and q[len(p) + 1:] not in bd.get('files', {}) and q not in retired_paths
-                 and not temp_file_path(q, temp)]
+                 and not temp_file_path(q, temp) and not gmatch(q, volatile) and not gmatch(q, ignore)]
         bad += [f'{e} unexpected' for e in extra]
         if bad:
             dr.add('hash', p, '; '.join(bad[:6]) + (f' (+{len(bad) - 6})' if len(bad) > 6 else ''), fix='install')
@@ -1333,6 +1333,7 @@ DEFAULT_MANAGED = {
                  '/var/local/sweetctl/changes.log', '/var/local/modem-profiles-*.bak', '/var/local/ipa-ulflt.bin',
                  '/var/local/sensd-probe.log', '/var/local/sweetmon.key', '/var/local/sweethud',
                  '*.log.[0-9]', '/var/local/hmetal/m2-fallback',
+                 '/var/local/fw/rw/*', '/var/local/hexagon/persist/sensors/registry/registry/sns_reg_config',
                  '/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/*'],
     'stock': ['/System/Library/xpc/extensions.plist', '/System/Library/xpc/extensions.plist.sig',
               '/System/Library/xpc/foreground_user_endpoints.plist', '/System/Library/xpc/launchd.plist.sig'],
@@ -1379,7 +1380,7 @@ def cmd_adopt(d, a, base=None):
     retired_dirs = []
     for fwroot in ('/var/local/fw', '/var/local/hexagon'):
         if fwroot in d.files:
-            fb = adopt_bundle(d, fwroot, {}, idx, skip=mg['ignore'])
+            fb = adopt_bundle(d, fwroot, {}, idx, skip=mg['ignore'] + mg['volatile'])
             fb['source'] = 'firmware-copy'
             fb['firmware'] = True
             fb['note'] = "copied from the phone's own vendor/firmware partitions: never in git, never written by state.py"
