@@ -131,3 +131,4 @@ needed: the Wi-Fi reattach plus the USB reboot covers it.
 
 ## Result log
 - 2026-12-16 23:27 USB-01/claude [rtr-0005 (A6EAA320)]: Read: usb L1 L2, tooling L6 L7 L8, ios16/usb L1-L4 (none on the wedge). Kernel 4dbb0dc+405e744: TX-only watchdog, auto soft-reattach, txdiag. Reproduced 2 wedges in 409 MB (rtr-0005): TX FIFO loaded, host cdc_ether rx_errors +1, no host control request; auto-reattach recovered both (pull 14 resumed in 13 s). Next: boot 405e744 (reattach at once when FIFO loaded, 3 s), 2 GB run, PMEM run.
+- 2026-12-17 00:13 USB-01/claude [rtr-0007 (10A42217)]: merged: main 013cd81. Root cause host-side (usbip/Windows bulk-IN pipe stuck after one URB error; usb L3); in-kernel auto soft-reattach recovers every wedge (14 in 5.6 GB, verified driver + pulls resume); 10 pa traces ok (userland, light); to-fastboot from a wedged link via Wi-Fi reattach + USB reboot in 15 s. Phone left on rtr-0007 (USR-06 + USB-01).
