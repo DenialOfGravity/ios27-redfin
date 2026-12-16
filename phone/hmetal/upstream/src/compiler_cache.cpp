@@ -58,7 +58,7 @@ std::string stageCacheName(const void* bitcode, size_t size, const FunctionConst
     if ((dir == nullptr || dir[0] == 0) && (seed == nullptr || seed[0] == 0)) return {};
     Hash128 h;
     // (redfin hm-cache) and the chip: the host's hm-seed compiles for the phone's (--chip), the tests for two
-    const uint32_t layout[5] = {uint32_t(sizeof(Stage)), uint32_t(sizeof(Kernel)), iboBase, a6xx::chip().chipId, codegenFlags()};
+    const uint32_t layout[5] = {uint32_t(sizeof(Stage)), uint32_t(sizeof(Kernel)), iboBase, a6xx::chip().chipId, stageCodegenFlags()};
     const char* key = cacheKeyText();
     h.mix(key, strlen(key));
     h.mix(layout, sizeof(layout));

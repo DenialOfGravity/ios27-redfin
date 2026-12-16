@@ -529,6 +529,88 @@ bool dropUnreadScratch(nir_shader* nir) {
     return true;
 }
 
+// (GPU-09) HM_SCRATCH_PROMOTE=1 (default): private memory (scratch) that is only ever addressed at constant offsets,
+// promoted to registers. The front end puts a local struct or array that is indexed with a value it cannot see through
+// into scratch; once a specialisation folds that value (RenderBox's uber_vertex+fa16* fragment shaders copy a ~164-byte
+// record of their draw's buffer into a local array and index it with a byte of the configuration), every load_scratch
+// and store_scratch has a constant offset, but they stay memory operations: ir3 emits one stp/ldp per dword, and in a
+// fragment shader private memory is laid out per fiber (pvtmem_per_wave is only set for compute), so each one is a
+// separate UCHE request. The Lock Screen clock's fa16jbipa4 specialisation (448 words, 41 stp + 12 ldp) took 37 ms
+// for a 722x276 pass on the A620: ~10 M write requests, 320 MB written, ALU 2 % busy (rtr-0007, hm-passes --slow).
+// Sound only when every scratch access of the shader has a constant, dword-aligned offset and 32-bit components: each
+// dword then becomes a local variable of its own and nir_lower_vars_to_ssa makes the values SSA (with phis across
+// control flow); a dword read before any store reads an undefined value, as scratch memory would hold. Off when any
+// access is indirect, of another bit size, unaligned, or past kMaxDwords; then nothing changes.
+bool promoteConstantScratch(nir_shader* nir) {
+    constexpr uint64_t kMaxDwords = 1024;
+    bool any = false;
+    nir_foreach_function_impl(impl, nir) {
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr(instr, block) {
+                if (instr->type != nir_instr_type_intrinsic) continue;
+                nir_intrinsic_instr* in = nir_instr_as_intrinsic(instr);
+                const bool load = in->intrinsic == nir_intrinsic_load_scratch, store = in->intrinsic == nir_intrinsic_store_scratch;
+                if (!load && !store) continue;
+                any = true;
+                const nir_src& off = store ? in->src[1] : in->src[0];
+                const unsigned bits = store ? in->src[0].ssa->bit_size : in->def.bit_size;
+                const unsigned comps = store ? in->src[0].ssa->num_components : in->def.num_components;
+                if (!nir_src_is_const(off) || bits != 32) {
+                    if (getenv("HM_SCRATCH_PROMOTE_DEBUG")) {
+                        fprintf(stderr, "promote: %s: %s offset %s bits %u\n", nir->info.name ? nir->info.name : "?",
+                                load ? "load" : "store", nir_src_is_const(off) ? "const" : "dynamic", bits);
+                        nir_print_instr(instr, stderr);
+                        fprintf(stderr, "\n");
+                    }
+                    return false;
+                }
+                const uint64_t at = nir_src_as_uint(off);
+                if (at % 4 != 0 || at / 4 + comps > kMaxDwords) return false;
+            }
+        }
+    }
+    if (!any) return false;
+    nir_foreach_function_impl(impl, nir) {
+        std::vector<nir_variable*> vars;
+        nir_builder b = nir_builder_create(impl);
+        auto var = [&](uint64_t dw) {
+            if (dw >= vars.size()) vars.resize(dw + 1, nullptr);
+            if (vars[dw] == nullptr) vars[dw] = nir_local_variable_create(impl, glsl_uint_type(), "hm_scratch");
+            return vars[dw];
+        };
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr_safe(instr, block) {
+                if (instr->type != nir_instr_type_intrinsic) continue;
+                nir_intrinsic_instr* in = nir_instr_as_intrinsic(instr);
+                if (in->intrinsic == nir_intrinsic_store_scratch) {
+                    const uint64_t dw = nir_src_as_uint(in->src[1]) / 4;
+                    const unsigned mask = nir_intrinsic_write_mask(in);
+                    b.cursor = nir_before_instr(instr);
+                    for (unsigned c = 0; c < in->src[0].ssa->num_components; c++) {
+                        if (mask & (1u << c)) nir_store_var(&b, var(dw + c), nir_channel(&b, in->src[0].ssa, c), 1);
+                    }
+                    nir_instr_remove(instr);
+                } else if (in->intrinsic == nir_intrinsic_load_scratch) {
+                    const uint64_t dw = nir_src_as_uint(in->src[0]) / 4;
+                    b.cursor = nir_before_instr(instr);
+                    nir_def* comp[NIR_MAX_VEC_COMPONENTS];
+                    for (unsigned c = 0; c < in->def.num_components; c++) comp[c] = nir_load_var(&b, var(dw + c));
+                    nir_def_replace(&in->def, nir_vec(&b, comp, in->def.num_components));
+                }
+            }
+        }
+        nir_metadata_preserve(impl, nir_metadata_control_flow);
+    }
+    nir->scratch_size = 0;
+    nir_lower_vars_to_ssa(nir);
+    nir_copy_prop(nir);
+    nir_opt_constant_folding(nir);
+    nir_opt_dce(nir);
+    return true;
+}
+
+bool scratchPromoteOn() { return envOn("HM_SCRATCH_PROMOTE", true); }
+
 bool scratchFoldOn() {
 #ifdef __APPLE__
     return envOn("HM_SCRATCH_FOLD", true);
@@ -549,6 +631,10 @@ bool lutTexOn() { return envOn("HM_LUT_TEX", true); }
 }  // namespace
 namespace comp {
 uint32_t codegenFlags() { return (scratchFoldOn() ? 1u : 0u) | (fcOutputFoldOn() ? 0u : 2u) | (lutTexOn() ? 0u : 8u); }
+// (GPU-09) the stage cache's key: codegenFlags plus bit 4 (16u) for HM_SCRATCH_PROMOTE, so a stage made before it (one
+// stp/ldp per scratch dword) is not taken for it. Not in codegenFlags: the front-end memo and the read/control masks
+// (keyed by codegenFlags) come before the promotion and stay valid, seeded masks included.
+uint32_t stageCodegenFlags() { return codegenFlags() | (scratchPromoteOn() ? 16u : 0u); }
 
 // (redfin hm-int4) HM_FE_MEMO=1 (default): the front end's NIR of a stage that is specialised (compileStage with a
 // KnownBuffer) is kept, and every later specialisation of the same bitcode + constants starts from a clone of it instead
@@ -761,6 +847,7 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
         }
         dropUnreadScratch(t.nir);
     }
+    if (scratchPromoteOn()) promoteConstantScratch(t.nir);   // (GPU-09) after the folding: the offsets are constants now
     tFoldNs += monoNs() - t1;
     return true;
 }
@@ -1660,6 +1747,12 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why, bool nonU
     // (and what the widening left -- f2f16 of an f2f32 -- folded as ir3's own passes leave nothing to fold: its variant
     // lowering asserts that the loop has no more to do)
     bool optMore = nir_shader_intrinsics_pass(nir, widenHalfVarying, nir_metadata_control_flow, nullptr);
+    // (GPU-09) HM_SCRATCH_PROMOTE once more: ir3's own optimisation loop (ir3_finalize_nir) folds what translate's did
+    // not (RenderBox's fa16jbipa4 / fa17fipa4 index their local record with a value that becomes 0 only here)
+    if (scratchPromoteOn() && promoteConstantScratch(nir)) {
+        optMore = true;
+        clock.mark("promoteConstantScratch", nir);
+    }
     if (rotation != 0 && nir->info.stage == MESA_SHADER_VERTEX) {
         optMore = nir_shader_intrinsics_pass(nir, rotateVertexPosition, nir_metadata_control_flow, &rotation) || optMore;
     }
@@ -2758,7 +2851,7 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
     std::string memoKey = name;
     if (memoKey.empty() && memoOn()) {
         Hash128 h;
-        const uint32_t chip[2] = {a6xx::chip().chipId, codegenFlags()};
+        const uint32_t chip[2] = {a6xx::chip().chipId, stageCodegenFlags()};
         h.mix(chip, sizeof(chip));
         h.mix(bitcode, size);
         for (const FunctionConstant& c : constants) {
@@ -3040,7 +3133,7 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
     std::string memoKey = name;
     if (memoKey.empty() && memoOn()) {
         Hash128 h;
-        const uint32_t chip[3] = {a6xx::chip().chipId, codegenFlags(), cacheTag};
+        const uint32_t chip[3] = {a6xx::chip().chipId, stageCodegenFlags(), cacheTag};
         h.mix(chip, sizeof(chip));
         h.mix(bitcode, size);
         for (const FunctionConstant& c : constants) {
