@@ -1,6 +1,6 @@
 # Pinned prebuilt bootstrap binaries for the iOS 27.3 rootfs (/var/local/bin), imported by
 # `build.sh ios27-userland` into builds/ios27-userland/<ref>-<sha>/ (no rebuild: their sources live in the
-# iOS 16 ios-redfin repo's phone/tools and userland.yml, not in this repo yet).
+# iOS 16 ios-redfin repo's userland.yml; phone/tools is in this repo since SYS-03 and rebuilds sctl bit-identically).
 # Format: SHA256  NAME  ORIGIN (path under $HOME; override the base with IOS27_BOOTSTRAP_HOME). The import
 # refuses any file whose sha differs. Binaries stay outside git.
 65fcd654d27ca3f961ab5195d871686c7fcf2e4043e722b0631b2f39bf9e89da  dash           redfin-work/userland/dash
