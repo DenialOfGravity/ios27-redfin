@@ -45,10 +45,9 @@ BUNDLE = {'AppStore': 'com.apple.AppStore', 'MobileSafari': 'com.apple.mobilesaf
 
 
 def P():
-    p = os.environ.get('P')
-    if p:
-        return p
-    sys.exit('touch-replay: $P not set (source tools/agent/pf-env.sh)')
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from pf_env import env_pf, get_pf
+    return env_pf('P', 'PF') or get_pf()     # never iOS 16's workspace (~/.bashrc exports it)
 
 
 # ---------------------------------------------------------------- extract

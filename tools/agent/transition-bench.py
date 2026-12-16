@@ -22,7 +22,9 @@ home-gesture close, then lock (power) so the next round starts from the Lock Scr
 import argparse, datetime, os, re, subprocess, sys, time
 
 PA = os.path.expanduser('~/bin/pa27')
-PF = os.environ.get('PF27') or os.environ.get('PF') or os.path.expanduser('~/ios27-redfin-data')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from pf_env import env_pf, get_pf
+PF = env_pf('PF27', 'PF') or get_pf()
 
 ROUND = [
     ('home', 'swipe 540 2330 540 1100 220', 1.6),
