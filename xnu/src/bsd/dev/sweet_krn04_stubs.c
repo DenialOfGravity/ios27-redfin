@@ -144,6 +144,20 @@ SWEET_WEAK int sbb_qrtr_send(uint32_t type, uint32_t src_port, uint32_t dst_node
     const void *data, uint32_t len) {
 	(void)type; (void)src_port; (void)dst_node; (void)dst_port; (void)data; (void)len; return -1;
 }
+SWEET_WEAK void sweet_ipcc_register_adsp(void (*wake_fn)(void)) { (void)wake_fn; }
+SWEET_WEAK void sweet_ipcc_drain(void) {}
+SWEET_WEAK bool sweet_ipcc_irq_live(void) { return false; }
+SWEET_WEAK void sweet_ipcc_take_adsp(uint32_t *glink_cnt, uint32_t *smp2p_cnt) {
+	if (glink_cnt) *glink_cnt = 0; if (smp2p_cnt) *smp2p_cnt = 0;
+}
+SWEET_WEAK bool sweet_nfc_tx_allowed(const uint8_t *tx, unsigned nt) { (void)tx; (void)nt; return true; }
+SWEET_WEAK bool sweet_vproxy_prepare(int mode, uint32_t opts) { (void)mode; (void)opts; return false; }
+SWEET_WEAK bool sweet_vproxy_run(void) { return false; }
+SWEET_WEAK void sweet_vproxy_stop(const char *why) { (void)why; }
+SWEET_WEAK void sweet_vproxy_dtmf(uint32_t low, uint32_t high) { (void)low; (void)high; }
+SWEET_WEAK uint32_t sweet_vproxy_rate(void) { return 0; }
+SWEET_WEAK int sweet_vproxy_muted(void) { return 0; }
+SWEET_WEAK void sweet_qmux_vocoder_note(uint32_t rate_hz, int up) { (void)rate_hz; (void)up; }
 
 SWEET_WEAK void sweet_sample_task(const char *name, int pid, task_t task) {
 	(void)name; (void)pid; (void)task;

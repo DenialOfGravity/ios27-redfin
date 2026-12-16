@@ -27,4 +27,5 @@ iokit/Kernel/arm/SweetBattery.cpp					optional iokitcpp
 iokit/Kernel/arm/RedwoodWLAN.cpp					optional iokitcpp
 iokit/Kernel/arm/MiniIONetworkStack.cpp					optional iokitcpp
 iokit/Kernel/arm/SweetBTNub.cpp						optional iokitcpp
+iokit/Kernel/arm/SweetAudio2.cpp					optional iokitcpp
 

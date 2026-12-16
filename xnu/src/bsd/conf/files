@@ -141,6 +141,15 @@ bsd/dev/redwood_apple80211.c		standard
 bsd/dev/flame_sta.c			standard
 bsd/dev/flame_wlan.c			standard
 bsd/dev/sweet_wlan.c			standard
+bsd/dev/sweet_audio.c			standard
+bsd/dev/sweet_sound.c			standard
+bsd/dev/sweet_cs35l41.c			standard
+bsd/dev/sweet_guard.c			standard
+bsd/dev/sweet_mic.c			standard
+bsd/dev/sweet_adsp.c			standard
+bsd/dev/sweet_sensors.c			standard
+bsd/dev/sweet_voice.c			standard
+bsd/dev/sweet_voicedev.c		standard
 bsd/kern/sweet_amfi.c			standard
 bsd/sweet_hfs/core/BTree.c		optional sweet_hfs
 bsd/sweet_hfs/core/BTreeAllocate.c	optional sweet_hfs
