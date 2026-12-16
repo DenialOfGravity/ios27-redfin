@@ -105,6 +105,8 @@ extern int SweetBBVPublished(void);
 
 extern kern_return_t mach_vm_machine_attribute(vm_map_t map, mach_vm_address_t addr, mach_vm_size_t size,
     vm_machine_attribute_t attribute, vm_machine_attribute_val_t *value);
+extern kern_return_t vm_map_protect(vm_map_t map, vm_map_offset_t start, vm_map_offset_t end,
+    boolean_t set_max, vm_prot_t new_prot);
 extern uint64_t sweet_current_task_main_macho(void);    /* 1156: current task's main Mach-O base (osfmk/kern/task.c) */
 
 #define ABP_BIT_SERVICES        1u
@@ -576,7 +578,7 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 	uint64_t pmask = (uint64_t)vm_map_page_mask(map);
 	uint64_t pg = (fn + 4 * ABM_PATCH_WORD) & ~pmask;
 	uint64_t pend = pg + pmask + 1;
-	kr = vm_map_protect(map, pg, pend, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY, FALSE);
+	kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
 	if (kr != KERN_SUCCESS) {
 		printf("SWEET ABP: fake boot: pid %d: vm_protect(COPY|rw) of 0x%llx failed (%d)\n", pid, pg, kr);
 		st = -6;
@@ -584,7 +586,7 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 	}
 	uint32_t ret0 = ABM_INSN_RET0;
 	int ce = copyout(&ret0, (user_addr_t)(fn + 4 * ABM_PATCH_WORD), sizeof(ret0));
-	kr = vm_map_protect(map, pg, pend, VM_PROT_READ | VM_PROT_EXECUTE, FALSE);
+	kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
 	if (ce || kr != KERN_SUCCESS) {
 		printf("SWEET ABP: fake boot: pid %d: write %d / vm_protect(r-x) %d failed\n", pid, ce, kr);
 		st = -7;
@@ -654,14 +656,14 @@ sweet_cc_datacap_hook(void *pv)
 	uint64_t pmask = (uint64_t)vm_map_page_mask(map);
 	uint64_t pg = fn & ~pmask;
 	uint64_t pend = (fn + 4 + pmask) & ~pmask;
-	kr = vm_map_protect(map, pg, pend, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY, FALSE);
+	kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
 	if (kr != KERN_SUCCESS) {
 		printf("SWEET CC: data-capable: pid %d: vm_protect(COPY|rw) of 0x%llx failed (%d)\n", pid, pg, kr);
 		return;
 	}
 	uint32_t v = CC_INSN_MOVW0_1;
 	int ce = copyout(&v, (user_addr_t)fn, sizeof(v));
-	kr = vm_map_protect(map, pg, pend, VM_PROT_READ | VM_PROT_EXECUTE, FALSE);
+	kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
 	if (ce || kr != KERN_SUCCESS) {
 		printf("SWEET CC: data-capable: pid %d: write %d / vm_protect(r-x) %d failed\n", pid, ce, kr);
 		return;

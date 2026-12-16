@@ -298,7 +298,7 @@ static void
 pc_hmac(const uint8_t *k, uint32_t kl, const uint8_t *a, uint32_t al, const uint8_t *b, uint32_t bl, uint8_t out[32])
 {
 	uint8_t key[64] = { 0 }, ipad[64], opad[64], inner[32];
-	struct pc_sha s;
+	pc_sha s;
 	if (kl > 64) {
 		pc_sha_init(&s);
 		pc_sha_update(&s, k, kl);
