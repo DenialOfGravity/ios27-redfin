@@ -9,3 +9,7 @@ Evidence: grep ios-redfin ~/.bashrc ~/.profile; before 3747999 palock.pf_dir()/t
 ### L2 · 2026-12-16 14:51 · AGT-02/claude · r27-73 (002308F4) · observed
 track.py (pa27 checkpoint/learn/newtask) always commits to REPO_MAIN (default ~/ios27-redfin on main), even when run from a ~/wt27 worktree: its own edits only take effect after merge, and testing changes to it needs REPO_MAIN=<scratch clone> or it writes real checkpoints and learnings to main.
 Evidence: tools/agent/track.py REPO/commit_to_main; AGT-02 tests ran with REPO_MAIN=scratch clone
+
+### L3 · 2026-12-16 14:51 · AGT-02/claude · r27-73 (002308F4) · inferred
+phone-agent.sh's inbox action 'files put|get|read' calls tools/flame-files.py, which does not exist in ios27-redfin (only tools/flame-cmd.py does), so inbox file requests from old iOS 16 bench scripts cannot work; use pa27 put/get and pa27 shot (pmem-dump over SSH) instead.
+Evidence: tools/agent/phone-agent.sh files) case; ls tools/ (no flame-files.py) at a980f21
