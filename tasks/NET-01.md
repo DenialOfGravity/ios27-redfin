@@ -5,32 +5,55 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/NET-01` (worktree `~/wt27/NET-01`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (Wi-Fi up on every boot gives a second link: `pa27` falls back to it and usb L1's `kern.sweet_usb_reattach` recovery needs it; profiling sessions stop dying with the USB gadget) / 2/5 |
+| Phone use | light (a few boots, wifid logs, `sysctl kern.sweet_wifi_*`) |
+| Owner needed | no (the network is already saved: the owner joined it by hand on r27-76, 2026-12-16) |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa learnings` lists them, `pa learnings --task NET-01` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/NET-01` in `xnu/src` |
+| Related | SYS-01, SYS-03, GPU-09 (link wedges) |
+| Learnings | `usb`, `userland`; iOS 16 leads in `ios16/` NOTES 1143 / 1051 |
+| Visual check | no |
+| Kernel changes | maybe `bsd/dev/redwood_apple80211.c` (commits on `task/NET-01` in `xnu/src`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+On iOS 27.3 the phone does not rejoin the saved Wi-Fi network after boot. The owner has to join it in Settings each
+time. Joining by hand works (WPA2 + DHCP + NTP verified live from Settings on r27-63, `devices/redfin/device.conf`).
+
+The iOS 16 fix is already in the iOS 27 kernel and is on by default: `kern.sweet_wifi_sig` defaults to 35 (0x23),
+whose bit 0x20 (redfin 1143) answers the RSSI_BOUNDS ioctl (106) that wifid makes once per en0 attach. On iOS 16,
+without that answer wifid refused known networks with "Below minimum RSSI threshold". So on iOS 27 the cause is
+something else, or the 106 layout changed. Not yet looked at on the phone.
+
+Candidates, in order of cost:
+
+1. The saved network is not kept across boots: the known-networks store (wifid's plist / keychain item under `/var`)
+   is lost or unreadable on a RAM boot, or keychain access for the password fails before first unlock.
+2. wifid never auto-joins: it decides the network is below threshold or not "auto-join enabled" (iOS 27 changed the
+   RSSI_BOUNDS answer or added new ioctls it now needs, refused as EOPNOTSUPP in klog `SWEET WIFI`).
+3. Auto-join runs before en0 is attached / the first scan finishes, and never retries.
 
 ## Goal
 
+After a cold `pa27 boot`, the phone is on the saved network with no owner action, within ~60 s of SpringBoard.
+
 ## Steps
 
-1. 
+1. After a boot with the network saved: `sysctl kern.sweet_wifi_sig`, klog `SWEET WIFI 1143` line present?, refused
+   ioctl numbers in klog, wifid `oslog` around auto-join (`autojoin`, `Below minimum`, `known network`, `ATJ`).
+2. Check the saved network survives a reboot (Settings shows it as known; wifid's known-network store under
+   `/var/preferences/com.apple.wifi.known-networks.plist` or its iOS 27 equivalent; keychain item).
+3. Fix the cause found (kernel ioctl answer, state file, or a userland prerequisite) and record a learning.
+4. Three cold boots in a row join on their own.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- verified (userland): three cold boots in a row show Wi-Fi associated (`pa27 sh` over `PA_LINK=wifi`, Settings or
+  status-bar Wi-Fi glyph in a screenshot) with no owner action.
 
 ## Stop and report if
 
-## Result log
+- the password is not kept across boots for a reason that needs keychain/SEP work: report it, do not work around it by
+  storing the password in a file.
 
+## Result log
