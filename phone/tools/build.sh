@@ -12,18 +12,20 @@
 #   netsvc   SystemConfiguration network service for an IF    nettest  DNS, TCP, then HTTPS
 #   oslog    stream the unified log                           prefs    CFPreferences read/write (no defaults)
 #   oslogshow FROM_EPOCH TO_EPOCH [-l] [PROC...]: the persisted unified log (log show)
-#   sctl     NAME [INT|0xHEX|STRING]: read/write a sysctl     simpin   SIM PIN state
+#   sctl     NAME [INT|0xHEX|STRING]: read/write a sysctl
 #   autolock get|never|SECONDS: Settings > Auto-Lock          membw/memwarn  memory bandwidth / pressure probes
 #   pmem/pmemsnap  physical memory reads (/dev/pmem)          surfinuse  IOSurface use counts
-#   imgdump  dump a CGImage/IOSurface                         a2s      audio capture to stdout
+#   imgdump  shared-cache code / dlsym lookups                a2s      shared-cache address -> image+symbol (pstack)
 #   uiprobe  onscreen AX targets (pa ui)                      xtrafetch  GNSS XTRA download
 #   sweettrace  kdebug trace for tools/agent/sweet-trace.py (pa trace / pa session)
 #   sweetstate  state-dump helper (kern.sweet_* sysctls, process start times, mapped bundles)
 #   sweetmon    monitor daemon: samples, klog tail, kdebug traces over TCP 5150 (pa mon-*, pa snap, pa crashdump)
 #   sweetctl + SweetControl.app (phone/sweetctl): setuid root helper (pa fallback, pa perf --restart, to-fastboot)
 #   toybox-full  toybox 0.8.11 macos_defconfig + the applets the pinned bootstrap toybox lacks (xargs, killall, ...)
-# Left out of the iOS 16 list: expt/exq/runmigrator/imgtest (one-off probes), pdptest (xnu-1075 pdp_ip; kept as
-# source), the venus/qsee/fpc component builds (camera/video/Touch ID wire-ups have their own steps).
+#   mic_test (ios-redfin phone/audio)  record the default input, peak/RMS per second (SYS-03 mic check)
+#   avplay / vtdecode (ios-redfin phone/video)  AVPlayer / VideoToolbox decode probes (SYS-03 video check)
+# Left out of the iOS 16 list: expt/exq/runmigrator/imgtest (one-off probes), pdptest (xnu-1075 pdp_ip) and simpin
+# (talks to the iOS 16 wland daemon; cellular is SYS-02) kept as source, the venus/qsee/fpc component builds (camera/video/Touch ID wire-ups have their own steps).
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
@@ -43,13 +45,16 @@ build() {	# NAME SOURCE [FLAGS...]
 	[ -f "out/$name" ] || { echo "FAILED: $name"; return 1; }
 	sign "$name"
 }
-for c in membw memwarn pmem pmemsnap pstack pvm psx sctl simpin sweetstate sweettrace tprobe tsample a2s; do build $c $c.c; done
+for c in membw memwarn pmem pmemsnap pstack pvm psx sctl sweetstate sweettrace tprobe tsample a2s; do build $c $c.c; done
 for m in autolock nettest openapp oslog oslogshow prefs xtrafetch; do build $m $m.m -fobjc-arc -framework Foundation; done
 build lsreg lsreg.m -fobjc-arc -framework Foundation -framework MobileCoreServices
 build netsvc netsvc.m -fobjc-arc -framework Foundation -framework SystemConfiguration
 build uiprobe uiprobe.m -fobjc-arc -framework Foundation -framework CoreGraphics
 build surfinuse surfinuse.c -framework IOSurface -framework CoreFoundation
 build imgdump imgdump.c -lobjc
+build mic_test mic_test.m -fobjc-arc -framework Foundation -framework AVFoundation -framework AudioToolbox -framework CoreFoundation
+build avplay avplay.m -fobjc-arc -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore
+build vtdecode vtdecode.m venus_h264.c -fobjc-arc -framework Foundation -framework AVFoundation -framework VideoToolbox -framework CoreMedia -framework CoreVideo
 build sweetmon sweetmon.c lz4/lz4.c -DSWEETMON_VERSION="\"$(git rev-parse --short HEAD 2>/dev/null || date +%F)\""
 # SweetControl.app + setuid sweetctl
 bash ../sweetctl/build.sh
