@@ -2472,8 +2472,16 @@ sweet_ufs_init(void)
 	{
 		extern void sweet_motion_init(void);
 		extern void sweet_haptic_init(void);
+		extern void flame_wlan_init(void);
+		extern void sweet_geniuart_init(void);
+		extern void sweet_btbridge_init(void);
+		extern void sweet_wlan_init(void);
+		flame_wlan_init();
 		sweet_motion_init();
 		sweet_haptic_init();
+		sweet_geniuart_init();
+		sweet_btbridge_init();
+		sweet_wlan_init();
 	}
 	sweet_usb_probe();
 	return 0;

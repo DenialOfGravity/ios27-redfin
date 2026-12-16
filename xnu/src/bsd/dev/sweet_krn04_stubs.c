@@ -136,6 +136,14 @@ SWEET_WEAK int sweet_geniuart_cmd(unsigned what) { (void)what; return 0; }
 SWEET_WEAK void sweet_charger_tick(void) {}
 SWEET_WEAK void sweet_charger_dump(void) {}
 SWEET_WEAK void sweet_charger_apsd(void) {}
+SWEET_WEAK int sweet_qmp_send(const char *msg) { (void)msg; return -1; }
+SWEET_WEAK bool sbb_srv_lookup(uint32_t svc, uint32_t *node_out, uint32_t *port_out) {
+	(void)svc; if (node_out) *node_out = 0; if (port_out) *port_out = 0; return false;
+}
+SWEET_WEAK int sbb_qrtr_send(uint32_t type, uint32_t src_port, uint32_t dst_node, uint32_t dst_port,
+    const void *data, uint32_t len) {
+	(void)type; (void)src_port; (void)dst_node; (void)dst_port; (void)data; (void)len; return -1;
+}
 
 SWEET_WEAK void sweet_sample_task(const char *name, int pid, task_t task) {
 	(void)name; (void)pid; (void)task;
