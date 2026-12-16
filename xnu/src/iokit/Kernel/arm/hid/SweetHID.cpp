@@ -407,11 +407,16 @@ SweetHIDButtons::start(IOService *provider)
 	return true;
 }
 
+extern "C" void sweet_gpu_prewake(int why);       /* GPU-07: bsd/dev/sweet_gpu.c */
+
 void
 SweetHIDButtons::key(UInt32 usage, bool down)
 {
 	IOHIDEvent *event = IOHIDEvent::keyboardEvent(mach_absolute_time(), kHIDPage_Consumer, usage, down);
 
+	if (down) {
+		sweet_gpu_prewake(1);           /* GPU-07: power / volume / home: GMU out of slumber in parallel */
+	}
 	if (event) {
 		IOLog("SWEET HID: key 0x%x %s (%u clients)\n", (unsigned)usage, down ? "down" : "up",
 		    _clients ? _clients->getCount() : 0);
@@ -589,6 +594,7 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y, uint64_t stamp)
 		sweet_hid_touch_abs[0] = now;
 	}
 	if (down) {
+		sweet_gpu_prewake(0);           /* GPU-07: GMU out of slumber while the panel wakes */
 		sweet_cpufreq_boost(0);         /* 0970: touch boost (w boost 1 / sweetgov) */
 	}
 	IOHIDEvent *collection;

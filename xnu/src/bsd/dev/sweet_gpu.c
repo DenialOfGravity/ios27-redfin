@@ -87,6 +87,21 @@ volatile bool sweet_gpu_is_ready;
 static volatile bool gpu_slumbering;
 static int gpu_slumber_cfg = 1;        /* KMV-08: kern.sweet_gpu_slumber default 1 */
 static uint32_t gpu_slumber_cnt, gpu_wake_cnt, gpu_slumber_err, gpu_last_wake_ms;
+/*
+ * GPU-07: GMU pre-wake. A6xx slumber exit (a6_wake: GMU boot + GX/CX GDSC up) takes ~285-290 ms on SM7250. It used
+ * to start only once the display was on (the bus PM tick woke the DCVS thread) or synchronously inside the first
+ * submit after it (gpu_note_submit_locked, under sweet_gpu_lock), so backboardd's first frame after a power-key
+ * wake waited ~290 ms and the GPU was up only ~360 ms after "display on" (r27-68: key 802.081, display on 802.217,
+ * wake done 802.579). sweet_gpu_prewake() (SweetHID: power/volume key down or a touch down while the display is
+ * off) only flags the DCVS thread, which wakes the GMU in parallel with the panel's power-up. A wake while the
+ * display stays off also restarts the 1 s idle count, so the GMU no longer slumbers again ~100 ms after a
+ * background client's wake (801.846 wake -> 801.957 slumber) only to pay another 290 ms on the next submit.
+ * kern.sweet_gpu_prewake 0 turns the pre-wake off.
+ */
+static volatile bool gpu_prewake_req;
+static volatile uint64_t gpu_prewake_hold_until;  /* no slumber before this (1 s after a key/touch down) */
+static int gpu_prewake_cfg = 1;
+static uint32_t gpu_prewake_cnt;
 static int dcvs_chan;
 static uint32_t back_fence;
 static int tlbva_cpre;
@@ -703,6 +718,15 @@ dcvs_fixed_locked(void)
 static void
 gpu_display_opp_sync(void)
 {
+	/*
+	 * GPU-07: with DCVS on this only wakes the DCVS thread: no sweet_gpu_lock, which a6_wake holds for ~285 ms.
+	 * The display-on ioctl (SweetFramebuffer -> sweet_cpufreq_display_changed -> sweet_gpu_bus_pm_tick) used to block
+	 * here behind a GMU wake in progress (r27-69: key down 584.721, "display on" only at 585.081 = wake done).
+	 */
+	if (dcvs_on & 1) {
+		thread_wakeup((event_t)&dcvs_chan);
+		return;
+	}
 	lck_mtx_lock(&sweet_gpu_lock);
 	if (!(dcvs_on & 1)) {
 		uint32_t prev = gpu.perf_level;
@@ -716,6 +740,25 @@ gpu_display_opp_sync(void)
 		thread_wakeup((event_t)&dcvs_chan);
 	}
 	lck_mtx_unlock(&sweet_gpu_lock);
+}
+
+/* GPU-07: why 0 touch down, 1 key down (SweetHID). Never blocks: the DCVS thread does the wake. */
+void sweet_gpu_prewake(int why);
+void
+sweet_gpu_prewake(int why __unused)
+{
+	if (!gpu_ready || !gpu_prewake_cfg || !sweet_display_off) {
+		return;
+	}
+	uint64_t hold;
+	nanoseconds_to_absolutetime(1000 * NSEC_PER_MSEC, &hold);
+	gpu_prewake_hold_until = mach_absolute_time() + hold;  /* a slumber about to start would undo the wake ahead */
+	if (!gpu_slumbering) {
+		return;
+	}
+	if (!__atomic_exchange_n(&gpu_prewake_req, true, __ATOMIC_ACQ_REL)) {
+		thread_wakeup((event_t)&dcvs_chan);
+	}
 }
 
 void sweet_gpu_dcvs_boost(int why);
@@ -746,7 +789,7 @@ static void
 dcvs_thread(void *arg __unused, wait_result_t wr __unused)
 {
 	uint64_t last_abs = 0, last_busy = 0, last_cp = 0, log_abs = 0;
-	uint32_t quiet = 0, idle_ms = 0, busy_ms = 0;
+	uint32_t quiet = 0, idle_ms = 0, busy_ms = 0, wakes_seen = 0;
 	uint32_t at_ms[8] = { 0 }, switches = 0, boosts = 0, capped = 0, stuck = 0;
 	uint64_t win_busy = 0, win_ticks = 0;
 	bool use_cp = false, boosting = false, counter_on = false, asleep_idle = false;
@@ -766,7 +809,11 @@ dcvs_thread(void *arg __unused, wait_result_t wr __unused)
 		sweet_stall_beat(SWEET_STALL_GPU, "dcvs:lock");  /* 1311 */
 		lck_mtx_lock(&sweet_gpu_lock);
 		if (gpu_slumbering) {
-			if (!sweet_display_off || !gpu_slumber_cfg) {
+			if (!sweet_display_off || !gpu_slumber_cfg || gpu_prewake_req) {
+				if (gpu_prewake_req && sweet_display_off) {
+					gpu_prewake_cnt++;
+				}
+				gpu_prewake_req = false;
 				sweet_gpu_ensure_awake_locked();
 				counter_on = false;
 				last_abs = 0;
@@ -783,6 +830,11 @@ dcvs_thread(void *arg __unused, wait_result_t wr __unused)
 				continue;
 			}
 			goto sleep;
+		}
+		gpu_prewake_req = false;
+		if (wakes_seen != gpu_wake_cnt) {         /* GPU-07: any wake (a submit's too) restarts the idle count */
+			wakes_seen = gpu_wake_cnt;
+			idle_ms = 0;
 		}
 		if (!counter_on) {
 			SWEET_WHERE(SWEET_STALL_GPU, "dcvs:counter_enable");
@@ -898,7 +950,7 @@ dcvs_thread(void *arg __unused, wait_result_t wr __unused)
 		asleep_idle = pinned_top || (((sweet_display_off && (sweet_pm_idle_flags & 1u)) || (sweet_wake_opt & 8u)) && !boost &&
 		    lvl == floor && idle_ms >= 160);
 		gpu_mhz_now = (int)(a6_level_khz(gpu.perf_level) / 1000);
-		if (gpu_slumber_cfg && sweet_display_off && asleep_idle && idle_ms >= 1000 &&
+		if (gpu_slumber_cfg && sweet_display_off && asleep_idle && idle_ms >= 1000 && now >= gpu_prewake_hold_until &&
 		    !back_fence && a6_fence_done(&gpu, gpu.fence)) {
 			if (gpu_irq_attached && gpu_irq_on) {
 				sweet_spi_mask(gpu_irq_intid, true);
@@ -3505,15 +3557,17 @@ static int
 sysctl_sweet_gpu_slumber_stats SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-	char buf[160];
-	snprintf(buf, sizeof(buf), "cfg=%d state=%s slumbers=%u wakes=%u errs=%u last_wake_ms=%u cx=%d gx=%d",
+	char buf[192];
+	snprintf(buf, sizeof(buf), "cfg=%d state=%s slumbers=%u wakes=%u prewakes=%u errs=%u last_wake_ms=%u cx=%d gx=%d",
 	    gpu_slumber_cfg, gpu_slumbering ? "slumber" : "awake",
-	    gpu_slumber_cnt, gpu_wake_cnt, gpu_slumber_err, gpu_last_wake_ms,
+	    gpu_slumber_cnt, gpu_wake_cnt, gpu_prewake_cnt, gpu_slumber_err, gpu_last_wake_ms,
 	    gpu_slumbering ? 0 : (a6_cx_up() ? 1 : 0), gpu_slumbering ? 0 : (a6_gx_up() ? 1 : 0));
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_slumber_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gpu_slumber_stats, "A", "SWEET GPU: 1623 GMU slumber telemetry");
+SYSCTL_INT(_kern, OID_AUTO, sweet_gpu_prewake, CTLFLAG_RW | CTLFLAG_LOCKED, &gpu_prewake_cfg, 0,
+    "SWEET GPU: GPU-07 wake the GMU on a key/touch down while the display is off (1, default) or on the first frame (0)");
 
 SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_tlbva_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gpu_tlbva_stats, "A", "SWEET GPU: 1316 mapping / TLB counters");
@@ -3551,6 +3605,58 @@ sweet_gpu_scan_word(uint32_t v)
 }
 
 static struct { int pid; uint32_t fence, prev; } pid_fence[8];
+
+/*
+ * GPU-07: background renderer pacing. The A6xx ring here is one non-preemptible ring ("this plug-in has one ring and
+ * one priority"), so a wallpaper or widget frame queued just before backboardd's runs to completion first. iOS 27.3's
+ * 3D Celosia poster (MercuryPosterExtension) draws ~16-17 ms IBs at up to 60 Hz while Lock/Home/NC/CC transitions
+ * run: r27-68 baseline 359 poster IBs / 5.9 s of GPU time in 110 s of gestures, 45-53 % GPU busy in the windows it
+ * drew, backboardd frames slipping a vsync behind it. While the compositor is active (its last submit < 150 ms ago) a
+ * background renderer (process name containing "Poster", or "WidgetRenderer*") keeps one submit in flight and at most
+ * one per kern.sweet_bg_gpu_pace_ms (default 33: <= 30 Hz); each wait is capped at 50 ms. When backboardd is idle the
+ * poster runs unpaced (its own animation on a still Lock Screen). 0 = off. Counters: kern.sweet_bg_gpu_pace_stats.
+ */
+static int sweet_bg_gpu_pace_ms = 33;
+SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_pace_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_pace_ms, 0,
+    "SWEET GPU: GPU-07 min ms between background-renderer (poster/widget) submits while backboardd is drawing (0 off)");
+static volatile uint64_t bb_last_submit_abs;
+static struct { int pid; int8_t bg; uint64_t last_abs; } bg_pid[8];
+static uint32_t bg_paced, bg_depth_waits, bg_passes;
+static uint64_t bg_wait_us;
+
+static int
+sweet_gpu_bg_slot(int pid)
+{
+	unsigned slot = 0;
+	for (unsigned i = 0; i < 8; i++) {
+		if (bg_pid[i].pid == pid) {
+			return (int)i;
+		}
+		if (bg_pid[i].last_abs < bg_pid[slot].last_abs) {
+			slot = i;
+		}
+	}
+	char name[33];
+	proc_selfname(name, sizeof(name));
+	bg_pid[slot].pid = pid;
+	bg_pid[slot].bg = (strnstr(name, "Poster", sizeof(name)) != NULL ||
+	    strncmp(name, "WidgetRenderer", 14) == 0) ? 1 : 0;
+	bg_pid[slot].last_abs = 0;
+	return (int)slot;
+}
+
+static int
+sysctl_sweet_bg_gpu_pace_stats SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char buf[160];
+	snprintf(buf, sizeof(buf), "pace %d ms: paced %u, depth waits %u, passed %u, waited %llu ms",
+	    sweet_bg_gpu_pace_ms, bg_paced, bg_depth_waits, bg_passes, bg_wait_us / 1000);
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_bg_gpu_pace_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_bg_gpu_pace_stats, "A", "SWEET GPU: GPU-07 background renderer pacing counters");
+
 uint32_t sweet_gpu_fence_of(int pid);
 uint32_t
 sweet_gpu_fence_of(int pid)
@@ -3652,6 +3758,49 @@ sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, ui
 			SWEET_TRACE_START(SWT_GPU_GATE, pid, target, (uint32_t)sweet_app_gpu_gate, 5);
 			sweet_gpu_fence_wait_soft(target, 50);
 			SWEET_TRACE_END(SWT_GPU_GATE, pid, target, (uint32_t)sweet_app_gpu_gate, 5);
+		}
+	}
+	if (pid == scangate_flag_pid) {
+		bb_last_submit_abs = mach_absolute_time();
+	} else if (sweet_bg_gpu_pace_ms > 0 && !(gf & 2u)) {    /* GPU-07 */
+		lck_mtx_lock(&sweet_gpu_lock);
+		int bs = sweet_gpu_bg_slot(pid);
+		bool is_bg = bg_pid[bs].bg != 0;
+		uint64_t last = bg_pid[bs].last_abs;
+		lck_mtx_unlock(&sweet_gpu_lock);
+		if (is_bg) {
+			uint64_t now = mach_absolute_time(), active, pace, cap;
+			nanoseconds_to_absolutetime(150 * NSEC_PER_MSEC, &active);
+			nanoseconds_to_absolutetime((uint64_t)sweet_bg_gpu_pace_ms * NSEC_PER_MSEC, &pace);
+			nanoseconds_to_absolutetime(50 * NSEC_PER_MSEC, &cap);
+			if (bb_last_submit_abs != 0 && now - bb_last_submit_abs < active) {
+				uint32_t own = sweet_gpu_fence_of(pid);
+				if (own != 0 && !a6_fence_done(&gpu, own)) {
+					bg_depth_waits++;
+					sweet_gpu_fence_wait_soft(own, 50);
+				}
+				uint64_t t = mach_absolute_time();
+				if (last != 0 && t - last < pace) {
+					uint64_t w = pace - (t - last);
+					if (w > cap) {
+						w = cap;
+					}
+					uint64_t dl = t + w;
+					bg_paced++;
+					(void)assert_wait_deadline((event_t)&bg_pid[bs], THREAD_UNINT, dl);
+					thread_block(THREAD_CONTINUE_NULL);
+				}
+				uint64_t bg_ns;
+				absolutetime_to_nanoseconds(mach_absolute_time() - now, &bg_ns);
+				bg_wait_us += bg_ns / 1000;
+			} else {
+				bg_passes++;
+			}
+			lck_mtx_lock(&sweet_gpu_lock);
+			if (bg_pid[bs].pid == pid) {
+				bg_pid[bs].last_abs = mach_absolute_time();
+			}
+			lck_mtx_unlock(&sweet_gpu_lock);
 		}
 	}
 	if (sweet_present_gate > 0 && wait_ref == 0 && (gf & 1u) && !sweet_scan_geom_active()) {
