@@ -17,3 +17,7 @@ Evidence: GPU-06 5a6f409; r27-56 (7D94AF52) A/B swipe benchmark
 ### L4 · 2026-12-16 03:59 · USR-05/claude · r27-68 (0295B52C) · observed
 On r27-66 kernels, fpsbench v4 (sctl kern.sweet_pace_dump 1 then kern.sweet_pace_trace 13) panics the phone into fastboot within ms, and pa trace needs /var/local/bin/sweettrace (not installed): use tools/agent/transition-bench.py (GPU-07) which only drives pa27 swipe/key and parses the 5 s SWEET GPU/SCANOUT netlog lines.
 Evidence: logs/crashes/fpsbench-pace-r66-20261216-033149 (netlog ends at the 3rd sctl)
+
+### L5 · 2026-12-16 04:33 · GPU-07/claude · r27-70 (376FC232) · observed
+GMU slumber wake (~285 ms a6_wake) can be pre-kicked from SweetHID key/touch-down while display is off (sweet_gpu_prewake -> DCVS thread); needs a 1 s slumber hold or the DCVS idle counter re-slumbers right after the kick. Cut key-down->GPU-ready 372->251 ms on r27-70; the a6_wake itself still costs ~285 ms.
+Evidence: task/GPU-07 1cc1e81; transition-bench.tsv ab-off-r70-2 vs ab-on33-r70-2
