@@ -53,7 +53,9 @@ for i in $(seq 1 "$N"); do
 			last=$sz; still=0
 		else
 			still=$((still + 1))
-			if [ "$still" = "$STALL_S" ] && [ "$stalled" = 0 ]; then
+			if [ "$last" = 0 ]; then	# ssh not started yet (stat + cat connect): not a USB stall
+				[ "$still" = 20 ] && log "pull $i: no data after 20 s (ssh slow to start?); usb ping $(usb_ok && echo ok || echo down)"
+			elif [ "$still" = "$STALL_S" ] && [ "$stalled" = 0 ]; then
 				stalled=1; stall_at=$(date +%s.%N); stalls=$((stalls + 1))
 				log "pull $i: STALL at $last B; host $(host_stats); reading gadget state over Wi-Fi"
 				phone_state wifi "$OUT/state-$i-$stalls.txt" &

@@ -586,11 +586,14 @@ SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_stuck, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_s
  * watchdog, which waited for neither RX nor TX to move, stayed quiet for minutes; and when it did fire, its re-arm
  * (End Transfer, SETEPCONFIG, StartTransfer) never brought TX back: each re-arm sent one frame that never completed
  * (34 re-arms on r27-70). A soft reattach (kern.sweet_usb_reattach=1) always did. Now:
- *  - kern.sweet_usb_wdtx 1 (default): TX busy with no TX completion for 5 s is stuck, whatever RX does; 0 = 1045.
- *  - kern.sweet_usb_autoreattach K (default 1, 0 = off): once K re-arms got no TX completion, the next stuck check
- *    (5 s later) soft-reattaches as kern.sweet_usb_reattach=1 does ("SWEET USB: stuck, reattaching"): the host sees
- *    a disconnect and enumerates again. At most one per 30 s; after 3 in a row with no TX completion between them
- *    (nobody reading: a charger, the host's interface down) only re-arms, until TX completes again.
+ *  - kern.sweet_usb_wdtx 1 (default): TX busy with no TX completion for kern.sweet_usb_wd_ms (3000) is stuck,
+ *    whatever RX does; 0 = 1045 (neither moving).
+ *  - kern.sweet_usb_autoreattach K (default 1, 0 = off): the stuck check soft-reattaches as kern.sweet_usb_reattach=1
+ *    does ("SWEET USB: stuck, reattaching"; the host sees a disconnect and enumerates again) at once when the TX FIFO
+ *    holds frames the host does not take (every wedge seen: the host logged one rx_error on cdc_ether, then stopped
+ *    polling bulk IN, and a re-arm never helped), otherwise after K re-arms got no TX completion. At most one per
+ *    20 s; after 3 in a row with no TX completion between them (nobody reading: a charger, the host's interface
+ *    down) only re-arms, until TX completes again.
  *  - each stuck line is followed by "SWEET USB: txdiag": the batch TRBs (remaining bytes / TRBSTS, H = HWO), TX FIFO
  *    and request-queue space (GDBGFIFOSPACE), GetEPState, GDBGEPINFO and the XferNotReady count. kern.sweet_usb_txdiag
  *    1 prints one now.
@@ -598,13 +601,15 @@ SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_stuck, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_s
  *    is counted (kern.sweet_usb_tx_nrdy): the host sent IN tokens while no transfer was started, so it is polling.
  * Counter kern.sweet_usb_autoreattaches.
  */
-static int ud_wdtx = 1, ud_autoreattach = 1, ud_txnrdy;
+static int ud_wdtx = 1, ud_autoreattach = 1, ud_txnrdy, ud_wd_ms = 3000;
 static uint64_t ud_autoreattaches, ud_tx_nrdy;
 static int ud_txdiag_req;        /* read and cleared with __atomic in ud_thread */
 SYSCTL_INT(_kern, OID_AUTO, sweet_usb_wdtx, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_wdtx, 0,
     "USB-01: 1 = watchdog fires on TX busy without TX completion for 5 s even while RX flows");
 SYSCTL_INT(_kern, OID_AUTO, sweet_usb_autoreattach, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_autoreattach, 0,
-    "USB-01: soft-reattach after this many failed watchdog re-arms (0 = never)");
+    "USB-01: 0 = never soft-reattach; K = at once when the TX FIFO holds frames, else after K failed re-arms");
+SYSCTL_INT(_kern, OID_AUTO, sweet_usb_wd_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_wd_ms, 0,
+    "USB-01: TX busy this long without a TX completion is stuck (ms, at least 1000)");
 SYSCTL_INT(_kern, OID_AUTO, sweet_usb_txnrdy, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_txnrdy, 0,
     "USB-01: 1 = count bulk-IN XferNotReady (host IN tokens with no transfer started), from the next endpoint setup");
 SYSCTL_INT(_kern, OID_AUTO, sweet_usb_txdiag, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_txdiag_req, 0,
@@ -2143,9 +2148,10 @@ ud_fifo_space(unsigned num, unsigned type)
  * TRBs done (no H) with TX FIFO space below its size = data loaded, the host is not taking it; H on the first TRB
  * with the FIFO empty = the controller never fetched it.
  */
-static void
+static bool
 ud_tx_diag(const char *why)
 {
+	static uint64_t last_nrdy;
 	char trbs[200];
 	int o = 0;
 	unsigned n = 0;
@@ -2179,9 +2185,15 @@ ud_tx_diag(const char *why)
 	}
 	lck_mtx_unlock(ud.lock);
 	uint32_t f1 = ud_fifo_space(1, 0), f3 = ud_fifo_space(EP_TX, 0), rq = ud_fifo_space(EP_TX, 2);
-	printf("SWEET USB: txdiag (%s): busy %d xact %d rsc %u txq %u trbs[%u]%s | txfifo space 1:%u %u:%u of %u, reqq %u | epstate %08x epinfo %08x %08x | DSTS %08x nrdy %llu tx_done %llu\n",
-	    why, busy, xact, rsc, q, n, trbs, f1, EP_TX, f3, dwc_rd(GTXFIFOSIZ(1)) & 0xffffu, rq, eps,
-	    dwc_rd(GDBGEPINFO0), dwc_rd(GDBGEPINFO1), dwc_rd(DSTS), ud_tx_nrdy, ud_tx_done);
+	uint32_t fsz = dwc_rd(GTXFIFOSIZ(1)) & 0xffffu;
+	uint64_t nrdy = ud_tx_nrdy;
+	/* two lines: one longer printf was cut at ~300 characters in the klog */
+	printf("SWEET USB: txdiag (%s): busy %d xact %d rsc %u txq %u trbs[%u]%s\n", why, busy, xact, rsc, q, n, trbs);
+	printf("SWEET USB: txdiag (%s): txfifo space 1:%u %u:%u of %u, reqq %u | epstate %08x epinfo %08x %08x | DSTS %08x | nrdy %llu (+%llu) tx_done %llu\n",
+	    why, f1, EP_TX, f3, fsz, rq, eps, dwc_rd(GDBGEPINFO0), dwc_rd(GDBGEPINFO1), dwc_rd(DSTS),
+	    nrdy, nrdy - last_nrdy, ud_tx_done);
+	last_nrdy = nrdy;
+	return busy && fsz != 0 && f1 < fsz;    /* frames loaded in the TX FIFO and not taken */
 }
 
 static void
@@ -2245,7 +2257,7 @@ ud_thread(void *arg __unused, wait_result_t wr __unused)
 			dwc_wr(GEVNTCOUNT, count);
 		}
 		if (__atomic_exchange_n(&ud_txdiag_req, 0, __ATOMIC_ACQ_REL) != 0) {
-			ud_tx_diag("sysctl");
+			(void)ud_tx_diag("sysctl");
 		}
 		if (tick) {
 			SWEET_WHERE(SWEET_STALL_USB, "usb:watchdog");    /* 1311 */
@@ -2268,19 +2280,21 @@ ud_thread(void *arg __unused, wait_result_t wr __unused)
 				/* USB-01: when the next step is a reattach, 5 s after the failed re-arm, not 10 */
 				bool escalate = ud_autoreattach > 0 && wd_fails >= (uint32_t)ud_autoreattach;
 				uint32_t spacing = escalate ? 5000 : 10000;
-				if (wd_ms >= 5000 && (wd_last == 0 || ticks - wd_last >= spacing)) {
+				uint32_t lim = ud_wd_ms < 1000 ? 1000u : (uint32_t)ud_wd_ms;
+				if (wd_ms >= lim && (wd_last == 0 || ticks - wd_last >= spacing)) {
 					uint32_t lnk = (dwc_rd(DSTS) >> 18) & 0xf;
 					uint32_t dev = ud.events - wd_ev;
 					if (lnk == 0 || dev != 0) {     /* host there: link in U0/L0, or it sent something */
 						ud_stuck++;
 						wd_last = ticks ? ticks : 1;
-						bool reatt = escalate && ar_streak < 3 &&
-						    (ar_last == 0 || ticks - ar_last >= 30000) &&
+						/* frames in the TX FIFO that the host does not take: a re-arm never helped there */
+						bool loaded = ud_tx_diag("stuck");
+						bool reatt = ud_autoreattach > 0 && (loaded || escalate) && ar_streak < 3 &&
+						    (ar_last == 0 || ticks - ar_last >= 20000) &&
 						    __atomic_load_n(&ud_reattach_req, __ATOMIC_ACQUIRE) == 0;
-						printf("SWEET USB: stuck, %s (rx %llu tx %llu frames, no progress %u ms, tx busy, link state %u, events +%u; stuck %llu, failed re-arms %u, auto-reattaches %llu streak %u)\n",
+						printf("SWEET USB: stuck, %s (rx %llu tx %llu frames, no progress %u ms, tx busy, link state %u, events +%u, tx fifo %s; stuck %llu, failed re-arms %u, auto-reattaches %llu streak %u)\n",
 						    reatt ? "reattaching" : "re-arming", ud.rx_frames, ud.tx_frames, wd_ms, lnk, dev,
-						    ud_stuck, wd_fails, ud_autoreattaches, ar_streak);
-						ud_tx_diag(reatt ? "before reattach" : "before re-arm");
+						    loaded ? "loaded" : "empty", ud_stuck, wd_fails, ud_autoreattaches, ar_streak);
 						if (reatt) {
 							ud_autoreattaches++;
 							ar_streak++;
