@@ -1,6 +1,6 @@
 #!/bin/bash
 # Local builds: the same steps as .github/workflows/{shim,userland,metal2,xnu}.yml, on Linux.
-#   build.sh TARGET [REF]       TARGET shim | userland | metal2 | xnu | xnu-tree | hmetal | hmesa | hmetal-mesa;  REF branch or commit (default redfin-qol)
+#   build.sh TARGET [REF]       TARGET shim | userland | metal2 | xnu | xnu-tree | hmetal | hmesa | hmetal-mesa | ios27-userland;  REF branch or commit (default redfin-qol)
 #   xnu-tree builds REF of the git-tree kernel (ios-redfin branch xnu-main or xnu/*, default xnu-main) instead of the
 #   xnu/patches series. It shares xnu's build tree, so it also takes xnu's lock.
 # Source: REF of DenialOfGravity/ios-flame-redfin, fetched fresh each run into $WORK/TARGET/repo (the build trees
@@ -267,6 +267,33 @@ build_hmetal-mesa() {
 	set -a; . "$envf"; set +a
 	export MESA=1
 	build_hmetal && cp phone/hmetal/out/MESA.txt "$OUT/"
+}
+
+# ---- ios27-userland (USR-05: the iOS 27.3 rootfs userland that has no other target; no CI workflow) ----
+# phone/ios27-shims (rebuilt: bit-identical), launchd.plist (tools/ios27root/gen-launchd-plist.py from the IPSW's stock
+# plist: IOS27_SYS_ROOT, default ~/redfin27-work/mnt-sys/root = apfs-fuse mount of the 24C69 system DMG) and the pinned
+# bootstrap binaries of tools/agent/localbuild/ios27-bootstrap.sha256 (sha-checked imports). SHA256SUMS lists
+# every file under the phone path it is installed at minus the leading slash, so state.py index finds them by sha.
+build_ios27-userland() {
+	ios_env
+	cd "$R" || return 1
+	local U=$TW/out; rm -rf "$U"; mkdir -p "$U/var/local/bin" "$U/var/local/lib/ios27-shims" "$U/System/Library/xpc"
+	bash phone/ios27-shims/build.sh || return 1
+	cp phone/ios27-shims/out/*.dylib "$U/var/local/lib/ios27-shims/"
+	local sys=${IOS27_SYS_ROOT:-$HOME/redfin27-work/mnt-sys/root}
+	[ -f "$sys/System/Library/xpc/launchd.plist" ] || { say "no stock launchd.plist under $sys (mount the 24C69 system DMG: apfs-fuse)"; return 1; }
+	python3 -I tools/ios27root/gen-launchd-plist.py "$sys/System/Library/xpc/launchd.plist" "$U/System/Library/xpc/launchd.plist" || return 1
+	local base=${IOS27_BOOTSTRAP_HOME:-$HOME} sha name origin bad=0
+	while read -r sha name origin; do
+		case $sha in ''|\#*) continue;; esac
+		[ -f "$base/$origin" ] || { say "missing pinned $name: $base/$origin"; bad=1; continue; }
+		[ "$(sha256sum "$base/$origin" | cut -d' ' -f1)" = "$sha" ] || { say "sha mismatch for pinned $name ($base/$origin)"; bad=1; continue; }
+		install -m755 "$base/$origin" "$U/var/local/bin/$name"
+		echo "imported $name <- $origin"
+	done < tools/agent/localbuild/ios27-bootstrap.sha256
+	[ $bad = 0 ] || return 1
+	(cd "$U" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | sort | xargs sha256sum > SHA256SUMS && cat SHA256SUMS)
+	cp -R "$U"/. "$OUT/"
 }
 
 # ---- xnu (xnu.yml) ----
