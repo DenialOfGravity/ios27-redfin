@@ -1686,6 +1686,16 @@ bt_handle_host_pkt(const struct bt_h4 *cp)
 			bt_local_cc(op, 0x01);
 			return;
 		}
+		if (bt_vsc_mode >= 1 && (op == 0xfe3bu || op == 0xfe47u)) {
+			/*
+			 * iOS 27.3 bluetoothd (MobileBluetooth-2702.6) sends Broadcom EnhancedProfilingStats
+			 * VSC 0xfe3b/0xfe47. WCN3998 collides on 0xfe3b and replies status=0x00 with a short
+			 * payload, triggering AssertFail bcm_vsc.c:1019 (ByteStream_NumReadBytesAvail >= 4)
+			 * while unpacking 0xd4 bytes. Returning status=0x01 makes bluetoothd skip unpacking.
+			 */
+			bt_local_cc(op, 0x01);
+			return;
+		}
 		if (bt_vsc_mode >= 1 && op >= 0x2035u && op <= 0x204au) {
 			/*
 			 * NET-04: BT 5.0+ forbids mixing Extended/Periodic LE adv/scan commands (0x2035..0x204a)
