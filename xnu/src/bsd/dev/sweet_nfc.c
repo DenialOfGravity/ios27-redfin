@@ -1304,7 +1304,7 @@ mwlog_run(void)
 		mwlog_failed = true;
 		return;
 	}
-	kr = vm_shared_region_start_address(sr, &start, task);
+	kr = vm_shared_region_start_address(sr, &start);
 	vm_shared_region_deallocate(sr);                /* drop the reference vm_shared_region_get took */
 	if (kr != KERN_SUCCESS) {
 		SAY("nfc-hci: 1141: mwlog: vm_shared_region_start_address -> %d: not done, no retry\n", kr);
