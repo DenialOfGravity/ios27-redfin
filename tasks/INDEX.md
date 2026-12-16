@@ -3,16 +3,15 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## todo (4)
+## todo (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-07](GPU-07.md) | Mitigate single-ring MercuryPosterExtension GPU contention, IOSurfaceLock waits, and GMU wake hitches | unassigned | tier 2 of 4 | 4/5 (eliminates 75% GPU ring saturation from background poster rendering during transitions, cuts 27 ms `SpringBoard` `IOSurfaceLock` stalls, and smooths 283 ms GMU slumber wake hitches) / 3/5 | heavy (live Lock/Home/NC/CC transition benchmarks, GPU submit & `surf_coh` telemetry, and GMU slumber/wake profiling on `r27-55`) | no (RAM-boot / `HakiosMetal.bundle` / sysctl testing via `pa27`) | GPU-04 |
 | [SYS-03](SYS-03.md) | Complete subsystem userland wire-ups and hands-on hardware verification | unassigned | tier 2 of 4 | 5/5 (turns ported kernel subsystems into verified end-to-end daily features with owner hands-on sign-off) / 3/5 | heavy (live end-to-end hardware tests across audio, haptics, Bluetooth, Wi-Fi, camera, video, Touch ID, NFC, and sensors via `pa27`) | yes (hands-on feedback for speaker/mic quality, haptic feel, BT pairing/A2DP, camera/torch, Touch ID/passcode enrollment, and unplugged battery/charger test) | SYS-01 |
 | [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
-| [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |
 
-## done (17)
+## done (18)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -33,3 +32,4 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 | [SYS-01](SYS-01.md) | Port remaining Pixel 5 (SM7250) hardware subsystems from `ios-redfin` (iOS 16) to `ios27-redfin` (iOS 27.3) | SYS-01/antigravity | tier 2 of 4 | 5/5 (brings Pixel 5 iOS 27.3 to hardware parity with `ios-redfin`: sensors/ALS, charger, Wi-Fi, BT, audio, camera, video, cellular, haptics, NFC, Touch ID) / 5/5 | heavy (staged kernel builds, firmware/daemon deployment, and live subsystem verification via `pa27`) | yes (staged hardware checks such as unplugged battery/charger test, Wi-Fi/BT pairing, audio/camera/call/fingerprint tests) | KRN-04, DSP-01, GPU-01, USR-03 |
 | [USR-02](USR-02.md) | Cherry-pick HakiOS & sunfish-27 Darwin 27 userland, daemon, and Metal/Arcturus fixes | unassigned | tier 2 of 4 | 4/5 (reuses proven Pixel 4a / HakiOS iOS 27 solutions instead of rediscovering quirks) / 3/5 | light (targeted userland/daemon/Metal verification once `USR-01`/`DSP-01` reach SSH/SpringBoard) | no | USR-01 |
 | [GPU-08](GPU-08.md) | Rebuild format-8 cache-seed and provision /var/local/hmetal/cache in rootfs builder | unassigned | tier 3 of 4 | 3/5 (eliminates 600+ cold first-boot shader compiles on fresh rootfs images and fixes stale pre-format-8 `/var/local/hmetal/cache-seed`) / 2/5 | light (harvest/verify format-8 stage seed against `r27-55` and confirm `from a seed` hits when `/var/local/hmetal/cache` is empty) | no | GPU-03, GPU-04 |
+| [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |

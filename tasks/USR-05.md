@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/USR-05` (worktree `~/wt27/USR-05`) |
 | Priority | tier 3 of 4 |
@@ -53,3 +53,4 @@ Diagnose and stop the remaining `BlastDoor` / `terminusd` / `fitcored` backgroun
 
 ## Result log
 - 2026-12-16 03:59 USR-05/claude [r27-68 (0295B52C)]: read learnings userland L1, shims L1, macho L1, state L1. Root causes: BlastDoor fatalError 'cannot run unsandboxed' (sandbox_check NULL ignores exec-time profile entitlements) + terminusd NECP priv 10004 denied -> 9492bc7 sweet_amfi.c; r27-68 (kern.uuid 0295B52C): 0 BlastDoor/terminusd exits in 11 min (was ~15+3). Provenance: build.sh ios27-userland (shims bit-identical, gen-launchd-plist.py byte-exact, pinned bootstrap imports) -> 0 unknown. Remaining: locationd SIGBUS bursts (7/11 min) + chronod SIGABRT at boot keep ReportCrashService at ~15 spawns; both SYS-01 location stack -> SYS-03; state diff drift = SYS-01's 431 unmanaged fw/hexagon files + 6 temps
+- 2026-12-16 03:59 USR-05/claude [r27-68 (0295B52C)]: merged: task/USR-05 (90c5ff6) BlastDoor+terminusd crash loops fixed (kernel sweet_amfi.c), 0 unknown provenance (build.sh ios27-userland). Not met: ReportCrashService still ~15 spawns/11 min from locationd SIGBUS + chronod SIGABRT, and state diff drift from SYS-01's unmanaged files: both handed to SYS-03
