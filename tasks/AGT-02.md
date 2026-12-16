@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | AGT-02/claude |
 | Branch | `task/AGT-02` (worktree `~/wt27/AGT-02`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (every later session reads better learnings, says how it verified, and is attributed in the journal) / 2/5 |
@@ -46,4 +46,4 @@ All of the above merged; `python3 tools/agent/secret-scan.py --staged` clean; tr
 copy; owner told about the iOS 16 watcher and any autostart.
 
 ## Result log
-
+- 2026-12-16 14:30 AGT-02/claude [r27-73 (002308F4)]: started; read learnings state L1-4, build L1 (hmetal L8-10 shown by the template placeholder: not relevant); worktree ~/wt27/AGT-02
