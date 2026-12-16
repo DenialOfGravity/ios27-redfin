@@ -5,16 +5,16 @@ device = "redfin"
 ios = "27.3 (24C69)"
 adopted = "2026-12-15T22:02:48Z"
 from_dump = "state/snapshots/2026-12-15T2202Z-adopt.dump"
-note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown\" entry (builds/ios27-userland); SYS-03 adopted the SYS-01 firmware trees (hashes only), RedwoodAudio/bluetool/SweetHaptics and the r27-70 baseline"
+note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown\" entry (builds/ios27-userland); SYS-03 adopted the SYS-01 firmware trees (hashes only), RedwoodAudio/bluetool/SweetHaptics and the r27-70 baseline, then r27-73 (haptics AHS notifier, camera-flash ADT)"
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-70"
-base = "r27-66"
-kernel_dir = "builds/xnu/task_GPU-07-1cc1e81daf"
-kernel_branch = "task/GPU-07"
-kernel_sha = "1cc1e81daf2ce0773034f93259321b43a51d7978"
-kernel_uuid = "376FC232-1795-35E7-9CF0-FB34F3FDB6EC"
+image = "r27-73"
+base = "r27-71"
+kernel_dir = "builds/xnu/task_SYS-03-f102ecddd6"
+kernel_branch = "task/SYS-03"
+kernel_sha = "f102ecddd6c29d0f2ce3c8b0caaf741a7afb258e"
+kernel_uuid = "002308F4-D4D8-35E3-99F1-F489C6C4C7A4"
 cmdline_file = "cmdlines/r27-70.cmdline"
 bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 sweetblmin=512 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1"
 
@@ -289,13 +289,14 @@ sha = "6db4dbe54c"
 
 [[file]]
 path = "/var/local/lib/SweetHaptics.dylib"
-source = "builds/ios27-userland/task_SYS-03-4e0f9bbb54/var/local/lib/SweetHaptics.dylib"
-sha256 = "f47e564ec67f0f1cea95f25287d72f7f67c389a31e0a6317dde3487a1a2e1ad6"
+source = "builds/ios27-userland/task_SYS-03-4e57ac67cf/var/local/lib/SweetHaptics.dylib"
+sha256 = "4c483a70632da891ba423e1c2a01be0dc2111602e53d39bfe3e66f160b39270d"
 mode = "644"
 owner = "0:0"
 target = "ios27-userland"
 ref = "task/SYS-03"
-sha = "4e0f9bbb54"
+sha = "4e57ac67cf"
+restart = "SpringBoard"
 
 
 # Bundle directories: every file with its sha256; apply installs the whole bundle from source.
@@ -610,6 +611,26 @@ owner = "501:501"
 # Must NOT exist. diff lists them while present; `apply --retire` moves them to /var/local/scratch/retired-DATE/.
 
 # SYS-03: the iOS 16 on-phone debugging tools (phone/tools, phone/sweetctl), built by ios27-userland
+
+[[file]]
+path = "/var/local/bin/mgask"
+source = "builds/ios27-userland/task_SYS-03-4e57ac67cf/var/local/bin/mgask"
+sha256 = "af2ab15a0f4996995f12724b095a6c1af7493aa7b03be6db609aa80927057e87"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "4e57ac67cf"
+
+[[file]]
+path = "/var/local/bin/pimg"
+source = "builds/ios27-userland/task_SYS-03-4e57ac67cf/var/local/bin/pimg"
+sha256 = "d64dff3927ea6b53b121a4441b68e3db641008e97f0fa4e64f6c8ba2fefd299c"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-03"
+sha = "4e57ac67cf"
 
 [[file]]
 path = "/var/local/bin/a2s"
