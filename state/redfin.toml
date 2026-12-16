@@ -9,13 +9,13 @@ note = "bootstrapped by state.py adopt; source = \"unknown\" entries need a deci
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-57"
-base = "r27-56"
-kernel_dir = "builds/xnu/task_SYS-01-c27a52c92e"
+image = "r27-58"
+base = "r27-57"
+kernel_dir = "builds/xnu/task_SYS-01-2d650e7b66"
 kernel_branch = "task/SYS-01"
-kernel_sha = "c27a52c92ee1a47d25f91a24f9b890476effcbcd"
-kernel_uuid = "1CA1AC54-2B0D-3690-8F39-A681AD00B90F"
-cmdline_file = "r27-57.cmdline"
+kernel_sha = "2d650e7b668730ac577210bc81958947f73285c2"
+kernel_uuid = "448F7830-5CAB-3353-917C-35065C068875"
+cmdline_file = "r27-58.cmdline"
 bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 sweetblmin=512 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=1"
 
 # Paths state.py may write (roots) and how the dump is read. Outside roots or under firmware: apply refuses.
