@@ -1,4 +1,5 @@
 #!/bin/bash
+pa() { "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pa" "$@"; }	# pa27 of this checkout, never ~/bin/pa (iOS 16)
 # Touch ID bring-up for ws-tid-g/h kernels. sweetfpcd is started BEFORE biometrickitd's first catacomb load
 # (biometrickitd loads at first unlock; if sweetfpcd is offline the load fails and is not retried).
 # Usage: tid-bringup5.sh LOGTAG [WAKE]

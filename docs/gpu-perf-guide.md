@@ -13,10 +13,10 @@ been run on iOS 27 yet and may need fixes. Update the column when you run one. U
 | 1 | `tools/agent/prof/mosaic.sh` | phone, no backboardd restart | pixel-exact FNV checksums of `hmbench` cells across `HM_*` flags | carried over |
 | 2 | `prof/perfrun.sh`, `prof/texmatrix.sh`, `hmbench` | phone | a6xx perf counters (`kern.sweet_gpuperf_sel` / `kern.sweet_gpuperf`) per workload | carried over |
 | 3a | `pa27 trace NAME SECS [--swipe pages\|cc\|none]` (sweettrace 3; analyses into `logs/traces/NAME-*/` report.txt, summary.json, perfetto.json) | phone + host | CPU timeline: who ran where, waits, IB submit/retire, swap/latch | **works** (r27-76, r27-80): ~260-330k events/s kept even at idle (mostly MACH_IDLE, ~35k interrupts/s, locationd's yield spin), so 8 s ≈ 130 MB → 33 MB LZ4, 1.4 s pull; needs 85d3dd5 (waits for the summary line) |
-| 3b | `pa27 perf on --restart` (HM_PERF=0xf temp + `mon gpuperf overview`) / `pa27 perf off`, read with `hm-passes.py` | phone + host | per-encoder GPU time (1), per-pass (2), shader stats (4), counter deltas per pass (8), as kdebug 0x21/0xA6 events in the trace | **bits 1-4 work** (r27-80, HM_PERF=7, trace `gpu09-p3`: HM_ENC/HM_PASS/HM_CB events, `hm-passes.py` per-pass table); bit 8 counters not yet run |
-| 3c | `HM_TRACE=2 HM_TRACE_DRAW_TS=1` + `prof/drawcost.py` / `hm-trace.py` / `prof/prof.sh` | phone + host | per-draw GPU µs by draw index; dump with `touch /var/local/hmetal/ca/trace-go` | carried over |
+| 3b | `pa27 perf on --restart` (HM_PERF=0xf temp + `mon gpuperf overview`) / `pa27 perf off`, read with `hm-passes.py` | phone + host | per-encoder GPU time (1), per-pass (2), shader stats (4), counter deltas per pass (8), as kdebug 0x21/0xA6 events in the trace | **works** (r27-80 bits 1-4; rtr-0002 HM_PERF=0xf: `hm-passes.py` per-pass MB rd/wr, GB/s, SP busy, ALU %, TP miss %, trace `gpu09-c1`) |
+| 3c | `HM_TRACE=2 HM_TRACE_DRAW_TS=1` + `prof/drawcost.py` / `hm-trace.py` / `prof/prof.sh` | phone + host | per-draw GPU µs by draw index, with area and pipeline name | **works** (rtr-0002, `logs/hmt/gpu09-d1.hmt`) with `HM_TRACE_DIR=/var/tmp HM_TRACE_TRIGGER=/var/tmp/hm-trace-go`: iOS 27 has no `/var/local/hmetal/ca`, and backboardd (mobile) cannot create `/var/local/hmetal/trace` (root 755). `prof.sh` sets both |
 | 3d | `tsample` + `prof/tsample-top.py`, `pstack`, `tprobe -t` | phone + host | CPU stack samples of a busy thread; thread QoS/priority | **tsample works** (r27-80) but frames are `image+offset` only: symbolicate with `ipsw dyld a2s` against the iOS 27 shared cache (not wired into tsample-top yet); pstack/tprobe not run |
-| 3e | sweetmon collector `/api/trace/start` kind `prof` (see `tools/agent/sweetmon/e2e-test.sh`) + `sweet-prof.py` | phone + host | kernel PC sampler (`sweet_prof`), all CPUs | **broken up to r27-80**: the command server dropped every poke line (KRN-02 stub); fixed in 81725db, needs a kernel with it |
+| 3e | sweetmon collector `/api/trace/start` kind `prof` (see `tools/agent/sweetmon/e2e-test.sh`) + `sweet-prof.py` | phone + host | kernel PC sampler (`sweet_prof`), all CPUs | **works** on kernels with 81725db (rtr-0002: 4 s of backboardd at 1000 Hz, 816 samples); up to r27-82 the command server dropped every poke line (KRN-02 stub). Shared-cache frames print as `?cache 0x...` until symbolicated (`sweet-prof.py --sym`) |
 | 3f | `tools/agent/transition-bench.py` | phone + host | Lock/Home/NC/CC transitions: vsync histogram, GPU busy, CPU placement (`SWEET UI` g/p/l ms), rebal counters | **works** (GPU-07, GPU-09) |
 | 4 | `prof/abshots.sh` + `abshots-diff.py` | phone (restarts backboardd) | visual A/B of an `HM_*` switch | carried over; `pa27 shot` needs UBWC scanout off (see below) |
 | 5 | `pa27 fpsbench LABEL` + `pa27 benchsum` | phone, ~5 min | end-to-end 90 Hz pacing | **broken**: its pace trace (`kern.sweet_pace_trace 13`) panics the kernel (perf L4); use 3f |
@@ -26,8 +26,12 @@ been run on iOS 27 yet and may need fixes. Update the column when you run one. U
 - **Trace volume.** An unfiltered sweettrace records ~730k kdebug events in 30 s (235 MB) and pulling that raw over
   the USB-Ethernet gadget wedged the link. sweettrace 3 drops scheduler noise by default and `pa trace` pulls an LZ4
   copy. Keep traces short (≤30 s) and do not pass `-A` unless you need every sched event (learning `tooling`).
-- **The USB-Ethernet link can wedge** under heavy bulk-IN (usb L1). Keep the phone on Wi-Fi so
-  `PA_LINK=wifi pa27 sh 'sctl kern.sweet_usb_reattach 1'` can recover it without a reset.
+- **The USB-Ethernet link can wedge** under heavy bulk-IN (usb L1), even pulling a 27 MB LZ4 trace (rtr-0002,
+  `gpu09-c1`: stuck at 6.9 MB, `tx_busy=1`, link U0). Keep the phone on Wi-Fi: `PA_LINK=wifi pa27 sh 'sctl
+  kern.sweet_usb_reattach 1'` brings USB back in ~15 s. Do **not** use `pa27 to-fastboot` while USB is down: its Wi-Fi
+  path (`sweetctl reboot`) stalls the phone until the owner holds Power + Vol-.
+- **Scripts must call `pa27`.** A bare `pa` in a script is `~/bin/pa`, the iOS 16 tool; `prof.sh`, `abshots.sh` and
+  the other scripts here define `pa()` as this checkout's `tools/agent/pa`.
 - **Screenshots with UBWC.** `pa27 shot` reads garbage from a UBWC-compressed scanout. Set
   `kern.sweet_ubwc_disp 0` **and** restart backboardd (`sweetctl kill backboardd`), shoot, then restore both
   (display L3).
