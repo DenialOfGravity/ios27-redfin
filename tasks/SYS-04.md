@@ -5,29 +5,50 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/SYS-04` (worktree `~/wt27/SYS-04`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | topics this task touches, e.g. `gpu`, `hmetal` (`pa learnings` lists them; `pa learnings --task SYS-04` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/SYS-04` in `xnu/src` |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 |
+| Phone use | heavy (live camera preview/capture and video decode tests via `pa27`) |
+| Owner needed | yes (hands-on check of camera preview/photo quality and video playback) |
+| Depends on | SYS-03 |
+| Related | SYS-01, SYS-02 |
+| Learnings | `audio` (L3 flashlight / ADT camera-flash), `userland`, `state`, `macho` |
+| Visual check | yes (camera preview and video frames; UBWC scanout off while checking) |
+| Kernel changes | likely (ISP/camera/Venus glue on `task/SYS-04` in `xnu/src`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Split out of SYS-03 (closed 2026-12-16). The torch works on r27-73 (Control Centre FlashlightModule via
+`SweetHaptics` AVFlashlight stand-in -> `kern.sweet_torch`; ADT `/product/camera flash=1` from
+`MKIMAGE_ADT_FLASH=1`), but camera capture and hardware video decode are not ported:
+
+- The ADT has no `/arm-io/isp`, so Camera.app is hidden; launching it from Control Centre crashes it.
+- The iOS 16 path (`phone/audio` `camera_device.c` (~4,900 lines) / `inject_media.c` inside mediaserverd)
+  targets iOS 16 Celestial/CMCapture internals and has no iOS 27.3 equivalent yet. Sensor tables
+  (`camera-imx363.tab`, `camera-imx481.tab`, `camera-imx355.tab`) are not staged.
+- VideoToolbox -> `SweetVenus` hardware decode (`vtvenus`) is not wired; the venus/qsee daemons were not ported.
 
 ## Goal
 
+Camera.app shows a live preview and takes photos on the rear and front sensors, and AVPlayer/VideoToolbox
+decode H.264/HEVC on Venus, with the torch still working.
+
 ## Steps
 
-1. 
+1. Find where iOS 27.3 capture lives now (cameracaptured / CMCapture in the shared cache) and pick the
+   injection point; decide what of `camera_device.c` carries over.
+2. Stage the sensor tables and add the `/arm-io/isp` + camera ADT nodes behind an mkimage switch.
+3. Wire preview/capture for one sensor end-to-end, then the others; keep the FlashlightModule working.
+4. Wire VideoToolbox -> `SweetVenus` decode and verify with `vtdecode` / `avplay`.
+5. Promote everything into `state/redfin.toml` (0 drift) and update `devices/redfin/device.conf`.
 
 ## Done when
 
+- Owner signs off on camera preview/photo and hardware video playback.
+- `pa27 state diff` shows no drift.
+
 ## Stop and report if
+
+- Any camera, ISP or torch test shows a thermal or electrical fault, or needs a firmware-partition change.
 
 ## Result log
 
