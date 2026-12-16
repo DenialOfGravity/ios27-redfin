@@ -16,7 +16,7 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 
 ## Subsystems
 
-13 works, 2 partial, 2 missing (of 17).
+14 works, 3 partial, 0 missing (of 17).
 
 | Subsystem | State | Notes |
 |---|---|---|
@@ -32,8 +32,8 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 | audio | works | Hexagon ADSP + CS35L41 stereo speakers (0x40/0x41) + sound=4/mic=1 + SweetIOAudio2 (kern.sweet_ioaudio2=1) + RedwoodAudio.driver HAL + audiomxd live playback verified (r27-62/63) |
 | wifi | works | WCN3990 via MPSS WLFW QMI + sweet_wlan + redwood_apple80211 27.x + RedwoodWLAN: en0 attached, wifid scanning (64 BSS), WPA2 4-way handshake + DHCP + NTP verified live from Settings (r27-63) |
 | bluetooth | works | WCN3998 in-kernel bring-up (3 Mbps, kern.sweet_bt_ready=1) + bluetool -R + BTBR + iOS 27.3 bluetoothd live and stable (0xfe3b/0xfe47 0xd4-byte EnhancedProfilingStats CC fix, 373+ HCI pkts, 0 crashes on r27-65) |
+| video | works | SweetVenus IOService + sweet_venus (kern.sweet_venus_kernel=1) + sweet_vmmu (/dev/vmmu, kern.sweet_vmmu=1) + SweetVideoMMU + venus.mdt/b00..b04 staged and initialized live on r27-66 (SYS-01 Stage D) |
 | nfc | works | ST54J probed over SE7 I2C (sweet_nfc + SweetNFC, NCI 0x20, fw 0x02037831, CORE_INIT ok, kern.sweet_nfc_id=4) (SYS-01 Stage E) |
+| camera | partial | sweet_cam (/dev/redwood-camera, camcc PLL0 1200 MHz, titan top GDSC) + sweet_torch (PM8150L flash LED, 100 mA) + sweet_icp (Titan 175 ICP M1 probe_ok in 39 ms, fw 0x1000100, PING_ACK ok, 0 faults) live on r27-66; awaits sensor tables & cameracaptured/D421AP wiring (SYS-02) |
 | cellular | partial | MPSS + autonomous IPA booted (6.3 s, mdm_boot=3, ipa_ready=1) + WDA SetDataFormat ok + AppleBaseband/SweetABP published + CommCenter online (31 XPC clients; D421AP baseband-to-QMUX binding next) |
 | touchid | partial | sweet_fpc + sweet_fpcd + sweet_qsee + sweet_passcode + iOS 27 SweetACM (AES-256-GCM/HKDF-SHA256 mode 2) + SweetMesa ported (opt-in via sweettouchid/sweetpasscode; awaits owner enrollment test) |
-| camera | missing | SweetCam / Titan 175 ICP + cameracaptured/applecamerad (Phase 4) |
-| video | missing | SweetVenus H.264/HEVC10 + VideoToolbox (Phase 4) |
