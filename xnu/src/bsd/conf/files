@@ -164,6 +164,11 @@ bsd/dev/sweet_ipa.c			standard
 bsd/dev/sweet_efs.c			standard
 bsd/dev/sweet_loc.c			standard
 bsd/dev/sweet_mpss.c			standard
+bsd/dev/sweet_torch.c			standard
+bsd/dev/sweet_cam.c			standard
+bsd/dev/sweet_icp.c			standard
+bsd/dev/sweet_vmmu.c			standard
+bsd/dev/sweet_venus.c			standard
 bsd/kern/sweet_amfi.c			standard
 bsd/sweet_hfs/core/BTree.c		optional sweet_hfs
 bsd/sweet_hfs/core/BTreeAllocate.c	optional sweet_hfs
