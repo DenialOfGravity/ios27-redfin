@@ -139,7 +139,7 @@ struct apple80211_scan_request {
 	uint32_t short_ssid, unused_3;
 };
 
-/* SCAN_RESULT (11) and CURRENT_NETWORK (103): 1164 bytes */
+/* SCAN_RESULT (11) and CURRENT_NETWORK (103): 2280 bytes on iOS 27 (was 1164 on iOS 16.5) */
 struct apple80211_scan_result {
 	uint32_t version;
 	struct apple80211_channel channel;
@@ -153,7 +153,10 @@ struct apple80211_scan_result {
 	uint32_t age_ms;
 	uint8_t flags, unused_2;
 	uint16_t elements_length;               /* comes in as the room there is */
-	uint8_t elements[1024];
+	uint8_t elements[2048];
+	uint8_t reserved_27[0x8d0 - (0x8c + 2048)];
+	uint64_t timestamp;                     /* +0x8d0: CLOCK_MONOTONIC_RAW ns (CoreWiFi CWFScanResult age) */
+	uint8_t tail_27[0x8e8 - 0x8d8];
 };
 
 /* ASSOCIATE (20): 592 bytes; of what follows the key (the RSN element wifid built, flags) nothing is used */
@@ -217,9 +220,10 @@ _Static_assert(sizeof(struct apple80211_channels_info) == 10016 && offsetof(stru
 _Static_assert(sizeof(struct apple80211_scan_request) == 5456 && offsetof(struct apple80211_scan_request, channels) == 0x48 &&
     offsetof(struct apple80211_scan_request, flags) == 0x1308 && offsetof(struct apple80211_scan_request, names) == 0x1318,
     "the scan request as iOS 16.5 has it");
-_Static_assert(sizeof(struct apple80211_scan_result) == 1164 && offsetof(struct apple80211_scan_result, ssid_length) == 0x60 &&
-    offsetof(struct apple80211_scan_result, age_ms) == 0x84 && offsetof(struct apple80211_scan_result, elements) == 0x8c,
-    "a scan's result as iOS 16.5 has it");
+_Static_assert(sizeof(struct apple80211_scan_result) == 2280 && offsetof(struct apple80211_scan_result, ssid_length) == 0x60 &&
+    offsetof(struct apple80211_scan_result, age_ms) == 0x84 && offsetof(struct apple80211_scan_result, elements) == 0x8c &&
+    offsetof(struct apple80211_scan_result, timestamp) == 0x8d0,
+    "a scan's result as iOS 27.3 IO80211 reads it");
 
 /* Apple80211's events (APPLE80211_M_...) */
 /* TEL-08: Apple80211 SoftAP / virtual interface / hostapd layouts (verified against iOS 16.7 IO80211 & hostapd) */
@@ -426,8 +430,8 @@ give_network(const struct apple80211req *request, const struct redwood_sta_bss *
 	if (result == NULL) {
 		return ENOMEM;
 	}
-	if (request->req_len >= sizeof(*result) && copyin(request->req_data, result, offsetof(struct apple80211_scan_result,
-	    elements)) == 0) {
+	if (request->req_len >= offsetof(struct apple80211_scan_result, elements) &&
+	    copyin(request->req_data, result, offsetof(struct apple80211_scan_result, elements)) == 0) {
 		asked_room = result->elements_length;
 		room = result->elements_length < room ? result->elements_length : room;
 	}
@@ -446,6 +450,12 @@ give_network(const struct apple80211req *request, const struct redwood_sta_bss *
 	result->ssid_length = bss->ssid_length;
 	memcpy(result->ssid, bss->ssid, bss->ssid_length);
 	result->age_ms = bss->age_ms;
+	{
+		uint64_t now_ns = 0, age_ns = (uint64_t)bss->age_ms * NSEC_PER_MSEC;
+
+		absolutetime_to_nanoseconds(mach_continuous_time(), &now_ns);
+		result->timestamp = now_ns > age_ns ? now_ns - age_ns : now_ns;
+	}
 	result->elements_length = (uint16_t)(bss->elements_length <= room ? bss->elements_length : 0);
 	memcpy(result->elements, bss->elements, result->elements_length);
 	/* 0188: what the caller had room for and what it got (once a scan; drops up to 10 times a run) */
