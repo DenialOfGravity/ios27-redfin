@@ -41,12 +41,16 @@
 #   pa newtask ID TITLE       a new tasks/ID.md from the template (state todo), committed to main
 #   pa checkpoint ID TEXT [--state todo|doing|blocked|paused|done]   a dated line in tasks/ID.md, committed to main;
 #                             at every milestone (and WIP commits on task/ID), so a dead session loses little;
-#                             "merged: task/ID (SHA) ..." --state done runs merge-check first (--owner-approved WHY)
+#                             "merged: task/ID (SHA) ..." --state done runs merge-check first (--owner-approved WHY);
+#                             --state done|paused|blocked needs a learning from ID since its last close-out
+#                             (or --no-new-learnings WHY). Say how things were verified (AGENTS.md "Verification levels")
 #   pa merge-check ID [--ref REF]   merge rule (1): an image with the task's current xnu/src files booted verified
 #                             (tools/hooks/pre-merge-commit runs it on git merge task/ID into main)
-#   pa learn TOPIC TEXT --evidence E [--status observed|inferred|guess]   a hint for later sessions in
-#                             docs/learnings/TOPIC.md (main); --confirm N / --contradict N WHY on someone else's
-#   pa learnings [TOPIC] [--grep RE]   read them: hints, not facts (flags: confirmed, CONTRADICTED, other kernel)
+#   pa learn TOPIC TEXT --evidence E [--status observed|inferred|guess]   how something works, for later sessions,
+#                             in docs/learnings/TOPIC.md (main); state/progress text is refused (--not-state WHY);
+#                             --confirm N / --contradict N WHY on someone else's
+#   pa learnings [TOPIC] [--grep RE] [--ios16]   read them before guessing: hints, not facts (flags: confirmed,
+#                             CONTRADICTED, other kernel); includes the iOS 16.7 mirror tagged [iOS 16] (less certain)
 #   pa learnings --task ID    the topics in ID's Learnings row with their newest entries (pa start prints it too)
 #                             The holder's lease ends after 20 min without its pa calls (PA_ACTOR=TASK/agent renews it):
 #                             then anyone may pa start; pa log + pa snap show what the dead session left.
@@ -990,6 +994,14 @@ case $act in
 	mon)
 		[ "${1:-}" = install ] && { pa27_require_ios27 || return $?; };;
 esac
+# AGT-02: an unset PA_ACTOR journals the action, checkpoint or learning as "local" (43 of 81 iOS 27 boots by 2026-12-16):
+# warn on every call that is not read-only. The owner in a terminal: export PA_ACTOR=owner to silence it.
+if [ -z "${PA_ACTOR:-}" ] && [ -z "${PA_ACTOR_DEFAULT:-}" ] && [ "${PA_INNER_LOCKED:-0}" != 1 ]; then
+	case $act in help|-h|--help|os|start|log|holder|locks|tasks|learnings|resume|session-stop) ;;
+	*) echo "pa: WARNING: PA_ACTOR is not set, so this is recorded as 'local'. Run pa27 start TASK --agent NAME," \
+		"then export PA_ACTOR=TASK/NAME (owner: PA_ACTOR=owner)" >&2;;
+	esac
+fi
 # Outer-boundary resource locks (HK-05): hold screen.lock across the whole wake/sleep/shot/tap/swipe/key sequence,
 # and hold shared train/perf locks across live phone reads so reboots & perf benches drain cleanly.
 if [ "${PA_INNER_LOCKED:-0}" != 1 ]; then

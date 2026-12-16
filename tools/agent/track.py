@@ -15,9 +15,16 @@ a time (flock), each its own commit touching only that file. Code changes stay o
                                                  task's kernel files as they are at REF (default task/ID) booted
                                                  `verified`. tools/hooks/pre-merge-commit and `checkpoint ... merged
                                                  --state done` run it; exit 1 with the reason when it fails
-  track.py learn TOPIC TEXT... --evidence E [--status observed|inferred|guess]
+  track.py learn TOPIC TEXT... --evidence E [--status observed|inferred|guess] [--not-state WHY]
+                                                 how a system works (a prerequisite, ABI, address, constraint,
+                                                 cause -> effect), never state or progress ("X works now"): that text
+                                                 is refused (AGT-02); prints related entries to confirm instead
   track.py learn TOPIC --confirm N | --contradict N WHY...
-  track.py learnings [TOPIC] [--grep RE]         topics with counts, or one topic newest first, flagged by age/kernel
+  track.py learnings [TOPIC] [--grep RE] [--ios16]  topics with counts, or one topic newest first, flagged by
+                                                 age/kernel; also searches the iOS 16 mirror docs/learnings/ios16/
+                                                 (tagged [iOS 16]: less certain on iOS 27.3)
+  checkpoint --state done|paused|blocked         session close-out: refused unless the task wrote a learning (or a
+                                                 CONTRADICTED) since its last close-out, or --no-new-learnings WHY
 
 Learnings are hints from working sessions, not verified documentation (docs/learnings/README.md).
 """
@@ -31,6 +38,8 @@ T = os.path.dirname(os.path.realpath(__file__))
 WT = os.path.expanduser('~/wt27')
 LDIR = os.path.join(REPO, 'docs', 'learnings')
 LINDEX = os.path.join(LDIR, 'INDEX.md')
+L16DIR = os.path.join(LDIR, 'ios16')     # read-only iOS 16.7 mirror (mirror-ios16-learnings.py)
+IOS16 = '[iOS 16]'
 
 
 def check_no_secrets(text, label):
@@ -72,7 +81,25 @@ def write_learnings_index():
         '|---|---:|---|---|\n'
         + '\n'.join(rows) + '\n'
     )
+    old = topic_counts(L16DIR)
+    if old:
+        doc += ('\n## iOS 16.7 mirror (`ios16/`, read-only, less certain on iOS 27.3)\n\n'
+                'Leads from the ios-redfin bring-up (`docs/learnings/ios16/README.md`). `pa learnings --grep RE` and '
+                '`pa learnings TOPIC` include them tagged [iOS 16]; check one on iOS 27 before relying on it, then record '
+                'the iOS 27 result here.\n\n'
+                + ', '.join(f'`{t}` ({n})' for t, n in old) + '\n')
     open(LINDEX, 'w').write(doc)
+
+
+def topic_counts(d):
+    out = []
+    for f in sorted(glob.glob(os.path.join(d, '*.md'))):
+        if os.path.basename(f) in ('README.md', 'INDEX.md'):
+            continue
+        n = len(re.findall(r'^### L\d+ ', open(f, errors='replace').read(), re.M))
+        if n:
+            out.append((os.path.basename(f)[:-3], n))
+    return out
 STALE_S = 2 * 3600
 STATES = ('todo', 'doing', 'blocked', 'paused', 'done')
 
@@ -279,6 +306,19 @@ def cmd_checkpoint(a):
             sys.exit(msg + '\ncheckpoint NOT written. If the owner approved this merge anyway: --owner-approved "WHO: WHY"')
         if not ok:
             text += f' [merge gate overridden: {a.owner_approved}]'
+    if a.state in CLOSE_STATES:
+        since = last_closeout(a.id)
+        n = task_learnings_since(a.id, since)
+        if not n and not a.no_new_learnings:
+            sys.exit(f'checkpoint NOT written: {a.id} recorded no learning since '
+                     f'{"its last close-out (" + stamp(since) + ")" if since else "it started"}.\n'
+                     'Close out with what you found out about how something works that the next session would otherwise '
+                     'rediscover (a prerequisite, ABI, address, constraint, cause -> effect, dead end):\n'
+                     f'  pa27 learn TOPIC "..." --evidence "..."      (AGENTS.md "Learnings"; not state: that is this checkpoint)\n'
+                     f'If there was genuinely nothing new: --no-new-learnings "WHY"')
+        if not n:
+            text += f' [no new learnings: {a.no_new_learnings}]'
+    verification_hints(text)
     line = f"- {stamp()} {actor()} [{running()}]: {text}\n"
 
     def write():
@@ -297,7 +337,54 @@ def cmd_checkpoint(a):
                    also=(INDEX,) if a.state else ())
     print(f'checkpoint in tasks/{a.id}.md (committed to main){"; state " + a.state if a.state else ""}')
     if a.state == 'done':
-        print('Tip: record any non-obvious quirks/fixes with `pa27 learn TOPIC "..." --evidence "..."` and remove merged worktree ~/wt27/' + a.id)
+        print(f'Next: pa27 end {a.id}, then remove the merged worktree ~/wt27/{a.id} (git worktree remove + git branch -d)')
+
+
+CLOSE_STATES = ('done', 'paused', 'blocked')
+
+
+def last_closeout(tid):
+    """epoch of the task's last done/paused/blocked checkpoint commit on main (0: none)"""
+    out = git('log', '-1', '--format=%ct', '-E', f'--grep=^{tid}: checkpoint \\((paused|blocked|done)\\)', '--',
+              f'tasks/{tid}.md', check=False)
+    return int(out) if out.isdigit() else 0
+
+
+def _epoch(st):
+    try:
+        return time.mktime(time.strptime(st.strip(), '%Y-%m-%d %H:%M'))
+    except ValueError:
+        return 0
+
+
+def task_learnings_since(tid, since):
+    """new entries and CONTRADICTED notes written by TID/* after the minute of SINCE (stamps have minute resolution;
+    a learning written in the same minute as the last close-out belonged to it). Confirms alone do not count."""
+    n, after = 0, (since - since % 60 + 60) if since else 0
+    for f in glob.glob(os.path.join(LDIR, '*.md')):
+        for _, h, body in entries(open(f, errors='replace').read()):
+            p = h.split(' · ')
+            if len(p) >= 3 and p[2].startswith(tid + '/') and _epoch(p[1]) >= after:
+                n += 1
+            for l in body:
+                m = re.match(r'- CONTRADICTED (\d{4}-\d\d-\d\d \d\d:\d\d) by (\S+)', l)
+                if m and m.group(2).startswith(tid + '/') and _epoch(m.group(1)) >= after:
+                    n += 1
+    return n
+
+
+def verification_hints(text):
+    """AGENTS.md "Verification levels": never blocks, only reminds"""
+    if re.search(r'human[- ]verified', text, re.I) and not re.search(r'\bowner\b', text, re.I):
+        print('note: "human-verified" is only for what the owner confirmed: say so (e.g. "owner confirmed haptic feel")',
+              file=sys.stderr)
+    for m in re.finditer(r'(?<!human-)(?<!human )\bverified\b(.{0,60})', text, re.I):
+        ctx = text[max(0, m.start() - 60):m.end() + 60]
+        if not re.search(r'userland|driver|host|owner|human|from iOS|in iOS|screenshot|shot|oslog|klog|sysctl|probe|'
+                         r'test|bench|app|UI|\.png', ctx, re.I):
+            print('note: say how it was verified: (userland) seen from iOS, (driver) probe/sysctl/klog only, or '
+                  'human-verified (owner). AGENTS.md "Verification levels"', file=sys.stderr)
+            break
 
 
 INDEX = os.path.join(REPO, 'tasks', 'INDEX.md')
@@ -348,7 +435,7 @@ TEMPLATE = '''# {id}: {title}
 | Owner needed | no |
 | Depends on | nothing |
 | Related | - |
-| Learnings | topics this task touches, e.g. `gpu`, `hmetal` (`pa learnings` lists them; `pa learnings --task {id}` shows them) |
+| Learnings | - (name the topics this task touches in backticks; `pa learnings` lists them, `pa learnings --task {id}` shows them) |
 | Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
 | Kernel changes | commits on `task/{id}` in `xnu/src` |
 
@@ -363,6 +450,9 @@ TEMPLATE = '''# {id}: {title}
 1. 
 
 ## Done when
+
+(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
+verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 
 ## Stop and report if
 
@@ -470,6 +560,11 @@ def cmd_learn(a):
         else:
             if not a.text or not a.evidence:
                 sys.exit('track: pa learn TOPIC "what you found" --evidence "the command or log that shows it"')
+            why = not_a_learning(' '.join(a.text))
+            if why and not a.not_state:
+                sys.exit(f'track: refused: {why}\n' + LEARN_RULE +
+                         '\nIf it really explains how something works, rephrase it to lead with that, or pass '
+                         '--not-state "WHY".')
             n = max([e[0] for e in es] or [0]) + 1
             s = (s.rstrip('\n') + f'\n\n### L{n} · {stamp()} · {who} · {img} · {a.status}\n{" ".join(a.text)}\n'
                  f'Evidence: {a.evidence}\n')
@@ -479,12 +574,77 @@ def cmd_learn(a):
     what = 'confirm' if a.confirm else 'contradict' if a.contradict else 'add'
     commit_to_main(p, f'learnings/{a.topic}: {what}{": " + " ".join(a.text)[:60] if a.text else ""}', write, also=(LINDEX,))
     print(f'docs/learnings/{a.topic}.md updated (committed to main)')
+    if what == 'add':
+        rel = related(' '.join(a.text), skip=(a.topic, None))
+        if rel:
+            print('Related entries: if one says the same, confirm it (--confirm N) instead of keeping both; if yours '
+                  'disagrees, --contradict it:')
+            for line in rel:
+                print('  ' + line)
+
+
+LEARN_RULE = ('A learning explains how something works so a later session can reason with it: what a service needs to '
+              'launch or not crash, an ABI/struct layout or API parameters, an address/zone that must not be touched, a '
+              'cause -> effect, a dead end and why. State and progress ("sound works now", "merged X", "ported Y", '
+              '"verified live") go in pa27 checkpoint, not here.')
+
+_STATE = re.compile(r"""(?ix)
+    ^\s*(fixed|fix(es)?|merged|ported|added|implemented|enabled|updated|rebuilt|deployed|installed|verified|done|
+          completed|resolved|works|working)\b
+  | \b(now\s+(works?|working|plays?|boots?|shows?|loads?|runs?|live|ok|fixed|stable)
+     | (works|working|fixed|live|ok|stable|plays)\s+now
+     | (is|are)\s+(now\s+)?(working|fixed|live|ok|done|stable)
+     | verified\s+live | all\s+good | no\s+longer\s+(crash(es)?|broken|fails?))\b""")
+_LEAD = re.compile(r'(?i)^\s*(fixed|fix(?:es)?|merged|ported|added|implemented|enabled|updated|rebuilt|deployed|installed|'
+                   r'verified|done|completed|resolved)\b')
+_MECH = re.compile(r"""(?ix)\b(because|requires?|needs?|must|only\s+(when|if|after)|until|unless|before|after|waits?\s+for|
+    blocks?|calls?|reads?|writes?|returns?|expects?|layout|offset|size|selector|abi|struct|address|zone|prerequisite|
+    depends|triggers?|causes?|caused|root|so\s+that|otherwise|instead\s+of|matches|registers?|checks?)\b|->|0x[0-9a-f]+""")
+
+
+def not_a_learning(text):
+    """-> why TEXT reads as state/progress rather than how something works ('' = fine)"""
+    t = text.strip()
+    if len(t) < 40:
+        return f'{len(t)} characters is a status line, not an explanation'
+    if _LEAD.search(t):
+        return (f'it opens with what was done ("{_LEAD.search(t).group(1)}"): lead with how the system works and why; '
+                'the change itself goes in the checkpoint')
+    if _STATE.search(t) and not _MECH.search(t):
+        return 'it reads as state or progress and says nothing about how or why'
+    return ''
+
+
+def _words(text):
+    stop = {'should', 'before', 'after', 'because', 'without', 'within', 'between', 'through', 'which', 'their', 'there',
+            'where', 'while', 'other', 'these', 'those', 'about', 'every', 'never', 'always', 'still', 'first'}
+    return {w for w in re.findall(r'[A-Za-z_][A-Za-z0-9_.]{5,}', text.lower()) if w not in stop}
+
+
+def related(text, skip=(None, None), limit=4, min_hits=4):
+    """entries (iOS 27 and the iOS 16 mirror) sharing the most distinctive words with TEXT"""
+    want, out = _words(text), []
+    for d, tag in ((LDIR, ''), (L16DIR, IOS16 + ' ')):
+        for f in glob.glob(os.path.join(d, '*.md')):
+            topic = os.path.basename(f)[:-3]
+            if topic in ('README', 'INDEX'):
+                continue
+            es = entries(open(f, errors='replace').read())
+            for n, h, body in es:
+                if not tag and topic == skip[0] and n == max(e[0] for e in es):
+                    continue        # the entry just written
+                hits = len(want & _words('\n'.join(body)))
+                if hits >= min_hits:
+                    out.append((hits, f"{tag}{'ios16/' if tag else ''}{topic} L{n}: " + (body[0] if body else '')[:130]))
+    return [l for _, l in sorted(out, reverse=True)[:limit]]
 
 
 def task_topics(tid):
     """-> (topics named in the task's Learnings row, Visual check row text)"""
     text = open(task_file(tid), errors='replace').read()
     row = header(text, 'Learnings')
+    if row.startswith('-') or 'topics this task touches' in row:     # the template's placeholder, not real topics
+        row = ''
     names = re.findall(r'`([a-z0-9][a-z0-9-]{1,40})`', row) or re.findall(r'\b([a-z0-9][a-z0-9-]{1,40})\b', row)
     have = {os.path.basename(f)[:-3] for f in glob.glob(os.path.join(LDIR, '*.md'))}
     return [n for n in dict.fromkeys(names) if n in have], header(text, 'Visual check')
@@ -501,6 +661,9 @@ def learnings_for_task(tid):
             print(f'  {t} ({len(es)}): pa learnings {t}')
             for n, h, body in reversed(active[-3:]):
                 print(f'    L{n}: ' + (body[0] if body else '')[:130])
+            old = os.path.join(L16DIR, f'{t}.md')
+            if os.path.exists(old):
+                print(f'    + {len(entries(open(old).read()))} iOS 16 entries (less certain): pa learnings {t} --ios16')
     else:
         names = sorted(os.path.basename(f)[:-3] for f in glob.glob(os.path.join(LDIR, '*.md'))
                        if os.path.basename(f) not in ('README.md', 'INDEX.md'))
@@ -509,7 +672,8 @@ def learnings_for_task(tid):
     if visual.lower().startswith('yes'):
         print(f'{tid}: Visual check = yes: turn UBWC scanout off for the checks and back on when done '
               '(AGENTS.md "Visual checks"); never benchmark with it off')
-    print('Name the entries you read (or "none relevant") in your first checkpoint.')
+    print('Before guessing how something works: pa learnings --grep RE (iOS 27 + iOS 16). '
+          'Name the entries you read (or "none relevant") in your first checkpoint.')
 
 
 def cmd_learnings(a):
@@ -520,11 +684,18 @@ def cmd_learnings(a):
         fs = sorted(glob.glob(os.path.join(LDIR, '*.md')))
         fs = [f for f in fs if os.path.basename(f) not in ('README.md', 'INDEX.md')]
         if a.grep:
-            for f in fs:
-                topic = os.path.basename(f)[:-3]
-                for n, h, body in entries(open(f).read()):
-                    if re.search(a.grep, topic + ' ' + h + '\n' + '\n'.join(body), re.I):
-                        print(f'{topic} L{n}: ' + (body[0] if body else '')[:150])
+            hits16 = 0
+            for d, tag in ((LDIR, ''), (L16DIR, IOS16 + ' ios16/')):
+                for f in sorted(glob.glob(os.path.join(d, '*.md'))):
+                    topic = os.path.basename(f)[:-3]
+                    if topic in ('README', 'INDEX'):
+                        continue
+                    for n, h, body in entries(open(f, errors='replace').read()):
+                        if re.search(a.grep, topic + ' ' + h + '\n' + '\n'.join(body), re.I):
+                            hits16 += bool(tag)
+                            print(f'{tag}{topic} L{n}: ' + (body[0] if body else '')[:150])
+            if hits16:
+                print(f'{IOS16} = the iOS 16.7 mirror: a lead, less certain on iOS 27.3 (docs/learnings/ios16/README.md)')
             return
         for f in fs:
             es = entries(open(f).read())
@@ -535,10 +706,28 @@ def cmd_learnings(a):
                 snip = snip[:85].rstrip() + '...'
             print(f'{os.path.basename(f)[:-3]:<14} ({len(es):>2})  {snip}')
         print('(none yet)' if not fs else 'pa learnings TOPIC | --grep RE.  Hints, not facts: check before relying on one.')
+        old = topic_counts(L16DIR)
+        if old:
+            print(f'{IOS16} mirror, less certain on iOS 27.3 (pa learnings TOPIC --ios16): '
+                  + ' '.join(f'{t}({n})' for t, n in old))
         return
     p = topic_file(a.topic)
+    p16 = os.path.join(L16DIR, f'{a.topic}.md')
+    if a.ios16:
+        if not os.path.exists(p16):
+            sys.exit(f'no iOS 16 learnings on {a.topic}')
+        print(f'{IOS16} {a.topic}: iOS 16.7 entries, newest first. A lead, less certain on iOS 27.3: check it, then '
+              f'record the iOS 27 result with pa learn {a.topic}.')
+        for n, h, body in reversed(entries(open(p16, errors='replace').read())):
+            print(f"ios16/{a.topic} L{n} {h.split(' ', 2)[2]}")
+            for l in body:
+                if l.strip():
+                    print('   ' + l[:220])
+        return
     if not os.path.exists(p):
-        print(f'no learnings on {a.topic} yet')
+        print(f'no iOS 27 learnings on {a.topic} yet')
+        if os.path.exists(p16):
+            print(f'{IOS16} {len(entries(open(p16).read()))} iOS 16 entries: pa learnings {a.topic} --ios16')
         return
     img_now = running().split(' ')[0]
     print(f'{a.topic}: hints from earlier sessions, newest first. Not authoritative: check the evidence.')
@@ -556,6 +745,11 @@ def cmd_learnings(a):
         for l in body:
             if l.strip():
                 print('   ' + l[:220])
+    if os.path.exists(p16):
+        es = entries(open(p16, errors='replace').read())
+        print(f'{IOS16} {len(es)} iOS 16.7 entries on {a.topic} (less certain on iOS 27.3; full: pa learnings {a.topic} --ios16):')
+        for n, h, body in reversed(es[-3:]):
+            print(f'   ios16/{a.topic} L{n}: ' + (body[0] if body else '')[:150])
 
 
 def main():
@@ -565,6 +759,7 @@ def main():
     p = sp.add_parser('checkpoint'); p.add_argument('id'); p.add_argument('text', nargs='+')
     p.add_argument('--state', choices=STATES)
     p.add_argument('--owner-approved', metavar='WHO: WHY', help='record a merge the merge gate refused, approved by the owner')
+    p.add_argument('--no-new-learnings', metavar='WHY', help='close out (done/paused/blocked) without a learning from this task')
     p.set_defaults(f=cmd_checkpoint)
     p = sp.add_parser('merge-check'); p.add_argument('id'); p.add_argument('--ref'); p.set_defaults(f=cmd_merge_check)
     p = sp.add_parser('resume'); p.add_argument('id'); p.set_defaults(f=cmd_resume)
@@ -572,8 +767,11 @@ def main():
     p = sp.add_parser('index'); p.set_defaults(f=cmd_index)
     p = sp.add_parser('learn'); p.add_argument('topic'); p.add_argument('text', nargs='*')
     p.add_argument('--evidence'); p.add_argument('--status', choices=('observed', 'inferred', 'guess'), default='observed')
-    p.add_argument('--confirm', type=int); p.add_argument('--contradict', type=int); p.set_defaults(f=cmd_learn)
+    p.add_argument('--confirm', type=int); p.add_argument('--contradict', type=int)
+    p.add_argument('--not-state', metavar='WHY', help='keep text the state/progress check refused (say why it explains a mechanism)')
+    p.set_defaults(f=cmd_learn)
     p = sp.add_parser('learnings'); p.add_argument('topic', nargs='?'); p.add_argument('--grep'); p.add_argument('--task')
+    p.add_argument('--ios16', action='store_true', help='TOPIC: print its iOS 16 mirror entries in full')
     p.set_defaults(f=cmd_learnings)
     a = ap.parse_args()
     a.f(a)
