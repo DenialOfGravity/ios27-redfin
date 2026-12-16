@@ -2229,11 +2229,8 @@ ud_thread(void *arg __unused, wait_result_t wr __unused)
  * the phone with PSCI (the shim already set the PMIC reason to
  * bootloader, so it lands in fastboot). tools/flame-cmd.py sends them.
  */
-static void
-sweet_poke_run(__unused const char *text, __unused unsigned len)
-{
-	printf("SWEET CMD: poke not enabled in KRN-02\n");
-}
+/* KRN-02 stubbed this out; KRN-04 ported bsd/dev/sweet_poke.c, which is the real runner (r/w/m/p lines, p prof, p fs) */
+extern void sweet_poke_run(const char *text, unsigned len);
 struct sync_args;
 extern int sync(proc_t p, struct sync_args *uap, int32_t *retval);
 extern kern_return_t thread_terminate(thread_t thread);

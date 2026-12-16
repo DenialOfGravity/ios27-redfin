@@ -1,4 +1,5 @@
 #!/bin/bash
+pa() { "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pa" "$@"; }	# pa27 of this checkout, never ~/bin/pa (iOS 16)
 # lastlog.sh [--current] [--lines N]: the previous boot's klog from the reset-surviving copy in the alt_ramoops
 # carve-out (xnu 1311 stall-det, LASTLOG: 0xb8241000, two 2 MB slots, bsd/dev/sweet_ufs.c).
 # The running kernel names the previous slot in kern.sweet_lastlog; this reads its header and ring through the

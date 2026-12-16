@@ -912,9 +912,19 @@ pa_trace() {	# NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]
 		*) sleep 1;;
 		esac
 	done
-	sleep 3
+	# GPU-09: wait for sweettrace's summary line ('sweettrace: N events', not the start line; the file is written after the recording), then compress on the
+	# phone (sweetmon -Z, LZ4 frame) before the pull: a raw 5 s trace was 235 MB and its pull wedged the USB gadget
+	local w=0
+	until ssh_to "$h" "grep -q '^sweettrace: [0-9]* events' /var/tmp/pa-$name.out" </dev/null 2>/dev/null || [ $w -ge 60 ]; do sleep 1; w=$((w + 1)); done
 	ssh_to "$h" "tail -1 /var/tmp/pa-$name.out" | tee "$dir/sweettrace.out"
-	run "pull /var/tmp/pa-$name.swtr ${dir#$P/}/trace.swtr" | tail -1
+	if ssh_to "$h" "/var/local/bin/sweetmon -Z /var/tmp/pa-$name.swtr /var/tmp/pa-$name.swtr.lz4 && rm -f /var/tmp/pa-$name.swtr" </dev/null; then
+		run "pull /var/tmp/pa-$name.swtr.lz4 ${dir#$P/}/trace.swtr.lz4" | tail -1
+		ssh_to "$h" "rm -f /var/tmp/pa-$name.swtr.lz4" </dev/null
+		[ -s "$dir/trace.swtr.lz4" ] && lz4 -d -q -f "$dir/trace.swtr.lz4" "$dir/trace.swtr" && rm -f "$dir/trace.swtr.lz4"
+	else
+		echo "trace: sweetmon -Z failed, pulling the raw file"
+		run "pull /var/tmp/pa-$name.swtr ${dir#$P/}/trace.swtr" | tail -1
+	fi
 	[ -s "$dir/trace.swtr" ] || { echo "trace: nothing pulled"; return 1; }
 	python3 "$T/sweet-trace.py" "$dir/trace.swtr" --app "$app" --summary-json "$dir/summary.json" > "$dir/report.txt" 2>&1
 	python3 "$T/sweet-trace.py" "$dir/trace.swtr" --perfetto "$dir/perfetto.json" --procs "$procs" | tail -1

@@ -2,7 +2,7 @@
 // print each stage's inputs, outputs, register footprint and wave size. The entries come from the phone's
 // /var/local/hmetal/cache (derived from Apple's shaders: keep them and their listings out of git). Build in WSL against
 // the local hmesa build (localbuild `build hmesa`):
-//   M=~/redfin-build/work/hmesa/mesa; S=$M/src-host/mesa-25.0.7
+//   M=~/redfin27-build/work/hmesa/mesa; S=$M/src-host/mesa-25.0.7
 //   g++ -std=c++17 -O1 -I phone/hmetal/upstream/include -I $S/src/compiler/isaspec -I $M/build-host/src/freedreno/isa \
 //       -I $S/src -I $S/include -I $M/build-host/src -o stagedis tools/agent/prof/stagedis.cpp \
 //       $M/build-host/src/freedreno/isa/libir3decode.a $M/build-host/src/compiler/isaspec/libisaspec.a \
