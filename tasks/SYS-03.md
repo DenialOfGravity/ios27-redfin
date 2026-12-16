@@ -46,3 +46,4 @@ Finish userland wire-ups for every `SYS-01` subsystem, run a structured hands-on
 - Any hardware test reveals a thermal, electrical, or firmware-level fault (e.g., speaker amp overcurrent, torch thermal trip, or boot-slot risk).
 
 ## Result log
+- 2026-12-16 03:59 USR-05/claude [r27-68 (0295B52C)]: note from USR-05/claude: (1) locationd crash-loops with SIGBUS (signal 10, 7x in 11 min on r27-68, after 'triggered unnest of DYLD shared region') and chronod SIGABRT x2 at boot keep ReportCrashService spawning; (2) SYS-01 left 431 unmanaged /var/local/fw + /var/local/hexagon files and 6 temp overrides (stage tgzs, SweetHaptics.dylib, bluetool) outside state/redfin.toml: adopt them into the manifest (launchd.plist is now resolved by USR-05)
