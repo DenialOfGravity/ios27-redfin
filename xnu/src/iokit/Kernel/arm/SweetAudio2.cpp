@@ -1707,11 +1707,48 @@ IOAudio2DeviceUserClient::getTargetAndTrapForIndex(IOService **targetP, UInt32 i
 	return &gIOAudio2Traps[index];
 }
 
+/*
+ * SYS-03: iOS 27.3's haptic server (AudioToolbox HapticServerManager in audiomxd, mach service
+ * com.apple.audio.hapticd) defers "Initializing Haptic 2.0 Engine" until IOServiceMatching(
+ * "AHSFirmwareReadyNotifier") finds a service ("presence indicates FW is ready", posted by the Taptic
+ * Engine driver on an iPhone) and the haptics VAD is routed to the Actuator. Without it every
+ * CHHapticEngine client times out on its first XPC call and UIKit plays no haptics. Presence is all it
+ * checks: an empty IOService of that class, published with the IOAudio2 devices (boot-arg ahsready=0: off).
+ */
+class AHSFirmwareReadyNotifier : public IOService
+{
+	OSDeclareDefaultStructors(AHSFirmwareReadyNotifier);
+};
+OSDefineMetaClassAndStructors(AHSFirmwareReadyNotifier, IOService);
+
 /* ---- Global lifecycle & kern.sweet_ioaudio2 switch ---- */
 static IOLock         *gSA2Lock;
 static IOAudio2Device *gSA2Devs[kRoleCount];
+static IOService      *gSA2AHSReady;
 static bool            gSA2Enabled;
 static bool            gSA2Inited;
+
+static IOService *
+sa2_publish_ahs_ready(IOService *parent)
+{
+	uint32_t on = 1;
+	PE_parse_boot_argn("ahsready", &on, sizeof(on));
+	if (!on) {
+		return NULL;
+	}
+	AHSFirmwareReadyNotifier *n = OSTypeAlloc(AHSFirmwareReadyNotifier);
+	if (!n || !n->init()) {
+		OSSafeReleaseNULL(n);
+		return NULL;
+	}
+	if (!n->attach(parent)) {
+		n->release();
+		return NULL;
+	}
+	n->setName("AHSFirmwareReadyNotifier");
+	n->registerService();
+	return n;
+}
 
 extern "C" int
 SweetIOAudio2IsEnabled(void)
@@ -1736,8 +1773,14 @@ SweetIOAudio2SetEnabled(bool on, const char *why)
 			old[i] = gSA2Devs[i];
 			gSA2Devs[i] = NULL;
 		}
+		IOService *ahs = gSA2AHSReady;
+		gSA2AHSReady = NULL;
 		gSA2Enabled = false;
 		IOLockUnlock(gSA2Lock);
+		if (ahs) {
+			ahs->terminate();
+			ahs->release();
+		}
 		for (int i = 0; i < kRoleCount; i++) {
 			if (old[i]) {
 				old[i]->terminate();
@@ -1775,10 +1818,11 @@ SweetIOAudio2SetEnabled(bool on, const char *why)
 		}
 		gSA2Devs[i] = dev;
 	}
+	gSA2AHSReady = sa2_publish_ahs_ready(parent);
 	gSA2Enabled = true;
 	IOLockUnlock(gSA2Lock);
-	SA2_LOG("published 5 IOAudio2Device services: Speaker, Hawking, Actuator, Codec, Baseband Voice (%s)\n",
-	    why ? why : "?");
+	SA2_LOG("published 5 IOAudio2Device services: Speaker, Hawking, Actuator, Codec, Baseband Voice (%s)%s\n",
+	    why ? why : "?", gSA2AHSReady ? " + AHSFirmwareReadyNotifier" : "");
 	return 0;
 
 fail:
