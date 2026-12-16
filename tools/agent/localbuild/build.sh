@@ -270,7 +270,8 @@ build_hmetal-mesa() {
 }
 
 # ---- ios27-userland (USR-05: the iOS 27.3 rootfs userland that has no other target; no CI workflow) ----
-# phone/ios27-shims (rebuilt: bit-identical), launchd.plist (tools/ios27root/gen-launchd-plist.py from the IPSW's stock
+# phone/ios27-shims, phone/audio (RedwoodAudio.driver), phone/bt (bluetool), phone/haptics (SweetHaptics.dylib)
+# (all rebuilt: bit-identical), launchd.plist (tools/ios27root/gen-launchd-plist.py from the IPSW's stock
 # plist: IOS27_SYS_ROOT, default ~/redfin27-work/mnt-sys/root = apfs-fuse mount of the 24C69 system DMG) and the pinned
 # bootstrap binaries of tools/agent/localbuild/ios27-bootstrap.sha256 (sha-checked imports). SHA256SUMS lists
 # every file under the phone path it is installed at minus the leading slash, so state.py index finds them by sha.
@@ -280,6 +281,12 @@ build_ios27-userland() {
 	local U=$TW/out; rm -rf "$U"; mkdir -p "$U/var/local/bin" "$U/var/local/lib/ios27-shims" "$U/System/Library/xpc"
 	bash phone/ios27-shims/build.sh || return 1
 	cp phone/ios27-shims/out/*.dylib "$U/var/local/lib/ios27-shims/"
+	# SYS-03: the SYS-01 subsystem userland (rebuilt: bit-identical to what SYS-01 deployed)
+	bash phone/audio/build.sh && bash phone/bt/build.sh && bash phone/haptics/build.sh || return 1
+	mkdir -p "$U/System/Library/Audio/Plug-Ins/HAL"
+	cp -R phone/audio/out/RedwoodAudio.driver "$U/System/Library/Audio/Plug-Ins/HAL/"
+	install -m755 phone/bt/out/bluetool "$U/var/local/bin/bluetool"
+	install -m755 phone/haptics/out/SweetHaptics.dylib "$U/var/local/lib/SweetHaptics.dylib"
 	local sys=${IOS27_SYS_ROOT:-$HOME/redfin27-work/mnt-sys/root}
 	[ -f "$sys/System/Library/xpc/launchd.plist" ] || { say "no stock launchd.plist under $sys (mount the 24C69 system DMG: apfs-fuse)"; return 1; }
 	python3 -I tools/ios27root/gen-launchd-plist.py "$sys/System/Library/xpc/launchd.plist" "$U/System/Library/xpc/launchd.plist" || return 1
