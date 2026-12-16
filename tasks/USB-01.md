@@ -5,32 +5,82 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/USB-01` (worktree `~/wt27/USB-01`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa learnings` lists them, `pa learnings --task USB-01` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/USB-01` in `xnu/src` |
+| Priority | tier 1 of 4 |
+| Value / complexity | 5/5 (every agent loses the phone several times a day; each loss costs an owner button press, and on a wedged link `pa27 to-fastboot` falls back to the Wi-Fi reboot, which stalls) / 3/5 |
+| Phone use | heavy (repeated large pulls to reproduce, kernel boots) |
+| Owner needed | no (unless a test leaves the phone stuck: Power + Vol-) |
+| Depends on | nothing (Wi-Fi up helps: NET-02) |
+| Related | GPU-09 (profiling pulls hit it), SYS-03, NET-01 |
+| Learnings | `usb`, `tooling` |
+| Visual check | no |
+| Kernel changes | `bsd/dev/sweet_usb.c` (commits on `task/USB-01` in `xnu/src`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+The phone's USB-Ethernet gadget (DWC3, `bsd/dev/sweet_usb.c`; host side is WSL's vhci_hcd/cdc_ether through usbipd)
+stops sending to the host while everything else keeps running. usb L1 (SYS-03) and GPU-09 saw it on r27-70, r27-76,
+r27-81 and rtr-0002, five times on 2026-12-16 alone.
+
+What a wedge looks like (rtr-0002, 22:35, `kern.sweet_usb_state` read over Wi-Fi):
+
+- `cfg=1 alt=1 up=1 tx_busy=1`, HS, link `U0/L0`, `run=1`, `last=bus_reset`; the TX TRB stays armed (HWO).
+- RX still trickles in, controller events +0: the host has stopped polling bulk-IN.
+- The 1045 watchdog (`sweet_usb.c` ~2150, after 5 s without TX progress) logs `SWEET USB: stuck, re-arming` and
+  calls `ud_data_rearm` + `ud_tx_kick_locked` every 10 s. It never recovers the link (19 and 35+ re-arms seen).
+- `PA_LINK=wifi pa27 sh 'sctl kern.sweet_usb_reattach 1'` (soft disconnect, host re-enumerates) **does** recover it
+  in ~15 s. So recovery needs the host to see a new attach, not a re-armed endpoint.
+- Neither the WSL dmesg nor the host logs an error.
+
+Triggers seen:
+
+- Sustained phone→host transfers: a 235 MB raw trace pull (r27-76) and a 27 MB LZ4 pull that stopped at 6.9 MB
+  (rtr-0002), although a 33 MB pull worked an hour earlier on r27-80.
+- Twice right after `pmem-dump` spawns (klog pulls through `pa27 klog` / the collector): 17:03 r27-76, 19:21 r27-81.
+
+Ruled out: the unlocked `sweet_netlog_polled()` StartTransfer. `kern.sweet_netlog_stats` showed `polled 0` on the
+wedged rtr-0002 boot.
+
+Why it matters beyond the lost link: the kernel command server (udp 5141) only listens on USB, so a wedged link leaves
+no kernel-level reset. `pa27 to-fastboot` then uses `sweetctl reboot` over Wi-Fi, which stalled twice (tooling
+learning). Every wedge so far ended with the owner holding Power + Vol-.
 
 ## Goal
 
+1. A wedge recovers by itself within ~15 s with no agent or owner action and no lost phone state.
+2. The trigger is understood well enough to say whether it is phone-side (TRB/ZLP/transfer handling) or host-side
+   (usbip/vhci), and the phone-side part is fixed.
+
 ## Steps
 
-1. 
+1. **Reproduce on demand.** A host script that pulls N × 30 MB over USB (`pa27 pull` of a random file in /var/tmp) and
+   reports MB/s and the first stall, with `kern.sweet_usb_state`, `sweet_usb_tx_*` and the watchdog lines read over
+   Wi-Fi when it stalls. Also try with `pmem-dump` running in a loop next to it. Record the rate (wedges per GB).
+2. **Escalate in the kernel.** In the watchdog: after K re-arms (start with 2) with no TX progress while the link is
+   U0, do what `kern.sweet_usb_reattach` does (soft disconnect, delay, connect) and log
+   `SWEET USB: stuck, reattaching`. Keep a rate limit so a dead host cable does not loop. Default on, sysctl to turn
+   it off. Check that `pa27`, the sweetmon collector and in-flight ssh survive it (they should reconnect).
+3. **Find the trigger.** Candidates to check against the reproducer:
+   - the last TRB of a transfer whose length is a multiple of 512 (ZLP/pad-byte handling at `len%512`);
+   - two StartTransfers on EP_TX racing (`ud_tx_kick_locked` vs the watchdog's re-arm vs anything outside `ud.lock`);
+   - `kern.sweet_usb_txbatch` 16 / `poll_us` 100 (try 1 and 4 / 1000);
+   - host side: vhci_hcd/usbip URB timeout or a full receive queue in cdc_ether (compare with a native Linux host or
+     a Windows-side capture if one is available).
+4. **Command server on Wi-Fi.** Optional but cheap: let the 5141 command server also listen on en0, so `pa27
+   to-fastboot` can send the kernel `reboot` over Wi-Fi instead of `sweetctl reboot`. Only if it can be limited to
+   the host's address.
+5. Learnings for each mechanism found; update usb L1 with the trigger.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- verified (driver): the reproducer runs 2 GB of pulls; every stall recovers by itself (klog `stuck, reattaching`),
+  pulls resume, `pa27 sh` works without Wi-Fi, no owner action.
+- verified (userland): a GPU-09-style session (`pa27 trace` + per-draw dumps, 10 runs) completes without losing the
+  phone.
 
 ## Stop and report if
 
-## Result log
+- recovery needs a full controller reset that drops the RAM-booted iOS (that is a reboot, not a fix);
+- the cause is in the Windows/WSL USB stack and cannot be fixed from the phone: report it with the evidence and keep
+  the in-kernel auto-reattach.
 
+## Result log
