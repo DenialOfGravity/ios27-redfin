@@ -5,6 +5,7 @@
 # Plain arm64 executables load fine on iOS 27.3 (the arm64e/stroff fix-up is only for dylibs loaded into arm64e
 # processes: learnings macho L1). Usage is at the top of each source:
 #   psx      processes without /proc; psx -k NAME kills     pstack   PID: thread backtraces
+#   pimg     PID [-a]: loaded images (non-shared-cache by default) with load addresses
 #   tprobe   clocks, timed waits, per-process thread scheduling/QoS (-t NAME|PID)
 #   tsample  PID|NAME [SAMPLES] [INTERVAL_US] [THREAD]: Mach stack-sampling profiler
 #   pvm      PID [TOP]: footprint, compressed, regions by VM tag and the largest regions
@@ -46,7 +47,7 @@ build() {	# NAME SOURCE [FLAGS...]
 	sign "$name"
 }
 build mgask mgask.c -framework CoreFoundation
-for c in membw memwarn pmem pmemsnap pstack pvm psx sctl sweetstate sweettrace tprobe tsample a2s; do build $c $c.c; done
+for c in membw memwarn pimg pmem pmemsnap pstack pvm psx sctl sweetstate sweettrace tprobe tsample a2s; do build $c $c.c; done
 for m in autolock nettest openapp oslog oslogshow prefs xtrafetch; do build $m $m.m -fobjc-arc -framework Foundation; done
 build lsreg lsreg.m -fobjc-arc -framework Foundation -framework MobileCoreServices
 build netsvc netsvc.m -fobjc-arc -framework Foundation -framework SystemConfiguration

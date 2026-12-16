@@ -28,6 +28,7 @@ roots = [
   "/System/Library/xpc",
   "/Applications/SweetControl.app",
   "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches",
+  "/var/mobile/Library/Preferences/com.apple.audio.virtualaudio.plist",
 ]
 ignore = [
   "*.st-prev",
@@ -585,6 +586,25 @@ Photos,MobileSlideShow:HM_GMEM=auto,128
 Photos,MobileSlideShow:HM_GMEM_DEPTH=1
 """
 mode = "644"
+
+# SYS-03 mic: iOS 27 VirtualAudio (RoutingHandler_Record_N51) throws "could not get input device" (AudioQueueStart
+# -66628) when the built-in mic is Codec-owned and the record route's translated sub-ports outnumber
+# Device_Codec_Aspen's fixed 2 input channels (real D421 mics go through AOP). RunTimeDefaults' BuiltInMicSelection
+# bitmask (bit 0 = primary) narrows the route to the single 'imic' sub-port our Codec serves. Read once per audiomxd start.
+[[flag]]
+path = "/var/mobile/Library/Preferences/com.apple.audio.virtualaudio.plist"
+content = """
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>BuiltInMicSelection</key>
+	<integer>1</integer>
+</dict>
+</plist>
+"""
+mode = "600"
+owner = "501:501"
 
 
 # Must NOT exist. diff lists them while present; `apply --retire` moves them to /var/local/scratch/retired-DATE/.
