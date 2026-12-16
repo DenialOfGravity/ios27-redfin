@@ -26,6 +26,7 @@
 #import <UIKit/UIKit.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <sys/sysctl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -288,6 +289,60 @@ st_replace(Class cls, const char *selname, id block)
 	}
 }
 
+/*
+ * -[AVFlashlight init] releases itself and returns nil without a FigFlashlight server (AVFlashlight.m:115,
+ * "_internal->flashlight"), which leaves SBUIFlashlightController (Control Centre, the Lock Screen) without
+ * one. Then a stand-in is made: a zeroed AVFlashlight with an empty AVFlashlightInternal, marked so that
+ * its dealloc skips AVFlashlight's (FigFlashlight teardown) and goes straight to NSObject's.
+ */
+static char st_standin_key;
+static Class st_fl_class, st_internal_class;
+static Ivar st_internal_ivar;
+static void *(*st_orig_init)(void *, SEL);     /* void *: -init consumes self and returns +1, outside ARC */
+
+static void *
+st_init_imp(void *self_, SEL cmd)
+{
+	void *r = st_orig_init(self_, cmd);
+	if (r) {
+		return r;
+	}
+	id o = class_createInstance(st_fl_class, 0);
+	object_setIvarWithStrongDefault(o, st_internal_ivar, [[st_internal_class alloc] init]);
+	objc_setAssociatedObject(o, &st_standin_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	NSLog(@"SweetTorch: AVFlashlight init failed (no FigFlashlight server): stand-in %p", (__bridge void *)o);
+	return (__bridge_retained void *)o;
+}
+
+static void
+st_hook_init(Class fl)
+{
+	Class internal = objc_getClass("AVFlashlightInternal");
+	Ivar iv = class_getInstanceVariable(fl, "_internal");
+	Method mi = class_getInstanceMethod(fl, sel_registerName("init"));
+	Method md = class_getInstanceMethod(fl, sel_registerName("dealloc"));
+	if (!internal || !iv || !mi || !md) {
+		NSLog(@"SweetTorch: no AVFlashlightInternal/_internal/init/dealloc: init not hooked");
+		return;
+	}
+	st_fl_class = fl;
+	st_internal_class = internal;
+	st_internal_ivar = iv;
+	SEL sd = sel_registerName("dealloc");
+	__block void (*orig_dealloc)(__unsafe_unretained id, SEL) = NULL;
+	st_orig_init = (void *(*)(void *, SEL))method_setImplementation(mi, (IMP)st_init_imp);
+	orig_dealloc = (void (*)(__unsafe_unretained id, SEL))method_setImplementation(md,
+	    imp_implementationWithBlock(^(__unsafe_unretained id self_) {
+		if (!objc_getAssociatedObject(self_, &st_standin_key)) {
+			orig_dealloc(self_, sd);
+			return;
+		}
+		object_setIvarWithStrongDefault(self_, iv, nil);
+		struct objc_super sup = { self_, objc_getClass("NSObject") };
+		((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sd);
+	}));
+}
+
 static void
 st_hook(void)
 {
@@ -315,6 +370,7 @@ st_hook(void)
 	});
 	/* the server connection: nothing to reconnect to */
 	st_replace(fl, "_reconnectToServer", ^(id self_) {});
+	st_hook_init(fl);
 	if (st_read() > 0) {    /* SpringBoard restarted with the light on: keep showing it */
 		st_level = st_read() / 1000.0f;
 		st_arm(true);
