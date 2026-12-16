@@ -64,3 +64,4 @@ After a cold `pa27 boot`, the phone is on the saved network with no owner action
   (4801 bytes, mtime 1970). The phone clock is at 1970 (no NTP without Wi-Fi). So candidate 1 is the lead: the join is
   not saved at all (wifid cannot write its known-networks store, or writes it somewhere a RAM boot resets). Next: wifid
   oslog during a manual join (write errors / sandbox denials), and where iOS 27.3 wifid keeps known networks.
+- 2026-12-16 17:40 NET-01/antigravity [r27-76 (87A389DA)]: read learnings (usb L1, userland L1, ios16/wifi L1-L3); found root cause: iOS 27.3 IO80211 apple80211_scan_result is 2280B with uint64_t timestamp (CLOCK_MONOTONIC_RAW ns) at +0x8d0, left 0 by 1164B struct so CoreWiFi CWFFilteredScanResults drops 100% of scans as stale; patched redwood_apple80211.c in ~/wt27/NET-01; next: build kernel and test cold-boot auto-join
