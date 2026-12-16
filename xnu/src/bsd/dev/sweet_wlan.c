@@ -36,6 +36,7 @@
 #include <pexpert/pexpert.h>
 #include <vm/pmap.h>
 #include <vm/vm_kern.h>
+#include <vm/vm_kern_xnu.h>
 #include "sweet_bb.h"
 #include "sweet_stall.h"    /* 1311 */
 #include "../../libkern/crypto/sweet_bearssl/inc/bearssl_block.h"
