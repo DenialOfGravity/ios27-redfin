@@ -582,6 +582,37 @@ SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_rearms, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_
 SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_stuck, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_stuck, "");
 
 /*
+ * USB-01: the bulk-IN wedge. TX stops completing while the host keeps sending (ARP, TCP retransmits), so 1045's
+ * watchdog, which waited for neither RX nor TX to move, stayed quiet for minutes; and when it did fire, its re-arm
+ * (End Transfer, SETEPCONFIG, StartTransfer) never brought TX back: each re-arm sent one frame that never completed
+ * (34 re-arms on r27-70). A soft reattach (kern.sweet_usb_reattach=1) always did. Now:
+ *  - kern.sweet_usb_wdtx 1 (default): TX busy with no TX completion for 5 s is stuck, whatever RX does; 0 = 1045.
+ *  - kern.sweet_usb_autoreattach K (default 1, 0 = off): once K re-arms got no TX completion, the next stuck check
+ *    (5 s later) soft-reattaches as kern.sweet_usb_reattach=1 does ("SWEET USB: stuck, reattaching"): the host sees
+ *    a disconnect and enumerates again. At most one per 30 s; after 3 in a row with no TX completion between them
+ *    (nobody reading: a charger, the host's interface down) only re-arms, until TX completes again.
+ *  - each stuck line is followed by "SWEET USB: txdiag": the batch TRBs (remaining bytes / TRBSTS, H = HWO), TX FIFO
+ *    and request-queue space (GDBGFIFOSPACE), GetEPState, GDBGEPINFO and the XferNotReady count. kern.sweet_usb_txdiag
+ *    1 prints one now.
+ *  - kern.sweet_usb_txnrdy 1 (default 0, applied at the next endpoint setup, e.g. a re-arm): XferNotReady on bulk IN
+ *    is counted (kern.sweet_usb_tx_nrdy): the host sent IN tokens while no transfer was started, so it is polling.
+ * Counter kern.sweet_usb_autoreattaches.
+ */
+static int ud_wdtx = 1, ud_autoreattach = 1, ud_txnrdy;
+static uint64_t ud_autoreattaches, ud_tx_nrdy;
+static int ud_txdiag_req;        /* read and cleared with __atomic in ud_thread */
+SYSCTL_INT(_kern, OID_AUTO, sweet_usb_wdtx, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_wdtx, 0,
+    "USB-01: 1 = watchdog fires on TX busy without TX completion for 5 s even while RX flows");
+SYSCTL_INT(_kern, OID_AUTO, sweet_usb_autoreattach, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_autoreattach, 0,
+    "USB-01: soft-reattach after this many failed watchdog re-arms (0 = never)");
+SYSCTL_INT(_kern, OID_AUTO, sweet_usb_txnrdy, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_txnrdy, 0,
+    "USB-01: 1 = count bulk-IN XferNotReady (host IN tokens with no transfer started), from the next endpoint setup");
+SYSCTL_INT(_kern, OID_AUTO, sweet_usb_txdiag, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_txdiag_req, 0,
+    "USB-01: write 1 to print a SWEET USB: txdiag line");
+SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_autoreattaches, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_autoreattaches, "");
+SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_tx_nrdy, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_tx_nrdy, "");
+
+/*
  * SYS-08: Remote soft-reattach (kern.sweet_usb_reattach) & link/controller diagnostics
  * (kern.sweet_usb_state). Writing 1 triggers soft-disconnect (DCTL.RunStop 0 -> 250 ms ->
  * DCTL.CSFTRST -> EP0 re-arm -> RunStop 1) inside ud_thread; 2 also re-runs ud_hsphy_init();
@@ -958,7 +989,8 @@ ud_configure(void)
 	    ud_epcmd(EP_RX, DEPCMD_SETEPCONFIG, (2u << 1) | (bulk_mps << 3) | bulk_burst,
 	    (1u << 8) | (1u << 9) | ((uint32_t)EP_RX << 25), 0) ||
 	    ud_epcmd(EP_RX, DEPCMD_SETTRANSFRESOURCE, 1, 0, 0) ||
-	    ud_epcmd(EP_TX, DEPCMD_SETEPCONFIG, (2u << 1) | (bulk_mps << 3) | (1u << 17) | bulk_burst, (1u << 8) | ((uint32_t)EP_TX << 25), 0) ||
+	    ud_epcmd(EP_TX, DEPCMD_SETEPCONFIG, (2u << 1) | (bulk_mps << 3) | (1u << 17) | bulk_burst,
+	    (1u << 8) | (ud_txnrdy ? (1u << 10) : 0u) | ((uint32_t)EP_TX << 25), 0) ||
 	    ud_epcmd(EP_TX, DEPCMD_SETTRANSFRESOURCE, 1, 0, 0) ||
 	    ud_epcmd(EP_INT, DEPCMD_SETEPCONFIG, (3u << 1) | (16u << 3) | (2u << 17),
 	    (1u << 8) | (8u << 16) | ((uint32_t)EP_INT << 25), 0) ||
@@ -1951,6 +1983,10 @@ ud_event(uint32_t ev)
 		ud_rx_done();
 		return;
 	}
+	if (ep == EP_TX && type == 3) {         /* USB-01: XferNotReady (kern.sweet_usb_txnrdy) */
+		ud_tx_nrdy++;
+		return;
+	}
 	if (ep == EP_TX && type == 1) {
 		lck_mtx_lock(ud.lock);
 		if (ud_recover && ud_tx_trb != 0) {
@@ -2088,6 +2124,66 @@ ud_soft_reattach(int mode)
 	    mode, i, dsts_before, dwc_rd(DSTS), dctl_before, dwc_rd(DCTL), ud_reattach_count);
 }
 
+/* USB-01: TX FIFO / queue space (GDBGFIFOSPACE: [4:0] number, [8:5] type 0 TxFIFO, 2 TxReqQ; space in [31:16]) */
+#define GDBGFIFOSPACE   0xc160
+#define GDBGEPINFO0     0xc178
+#define GDBGEPINFO1     0xc17c
+#define GTXFIFOSIZ(n)   (0xc300 + 4u * (n))
+#define DEPCMD_GETEPSTATE 3
+
+static uint32_t
+ud_fifo_space(unsigned num, unsigned type)
+{
+	dwc_wr(GDBGFIFOSPACE, (num & 0x1fu) | ((type << 5) & 0x1e0u));
+	return dwc_rd(GDBGFIFOSPACE) >> 16;
+}
+
+/*
+ * USB-01: one line with the bulk-IN state, from ud_thread only (it owns the endpoint commands). Reading it:
+ * TRBs done (no H) with TX FIFO space below its size = data loaded, the host is not taking it; H on the first TRB
+ * with the FIFO empty = the controller never fetched it.
+ */
+static void
+ud_tx_diag(const char *why)
+{
+	char trbs[200];
+	int o = 0;
+	unsigned n = 0;
+
+	trbs[0] = 0;
+	lck_mtx_lock(ud.lock);
+	if (ud_txb_va != 0 && ud_tx_trb == ud_txb_va) {
+		flush_dcache64((addr64_t)ud_txb_pa, 16u * UD_TXB_MAX, TRUE);
+		for (unsigned k = 0; k < UD_TXB_MAX && o < (int)sizeof(trbs) - 12; k++) {
+			volatile uint32_t *t = (volatile uint32_t *)(ud_txb_va + 16u * k);
+			uint32_t sz = t[2], ctl = t[3];
+			o += snprintf(trbs + o, sizeof(trbs) - (size_t)o, " %x/%x%s", sz & 0xffffffu, (sz >> 28) & 0xfu,
+			    (ctl & TRB_HWO) ? "H" : "");
+			n++;
+			if (ctl & TRB_LST) {
+				break;
+			}
+		}
+	} else if (ud_tx_trb != 0) {
+		ud_sync_any(ud_tx_trb_pa, 16);
+		volatile uint32_t *t = (volatile uint32_t *)ud_tx_trb;
+		snprintf(trbs, sizeof(trbs), " single %x/%x%s", t[2] & 0xffffffu, (t[2] >> 28) & 0xfu,
+		    (t[3] & TRB_HWO) ? "H" : "");
+		n = 1;
+	}
+	bool busy = ud.tx_busy, xact = ud_xact[EP_TX];
+	unsigned rsc = ud_rsc[EP_TX], q = ud.txq_count;
+	uint32_t eps = 0xffffffffu;
+	if (ud.configured && ud_epcmd(EP_TX, DEPCMD_GETEPSTATE, 0, 0, 0) == 0) {
+		eps = dwc_rd(DEPCMDPAR2(EP_TX));
+	}
+	lck_mtx_unlock(ud.lock);
+	uint32_t f1 = ud_fifo_space(1, 0), f3 = ud_fifo_space(EP_TX, 0), rq = ud_fifo_space(EP_TX, 2);
+	printf("SWEET USB: txdiag (%s): busy %d xact %d rsc %u txq %u trbs[%u]%s | txfifo space 1:%u %u:%u of %u, reqq %u | epstate %08x epinfo %08x %08x | DSTS %08x nrdy %llu tx_done %llu\n",
+	    why, busy, xact, rsc, q, n, trbs, f1, EP_TX, f3, dwc_rd(GTXFIFOSIZ(1)) & 0xffffu, rq, eps,
+	    dwc_rd(GDBGEPINFO0), dwc_rd(GDBGEPINFO1), dwc_rd(DSTS), ud_tx_nrdy, ud_tx_done);
+}
+
 static void
 ud_thread(void *arg __unused, wait_result_t wr __unused)
 {
@@ -2099,6 +2195,9 @@ ud_thread(void *arg __unused, wait_result_t wr __unused)
 	/* 1045 watchdog: ms with TX busy and no RX/TX progress, the counters/events then, last re-arm */
 	uint32_t wd_ms = 0, wd_ev = 0, wd_last = 0;
 	uint64_t wd_rx = 0, wd_txc = 0;
+	/* USB-01: re-arms since the last TX completion (and the completion count then), auto-reattach streak/time */
+	uint32_t wd_fails = 0, ar_streak = 0, ar_last = 0;
+	uint64_t wd_fail_txc = 0, ar_txc = 0;
 	PE_parse_boot_argn("sweetudpoll", &fast, sizeof(fast));
 	for (;;) {
 		int reatt = __atomic_load_n(&ud_reattach_req, __ATOMIC_ACQUIRE);
@@ -2145,28 +2244,57 @@ ud_thread(void *arg __unused, wait_result_t wr __unused)
 			}
 			dwc_wr(GEVNTCOUNT, count);
 		}
+		if (__atomic_exchange_n(&ud_txdiag_req, 0, __ATOMIC_ACQ_REL) != 0) {
+			ud_tx_diag("sysctl");
+		}
 		if (tick) {
 			SWEET_WHERE(SWEET_STALL_USB, "usb:watchdog");    /* 1311 */
+			if (ud_tx_done != wd_fail_txc) {        /* USB-01: TX completed: re-arms worked, streak over */
+				wd_fails = 0;
+				wd_fail_txc = ud_tx_done;
+			}
+			if (ud_tx_done != ar_txc) {
+				ar_streak = 0;
+				ar_txc = ud_tx_done;
+			}
 			if (!ud_recover || !ud.configured || ud.data_alt != 1 || !ud.tx_busy ||
-			    ud.rx_frames != wd_rx || ud_tx_done != wd_txc) {
+			    (!ud_wdtx && ud.rx_frames != wd_rx) || ud_tx_done != wd_txc) {
 				wd_ms = 0;
 				wd_rx = ud.rx_frames;
 				wd_txc = ud_tx_done;
 				wd_ev = ud.events;
 			} else {
 				wd_ms += dt ? dt : 1;
-				if (wd_ms >= 5000 && (wd_last == 0 || ticks - wd_last >= 10000)) {
+				/* USB-01: when the next step is a reattach, 5 s after the failed re-arm, not 10 */
+				bool escalate = ud_autoreattach > 0 && wd_fails >= (uint32_t)ud_autoreattach;
+				uint32_t spacing = escalate ? 5000 : 10000;
+				if (wd_ms >= 5000 && (wd_last == 0 || ticks - wd_last >= spacing)) {
 					uint32_t lnk = (dwc_rd(DSTS) >> 18) & 0xf;
 					uint32_t dev = ud.events - wd_ev;
 					if (lnk == 0 || dev != 0) {     /* host there: link in U0/L0, or it sent something */
 						ud_stuck++;
 						wd_last = ticks ? ticks : 1;
-						printf("SWEET USB: stuck, re-arming (rx %llu tx %llu frames, no progress %u ms, tx busy, link state %u, events +%u; stuck %llu)\n",
-						    ud.rx_frames, ud.tx_frames, wd_ms, lnk, dev, ud_stuck);
-						ud_data_rearm("watchdog");
-						lck_mtx_lock(ud.lock);
-						ud_tx_kick_locked();
-						lck_mtx_unlock(ud.lock);
+						bool reatt = escalate && ar_streak < 3 &&
+						    (ar_last == 0 || ticks - ar_last >= 30000) &&
+						    __atomic_load_n(&ud_reattach_req, __ATOMIC_ACQUIRE) == 0;
+						printf("SWEET USB: stuck, %s (rx %llu tx %llu frames, no progress %u ms, tx busy, link state %u, events +%u; stuck %llu, failed re-arms %u, auto-reattaches %llu streak %u)\n",
+						    reatt ? "reattaching" : "re-arming", ud.rx_frames, ud.tx_frames, wd_ms, lnk, dev,
+						    ud_stuck, wd_fails, ud_autoreattaches, ar_streak);
+						ud_tx_diag(reatt ? "before reattach" : "before re-arm");
+						if (reatt) {
+							ud_autoreattaches++;
+							ar_streak++;
+							ar_last = ticks ? ticks : 1;
+							wd_fails = 0;
+							/* done at the top of the next loop, as for kern.sweet_usb_reattach=1 */
+							__atomic_store_n(&ud_reattach_req, 1, __ATOMIC_RELEASE);
+						} else {
+							wd_fails++;
+							ud_data_rearm("watchdog");
+							lck_mtx_lock(ud.lock);
+							ud_tx_kick_locked();
+							lck_mtx_unlock(ud.lock);
+						}
 					}
 					wd_ms = 0;
 					wd_rx = ud.rx_frames;
