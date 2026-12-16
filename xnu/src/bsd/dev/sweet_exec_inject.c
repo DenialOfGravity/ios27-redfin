@@ -27,7 +27,8 @@ static char sweet_exec_inject_conf[4096] =
     "/var/local/lib/ios27-shims/sweet_backlight_shim.dylib SpringBoard; "
     "/var/local/lib/ios27-shims/sweet_cb_barrier.dylib SpringBoard; "
     "/var/local/lib/ios27-shims/sweet_poster_shim.dylib PosterBoard; "
-    "/var/local/lib/ios27-shims/sweet_mad_shim.dylib mobileactivationd";
+    "/var/local/lib/ios27-shims/sweet_mad_shim.dylib mobileactivationd; "
+    "/var/local/lib/SweetHaptics.dylib SpringBoard Preferences";
 
 SYSCTL_STRING(_kern, OID_AUTO, sweet_exec_inject, CTLFLAG_RW | CTLFLAG_LOCKED,
     sweet_exec_inject_conf, sizeof(sweet_exec_inject_conf),

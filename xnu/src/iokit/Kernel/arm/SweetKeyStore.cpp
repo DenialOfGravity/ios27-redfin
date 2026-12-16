@@ -43,6 +43,7 @@ void sweet_pc_lock(void);
 int sweet_pc_locked(void);
 void sweet_acm_publish(void);
 void sweet_aks_notify(void);
+void SweetIOAudio2Init(void);
 }
 
 /* libaks selectors (AppleKeyStore.framework, iOS 16.7). */
@@ -116,6 +117,7 @@ AppleKeyStore::start(IOService *provider)
 	if (sweet_pc_mode() != 0) {
 		sweet_acm_publish();    /* 1195: boot-arg sweetpasscode=1..3 */
 	}
+	SweetIOAudio2Init();
 	sweet_m2scaler_publish();
 	return true;
 }
