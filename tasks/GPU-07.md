@@ -65,4 +65,4 @@ Prevent non-compositor Metal clients (`MercuryPosterExtension`, `WidgetRenderer_
 
   - **Checks:** no SMMU faults and no GPU resets. Visual check passed: Lock and Home Celosia render and animate (shots `gpu07-vis-lock-1216-043041`, `gpu07-vis-home*-1216-0431*`), and UBWC was restored to 1.
   - **Residual, moved to the GPU-08 follow-up:** hitches still come from non-preemptible 65-100 ms IBs from backboardd and SpringBoard; the poster is no longer the cause. The 285 ms a6_wake cost itself is still there. backboardd threads mostly run on little cores.
-
+- 2026-12-16 04:33 GPU-07/claude [r27-70 (376FC232)]: merged: task/GPU-07 (c6a8b6a) GMU prewake + lock-free display-on OPP sync + bg renderer pacing; r27-70 verified; residual single-IB hitches -> GPU-09
