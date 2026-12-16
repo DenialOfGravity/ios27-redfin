@@ -18,6 +18,11 @@
  *   -S          also syscalls (BSD and Mach traps: many events)
  *   -I          no interrupts (DBG_MACH_EXCP_INTR)
  *   -n          no thread names (skip the proc_pidinfo walk)
+ *   -A          keep every DBG_MACH_SCHED event. Default (GPU-09): only the codes the host readers use (MACH_SCHED
+ *               0x00 context switch, 0x02 stack handoff, 0x06 make runnable, 0x09 idle); on iOS 27.3 the rest
+ *               (THREAD_SELECT 0x48, DISPATCH 0x20, CHANGE_PRIORITY 0x27, CHOOSE_PROCESSOR 0x18, WAIT, BLOCK, MOVED,
+ *               REMOTE_DEFERRED_AST ...) are ~55 % of a full trace (731k events/s, 235 MB for 5 s) and a pull that
+ *               size wedged the USB-Ethernet gadget
  *   -s SECS     rotate: ONE kdebug session for all of -t, a new output file every SECS seconds (and on SIGUSR1),
  *               with no gap: the kernel buffer is never released, events are split at the rotation time stamp
  *               (file N ends at T, file N+1 starts at T). -o is a printf pattern for the file number (from 1), e.g.
@@ -285,6 +290,20 @@ static kd_buf *ev;
 static uint64_t nev, capev, maxev, dropped;
 static kd_buf *chunk;
 static size_t chunk_n;
+static int keepall;             /* -A */
+static uint64_t filtered;       /* DBG_MACH_SCHED events not kept (no -A) */
+
+/* GPU-09: the DBG_MACH_SCHED codes sweet-trace.py / sweet-cpu.py / swtr_perfetto.py read; every other class kept */
+static inline int swt_keep(uint32_t dbg)
+{
+	if (keepall || (dbg >> 16) != 0x0140)
+		return 1;
+	switch ((dbg >> 2) & 0x3fff) {
+	case 0x00: case 0x02: case 0x06: case 0x09:
+		return 1;
+	}
+	return 0;
+}
 
 /* one KERN_KDREADTR: everything the kernel has, into ev[] */
 static int drain(void)
@@ -298,10 +317,16 @@ static int drain(void)
 		size_t got = len;       /* the kernel returns the number of events */
 		if (got == 0)
 			return 0;
-		uint64_t keep = got;
+		size_t kept = 0;
+		for (size_t i = 0; i < got; i++) {
+			if (swt_keep((uint32_t)chunk[i].debugid))
+				chunk[kept++] = chunk[i];
+		}
+		filtered += got - kept;
+		uint64_t keep = kept;
 		if (nev + keep > maxev) {
 			keep = maxev > nev ? maxev - nev : 0;
-			dropped += got - keep;
+			dropped += kept - keep;
 		}
 		if (nev + keep > capev) {
 			uint64_t c = capev ? capev : 262144;
@@ -334,7 +359,7 @@ static void sleep_ms(unsigned ms)
 }
 
 /* ---- -s: rotating output (one kdebug session, a file every SECS) ---- */
-#define SWT_VERSION     "sweettrace 2 (features: rotate -s SECS, SIGUSR1 rotates now)"
+#define SWT_VERSION     "sweettrace 3 (features: rotate -s SECS, SIGUSR1 rotates now, schedfilter -A)"
 struct qitem {
 	struct qitem *next;
 	int kind;                       /* 0 events, 1 end of this file (rotate), 2 end of the last file */
@@ -682,7 +707,7 @@ int main(int argc, char **argv)
 	int sysc = 0, nointr = 0, nonames = 0, reset = 0, o;
 	unsigned rot = 0;
 	maxev = 1u << 22;
-	while ((o = getopt(argc, argv, "t:o:b:m:r:d:p:c:SInRs:V")) != -1) {
+	while ((o = getopt(argc, argv, "t:o:b:m:r:d:p:c:SInARs:V")) != -1) {
 		switch (o) {
 		case 't': secs = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'o': out = optarg; break;
@@ -695,12 +720,13 @@ int main(int argc, char **argv)
 		case 'S': sysc = 1; break;
 		case 'I': nointr = 1; break;
 		case 'n': nonames = 1; break;
+		case 'A': keepall = 1; break;
 		case 'R': reset = 1; break;
 		case 's': rot = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'V': printf("%s\n", SWT_VERSION); return 0;
 		default:
 			fprintf(stderr, "usage: sweettrace [-t SECS] [-o FILE] [-b KBUFS] [-m MAX] [-r MS] [-d DELAY] [-p PIDS] "
-			    "[-c CSC] [-S] [-I] [-n] [-s SECS] [-R] [-V]\n");
+			    "[-c CSC] [-S] [-I] [-n] [-A] [-s SECS] [-R] [-V]\n");
 			return 2;
 		}
 	}
@@ -898,8 +924,8 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	double s = (double)(t1 - t0) * tb.numer / tb.denom / 1e9;
-	printf("sweettrace: %llu events in %.2f s (%.0f/s), %u threads, %u reads%s%s -> %s\n", (unsigned long long)nev, s,
-	    s > 0 ? nev / s : 0, nthr, reads, (bi.flags & KDBG_WRAPPED) ? ", KERNEL BUFFER WRAPPED (events lost)" : "",
+	printf("sweettrace: %llu events in %.2f s (%.0f/s, %llu sched events filtered), %u threads, %u reads%s%s -> %s\n",
+	    (unsigned long long)nev, s, s > 0 ? nev / s : 0, (unsigned long long)filtered, nthr, reads, (bi.flags & KDBG_WRAPPED) ? ", KERNEL BUFFER WRAPPED (events lost)" : "",
 	    dropped ? ", -m reached (events dropped)" : "", out);
 	return 0;
 }
