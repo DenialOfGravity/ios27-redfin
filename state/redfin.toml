@@ -795,13 +795,13 @@ sha = "6db4dbe54c"
 
 [[file]]
 path = "/var/local/bin/sweettrace"
-source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/sweettrace"
-sha256 = "e712acb7491fa72366fc243049ff15eb40e67bfdbd0d55897fab731bac3f4cab"
+source = "builds/ios27-userland/task_GPU-09-a360226974/var/local/bin/sweettrace"
+sha256 = "8ce71d2aaa05085a207f9e533a28a79c69e60e4674165db2d963467196c9c4da"
 mode = "755"
 owner = "0:0"
 target = "ios27-userland"
-ref = "task/SYS-03"
-sha = "6db4dbe54c"
+ref = "task/GPU-09"
+sha = "a360226974"
 
 [[file]]
 path = "/var/local/bin/toybox-full"
