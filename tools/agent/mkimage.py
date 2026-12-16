@@ -188,6 +188,33 @@ def main():
             adt_mesa = importlib.import_module('adt-mesa')
             adt, adt_note = adt_mesa.edit(adt)
             adt_note = 'ADT edit     ' + adt_note + ' (MKIMAGE_ADT_MESA=1)'
+        if os.environ.get('MKIMAGE_ADT_FLASH') == '1':
+            # SYS-03: /product/camera flash=1 (tools/mkadt.py --flash) = MobileGestalt camera-flash, which
+            # Control Centre's FlashlightModule requires (UIRequiredDeviceCapabilities). Images built on this
+            # one keep it (the ADT comes from the base).
+            sys.path.insert(0, mp_dir)
+            import adt as adtlib
+            root, _ = adtlib.parse(adt)
+            prod = next((c for c in root.children if c.name == 'product'), None)
+            if prod is None:
+                die('MKIMAGE_ADT_FLASH: the base ADT has no /product')
+            cam = next((c for c in prod.children if c.name == 'camera'), None)
+            if cam is None:
+                mx = 0
+                stack = [root]
+                while stack:
+                    n = stack.pop()
+                    v = n.prop('AAPL,phandle')
+                    if v and len(v) >= 4:
+                        mx = max(mx, struct.unpack('<I', v[:4])[0])
+                    stack += n.children
+                cam = adtlib.Node()
+                cam.props = [('name', 0, b'camera\0'), ('AAPL,phandle', 0, struct.pack('<I', mx + 1))]
+                prod.children.append(cam)
+            if cam.prop('flash') != struct.pack('<I', 1):
+                cam.props = [p for p in cam.props if p[0] != 'flash'] + [('flash', 0, struct.pack('<I', 1))]
+                adt = adtlib.serialize(root)
+                adt_note = (adt_note + '; ' if adt_note else 'ADT edit     ') + '/product/camera flash=1 (MKIMAGE_ADT_FLASH=1)'
         adt_override = os.environ.get('MKIMAGE_ADT', '').strip()
         if adt_override:
             adt_p = os.path.expanduser(adt_override)

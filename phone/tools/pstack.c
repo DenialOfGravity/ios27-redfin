@@ -1,8 +1,9 @@
 /*
- * pstack PID: every thread's pc/lr and frame-pointer backtrace, plus the
+ * pstack PID [-r]: every thread's pc/lr and frame-pointer backtrace, plus the
  * shared cache slide, for symbolication on the Mac (tools/flame-pstack.sh
  * does both). Needs task_for_pid (boot policy allows it; signed with
- * task_for_pid-allow).
+ * task_for_pid-allow). -r adds x0-x2 and x19-x22 (syscall arguments / callee-saved
+ * locals of a thread parked in a trap) and the thread's TSD base (tpidrro).
  */
 #include <mach/mach.h>
 #include <mach-o/dyld_images.h>
@@ -18,9 +19,10 @@ static int rd(task_t t, uint64_t a, void *out, size_t n)
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
-		fprintf(stderr, "usage: pstack PID\n");
+		fprintf(stderr, "usage: pstack PID [-r]\n");
 		return 2;
 	}
+	int regs = argc > 2 && argv[2][0] == '-' && argv[2][1] == 'r';
 	task_t t;
 	kern_return_t kr = task_for_pid(mach_task_self(), atoi(argv[1]), &t);
 	if (kr != KERN_SUCCESS) {
@@ -44,7 +46,20 @@ int main(int argc, char **argv)
 		if (thread_get_state(th[i], ARM_THREAD_STATE64, (thread_state_t)&s, &sc) != KERN_SUCCESS)
 			continue;
 		uint64_t pc = arm_thread_state64_get_pc(s), lr = arm_thread_state64_get_lr(s), fp = arm_thread_state64_get_fp(s);
-		printf("thread %u: pc 0x%llx lr 0x%llx\n  bt", i, pc, lr);
+		printf("thread %u: pc 0x%llx lr 0x%llx\n", i, pc, lr);
+		if (regs) {
+			arm_thread_state64_t *r = &s;
+			printf("  x0 0x%llx x1 0x%llx x2 0x%llx x19 0x%llx x20 0x%llx x21 0x%llx x22 0x%llx\n",
+			    r->__x[0], r->__x[1], r->__x[2], r->__x[19], r->__x[20], r->__x[21], r->__x[22]);
+			thread_identifier_info_data_t ti;
+			mach_msg_type_number_t tc = THREAD_IDENTIFIER_INFO_COUNT;
+			if (thread_info(th[i], THREAD_IDENTIFIER_INFO, (thread_info_t)&ti, &tc) == KERN_SUCCESS)
+				printf("  tid %llu tsd 0x%llx dq 0x%llx\n", ti.thread_id, ti.thread_handle, ti.dispatch_qaddr);
+			uint64_t fr[4];	/* the leaf frame's saved callee-saved pairs (fp-0x20 .. fp) */
+			if (fp > 0x20 && rd(t, fp - 0x20, fr, sizeof(fr)) == 0)
+				printf("  [fp-0x20] 0x%llx 0x%llx 0x%llx 0x%llx\n", fr[0], fr[1], fr[2], fr[3]);
+		}
+		printf("  bt");
 		for (int d = 0; d < 32 && fp; d++) {
 			uint64_t fr[2];
 			if (rd(t, fp, fr, sizeof(fr)))
