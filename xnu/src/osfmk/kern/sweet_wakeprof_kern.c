@@ -12,7 +12,7 @@
 #include <kern/clock.h>
 #include <kern/backtrace.h>
 #include <kern/misc_protos.h>
-#include <libkern/libkern.h>
+#include <string.h>
 #include <os/atomic_private.h>
 #include <vm/vm_kern.h>
 #include <mach/vm_param.h>
