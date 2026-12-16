@@ -32,18 +32,16 @@
  */
 extern "C" {
 #include <sys/errno.h>
-static inline int sweet_pc_mode(void) { return 0; }
-static inline int sweet_pc_is_set(void) { return 0; }
-static inline void sweet_pc_aks_state(uint32_t *ss, uint32_t *sls, uint32_t *sfa, uint32_t *sb) {
-	if (ss) *ss = 0; if (sls) *sls = 0; if (sfa) *sfa = 0; if (sb) *sb = 0;
-}
-static inline int sweet_pc_check_user(uint64_t uaddr __unused, uint32_t len __unused, int unlock __unused) { return 0; }
-static inline int sweet_pc_check_kbuf(const uint8_t *pw __unused, uint32_t len __unused, int unlock __unused) { return 0; }
-static inline int sweet_pc_change_user(uint64_t old_ua __unused, uint32_t old_len __unused, uint64_t new_ua __unused, uint32_t new_len __unused) { return 0; }
-static inline int sweet_pc_verify_packed_user(uint64_t ua __unused, uint32_t len __unused) { return 0; }
-static inline void sweet_pc_lock(void) {}
-static inline int sweet_pc_locked(void) { return 0; }
-static inline void sweet_acm_publish(void) {}
+int sweet_pc_mode(void);
+int sweet_pc_is_set(void);
+void sweet_pc_aks_state(uint32_t *ss, uint32_t *sls, uint32_t *sfa, uint32_t *sb);
+int sweet_pc_check_user(uint64_t uaddr, uint32_t len, int unlock);
+int sweet_pc_check_kbuf(const uint8_t *pw, uint32_t len, int unlock);
+int sweet_pc_change_user(uint64_t old_ua, uint32_t old_len, uint64_t new_ua, uint32_t new_len);
+int sweet_pc_verify_packed_user(uint64_t ua, uint32_t len);
+void sweet_pc_lock(void);
+int sweet_pc_locked(void);
+void sweet_acm_publish(void);
 void sweet_aks_notify(void);
 }
 

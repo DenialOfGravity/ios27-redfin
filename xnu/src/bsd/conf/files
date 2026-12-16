@@ -150,6 +150,20 @@ bsd/dev/sweet_adsp.c			standard
 bsd/dev/sweet_sensors.c			standard
 bsd/dev/sweet_voice.c			standard
 bsd/dev/sweet_voicedev.c		standard
+bsd/dev/sweet_fpc.c			standard
+bsd/dev/sweet_qsee.c			standard
+bsd/dev/sweet_fpcd.c			standard
+bsd/dev/sweet_passcode.c		standard
+bsd/dev/sweet_nfc.c			standard
+bsd/dev/sweet_abp.c			standard
+bsd/dev/sweet_pdp.c			standard
+bsd/dev/sweet_bb.c			standard
+bsd/dev/sweet_qmux.c			standard
+bsd/dev/sweet_ssr.c			standard
+bsd/dev/sweet_ipa.c			standard
+bsd/dev/sweet_efs.c			standard
+bsd/dev/sweet_loc.c			standard
+bsd/dev/sweet_mpss.c			standard
 bsd/kern/sweet_amfi.c			standard
 bsd/sweet_hfs/core/BTree.c		optional sweet_hfs
 bsd/sweet_hfs/core/BTreeAllocate.c	optional sweet_hfs
