@@ -16,7 +16,7 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 
 ## Subsystems
 
-8 works, 1 partial, 7 missing (of 16).
+9 works, 2 partial, 5 missing (of 16).
 
 | Subsystem | State | Notes |
 |---|---|---|
@@ -28,10 +28,10 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 | gpu | works | Adreno 620 kernel stack (GMU/ZAP/SMMU/LLCC/DCVS) + HakiosMetal (Mesa 25.0.7, AIR 2.9, iOS 27 Liquid Glass + 3D Celosia PosterBoard wallpaper, USR-04) |
 | power | works | SweetBattery (PM7250B SPMI fuel gauge, real %/mV/mA/temp) + sweet_charger (SDP 900 mA ICL / 2000 mA FCC / BCL) + sweet_wakeprof (SYS-01 Stage A) |
 | haptics | works | DRV2624 LRA over QUPv3 SE9 I2C + PM7250B GPIO1 (sweet_haptic, kern.sweet_haptic) + SweetHaptics.dylib (SYS-01 Stage A) |
+| bluetooth | works | WCN3998 in-kernel bring-up (sweet_bt + sweet_geniuart SE5 3 Mbps + crbtfw32/crnv32 + sweet_btbridge + SweetBTNub + bluetool, kern.sweet_bt_ready=1; re-enabling bluetoothd next) |
 | sensors | partial | SweetHIDAccel/Gyro/ALS/Prox/Compass/Pressure/Orientation/DeviceMotion + /dev/redwood-motion active (SLPI QRTR sensd awaits Stage C ADSP) |
+| wifi | partial | sweet_wlan + flame_wlan + redwood_apple80211 27.x (5528/656/540 B + kern_event cluster) + RedwoodWLAN ported (SMMU/rails/crypto ok; WLFW QMI awaits MPSS/modem.mdt in Stage E) |
 | audio | missing | 24 MHz timebase (tb24) + ADSP/CS35L41 + post-mediaserverd audiomxd (Phase 4) |
-| wifi | missing | SweetWLAN / apple80211 27.x structs (5528 B scan / 656 B assoc / 540 B event) (Phase 4) |
-| bluetooth | missing | WCN3990 btbridge + BlueTool 27.x profile (Phase 4) |
 | camera | missing | SweetCam / Titan 175 ICP + cameracaptured/applecamerad (Phase 4) |
 | video | missing | SweetVenus H.264/HEVC10 + VideoToolbox (Phase 4) |
 | cellular | missing | SweetABP / QMI modem bridge (Phase 4) |
