@@ -22,3 +22,7 @@ Evidence: r27-70 tsample 449 200 2000 (thread #2 94.9%), pstack 449, a2s 0x190b8
 ### L5 · 2026-12-16 12:21 · SYS-03/claude · r27-71 (461ACBA8) · observed
 pimg PID (phone/tools, SYS-03) lists a process's non-shared-cache images with load addresses from dyld_all_image_infos: the way to find plugins (e.g. audiomxd's /Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin) whose strings grep of the dyld cache never finds. /Library lives on the system DMG (mnt-sys/root/Library).
 Evidence: pimg 122 on r27-71
+
+### L6 · 2026-12-16 12:24 · SYS-03/claude · r27-71 (461ACBA8) · observed
+locationd's spin (L4) root: its threads block in libARI (ice::Client::start -> AriHost::RegisterClient -> AriClientXpc::registerClient semaphore_wait; ActorList::registerActor mutex; 9 threads in dispatch_sync kevent_id) because no ARI server answers (BasebandChipset=ice19, no baseband: SYS-02). The busy thread is libdispatch __DISPATCH_WAIT_FOR_ENQUEUER__ from _dispatch_lane_drain_barrier_waiter: thread_switch(0, OSLOCK_DEPRESS) ~5e8 iterations, yield target not found (no thread has TSD 0x7a == the queue). Not a kernel scheduler bug: fix with cellular/ARI (SYS-02) or keep locationd off ARI.
+Evidence: r27-71: pstack -r 502 (thread 1 x0=0 x1=4, saved x19=queue 0x107d34fb0), a2s of threads 2/8/12; mgask BasebandChipset
