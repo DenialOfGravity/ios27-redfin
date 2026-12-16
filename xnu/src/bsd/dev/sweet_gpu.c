@@ -99,6 +99,7 @@ static uint32_t gpu_slumber_cnt, gpu_wake_cnt, gpu_slumber_err, gpu_last_wake_ms
  * kern.sweet_gpu_prewake 0 turns the pre-wake off.
  */
 static volatile bool gpu_prewake_req;
+static volatile uint64_t gpu_prewake_hold_until;  /* no slumber before this (1 s after a key/touch down) */
 static int gpu_prewake_cfg = 1;
 static uint32_t gpu_prewake_cnt;
 static int dcvs_chan;
@@ -717,6 +718,15 @@ dcvs_fixed_locked(void)
 static void
 gpu_display_opp_sync(void)
 {
+	/*
+	 * GPU-07: with DCVS on this only wakes the DCVS thread: no sweet_gpu_lock, which a6_wake holds for ~285 ms.
+	 * The display-on ioctl (SweetFramebuffer -> sweet_cpufreq_display_changed -> sweet_gpu_bus_pm_tick) used to block
+	 * here behind a GMU wake in progress (r27-69: key down 584.721, "display on" only at 585.081 = wake done).
+	 */
+	if (dcvs_on & 1) {
+		thread_wakeup((event_t)&dcvs_chan);
+		return;
+	}
 	lck_mtx_lock(&sweet_gpu_lock);
 	if (!(dcvs_on & 1)) {
 		uint32_t prev = gpu.perf_level;
@@ -737,7 +747,13 @@ void sweet_gpu_prewake(int why);
 void
 sweet_gpu_prewake(int why __unused)
 {
-	if (!gpu_ready || !gpu_slumbering || !gpu_prewake_cfg || !sweet_display_off) {
+	if (!gpu_ready || !gpu_prewake_cfg || !sweet_display_off) {
+		return;
+	}
+	uint64_t hold;
+	nanoseconds_to_absolutetime(1000 * NSEC_PER_MSEC, &hold);
+	gpu_prewake_hold_until = mach_absolute_time() + hold;  /* a slumber about to start would undo the wake ahead */
+	if (!gpu_slumbering) {
 		return;
 	}
 	if (!__atomic_exchange_n(&gpu_prewake_req, true, __ATOMIC_ACQ_REL)) {
@@ -934,7 +950,7 @@ dcvs_thread(void *arg __unused, wait_result_t wr __unused)
 		asleep_idle = pinned_top || (((sweet_display_off && (sweet_pm_idle_flags & 1u)) || (sweet_wake_opt & 8u)) && !boost &&
 		    lvl == floor && idle_ms >= 160);
 		gpu_mhz_now = (int)(a6_level_khz(gpu.perf_level) / 1000);
-		if (gpu_slumber_cfg && sweet_display_off && asleep_idle && idle_ms >= 1000 &&
+		if (gpu_slumber_cfg && sweet_display_off && asleep_idle && idle_ms >= 1000 && now >= gpu_prewake_hold_until &&
 		    !back_fence && a6_fence_done(&gpu, gpu.fence)) {
 			if (gpu_irq_attached && gpu_irq_on) {
 				sweet_spi_mask(gpu_irq_intid, true);

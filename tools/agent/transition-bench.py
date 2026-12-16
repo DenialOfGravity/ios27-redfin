@@ -63,7 +63,14 @@ def ts(line):
 
 def parse(path, t0, t1):
     gpu = dict(n=0, busy_ms=0, longest_us=0, submits=0, procs={})
-    sc = dict(latched=0, v1=0, v2=0, v3=0, v4=0, max_ms=0.0, p95=[], s2l_max_us=0, s2l=[], chain_max=0)
+    sc = dict(latched=0, v1=0, v2=0, v3=0, v4=0, max_ms=0.0, p95=[], s2l_max_us=0, s2l=[], chain_max=0,
+              act=0, act_v2=0, act_v3=0, act_v4=0, act_p50=[])
+    wake = dict(keys=[], on=[], gpu=[])           # key-down while off -> display on / GPU awake (ms)
+    re_key = re.compile(r'SWEET HID: key 0x30 down')
+    re_on = re.compile(r'SWEET FB: display (on|off)')
+    re_wk = re.compile(r'SWEET GPU: wake: done in (\d+) ms')
+    disp_off = False
+    pend = None
     re_gpu = re.compile(r'SWEET GPU: 5s: (\d+) submits .*GPU busy (\d+) ms \((\d+)%\), longest (\d+) us, mean (\d+) us;(.*)')
     re_fr = re.compile(r'SWEET SCANOUT: 5s frames: latches (\d+) \| vsyncs 1:(\d+) 2:(\d+) 3:(\d+) 4\+:(\d+) \| '
                        r'p50 ([\d.]+) p95 ([\d.]+) max ([\d.]+) ms')
@@ -72,6 +79,24 @@ def parse(path, t0, t1):
         for line in f:
             t = ts(line)
             if t is None or t < t0 or t > t1 + 6:      # the 5 s window that ends just after t1 still counts
+                continue
+            m = re_on.search(line)
+            if m:
+                disp_off = m.group(1) == 'off'
+                if m.group(1) == 'on' and pend is not None:
+                    wake['on'].append((t - pend[0]) * 1000)
+                    pend[1] = True
+                continue
+            if re_key.search(line) and disp_off:
+                if pend is not None and not pend[2]:
+                    wake['gpu'].append(None)
+                pend = [t, False, False]
+                wake['keys'].append(t)
+                continue
+            m = re_wk.search(line)
+            if m and pend is not None and not pend[2] and t - pend[0] < 2:
+                wake['gpu'].append((t - pend[0]) * 1000)
+                pend[2] = True
                 continue
             m = re_gpu.search(line)
             if m:
@@ -91,13 +116,19 @@ def parse(path, t0, t1):
                     sc[k] += int(m.group(2 + i))
                 sc['p95'].append(float(m.group(7)))
                 sc['max_ms'] = max(sc['max_ms'], float(m.group(8)))
+                if int(m.group(1)) >= 40:              # an animating window, not an idle Lock Screen
+                    sc['act'] += int(m.group(1))
+                    sc['act_v2'] += int(m.group(3))
+                    sc['act_v3'] += int(m.group(4))
+                    sc['act_v4'] += int(m.group(5))
+                    sc['act_p50'].append(float(m.group(6)))
                 continue
             m = re_s2l.search(line)
             if m and int(m.group(1)):
                 sc['s2l'].append(int(m.group(2)))
                 sc['s2l_max_us'] = max(sc['s2l_max_us'], int(m.group(3)))
                 sc['chain_max'] = max(sc['chain_max'], int(m.group(5)))
-    return gpu, sc
+    return gpu, sc, wake
 
 
 def main():
@@ -116,23 +147,31 @@ def main():
         time.sleep(a.settle)                        # start on a 5 s boundary's worth of idle
         a.t0 = time.time()
         for r in range(a.rounds):
-            pa('wake', timeout=90)
-            time.sleep(1.5)
+            pa('key', '0', '100')                     # display off (lock) ...
+            time.sleep(3.5)                           # ... long enough for the GMU to slumber (1 s idle + margin)
+            pa('key', '0', '100')                     # ... and on again: the wake being measured
+            time.sleep(1.8)
             for _, cmd, wait in ROUND:
                 pa(*cmd.split())
                 time.sleep(wait)
-            if r != a.rounds - 1:
-                pa('key', '0', '100')                 # lock: next round starts on the Lock Screen
-                time.sleep(2.0)
         a.t1 = time.time()
         time.sleep(7)                               # let the last 5 s lines arrive
-    gpu, sc = parse(a.netlog or latest_netlog(), a.t0, a.t1)
+    gpu, sc, wake = parse(a.netlog or latest_netlog(), a.t0, a.t1)
     dur = max(a.t1 - a.t0, 1)
     n = max(sc['latched'], 1)
     hitch = sc['v3'] + sc['v4']
     procs = ' '.join(f'{k}={v[0]}/{v[1]}ms' for k, v in sorted(gpu['procs'].items(), key=lambda kv: -kv[1][1]))
     s2l_avg = sum(sc['s2l']) / len(sc['s2l']) / 1000 if sc['s2l'] else 0
-    row = (f"{a.label}\t{datetime.datetime.now():%m-%d %H:%M}\t{dur:.0f}s\tframes {sc['latched']}\t"
+    act = max(sc['act'], 1)
+    p50s = sorted(sc['act_p50'])
+    med = p50s[len(p50s) // 2] if p50s else 0
+    avg = lambda xs: sum(xs) / len(xs) if xs else 0
+    gw = [x for x in wake['gpu'] if x is not None]
+    row = (f"{a.label}\t{datetime.datetime.now():%m-%d %H:%M}\t{dur:.0f}s\t"
+           f"active frames {sc['act']}: 2v {100 * sc['act_v2'] / act:.1f}% 3v {100 * sc['act_v3'] / act:.1f}% "
+           f"4+v {100 * sc['act_v4'] / act:.1f}% median-p50 {med:.1f}ms\t"
+           f"wakes {len(wake['keys'])}: key->display on {avg(wake['on']):.0f}ms key->GPU {avg(gw):.0f}ms ({len(gw)} slumber wakes)\t"
+           f"frames {sc['latched']}\t"
            f"hitch3+ {hitch} ({100 * hitch / n:.1f}%)\t4+ {sc['v4']}\tworst {sc['max_ms']:.1f}ms\t"
            f"p95max {max(sc['p95'] or [0]):.1f}ms\tswap->latch avg {s2l_avg:.1f} max {sc['s2l_max_us'] / 1000:.1f}ms\t"
            f"chain<= {sc['chain_max']}\tgpu busy {gpu['busy_ms']}ms ({100 * gpu['busy_ms'] / (dur * 1000):.0f}%)\t"
