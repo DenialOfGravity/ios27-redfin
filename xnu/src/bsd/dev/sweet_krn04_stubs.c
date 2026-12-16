@@ -164,6 +164,9 @@ SWEET_WEAK int sweet_ssr_qrtr_in(uint32_t from_node, uint32_t from_port, uint32_
     const uint8_t *data, uint32_t length) {
 	(void)from_node; (void)from_port; (void)to_port; (void)data; (void)length; return 0;
 }
+SWEET_WEAK int sweet_dt_baseband = 0;
+SWEET_WEAK uint64_t sweet_current_task_main_macho(void) { return 0; }
+SWEET_WEAK void sweet_vproxy_ul_dtmf(uint32_t digit, int on) { (void)digit; (void)on; }
 
 SWEET_WEAK void sweet_sample_task(const char *name, int pid, task_t task) {
 	(void)name; (void)pid; (void)task;
