@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | paused |
 | Owner | SYS-03/claude |
 | Branch | `task/SYS-03` (worktree `~/wt27/SYS-03`) |
 | Priority | tier 2 of 4 |
@@ -48,3 +48,4 @@ Finish userland wire-ups for every `SYS-01` subsystem, run a structured hands-on
 ## Result log
 - 2026-12-16 03:59 USR-05/claude [r27-68 (0295B52C)]: note from USR-05/claude: (1) locationd crash-loops with SIGBUS (signal 10, 7x in 11 min on r27-68, after 'triggered unnest of DYLD shared region') and chronod SIGABRT x2 at boot keep ReportCrashService spawning; (2) SYS-01 left 431 unmanaged /var/local/fw + /var/local/hexagon files and 6 temp overrides (stage tgzs, SweetHaptics.dylib, bluetool) outside state/redfin.toml: adopt them into the manifest (launchd.plist is now resolved by USR-05)
 - 2026-12-16 10:01 SYS-03/claude [r27-70 (376FC232)]: read learnings bluetooth L1-2, hid L1-2, apfs L1, state L1-2. Done: state hygiene (step 5): SYS-01 drift adopted, 0 drift on r27-70; RedwoodAudio/bluetool/SweetHaptics now built by ios27-userland (bit-identical). Next: merge; remaining = owner hands-on checks, camera/video wire-up, locationd SIGBUS/chronod SIGABRT
+- 2026-12-16 10:01 SYS-03/claude [r27-70 (376FC232)]: paused: state hygiene merged (task/SYS-03 5222d3e, 0 drift); remaining needs owner hands-on (BT/audio/haptics/sensors/camera/Touch ID) or a fresh session (locationd SIGBUS, chronod SIGABRT, camera tables)
