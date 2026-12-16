@@ -84,3 +84,4 @@ learning). Every wedge so far ended with the owner holding Power + Vol-.
   the in-kernel auto-reattach.
 
 ## Result log
+- 2026-12-16 23:27 USB-01/claude [rtr-0005 (A6EAA320)]: Read: usb L1 L2, tooling L6 L7 L8, ios16/usb L1-L4 (none on the wedge). Kernel 4dbb0dc+405e744: TX-only watchdog, auto soft-reattach, txdiag. Reproduced 2 wedges in 409 MB (rtr-0005): TX FIFO loaded, host cdc_ether rx_errors +1, no host control request; auto-reattach recovered both (pull 14 resumed in 13 s). Next: boot 405e744 (reattach at once when FIFO loaded, 3 s), 2 GB run, PMEM run.
