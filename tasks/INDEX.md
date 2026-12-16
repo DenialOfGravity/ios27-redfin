@@ -3,13 +3,14 @@
 Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
 
-## todo (3)
+## todo (4)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-07](GPU-07.md) | Mitigate single-ring MercuryPosterExtension GPU contention, IOSurfaceLock waits, and GMU wake hitches | unassigned | tier 2 of 4 | 4/5 (eliminates 75% GPU ring saturation from background poster rendering during transitions, cuts 27 ms `SpringBoard` `IOSurfaceLock` stalls, and smooths 283 ms GMU slumber wake hitches) / 3/5 | heavy (live Lock/Home/NC/CC transition benchmarks, GPU submit & `surf_coh` telemetry, and GMU slumber/wake profiling on `r27-55`) | no (RAM-boot / `HakiosMetal.bundle` / sysctl testing via `pa27`) | GPU-04 |
 | [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
 | [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |
+| [SYS-03](SYS-03.md) | Complete subsystem userland wire-ups and hands-on hardware verification | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (17)
 
