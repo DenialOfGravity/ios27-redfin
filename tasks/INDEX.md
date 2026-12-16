@@ -9,12 +9,13 @@ The task file is the truth. Live view with activity and STALE flags: `pa tasks` 
 |---|---|---|---|---|---|---|---|
 | [USR-06](USR-06.md) | Fix Safari com.apple.WebKit.GPU SIGABRT ('a problem occurred') | USR-06/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
-## todo (2)
+## todo (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-09](GPU-09.md) | Compositor frame pacing: backboardd little-core placement, long single IBs, swap-chain depth, and perf tooling gaps | unassigned | tier 2 of 4 | 4/5 (the remaining ~7-9% of transition frames at 3+ vsyncs and a ~24 ms median frame at only ~25% GPU busy) / 3/5 | heavy (transition-bench A/B runs, per-thread CPU-cluster telemetry, IB timing) | no | GPU-07 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
+| [GPU-11](GPU-11.md) | Optimize Liquid Glass (glass_background_sdf) ir3 codegen, FP16 register pressure, and A620 occupancy | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (24)
 
