@@ -9,3 +9,7 @@ Evidence: GPU-03 9356e4d & GPU-04 320d79f; pa27 state summary / state diff (0 dr
 ### L2 · 2026-12-16 03:59 · USR-05/claude · r27-68 (0295B52C) · observed
 The deployed /System/Library/xpc/launchd.plist is reproducible byte-for-byte: plistlib binary dumps round-trip exactly, so tools/ios27root/gen-launchd-plist.py (stock 24C69 plist from apfs-fuse of 141-81209-101.dmg via a comma-free symlink) + build.sh ios27-userland give it builds/ provenance; ios27-shims rebuild bit-identically too.
 Evidence: USR-05 50f65b6: sha 93b4b86cf438 generated == phone
+
+### L3 · 2026-12-16 10:01 · SYS-03/claude · r27-70 (376FC232) · observed
+Firmware trees (/var/local/fw, /var/local/hexagon) are tracked as [[bundle]] source=firmware-copy (per-file sha256 only, never written by state.py). Runtime-rewritten files inside them must be [managed].volatile: modem /var/local/fw/rw/* and the ADSP SEE registry's persist/sensors/registry/registry/sns_reg_config (rewritten every boot; the other 85 registry files stay byte-identical to the deployed hexagon.tgz). state.py bundle diff now skips volatile/ignore paths.
+Evidence: task/SYS-03; state.py --manifest wt diff: no drift on r27-70
