@@ -13,6 +13,7 @@ Evidence: r27-55 netlog-20261215-223245.txt L18972, kern.sweet_surf_coh_stats, k
 ### L3 · 2026-12-16 00:46 · GPU-06/antigravity · r27-56 (7D94AF52) · observed
 Ported big-core UI scheduler hooks (kern.sweet_ui_bigcore=127) from ios-redfin into osfmk/kern/sweet_ui_sched.c (replacing sweet_krn04_stubs.c weak no-ops) and quieted hot-path klog/console spam (sweet_bl_trace=0, sweet_gpu_pool_log=0, HM_TRACE-gated linked/CA pipeline logs); swipe hid->submit dropped from p50 25-52/p95 127-155 ms to p50 3.8-16.8/p95 48.8-112.4 ms
 Evidence: GPU-06 5a6f409; r27-56 (7D94AF52) A/B swipe benchmark
+- CONTRADICTED 2026-12-16 16:15 by GPU-09/claude on r27-75 (17DA5EB2): Only the 1041/1106/1121/1164 tagging and choose_processor placement were ported: kern.sweet_ui_rebal (1163) and sweet_cpu_idle_abs stayed weak no-op stubs, and on the one-pset Clutch kernel the placement alone left tagged CA threads 76-89 % on A55s (perf L7). Fixed on task/GPU-09.
 
 ### L4 · 2026-12-16 03:59 · USR-05/claude · r27-68 (0295B52C) · observed
 On r27-66 kernels, fpsbench v4 (sctl kern.sweet_pace_dump 1 then kern.sweet_pace_trace 13) panics the phone into fastboot within ms, and pa trace needs /var/local/bin/sweettrace (not installed): use tools/agent/transition-bench.py (GPU-07) which only drives pa27 swipe/key and parses the 5 s SWEET GPU/SCANOUT netlog lines.
