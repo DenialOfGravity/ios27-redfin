@@ -48,9 +48,6 @@
 
 extern "C" {
 #include "../../../bsd/dev/sweet_audio_abi.h"
-extern kern_return_t mach_msg_send_from_kernel_with_options(
-    mach_msg_header_t *msg, mach_msg_size_t send_size,
-    mach_msg_option_t option, mach_msg_timeout_t timeout_val);
 }
 
 #define SA2_LOG(...)  IOLog("SWEET IOAUDIO2: " __VA_ARGS__)

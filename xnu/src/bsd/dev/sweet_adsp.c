@@ -118,6 +118,7 @@ extern void sweet_ipcc_take_adsp(uint32_t *glink_cnt, uint32_t *smp2p_cnt);
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
 #include <vm/vm_kern.h>
+#include <vm/vm_kern_xnu.h>
 #include <sys/redwood_audio.h>
 /* (0950: /dev/redwood-fastrpc) */
 #include <sys/param.h>
