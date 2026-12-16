@@ -592,7 +592,7 @@ SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_stuck, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_s
  *    does ("SWEET USB: stuck, reattaching"; the host sees a disconnect and enumerates again) at once when the TX FIFO
  *    holds frames the host does not take (every wedge seen: the host logged one rx_error on cdc_ether, then stopped
  *    polling bulk IN, and a re-arm never helped), otherwise after K re-arms got no TX completion. At most one per
- *    20 s; after 3 in a row with no TX completion between them (nobody reading: a charger, the host's interface
+ *    5 s (wedges came 18 s apart under load; a reattach and the host's enumeration take ~7 s); after 3 in a row with no TX completion between them (nobody reading: a charger, the host's interface
  *    down) only re-arms, until TX completes again.
  *  - each stuck line is followed by "SWEET USB: txdiag": the batch TRBs (remaining bytes / TRBSTS, H = HWO), TX FIFO
  *    and request-queue space (GDBGFIFOSPACE), GetEPState, GDBGEPINFO and the XferNotReady count. kern.sweet_usb_txdiag
@@ -2290,7 +2290,7 @@ ud_thread(void *arg __unused, wait_result_t wr __unused)
 						/* frames in the TX FIFO that the host does not take: a re-arm never helped there */
 						bool loaded = ud_tx_diag("stuck");
 						bool reatt = ud_autoreattach > 0 && (loaded || escalate) && ar_streak < 3 &&
-						    (ar_last == 0 || ticks - ar_last >= 20000) &&
+						    (ar_last == 0 || ticks - ar_last >= 5000) &&
 						    __atomic_load_n(&ud_reattach_req, __ATOMIC_ACQUIRE) == 0;
 						printf("SWEET USB: stuck, %s (rx %llu tx %llu frames, no progress %u ms, tx busy, link state %u, events +%u, tx fifo %s; stuck %llu, failed re-arms %u, auto-reattaches %llu streak %u)\n",
 						    reatt ? "reattaching" : "re-arming", ud.rx_frames, ud.tx_frames, wd_ms, lnk, dev,
