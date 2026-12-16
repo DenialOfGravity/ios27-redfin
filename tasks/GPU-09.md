@@ -5,29 +5,54 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/GPU-09` (worktree `~/wt27/GPU-09`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (the remaining ~7-9% of transition frames at 3+ vsyncs and a ~24 ms median frame at only ~25% GPU busy) / 3/5 |
+| Phone use | heavy (transition-bench A/B runs, per-thread CPU-cluster telemetry, IB timing) |
 | Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | topics this task touches, e.g. `gpu`, `hmetal` (`pa learnings` lists them; `pa learnings --task GPU-09` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/GPU-09` in `xnu/src` |
+| Depends on | GPU-07 |
+| Related | GPU-06, GPU-07, GPU-08, SYS-03 |
+| Learnings | `perf`, `hmetal`, `display` |
+| Visual check | yes (Lock/Home Celosia still renders; UBWC scanout off only while checking) |
+| Kernel changes | likely `osfmk/kern/sweet_ui_sched.c`, `bsd/dev/sweet_gpu.c`, cpufreq meter |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+These findings come from GPU-07 testing on `r27-68` and `r27-70`. Sources: `pf:logs/transition-bench.tsv` and `netlog-20261216-041542.txt`. With GPU-07's poster pacing on, the poster is no longer the main source of hitches. The rest:
+
+1. **backboardd runs mostly on little cores during transitions.** In one 5 s window, the display thread ran 545 ms on gold, 279 ms on prime and 2517 ms on little cores, while the big cores were idle. The render-server thread shows the same pattern. So GPU-06 big-core pinning (`kern.sweet_ui_bigcore`) is not effective. This likely explains the ~24-33 ms median frame while GPU busy is only ~25%.
+2. **Long single IBs that cannot be preempted.** backboardd and SpringBoard submit 65-100 ms IBs. The single A6xx ring cannot preempt them, so every one is a 4-6 vsync hitch. SpringBoard also submits one 65-90 ms IB about once a minute even when idle (likely the clock/RenderBox redraw).
+3. **Swap-chain depth reaches 8**, and swap→latch peaks at 80-195 ms. Frames queue up instead of being dropped.
+4. **The first IB after a GMU wake takes ~350 ms.** GPU-07 pre-wake hides part of this. The a6_wake itself still costs ~285 ms. With the display off, background clients still wake the GMU every few seconds.
+5. **Shaders are specialised synchronously.** iconservicesagent and SpringBoard log `specialise (waited for)` for uber_vertex+fa16/fa17, 2-5 ms each. The GPU-08 format-8 seed does not cover these variants.
+6. **The `SWEET CPUFREQ: busy` meter always reads 0.** The cpufreq governor and the telemetry are blind to load.
+7. **Thermal caps on gold and prime** were hit during the bench runs. This may hide or mimic scheduler effects.
+8. **Perf tooling gaps:**
+   - `pa27 fpsbench` v4 panics the kernel (`kern.sweet_pace_trace 13`; see perf learning L4).
+   - `pa27 trace` needs `/var/local/bin/sweettrace`, which is not installed.
+   - `pa27 shot` cannot read UBWC scanout.
+   - The sources for sctl, sweettrace and pmem-dump are not in this repo.
+   - Interim tool: `tools/agent/transition-bench.py`.
 
 ## Goal
 
+Get transition frames down to ≤3% at 3+ vsyncs and the median under 20 ms, with UBWC on and the poster visible.
+
 ## Steps
 
-1. 
+1. Find out why `kern.sweet_ui_bigcore` does not keep backboardd's display and render-server threads on gold/prime. Possible causes: thread naming changed on 27.3, QoS, or the clutch bucket. Fix it, then A/B with `transition-bench.py`.
+2. Fix the cpufreq `busy` meter, then check that the governor ramps up during transitions.
+3. Profile the 65-100 ms IBs (which layers, which blur/material passes). Decide between splitting the IB in HakiosMetal and chunking submissions with `sweet_gpu.c`.
+4. Cap swap-chain depth: drop or skip frames instead of queueing 8.
+5. Extend the GPU-08 seed to cover the uber_vertex+fa16/fa17 specialisations, or prewarm them.
+6. Fix or replace fpsbench's pace trace and install sweettrace.
 
 ## Done when
 
+- `transition-bench.py` shows ≤3% of active frames at 3+ vsyncs and a median p50 under 20 ms, over 5 rounds, with UBWC on.
+- Zero SMMU faults or GPU resets, and zero state drift.
+
 ## Stop and report if
 
-## Result log
+- Hitting the goal needs multi-ring preemption on the A6xx (ring 1/2). That would be a separate kernel task.
 
+## Result log
