@@ -204,12 +204,12 @@ struct apple80211_rssi_changed {
 	uint8_t has_beacons, has_firmware_counts, unused_2[2];
 	uint32_t firmware_tx_fail, firmware_tx_retrans, firmware_tx_frames;
 	uint32_t tx_rate, tx_fallback_rate, rx_rate;    /* Mbit/s */
-	uint8_t rest[0xb4 - 0x4c];
+	uint8_t rest[0x250 - 0x4c];                     /* iOS 27.3 CoreWiFi expects 592 (0x250) bytes (was 0xb4 on iOS 16.5) */
 };
 
-_Static_assert(sizeof(struct apple80211_rssi_changed) == 0xb4 && offsetof(struct apple80211_rssi_changed, tx_fail) == 0x14 &&
+_Static_assert(sizeof(struct apple80211_rssi_changed) == 0x250 && offsetof(struct apple80211_rssi_changed, tx_fail) == 0x14 &&
     offsetof(struct apple80211_rssi_changed, has_beacons) == 0x30 && offsetof(struct apple80211_rssi_changed, tx_rate) == 0x40,
-    "the RSSI event as iOS 16.5 reads it");
+    "the RSSI event as iOS 27.3 CoreWiFi reads it");
 _Static_assert(sizeof(struct apple80211_assoc) == 592 && offsetof(struct apple80211_assoc, key) == 0x48,
     "the association request as iOS 16.5 has it");
 _Static_assert(sizeof(struct apple80211_link_changed) == 32 && offsetof(struct apple80211_link_changed, reason) == 0x14,
@@ -645,6 +645,18 @@ get(struct apple80211req *request)
 		request->req_val = state->phase == REDWOOD_STA_JOINED ? 4 : state->phase == REDWOOD_STA_JOINING ? 2 :
 		    state->phase == REDWOOD_STA_SCANNING ? 1 : 0;
 		break;
+	case 14: {                              /* PHY_MODE: supported (11a/b/g/n/ac) and active mode */
+		struct {
+			uint32_t version, supported, active;
+		} answer = {
+			.version = 1,
+			.supported = 0x9e,      /* 11a | 11b | 11g | 11n | 11ac */
+			.active = state->phase == REDWOOD_STA_JOINED ? (state->bss.frequency >= 5000 ? 0x80 : 0x10) : 0,
+		};
+
+		error = give(request, &answer, sizeof(answer));
+		break;
+	}
 	case 1:                                 /* its name; the length goes back in the request */
 		if (state->phase != REDWOOD_STA_JOINED) {
 			error = ENXIO;
@@ -900,6 +912,8 @@ set(const struct apple80211req *request, char *said, size_t said_size)
 		snprintf(said, said_size, " (virt delete)");
 		return sweet_wlan_ap_delete();
 	}
+	case 564:                               /* NET-02: _Apple80211FilterMonitoringEvent (33B event mask); refusing skips SCDynamicStoreCreate in wifid */
+		return accepting() ? 0 : EOPNOTSUPP;
 	case 383: {                             /* 0188: not built; its first 64 bytes once a run, to learn what it is */
 		static bool shown;
 		uint8_t head[64];
