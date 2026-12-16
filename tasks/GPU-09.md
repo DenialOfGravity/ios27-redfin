@@ -56,3 +56,4 @@ Get transition frames down to ≤3% at 3+ vsyncs and the median under 20 ms, wit
 - Hitting the goal needs multi-ring preemption on the A6xx (ring 1/2). That would be a separate kernel task.
 
 ## Result log
+- 2026-12-16 15:26 GPU-09/claude [r27-73 (002308F4)]: read learnings perf L1-L6, hmetal (L8-L10 headlines), display L1-L4, ios16/gpu L35+L37 (P-cluster pbind needs __AMP__; iOS 27 is one SMP pset since KRN-02). Cause of step 1: Clutch shared run queue makes the 1041 big-core choice only an IPI target and the 1163 rebal hold/pull was a weak no-op stub. Done: ported 1163 into sweet_ui_sched.c + 7 sched_prim.c callouts (5938d5f), default off. Next: build, RAM-boot, A/B transition-bench rebal 0/1/3
