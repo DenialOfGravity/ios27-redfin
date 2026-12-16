@@ -2476,9 +2476,17 @@ sweet_ufs_init(void)
 		extern void sweet_geniuart_init(void);
 		extern void sweet_btbridge_init(void);
 		extern void sweet_wlan_init(void);
+		extern void sweet_audio_init(void);
+		extern void sweet_voicedev_init(void);
+		extern void redwood_adsp_init(void);
+		extern void sweet_sensors_init(void);
 		flame_wlan_init();
 		sweet_motion_init();
 		sweet_haptic_init();
+		sweet_audio_init();
+		sweet_voicedev_init();
+		redwood_adsp_init();
+		sweet_sensors_init();
 		sweet_geniuart_init();
 		sweet_btbridge_init();
 		sweet_wlan_init();

@@ -9,14 +9,14 @@ note = "bootstrapped by state.py adopt; source = \"unknown\" entries need a deci
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-59"
-base = "r27-58"
-kernel_dir = "builds/xnu/task_SYS-01-1637331113"
+image = "r27-60"
+base = "r27-59"
+kernel_dir = "builds/xnu/task_SYS-01-0acc988326"
 kernel_branch = "task/SYS-01"
-kernel_sha = "163733111305d523e6d7642ce636aa385a1e32e3"
-kernel_uuid = "FACE0616-25B5-3680-B779-BF4F4A653A3D"
-cmdline_file = "r27-59.cmdline"
-bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 sweetblmin=512 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=1 btbridge=1 sweetbtnub=3"
+kernel_sha = "0acc98832675a7067439c512e872e9ab94b79363"
+kernel_uuid = "28623CB5-346C-35AF-9639-5DF66AE17216"
+cmdline_file = "r27-60.cmdline"
+bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 sweetblmin=512 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=1 btbridge=1 sweetbtnub=3 adsp=1"
 
 # Paths state.py may write (roots) and how the dump is read. Outside roots or under firmware: apply refuses.
 [managed]
