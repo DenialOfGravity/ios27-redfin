@@ -9,13 +9,13 @@ note = "bootstrapped by state.py adopt; source = \"unknown\" entries need a deci
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-63"
-base = "r27-62"
-kernel_dir = "builds/xnu/task_SYS-01-41ff5148c2"
+image = "r27-65"
+base = "r27-64"
+kernel_dir = "builds/xnu/task_SYS-01-d093e62eeb"
 kernel_branch = "task/SYS-01"
-kernel_sha = "41ff5148c256504d9725a9e3e3b71910a3a52a18"
-kernel_uuid = "44329373-9FCF-3DFE-8AAE-A71C7033ABD0"
-cmdline_file = "r27-63.cmdline"
+kernel_sha = "d093e62eeb28f167306d34f3c1a6ffe4bd4645a6"
+kernel_uuid = "B55E85FC-4980-3CDB-AB2C-E819ED9ACC06"
+cmdline_file = "r27-65.cmdline"
 bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 sweetblmin=512 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15"
 
 # Paths state.py may write (roots) and how the dump is read. Outside roots or under firmware: apply refuses.
