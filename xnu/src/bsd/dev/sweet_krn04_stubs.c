@@ -158,6 +158,12 @@ SWEET_WEAK void sweet_vproxy_dtmf(uint32_t low, uint32_t high) { (void)low; (voi
 SWEET_WEAK uint32_t sweet_vproxy_rate(void) { return 0; }
 SWEET_WEAK int sweet_vproxy_muted(void) { return 0; }
 SWEET_WEAK void sweet_qmux_vocoder_note(uint32_t rate_hz, int up) { (void)rate_hz; (void)up; }
+SWEET_WEAK int SweetBBVPublish(bool on, const char *why) { (void)on; (void)why; return 0; }
+SWEET_WEAK int SweetBBVPublished(void) { return 0; }
+SWEET_WEAK int sweet_ssr_qrtr_in(uint32_t from_node, uint32_t from_port, uint32_t to_port,
+    const uint8_t *data, uint32_t length) {
+	(void)from_node; (void)from_port; (void)to_port; (void)data; (void)length; return 0;
+}
 
 SWEET_WEAK void sweet_sample_task(const char *name, int pid, task_t task) {
 	(void)name; (void)pid; (void)task;
