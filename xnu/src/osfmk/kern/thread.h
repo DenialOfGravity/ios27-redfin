@@ -495,6 +495,13 @@ struct thread {
 	wait_result_t           wait_result;    /* outcome of wait -
 	                                        * may be examined by this thread
 	                                        * WITHOUT locking */
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/* redfin 1310 (kern.sweet_wake_prof): kernel_task wait being profiled */
+	uint64_t                sweet_wake_key;
+	event64_t               sweet_wake_ev;
+	uint32_t                sweet_wake_gen;
+	uintptr_t               sweet_wake_bt[5];
+#endif
 	thread_rr_state_t       t_rr_state;     /* state for restartable ranges */
 	thread_continue_t       continuation;   /* continue here next dispatch */
 	void                   *parameter;      /* continuation parameter */

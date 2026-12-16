@@ -2298,8 +2298,8 @@ ud_sync_bounded(int timeout_ms)
  */
 extern void sweet_hid_touch(int finger, int down, int x, int y);
 extern void sweet_hid_key(int key, int down);
-static int sweet_motion_rot(__unused int o, __unused uint32_t secs) { return 0; }
-static void sweet_motion_fakes_stop(void) {}
+extern int sweet_motion_rot(int o, uint32_t secs);
+extern void sweet_motion_fakes_stop(void);
 
 static int
 ud_num(const char **p)
@@ -3334,7 +3334,8 @@ sweet_usb_gadget_start(vm_offset_t dwc, bool cold_boot)
 		thread_deallocate(thread);
 	}
 	if (ud.ifp != NULL) {
-		/* sweet_files_start() deferred to USR-01/SYS-01 */
+		extern void sweet_files_start(void);
+		sweet_files_start();
 	}
 }
 #endif /* ARM64_BOARD_CONFIG_SWEET */

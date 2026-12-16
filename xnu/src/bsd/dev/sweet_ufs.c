@@ -2469,6 +2469,12 @@ sweet_ufs_init(void)
 	sweet_gpu_init();
 	sweet_keys_init();
 	sweet_sects_init();
+	{
+		extern void sweet_motion_init(void);
+		extern void sweet_haptic_init(void);
+		sweet_motion_init();
+		sweet_haptic_init();
+	}
 	sweet_usb_probe();
 	return 0;
 }
