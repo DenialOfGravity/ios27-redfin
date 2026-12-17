@@ -2,8 +2,8 @@
 pa() { "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pa" "$@"; }	# pa27 of this checkout, never ~/bin/pa (iOS 16)
 # lastlog.sh [--current] [--lines N]: the previous boot's klog from the reset-surviving copy in the alt_ramoops
 # carve-out (xnu 1311 stall-det, LASTLOG: 0xb8241000, two 2 MB slots, bsd/dev/sweet_ufs.c).
-# The running kernel names the previous slot in kern.sweet_lastlog; this reads its header and ring through the
-# file server's /dev/pmem (tools/flame-files.py read, as klog.py), unwraps it and writes
+# The running kernel names the previous slot in kern.sweet_lastlog; this reads its header and ring from
+# /dev/pmem via SSH /var/local/bin/pmem-dump (as klog.py), unwraps it and writes
 # logs/lastlog-<date>.txt, then prints the last N (60) lines and every "SWEET STALL" line.
 # --current: this boot's slot instead (checks that lines land in the copy).
 # Read only. Needs the phone up in iOS (pa sh) and a 1311+ kernel.
@@ -39,9 +39,12 @@ print('\n'.join(st))
 PY
 	exit 0
 fi
-cd "$REPO" && python3 -I - "$which" "$desc" "$out" "$lines" <<'PY'
-import re, struct, subprocess, sys, time
-which, desc, out, nlines = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+bootargs=$(pa sh '/var/local/bin/sctl kern.bootargs' 2>/dev/null | tr -d '\r') || true
+ticks_per_ms=24000
+case " $bootargs " in *" tb24=0 "*) ticks_per_ms=19200;; esac
+cd "$REPO" && python3 -I - "$which" "$desc" "$out" "$lines" "$ticks_per_ms" <<'PY'
+import os, re, struct, subprocess, sys, time
+which, desc, out, nlines, ticks_per_ms = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
 BASE, SLOT, HDR = 0xb8241000, 2 << 20, 0x1000
 if which == 'prev':
     m = re.search(r'slot (\d) pa 0x([0-9a-f]+)', desc)
@@ -51,17 +54,32 @@ if which == 'prev':
 else:
     slot = None         # this boot: the valid slot with the highest boot counter (read below)
 TMP = '/tmp/lastlog.bin'
+SSH_HOST = os.environ.get('PA_HOST') or '192.168.7.2'
+SSH_KEY = os.path.expanduser('~/.ssh/redfin-claude')
+HAS_FLAME_FILES = os.path.exists('tools/flame-files.py')
 
 def rd(pa, n):
     n4 = (n + 3) & ~3
     for k in range(3):
         try:
-            subprocess.run(['python3', '-I', 'tools/flame-files.py', 'read', '/dev/pmem', hex(pa), str(n4), TMP],
-                           check=True, timeout=30 + n4 // 50000, stdout=subprocess.DEVNULL)
-            d = open(TMP, 'rb').read()
-            if len(d) == n4:
-                return d[:n]
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            r = subprocess.run([
+                'ssh', '-i', SSH_KEY,
+                '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null',
+                '-o', 'ConnectTimeout=10', '-o', 'LogLevel=ERROR', '-o', 'BatchMode=yes',
+                f'root@{SSH_HOST}', f'/var/local/bin/pmem-dump {hex(pa)} {n4}',
+            ], check=True, timeout=30 + n4 // 50000, capture_output=True)
+            if len(r.stdout) == n4:
+                return r.stdout[:n]
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as e:
+            if HAS_FLAME_FILES:
+                try:
+                    subprocess.run(['python3', '-I', 'tools/flame-files.py', 'read', '/dev/pmem', hex(pa), str(n4), TMP],
+                                   check=True, timeout=30 + n4 // 50000, stdout=subprocess.DEVNULL)
+                    d = open(TMP, 'rb').read()
+                    if len(d) == n4:
+                        return d[:n]
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+                    pass
             print('lastlog: read 0x%x+%d failed (%s), try %d' % (pa, n4, type(e).__name__, k + 1), file=sys.stderr)
         time.sleep(1 + k)
     sys.exit('lastlog: /dev/pmem read 0x%x+%d failed 3 times' % (pa, n4))
@@ -84,7 +102,7 @@ uuid = h[24:64].split(b'\0')[0].decode('latin1')
 wpos, last_abs, size = struct.unpack_from('<QQI', h, 64)
 if magic != b'SWEETLL1' or ver != 1 or hslot != slot:
     sys.exit('lastlog: slot %d at 0x%x has no valid header (%r)' % (slot, hpa, magic))
-ms = last_abs // 19200
+ms = last_abs // ticks_per_ms
 print('slot %d boot %d uuid %s: %d bytes written%s, last write at uptime %d.%03d s' %
       (slot, boot, uuid, wpos, ' (wrapped)' if wpos > size else '', ms // 1000, ms % 1000))
 data = b''

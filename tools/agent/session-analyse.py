@@ -61,7 +61,7 @@ HM_BASE = (0x21 << 24) | (0xA6 << 16)
 LITTLE = set(range(6))
 CLUSTER = {6: 'gold', 7: 'prime'}
 DAEMONS = {'kernel_task', 'launchd', 'backboardd', 'sweettrace', 'sweetmon', 'dropbear', 'dash', 'toybox', 'sctl',
-           'CommCenter', 'locationd', 'wifid', 'mediaserverd', 'thermalmonitord', 'runningboardd', 'assertiond',
+           'CommCenter', 'locationd', 'wifid', 'mediaplaybackd', 'cameracaptured', 'applecamerad', 'thermalmonitord', 'runningboardd', 'assertiond',
            'powerd', 'UserEventAgent', 'syslogd', 'notifyd', 'cfprefsd', 'iconservicesagent', 'configd',
            'mDNSResponder', 'bluetoothd', 'audiomxd', 'logd', 'symptomsd', 'aggregated', 'nfcd', 'SpringBoardHome',
            'AccessibilityUIServer', 'healthd', 'dasd', 'xpcproxy', 'MTLCompilerService', 'lsd', 'sharingd',

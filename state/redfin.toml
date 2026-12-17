@@ -103,11 +103,21 @@ nohash = [
 ]
 scratch = "/var/local/scratch"
 
-# Applied at every boot: generated into /var/local/sweet-sysctl.conf (read by /var/local/bin/sweet-early.sh, launchd job org.iosonpixel.sweetearly). apply also sets the running value. Empty since KMV-08: the baseline values are kernel defaults ([sysctl_expect]); put a key here only for a boot override the kernel does not default to.
+# Applied at every boot if /var/local/bin/sweet-early.sh (org.iosonpixel.sweetearly) is installed; apply also sets the running value immediately with sctl. Empty on iOS 27: baseline values are kernel defaults tracked in [sysctl_expect].
 [sysctl]
 
-# Runtime values diff checks but that are NOT written to the conf (kernel defaults, boot-args); apply sets them with sctl.
+# Runtime values diff checks (NOT written to sweet-sysctl.conf): baseline kernel defaults and boot-arg results on r27-91+.
 [sysctl_expect]
+"kern.sweet_bt_ready" = 1
+"kern.sweet_fb_hz" = 90
+"kern.sweet_ioaudio2" = 1
+"kern.sweet_nfc_id" = 4
+"kern.sweet_ubwc_disp" = 1
+"kern.sweet_ui_bigcore" = 63
+"kern.sweet_ui_rebal" = 3
+"kern.sweet_usb_autoreattach" = 1
+"kern.sweet_venus_kernel" = 1
+"kern.sweet_vmmu" = 1
 
 # Processes expected up. restart = the command apply runs after installing something that names this process.
 [[process]]
@@ -118,6 +128,12 @@ name = "SpringBoard"
 
 [[process]]
 name = "backboardd"
+
+[[process]]
+name = "PosterBoard"
+
+[[process]]
+name = "audiomxd"
 
 [[process]]
 name = "CommCenter"
@@ -331,7 +347,7 @@ source = "builds/ios27-userland/task_SYS-03-4e0f9bbb54/System/Library/Audio/Plug
 target = "ios27-userland"
 ref = "task/SYS-03"
 sha = "4e0f9bbb54"
-restart = "mediaserverd"
+restart = "audiomxd"
 CFBundleIdentifier = "com.redwood.audio"
 CFBundleVersion = "1"
 files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5524a08d6fd", RedwoodAudio = "1e8cf22a516182836ceb4f79644358c1db06f800a197b152613769fe9edd71b0" }

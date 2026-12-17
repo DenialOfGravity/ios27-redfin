@@ -6,22 +6,29 @@
   sweet-prof.py BIN report [options]          flat (self) and inclusive profiles, per thread, phases, off-CPU
       --sym FILE...      a2s / imgdump-imp output files (e.g. agent/outbox/*.out) to add to the symbol cache
       --macho-dir DIR    local unstripped Mach-Os for the images outside the shared cache (matched by file name;
-                         e.g. builds/metal2/<ref> for SweetMetal2 + libvulkan_freedreno)
+                         e.g. builds/hmetal-mesa/<ref> for HakiosMetal)
       --kernel FILE      kernel Mach-O (builds/xnu/<ref>/kernel.development.sweet.gz) for kernel-mode samples
       --thread TEXT      only threads whose name (or tid) contains TEXT
       --phase NAME       only samples between mark NAME and the next mark
       --top N            rows per table (default 25)
       --folded OUT       folded stacks (thread;root;...;leaf count) for flamegraph.pl / speedscope; off-CPU samples
                          go to OUT with .wait appended
-BIN: the buffer read with the agent's  files read /dev/pmem PA BYTES $PF/logs/prof.bin
-(PA and BYTES from the "SWEET PROF: done" klog line). Symbol cache: logs/prof-symcache.tsv (unslid shared-cache
-addresses, valid across boots of the same iOS build)."""
+BIN: the buffer read from /dev/pmem (PA and BYTES from the "SWEET PROF: done" klog line, via /var/local/bin/pmem-dump).
+Symbol cache: $PF/logs/prof-symcache.tsv (unslid shared-cache addresses, valid across boots of the same iOS build)."""
 import bisect, collections, gzip, os, re, struct, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CACHE = os.path.join(os.path.dirname(HERE), 'logs', 'prof-symcache.tsv')
+sys.path.insert(0, HERE)
+from pf_env import get_pf as _get_pf
+CACHE = os.path.join(_get_pf(), 'logs', 'prof-symcache.tsv')
+DEFAULT_TB_NS_PER_TICK = 1000.0 / 24.0  # tb24=1 (iOS 27.3): 24 MHz mach_absolute_time (41.6667 ns/tick)
 UMASK = (1 << 40) - 1           # strips PAC bits (arm64e) and tags
 KIND = {1: 'user', 2: 'kernel', 3: 'mark', 4: 'offcpu'}
+
+
+def tb_ns_per_tick(h):
+    """Nanoseconds per mach_absolute_time tick from SWPROF1 header, defaulting to 24 MHz (tb24=1)."""
+    return h['tb_num'] / h['tb_den'] if h.get('tb_den') else DEFAULT_TB_NS_PER_TICK
 
 
 def load(path):
@@ -235,7 +242,7 @@ def main():
         i += 1
     h, threads, images, recs = load(path)
     sy = Symbols(h, images, args)
-    tbns = h['tb_num'] / h['tb_den'] if h['tb_den'] else 1 / 19.2
+    tbns = tb_ns_per_tick(h)
     if cmd == 'need':
         if args.get('imp'):
             red = sorted({a for a, s in sy.cache.items() if '`<redacted>' in s})

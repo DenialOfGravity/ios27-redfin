@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# bt-spike.sh: what does iOS 16.7's Bluetooth stack (bluetoothd, BlueTool, wirelessproxd, ...) expect from the
-# hardware? Run in WSL against the iOS root image (read-only), optionally with the D22 DeviceTree and kernelcache.
-# Prints one compact report (also saved to bt-spike-report.txt) for docs/history/redfin/qol-plan.md WS-B stage 2.
+# bt-spike.sh: what does iOS 27.3's Bluetooth stack (bluetoothd, BlueTool, wirelessproxd, ...) expect from the
+# hardware? Run in WSL against a mounted iOS root directory or disk image (read-only), optionally with the D421AP
+# DeviceTree and kernelcache. Prints one compact report (also saved to bt-spike-report.txt).
 #
-#   tools/agent/bt-spike.sh ROOT [--adt DeviceTree.d22ap.im4p] [--kc kernelcache] [--out FILE] [--max N]
+#   tools/agent/bt-spike.sh ROOT [--adt DeviceTree.d421ap.im4p] [--kc kernelcache] [--out FILE] [--max N]
 #
-# ROOT = a mounted root (directory) or the root image file (mounted read-only at /mnt/bt-spike, needs sudo and
+# ROOT = a mounted root (directory) or an APFS/HFS+ root image file (mounted read-only via apfs-fuse or mount -t
 # hfsplus). --adt: raw ADT or IM4P (tools/adt.py; lzfse needed if compressed). --kc: a decompressed kernelcache
 # Mach-O or IM4P (lzfse). Needs python3, grep, strings (binutils). Nothing is written to ROOT.
 # Sections: launchd jobs, binaries + linked libraries + entitlements, strings by topic (kernel-control names,
@@ -29,10 +29,15 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 MNT=
 if [ -f "$ROOT" ]; then
-	MNT=/mnt/bt-spike
-	sudo mkdir -p $MNT && sudo mount -o loop,ro -t hfsplus "$ROOT" $MNT || { echo "mount failed"; exit 1; }
-	trap 'sudo umount $MNT' EXIT
-	ROOT=$MNT
+	MNT=$(mktemp -d /tmp/bt-spike.XXXXXX)
+	if command -v apfs-fuse >/dev/null 2>&1 && apfs-fuse "$ROOT" "$MNT" 2>/dev/null; then
+		trap 'fusermount -u "$MNT" 2>/dev/null || fusermount3 -u "$MNT" 2>/dev/null; rmdir "$MNT" 2>/dev/null' EXIT
+		[ -d "$MNT/root/System/Library" ] && ROOT="$MNT/root" || ROOT="$MNT"
+	else
+		sudo mount -o loop,ro -t hfsplus "$ROOT" "$MNT" || { rmdir "$MNT" 2>/dev/null; echo "mount failed"; exit 1; }
+		trap 'sudo umount "$MNT"; rmdir "$MNT" 2>/dev/null' EXIT
+		ROOT=$MNT
+	fi
 fi
 [ -d "$ROOT/System/Library" ] || { echo "$ROOT does not look like an iOS root"; exit 1; }
 
