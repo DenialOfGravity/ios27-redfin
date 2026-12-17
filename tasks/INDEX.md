@@ -9,11 +9,16 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [AGT-07](AGT-07.md) | Retire iOS 16 debt in state/redfin.toml, tools/agent/, and phone/ (daemons, tb24 clocks, DSC symbolication, boot-slot fallback) | AGT-07/gemini | tier 3 of 4 | 4/5 (fixes broken `RedwoodAudio` restarts, `tb24` timing skew in trace/replay scripts, unsymbolicated `tsample`/crash stacks, empty `[sysctl_expect]` checks, and unknown boot-slot fallback) / 2/5 | light (`pa27 state diff`, symbolicated `tsample`/`pstack` check, optional owner-approved `flash-boot` + cold-boot DWC3 check) | yes (only for the final `OWNER ACTION` if recording/flashing a known `[flashed]` boot-slot fallback) | AGT-05, DSP-02 |
 
-## todo (5)
+## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [DSP-03](DSP-03.md) | Investigate severe display/graphics slowdown (p95 89 ms, touch->latch 180-192 ms, 30-70 ms GPU submits) during interactive cellular/app use | unassigned | tier 2 of 4 | 5/5 (restores smooth 90 Hz responsiveness during interactive app/cellular use by eliminating 89 ms frame stalls and 180-192 ms touch-to-latch latency) / 3/5 | heavy (live `pa27 trace` / `SWEET SCANOUT` / `SWEET GPU` / `SWEET UI` / `SWEET THERMAL` profiling during interactive use) | yes (hands-on confirmation that UI responsiveness no longer crawls under similar interactive use) | DSP-02 |
+
+## todo (4)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
 | [KRN-05](KRN-05.md) | Retire sweet_krn04_stubs.c weak no-ops, restore IOSurface ledger/voice-proxy/sampler hooks, and trim XNU diff headroom | unassigned | tier 2 of 4 | 4/5 (eliminates silent weak-stub traps like GPU-09's `pace_trace` panic, restores IOSurface jetsam accounting and cellular voice-proxy/sampler hooks, and recovers XNU rebase headroom) / 3/5 | light (RAM-boot smoke test of IOSurface footprint, `sweet_sample`, stall SPI routing, AKS sel 142, and voice call path via `pa27`) | no (unless verifying voice call audio/DTMF hands-on after `sweet_vproxy.c` port) | KRN-03, KRN-04, FS-02 |
 | [PWR-01](PWR-01.md) | Port SM7250 CPU idle (PSCI), AOSS system sleep, and normal display auto-lock to iOS 27.3 | unassigned | tier 2 of 4 | 5/5 (replaces 13 silent weak power/sleep stubs with working PSCI CPU idle, AOSS suspend, and normal auto-lock; cuts idle heat and enables real unplugged battery life) / 4/5 | heavy (iterative RAM-boot sleep/wake cycles, `SWEET THERMAL` / `SWEET BATTERY` unplugged drain checks, rotation-after-sleep visual check via `pa27`) | yes (hands-on unplugged battery soak and sleep/wake check) | KRN-04, DSP-02 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |

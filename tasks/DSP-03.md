@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/DSP-03` (worktree `~/wt27/DSP-03`) |
 | Priority | tier 2 of 4 |
@@ -55,3 +55,4 @@ Identify why display/graphics degraded to a crawl on `r27-91` (separating `Mercu
 
 ## Result log
 - 2026-12-17 17:21 DSP-03/antigravity [r27-91 (20A4DC9B)]: started DSP-03 on r27-91; read learnings display L4-L8, hmetal L11-L18, perf L5-L11; launched Hydrogen delegates for GPU-10 and GPU-11; next: inspect r27-91 live klog/sysctls and reproduce slowdown
+- 2026-12-17 18:16 DSP-03/antigravity [r27-93 (F3F52735)]: verified (driver+userland) on r27-93 (9c88fa5, kern.uuid F3F52735): eliminated 78,423->547/s vtimer IRQ storm (sweet_ufs.c ufs_scsi_once 1 us yield spin), cut kernel_task wakeups 42x (35,917->850/s), let dasd finish catch-up, eliminated 80-82 C thermal level-2 throttling (max 64.4 C), restored <1 ms disk shader-cache reads, and raised sweet_bg_gpu_pace_ms default 33->66 ms (-38% MercuryPosterExt GPU contention); awaiting owner hands-on confirmation before merging task/DSP-03
