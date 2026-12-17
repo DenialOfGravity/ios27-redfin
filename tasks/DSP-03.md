@@ -54,3 +54,4 @@ Identify why display/graphics degraded to a crawl on `r27-91` (separating `Mercu
 - The root cause is purely `GPU-11` (`glass_background_sdf` shader cost) or `GPU-07` (`MercuryPosterExtension` single-ring scheduling) and should be folded into an existing GPU task rather than fixed separately.
 
 ## Result log
+- 2026-12-17 17:21 DSP-03/antigravity [r27-91 (20A4DC9B)]: started DSP-03 on r27-91; read learnings display L4-L8, hmetal L11-L18, perf L5-L11; launched Hydrogen delegates for GPU-10 and GPU-11; next: inspect r27-91 live klog/sysctls and reproduce slowdown
