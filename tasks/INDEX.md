@@ -15,7 +15,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [AGT-07](AGT-07.md) | Retire iOS 16 debt in state/redfin.toml, tools/agent/, and phone/ (daemons, tb24 clocks, DSC symbolication, boot-slot fallback) | AGT-07/gemini | tier 3 of 4 | 4/5 (fixes broken `RedwoodAudio` restarts, `tb24` timing skew in trace/replay scripts, unsymbolicated `tsample`/crash stacks, empty `[sysctl_expect]` checks, and unknown boot-slot fallback) / 2/5 | light (`pa27 state diff`, symbolicated `tsample`/`pstack` check, optional owner-approved `flash-boot` + cold-boot DWC3 check) | yes (only for the final `OWNER ACTION` if recording/flashing a known `[flashed]` boot-slot fallback) | AGT-05, DSP-02 |
 
-## todo (5)
+## todo (6)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -24,6 +24,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [TEL-03](TEL-03.md) | Enable live cellular mobile data (pdp_ip0 WDS StartNetworkInterface) and fix slow post-PIN registration | unassigned | tier 2 of 4 | 5/5 (completes live iOS 27.3 cellular bring-up by enabling `pdp_ip0` mobile data with Wi-Fi off and eliminating the ~15 s post-PIN emulated `bbreset` registration delay) / 3/5 | heavy (live `CommCenter` oslog, `WDS`/`DSD`/`WDA` QMI traces, `pdp_ip0` `nettest` with Wi-Fi off, and `sweet_qmux.c` / `sweet_pdp` testing via `pa27`) | yes (hands-on SIM PIN unlock and confirmation of mobile data loading with Wi-Fi off + faster registration) | TEL-02 |
 | [GPU-12](GPU-12.md) | A620 GMEM binning for UBWC targets and high-draw / fbRead passes | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [GPU-13](GPU-13.md) | Dual-ring A620 GPU preemption / priority ring for backboardd vs background/app IBs | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [GPU-14](GPU-14.md) | Optimize Liquid Glass separable blur (narrow_blur_15_frag_lph) and texture-bound RenderBox fa16dhipa4 | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (37)
 
