@@ -70,3 +70,4 @@ host tool renders a per-call table and a Perfetto track:
 
 ## Result log
 - 2026-12-17 17:45 GPU-10/antigravity [r27-92 (E8F8812F)]: integrated Hydrogen GPU-10 impl (f047345) into task/GPU-10; read learnings hmetal L11-L18, perf L5-L11, tooling none relevant; host tests 450/450 + 18/18 + 223/223 pass; building hmetal-mesa for live backboardd validation
+- 2026-12-17 18:06 GPU-10/antigravity [r27-93 (F3F52735)]: verified (userland): pa27 framecap captured live backboardd Home (bb-home) and 2-frame Control Centre Liquid Glass (bb-cc, 425 calls, 65 pipelines, 17.93 ms CB, a6xx counters + ir3sweep join + Perfetto JSON); UBWC-off visual check gpu10-check clean; ready to merge after smoke
