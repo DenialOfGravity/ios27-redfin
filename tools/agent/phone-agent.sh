@@ -930,8 +930,11 @@ while true; do
 			mv "$OUT/$n.tmp" "$OUT/$n.out"
 			tail -1 "$OUT/$n.out"
 			if [ "${RELOAD:-0}" = 1 ]; then
-				wait
+				# AGT-03: a bare `wait` also waited for the sweetmon collector and netlog-rx (children that never
+				# exit), so reload hung the inbox for good. Stop only the keepalive/watch loops; the collector and
+				# netlog-rx survive the exec and are reused; in-flight request subshells still write their .out.
 				kill $KEEP $AUTO 2>/dev/null
+				wait $KEEP $AUTO 2>/dev/null
 				exec bash "$T/phone-agent.sh"
 			fi;;
 		*)
