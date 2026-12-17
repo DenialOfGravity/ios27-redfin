@@ -55,3 +55,4 @@ After `SYS-02` (`r27-80`), MobileGestalt resolves `HasBaseband=true`, `BasebandC
 
 ## Result log
 - 2026-12-17 00:11 TEL-01/antigravity [rtr-0007 (10A42217)]: Started TEL-01 worktree; read learnings cellular L1-L2, ios16/cellular L1-L5, userland L1-L6, display L1-L4 / next: inspect sweet_qmux.c/sweet_abp.c and disassemble libmav_ipc_router_dynamic.dylib
+- 2026-12-17 01:04 TEL-01/antigravity [r27-84 (FFA23322)]: r27-84 (d9d00a7) verified (userland): patching QMuxPendingRequestLimitCount=50 on Mav17 unlocked live QMI on iOS 27.3 CommCenter (142 fr in / 147 out, 62 fwd / 62 modem resp / 5 ind, 17 router clients, 0 malformed/sendfail/bbresets, locationd 0% CPU); SIM detected and PIN-locked (UIM EF_IMSI 0x25) / next: verify status bar / SIM PIN prompt and evaluate D53gAP with 39pt display
