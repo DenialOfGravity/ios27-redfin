@@ -10396,3 +10396,188 @@ TEST(gpu12_ios27_vfx_ca_geometry_cull_and_ubwc_fetch_order) {
         CHECK_EQ(fc1[1] - fc0[1], 1u);   // 2nd elided despite UBWC target + unscissored VfxU10Xh + scissored VfxXgh
     }
 }
+
+// (GPU-12) HM_GMEM_UBWC=0|1|2: UBWC targets stay in sysmem by default (0), run binned UBWC GMEM for BGRA8/RGBA16F
+// including fbRead and subsequent UBWC sampling (1), and selectively gate auto-tuned UBWC GMEM to weighted draws >= 32 (2).
+TEST(gpu12_hm_gmem_ubwc_modes_and_binning) {
+    struct EnvGuard {
+        const char* key = "HM_GMEM_UBWC";
+        std::string prev;
+        bool had = false;
+        EnvGuard() {
+            if (const char* e = getenv(key); e != nullptr) { had = true; prev = e; }
+        }
+        ~EnvGuard() {
+            if (had) setenv(key, prev.c_str(), 1);
+            else unsetenv(key);
+            render::reloadDrawEnvForTesting();
+        }
+    } guard;
+
+    auto setMode = [](const char* v) {
+        if (v != nullptr) setenv("HM_GMEM_UBWC", v, 1);
+        else unsetenv("HM_GMEM_UBWC");
+        render::reloadDrawEnvForTesting();
+    };
+
+    // 1. Mode 0 (default): compressed target refused by gmemPlan and stays in sysmem.
+    {
+        setMode("0");
+        Rig r;
+        auto u = ubwcTarget(r, 128, 128);
+        if (u == nullptr) return;
+        RenderPass rp{};
+        rp.color0 = u.get();
+        rp.load = LoadAction::kClear;
+        rp.store = StoreAction::kStore;
+        Program p = flatProgram();
+        auto cb = r.queue->commandBuffer();
+        cb->setGmemBinning(true);
+        CHECK(cb->draw(p, rp, wholeDraw(3, 128, 128), Bindings{}, Bindings{}));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, 0u);
+        CHECK_EQ(cb->counts().ubwcGmemPasses, 0u);
+        CHECK_EQ(r.fake->stats().ubwcTileStores, 0u);
+    }
+
+    // 2. Mode 1: BGRA8Unorm and RGBA16Float UBWC targets run binned GMEM with clear, load, fbRead, and later UBWC sample.
+    for (PixelFormat fmt : {PixelFormat::kBGRA8Unorm, PixelFormat::kRGBA16Float}) {
+        setMode("1");
+        Rig r;
+        auto u = ubwcTarget(r, 256, 256, fmt);
+        auto dst = target(r, 64, 64);
+        CHECK(u != nullptr && dst != nullptr);
+        if (u == nullptr) continue;
+
+        Program wr = flatProgram();
+        Program fb{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "ubwc_gmem_fb"};
+        wr.fs.k.constlen = fb.fs.k.constlen;
+        Program sample = texProgram();
+        Sampler smp = nearestClamp();
+
+        // Pass 1: first use (Clear -> UBWC store); Pass 2: Load + fbRead -> UBWC load & store; Pass 3: sample UBWC target.
+        RenderPass pClear{};
+        pClear.color0 = u.get();
+        pClear.load = LoadAction::kClear;
+        pClear.store = StoreAction::kStore;
+
+        RenderPass pLoad = pClear;
+        pLoad.load = LoadAction::kLoad;
+
+        RenderPass pSample{};
+        pSample.color0 = dst.get();
+        pSample.load = LoadAction::kClear;
+        pSample.store = StoreAction::kStore;
+
+        auto cb1 = r.queue->commandBuffer();
+        cb1->setGmemBinning(true);
+        CHECK(cb1->draw(wr, pClear, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+        CHECK(cb1->draw(fb, pLoad, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+        cb1->encoderEnd();
+        cb1->commit();
+        cb1->waitUntilCompleted();
+        if (r.fake->stats().faults != 0u) std::printf("       gpu12 ubwc gmem cb1 fault: %s\n", r.fake->stats().lastFault.c_str());
+        CHECK(cb1->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb1->counts().gmemPasses, 1u);
+        CHECK_EQ(cb1->counts().ubwcGmemPasses, 1u);
+        CHECK_EQ(cb1->counts().binnedPasses, 1u);
+        CHECK(r.fake->stats().ubwcTileStores >= 1u);
+
+        const uint32_t loads0 = r.fake->stats().ubwcTileLoads;
+        const uint32_t samples0 = r.fake->stats().ubwcSamples;
+        auto cb2 = r.queue->commandBuffer();
+        cb2->setGmemBinning(true);
+        CHECK(cb2->draw(wr, pLoad, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+        CHECK(cb2->draw(fb, pLoad, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+        cb2->encoderEnd();
+        Bindings fsb;
+        fsb.textures = {u.get()};
+        fsb.samplers = {&smp};
+        render::Options sysO;
+        sysO.gmem = false;
+        CHECK(cb2->draw(sample, pSample, wholeDraw(6, 64, 64), Bindings{}, fsb, sysO));
+        cb2->encoderEnd();
+        cb2->commit();
+        cb2->waitUntilCompleted();
+        if (r.fake->stats().faults != 0u) std::printf("       gpu12 ubwc gmem cb2 fault: %s\n", r.fake->stats().lastFault.c_str());
+        CHECK(cb2->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb2->counts().ubwcGmemPasses, 1u);
+        CHECK_EQ(cb2->counts().binnedPasses, 1u);
+        CHECK(r.fake->stats().ubwcTileLoads > loads0);
+        CHECK(r.fake->stats().ubwcSamples > samples0);
+    }
+
+    // 3. Mode 2: selective auto-tuned UBWC GMEM keeps light (weight 10 < 32) UBWC passes in sysmem,
+    //    while promoting heavy multi-fbRead (weight 40 >= 32) full-screen 24-tile UBWC passes (> maxTiles=8) to binned GMEM.
+    {
+        setMode("2");
+        Rig r;
+        auto lightU = ubwcTarget(r, 256, 256, PixelFormat::kRGBA16Float);
+        auto heavyU = ubwcTarget(r, 1125, 2436, PixelFormat::kBGRA8Unorm);
+        if (lightU == nullptr || heavyU == nullptr) return;
+
+        Program wr = flatProgram();
+        Program fb{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "ubwc_gmem2_fb"};
+        wr.fs.k.constlen = fb.fs.k.constlen;
+        wr.blend.enabled = true;
+        wr.blend.dstRgb = wr.blend.dstAlpha = 5;
+
+        RenderPass pLight{};
+        pLight.color0 = lightU.get();
+        pLight.load = LoadAction::kLoad;
+        pLight.store = StoreAction::kStore;
+
+        RenderPass pHeavy{};
+        pHeavy.color0 = heavyU.get();
+        pHeavy.load = LoadAction::kLoad;
+        pHeavy.store = StoreAction::kStore;
+
+        // Light: 2 draws (1 wr + 1 fbRead -> weight = 2 + 8 = 10 < 32) -> always sysmem across 4 rounds.
+        uint32_t lightGmem = 0;
+        for (int round = 0; round < 4; round++) {
+            auto cb = r.queue->commandBuffer();
+            cb->setGmemTuned(true);
+            cb->setGmemAuto(true);
+            cb->setGmemMaxTiles(8);
+            cb->setGmemBinning(true);
+            CHECK(cb->draw(wr, pLight, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+            CHECK(cb->draw(fb, pLight, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+            cb->encoderEnd();
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            lightGmem += cb->counts().ubwcGmemPasses;
+        }
+        CHECK_EQ(lightGmem, 0u);
+
+        // Heavy: 8 draws (4 wr + 4 fbRead -> weight = 8 + 32 = 40 >= 32) on 1125x2436 (24 tiles > maxTiles=8):
+        // round 0: last=0 -> sysmem (notes 40); round 1: runs[0]==0 -> sysmem probe; round 2: runs[1]==0 -> binned UBWC GMEM!
+        uint32_t heavyGmem = 0, heavyBinned = 0;
+        for (int round = 0; round < 3; round++) {
+            auto cb = r.queue->commandBuffer();
+            cb->setGmemTuned(true);
+            cb->setGmemAuto(true);
+            cb->setGmemMaxTiles(8);
+            cb->setGmemBinning(true);
+            for (int i = 0; i < 4; i++) {
+                CHECK(cb->draw(wr, pHeavy, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}));
+                CHECK(cb->draw(fb, pHeavy, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}));
+            }
+            cb->encoderEnd();
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            heavyGmem += cb->counts().ubwcGmemPasses;
+            heavyBinned += cb->counts().binnedPasses;
+        }
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(heavyGmem, 1u);
+        CHECK_EQ(heavyBinned, 1u);
+    }
+}

@@ -1093,7 +1093,22 @@ std::atomic<uint64_t> gBlendsMadeWrites{0};   // ...how many draws' targets it t
 //     tu_pipeline.cc); the first fetching draw after a non-fetching one keeps the barrier (GMEM's afterFetch rule)
 //   2 as 1, and the barrier only for the first fetching draw of a pass (every later one: the hardware's overlap flush alone)
 // Counted for HM_PROF (hakios_metal_fetch_counts): barriers encoded, fetching draws ordered without one.
-std::atomic<int> gEnvFetchOrder{-999}, gEnvFetchLight{-999}, gEnvBarrierLight{-999}, gEnvFetchGranX{-999}, gEnvFetchGranY{-999};
+std::atomic<int> gEnvFetchOrder{-999}, gEnvFetchLight{-999}, gEnvBarrierLight{-999}, gEnvFetchGranX{-999}, gEnvFetchGranY{-999}, gEnvGmemUbwc{-999};
+// (GPU-12) HM_GMEM_UBWC=0|1|2:
+//   0 (default): compressed (UBWC) targets stay in sysmem
+//   1: allow eligible UBWC targets in GMEM (subject to normal HM_GMEM / auto tuning)
+//   2: selective UBWC GMEM for high-draw / multi-fbRead passes (weighted draws >= 32)
+int gmemUbwcModeEnv() {
+    int v = gEnvGmemUbwc.load(std::memory_order_relaxed);
+    if (v == -999) {
+        const char* e = getenv("HM_GMEM_UBWC");
+        v = e != nullptr && e[0] != 0 ? atoi(e) : 0;
+        if (v < 0) v = 0;
+        if (v > 2) v = 2;
+        gEnvGmemUbwc.store(v, std::memory_order_relaxed);
+    }
+    return v;
+}
 int fetchOrderModeEnv() {
     int v = gEnvFetchOrder.load(std::memory_order_relaxed);
     if (v == -999) {
@@ -3149,17 +3164,24 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
             return refuse(why, which + ": GMEM takes single-sampled 4- and 8-byte float or integer formats");
         }
         if (a.level >= t.levels()) return refuse(why, which + ": no such level");
-        if (t.compressed()) return refuse(why, which + ": compressed (UBWC targets stay in sysmem)");
+        if (t.compressed()) {
+            if (gmemUbwcMode() == 0) return refuse(why, which + ": compressed (UBWC targets stay in sysmem)");
+            if (a.level != 0 || a.slice != 0 || t.flagAddress() == 0 || t.flagPitch() == 0) {
+                return refuse(why, which + ": compressed target without level-0 UBWC flag buffer");
+            }
+        }
         const TextureLevel L = t.level(a.level);
         if (L.width != W || L.height != H) return refuse(why, which + ": not the window's size, " + n(W) + "x" + n(H));
         // The event blit moves whole 16 x 4 granules: past the right edge it reads and writes the row's padding, past
         // the bottom the rows after the last (turnip: tu_attachment_store_unaligned, "x2/y2 can be unaligned if equal
         // to the size of the image, since it will write into padding space"). What it stores there is what it
-        // loaded, but both must lie inside the texture's buffer.
+        // loaded, but both must lie inside the texture's buffer. For UBWC targets, FakeGpu and A6xx macrotiles
+        // require 16-row vertical alignment in buffer backing.
         const uint64_t base = t.levelAddress(a.level) + (a.slice != 0 ? uint64_t(a.slice) * t.sliceBytes() : 0);
         const uint64_t start = base - t.buffer()->gpuAddress();
+        const uint32_t alignH = t.compressed() ? 16u : chip().gmemAlignH;
         if (L.pitch < uint64_t(alignUp(W, chip().gmemAlignW)) * f.bytesPerPixel || L.pitch % 64 != 0 ||
-            start + uint64_t(alignUp(H, chip().gmemAlignH)) * L.pitch > t.buffer()->length()) {
+            start + uint64_t(alignUp(H, alignH)) * L.pitch > t.buffer()->length()) {
             return refuse(why, which + ": rows without room for the event blit's granules past the edge");
         }
         if (((likely >> i) & 1) == 0) continue;
@@ -3747,8 +3769,9 @@ void fetchCounts(uint64_t out[3]) {   // (ws-hm-sbar)
 }
 int fetchOrderMode() { return fetchOrderModeEnv(); }
 void fetchGranuleOut(int32_t* gx, int32_t* gy) { fetchGranule(gx, gy); }
+int gmemUbwcMode() { return gmemUbwcModeEnv(); }
 void reloadFetchEnv() {
-    for (std::atomic<int>* s : {&gEnvFetchOrder, &gEnvFetchLight, &gEnvBarrierLight, &gEnvFetchGranX, &gEnvFetchGranY}) s->store(-999);
+    for (std::atomic<int>* s : {&gEnvFetchOrder, &gEnvFetchLight, &gEnvBarrierLight, &gEnvFetchGranX, &gEnvFetchGranY, &gEnvGmemUbwc}) s->store(-999);
 }
 
 bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, BlitRect s, const Texture& dst, uint32_t dstLevel, BlitRect d, bool linear,

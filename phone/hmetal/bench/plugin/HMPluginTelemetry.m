@@ -896,10 +896,11 @@ hm_gmem_mode(unsigned *tiles)
 			if (m < 0) m = 0;
 			if ((comma = strchr(e, ',')) != NULL && atoi(comma + 1) > 0) limit = (unsigned)atoi(comma + 1);
 		}
-		hm_print("HM_GMEM=%s: %s%s%u%s\n", e != NULL ? e : (bootarg ? "unset (boot-arg metal_gmem*: upstream's rule)" : "unset (default 0)"),
+		const char *ubwcGmem = getenv("HM_GMEM_UBWC");
+		hm_print("HM_GMEM=%s: %s%s%u%s (HM_GMEM_UBWC=%s)\n", e != NULL ? e : (bootarg ? "unset (boot-arg metal_gmem*: upstream's rule)" : "unset (default 0)"),
 			 m == 0 ? "every pass in sysmem" : m == 1 ? "upstream's rule (metal_gmem_draws, 56 unless the boot-arg says)" :
 			 m == HM_GMEM_AUTO ? "per pass (auto: sysmem for 5 draws or fewer and for UBWC targets, else the measured cheaper)" : "GMEM for passes of at least N draws",
-			 limit != 0 ? ", at most " : "", limit, limit != 0 ? " tiles" : "");
+			 limit != 0 ? ", at most " : "", limit, limit != 0 ? " tiles" : "", ubwcGmem != NULL ? ubwcGmem : "0");
 		mode = m;
 	}
 	if (tiles != NULL) *tiles = limit;

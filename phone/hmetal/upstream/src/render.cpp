@@ -1768,9 +1768,16 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             std::string unused;
             if ((attached & ~likely) != 0 && render::gmemPlan(pass, &narrow, &unused, likely, skip)) plan = narrow;
         }
+        bool hasUbwc = false;
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const Texture* t = i == 0 ? pass.color0 : pass.more[i - 1].texture;
+            if (t != nullptr && !((skip >> i) & 1) && t->compressed()) hasUbwc = true;
+        }
+        const int ubwcGmem = render::gmemUbwcMode();
         const bool memlessDepth = pass.depth != nullptr && pass.depth->memoryless() && pass.depth->samples() == 1;
         const bool memlessLift = (memless != 0 && (render::memlessMode() >= 2 || (memless & ~plan.skip) != 0)) || memlessDepth;
-        if (gmem && gmemMaxTiles_ != 0 && plan.tiles() > gmemMaxTiles_ && !memlessLift) {
+        const bool ubwcLift = hasUbwc && ubwcGmem >= 1 && plan.tiles() <= 64;
+        if (gmem && gmemMaxTiles_ != 0 && plan.tiles() > gmemMaxTiles_ && !memlessLift && !ubwcLift) {
             // (redfin hmv3, HM_GMEM=N,T) too many bins: each loads and stores its share and replays the draws
             gmem = false;
             gmemWhy_ = std::to_string(plan.tiles()) + " tiles, more than HM_GMEM's limit of " + std::to_string(gmemMaxTiles_);
@@ -1780,17 +1787,18 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             ordinal = ordinals_[kind]++;
         }
         if (gmem && gmemMinDraws_ != 0) {
+            const uint32_t minBar = (hasUbwc && ubwcGmem >= 2) ? std::max(gmemMinDraws_, 32u) : gmemMinDraws_;
             const uint32_t peak = queue_.peakDraws(kind, ordinal), last = queue_.lastDraws(kind, ordinal);
             uint32_t steady = 0;
-            if (peak != 0 && peak < gmemMinDraws_ / 2) {
+            if (peak != 0 && peak < minBar / 2) {
                 gmem = false;
                 gmemWhy_ = "its like weighed " + std::to_string(peak) + " at most lately (draws, fetching ones weighted)";
             } else if (queue_.stableDraws(kind, ordinal, &steady)) {
-                if (steady < gmemMinDraws_) {
+                if (steady < minBar) {
                     gmem = false;
                     gmemWhy_ = "its like had " + std::to_string(steady) + " draws the last 4 times";
                 }
-            } else if (last >= gmemMinDraws_ && !(gmemOff_ & kGmemAlwaysDual)) {
+            } else if (last >= minBar && !(gmemOff_ & kGmemAlwaysDual)) {
                 // (upstream 2c451a20a) last pass cleared bar: record for tiles alone
             } else {
                 dual = true;
@@ -1805,7 +1813,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             }
             const bool intFbSmall = program.fs.fbRead != 0 && hasIntColor && pass.color0 != nullptr && !pass.color0->compressed() &&
                                     (plan.tiles() <= 8 || memlessLift) && last >= 2;
-            if (gmemAuto_ && last <= 5 && !intFbSmall) {
+            if (hasUbwc && ubwcGmem >= 2 && last < 32u) {
+                gmem = false;
+                gmemWhy_ = "ubwc-gmem2: its like weighed " + std::to_string(last) + " last time (<32: sysmem)";
+            } else if (gmemAuto_ && last <= 5 && !intFbSmall) {
                 gmem = false;
                 gmemWhy_ = "auto: its like had " + std::to_string(last) + " draws last time (5 or fewer: sysmem)";
             } else {
@@ -4076,7 +4087,10 @@ void CommandBuffer::closePass(bool lazy) {
     }
     if (open_->dual) {
         // recorded both ways: tiles for a pass of enough draws (gmemWeight), else the sysmem words, head and all
-        if (weight >= gmemMinDraws_) {
+        bool dualUbwc = open_->pass.color0 != nullptr && open_->pass.color0->compressed();
+        for (const ColorAttachment& a : open_->pass.more) dualUbwc = dualUbwc || (a.texture != nullptr && a.texture->compressed());
+        const uint32_t minBar = (dualUbwc && render::gmemUbwcMode() >= 2) ? std::max(gmemMinDraws_, 32u) : gmemMinDraws_;
+        if (weight >= minBar) {
             appendStream(stream_, open_->headGmem);
         } else {
             appendStream(stream_, open_->sysStream);
@@ -4084,7 +4098,7 @@ void CommandBuffer::closePass(bool lazy) {
             if ((profile_ || tuning_) && !profiled_.empty()) {
                 profiled_.back().sysmemWhy = std::to_string(open_->draws) + " draws" +
                                              (open_->fetches ? " (" + std::to_string(open_->fetches) + " fetching, weighing " + std::to_string(weight) + ")" : "") +
-                                             ", fewer than metal_gmem_draws=" + std::to_string(gmemMinDraws_);
+                                             ", fewer than metal_gmem_draws=" + std::to_string(minBar);
             }
         }
         open_->dual = false;
