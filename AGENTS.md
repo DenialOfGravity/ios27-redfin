@@ -39,6 +39,12 @@ These rules bind every agent the same way: Claude, Gemini, Antigravity, Codex an
   every later `pa27` call. Without it actions, checkpoints and learnings are recorded as `local` and nobody can tell
   who did what; `pa27` prints a warning on every such call. `pa27 start` registers a concurrent session and prints the
   learnings named in the task's `Learnings` row. Host-only tasks still start this way.
+- **The phone is shared.** Other sessions may be live (`pa27 holder`). While your temp overrides (`state set|put
+  --temp`, `perf on`) are on the phone, keep a lease (`pa27 lease acquire ID --class perf|exclusive`) and revert them
+  when done. Never reboot under another session's temp state: `pa27` refuses it; ask that session first. Check
+  `kern.uuid` (`pa27 snap`) before trusting a measurement: someone may have booted another kernel.
+- **Write `pa27`, not `pa`,** in checkpoints, learnings, task files and docs: a bare `pa` copied into a shell runs
+  `~/bin/pa`, the iOS 16 tool, which does not check which OS the phone runs.
 - **Read before you guess.** Before working out how a daemon, driver, API, ABI, address or boot step behaves, run
   `pa27 learnings --grep RE` (and `pa27 learnings TOPIC`): another session may have figured it out already. It
   searches the iOS 27 entries and the iOS 16.7 mirror in `docs/learnings/ios16/` (tagged `[iOS 16]`). iOS 16 entries

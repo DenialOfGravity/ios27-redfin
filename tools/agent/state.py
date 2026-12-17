@@ -19,7 +19,7 @@
                                      experiment: install one file now (REMOTE.st-new, sha check, mv). The first put
                                      keeps the phone's previous file as REMOTE.st-prev. Recorded as file:REMOTE in
                                      temp-overrides.json; `revert file:REMOTE` restores it, `promote` writes it into
-                                     the manifest ([[file]] source = LOCAL). Used by tools/agent/pa (`pa put`).
+                                     the manifest ([[file]] source = LOCAL). Used by tools/agent/pa (`pa27 put`).
   state.py revert KEY|all            put a temp override back to the manifest value and drop it
   state.py promote KEY --manifest FILE   write a temp override's value into the manifest file, drop it
   state.py summary                   the manifest as a short text (what KNOWN-GOOD.txt used to say)
@@ -184,7 +184,7 @@ SECTION_ORDER = ['meta', 'boot', 'flashed', 'managed', 'sysctl', 'sysctl_expect'
 COMMENTS = {
     'meta': 'Desired state of the redfin phone. Edit in git, then `state apply` (tools/agent/state.py, state/README.md).',
     'boot': 'What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.',
-    'flashed': 'The boot slot: what a power press or a reset brings back. Changes only when the owner flashes (`pa flashed NAME --manifest FILE`); diff reports it apart from [boot], never as drift.',
+    'flashed': 'The boot slot: what a power press or a reset brings back. Changes only when the owner flashes (`pa27 flashed NAME --manifest FILE`); diff reports it apart from [boot], never as drift.',
     'managed': 'Paths state.py may write (roots) and how the dump is read. Outside roots or under firmware: apply refuses.',
     'sysctl': 'Applied at every boot: generated into /var/local/sweet-sysctl.conf (read by /var/local/bin/sweet-early.sh, launchd job org.iosonpixel.sweetearly). apply also sets the running value. Empty since KMV-08: the baseline values are kernel defaults ([sysctl_expect]); put a key here only for a boot override the kernel does not default to.',
     'sysctl_expect': 'Runtime values diff checks but that are NOT written to the conf (kernel defaults, boot-args); apply sets them with sctl.',
@@ -929,7 +929,7 @@ def short_delta(want, have):
 
 
 def save_last_diff(dr, d, m):
-    """PF/state/last-diff.json: the counts of the last diff, for `pa snap`"""
+    """PF/state/last-diff.json: the counts of the last diff, for `pa27 snap`"""
     cnt = {}
     for i in dr.items:
         cnt[i['kind']] = cnt.get(i['kind'], 0) + 1
@@ -1646,7 +1646,8 @@ def cmd_set(m, tp, key, value, by):
             print(o)
             return r
         print(f'{path}: {var}={value} (restart {", ".join(as_list(f.get("restart"))) or "nothing"} to take effect)')
-    temp[key] = {'value': value, 'orig': orig, 'by': by or os.environ.get('STATE_BY', ''), 'at': now_utc().strftime('%Y-%m-%dT%H:%MZ')}
+    temp[key] = {'value': value, 'orig': orig, 'by': by or os.environ.get('STATE_BY', ''), 'actor': temp_actor(),
+                 'at': now_utc().strftime('%Y-%m-%dT%H:%MZ')}
     save_temp(temp)
     return 0
 
@@ -1678,7 +1679,8 @@ def cmd_put(m, tp, local, remote, mode, by):
         return r or 1
     rel = os.path.relpath(lp, PF) if lp.startswith(PF + '/') else lp
     temp[key] = {'value': sha, 'local': rel, 'mode': mode, 'backup': backup, 'orig': entry.get('sha256'),
-                 'by': by or os.environ.get('STATE_BY', ''), 'at': now_utc().strftime('%Y-%m-%dT%H:%MZ')}
+                 'by': by or os.environ.get('STATE_BY', ''), 'actor': temp_actor(),
+                 'at': now_utc().strftime('%Y-%m-%dT%H:%MZ')}
     save_temp(temp)
     print(f"install {remote}: ok, sha {sha[:16]}, mode {mode}" + (f"; previous -> {backup}" if backup else "; new path") +
           f"; restart {', '.join(as_list(entry.get('restart'))) or 'whatever uses it'}")
@@ -1702,6 +1704,12 @@ def load_flag_with_temps(f, temp):
         if not hit:
             lines.append(f"{var}={t['value']}")
     return '\n'.join(lines) + ('\n' if f['content'].endswith('\n') or not f['content'] else '')
+
+
+def temp_actor():
+    """the session that owns a temp override (PA_ACTOR, TASK/agent): palock refuses another session's reboot while it
+    is active (AGT-03)"""
+    return os.environ.get('PA_ACTOR') or os.environ.get('PA_ACTOR_DEFAULT') or 'local'
 
 
 def save_temp(temp):
