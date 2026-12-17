@@ -5,14 +5,17 @@
 # `.s` as plain non-preprocessed assembler and ignores `-D` changes (serving stale objects across macro edits).
 # xnu-12377 MakeInc.rule unconditionally passes `-MJ <file>.o.json` (clang compilation database fragment), which
 # ccache rejects as an unsupported option / multiple source files (0% cache hit rate); strip `-MJ <arg>` when
-# running under ccache so XNU rebuilds and branch switches hit ccache cleanly.
+# running under ccache and emit an empty stub `.o.json` on success so MakeInc.kernel's `compile_commands.json`
+# rule succeeds for newly added translation units.
 REAL=${XNU_REAL_CLANG:-${LB_TC:-$HOME/redfin-build/toolchain}/llvm/bin/clang}
 if [ "${PA_CCACHE:-1}" != 0 ] && command -v ccache >/dev/null 2>&1; then
 	use_ccache=0
 	filtered=()
 	skip_next=0
+	mj_file=""
 	for a in "$@"; do
 		if [ "$skip_next" = 1 ]; then
+			mj_file=$a
 			skip_next=0
 			continue
 		fi
@@ -20,10 +23,18 @@ if [ "${PA_CCACHE:-1}" != 0 ] && command -v ccache >/dev/null 2>&1; then
 		-c) use_ccache=1; filtered+=("$a");;
 		-E|-S|-M|-MM|-fsyntax-only|--version|-print-*|-v|*.s|*.S) exec "$REAL" "$@";;
 		-MJ) skip_next=1;;
-		-MJ*) ;;
+		-MJ*) mj_file=${a#-MJ};;
 		*) filtered+=("$a");;
 		esac
 	done
-	[ "$use_ccache" = 1 ] && exec ccache "$REAL" "${filtered[@]}"
+	if [ "$use_ccache" = 1 ]; then
+		if [ -n "$mj_file" ]; then
+			ccache "$REAL" "${filtered[@]}"
+			rc=$?
+			[ "$rc" = 0 ] && [ ! -e "$mj_file" ] && : > "$mj_file"
+			exit "$rc"
+		fi
+		exec ccache "$REAL" "${filtered[@]}"
+	fi
 fi
 exec "$REAL" "$@"

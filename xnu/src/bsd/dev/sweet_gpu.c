@@ -2506,7 +2506,7 @@ static const struct { uint64_t pa, size; } gpool_ranges[] = {
  * redfin 1142 (ws-ram-a): with boot-arg xram >= 20 (arm_vm_init.c) the VM takes the pool's RAM below
  * sweet_xram_gpool_floor; the pool keeps the rest. 0 (default) = the ranges above, unchanged.
  */
-extern uint64_t sweet_xram_gpool_floor;
+uint64_t sweet_xram_gpool_floor = 0;    /* KRN-05: arm_vm_init xram reclaim not ported on iOS 27 */
 static void
 gpool_range(unsigned i, uint64_t *pa, uint64_t *size)
 {

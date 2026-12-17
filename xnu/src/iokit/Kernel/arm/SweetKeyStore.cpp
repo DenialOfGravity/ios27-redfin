@@ -69,6 +69,7 @@ enum {
 	kAKSNotifyStateSet   = 102,
 	kAKSNotifyStateIsSet = 103,
 	kAKSAssertConsume    = 101,     /* aks_assert_consume */
+	kAKSGetInternalState = 142,     /* iOS 27 aks_get_internal_state -> decode_extended_state */
 };
 
 /* The system (device) bag handle. */
@@ -369,6 +370,7 @@ sweet_aks_pc(uint32_t selector, IOExternalMethodArguments *args, IOReturn *ret, 
 	}
 	case kAKSGetDeviceState:
 	case kAKSGetExtDeviceState:
+	case kAKSGetInternalState:
 		*logall = false;
 		args->scalarOutputCount = 0;
 		*ret = pc_device_state(args);
@@ -500,6 +502,7 @@ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		break;
 	case kAKSGetDeviceState:
 	case kAKSGetExtDeviceState:
+	case kAKSGetInternalState:
 		args->scalarOutputCount = 0;
 		ret = sweet_aks_device_state(args);
 		break;
@@ -551,8 +554,8 @@ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		break;
 	}
 
-	static uint32_t logged[128];            /* a few lines per selector */
-	if (logall || selector >= 128 || logged[selector]++ < 5) {
+	static uint32_t logged[256];            /* a few lines per selector (iOS 27 selectors reach >= 142) */
+	if (logall || selector >= 256 || logged[selector]++ < 5) {
 		char name[32];
 		proc_selfname(name, sizeof(name));
 		IOLog("SWEET AKS: %s sel %u arg0 %llu in %u/%u out %u/%u -> 0x%x\n", name, selector,

@@ -1,0 +1,162 @@
+/*
+ * Standalone SWEET Mach task & exception helpers (KRN-05).
+ *
+ * Ported from ios-redfin osfmk/kern/task.c and osfmk/kern/exception.c into a
+ * SWEET-owned translation unit to keep stock Apple file diffs minimal:
+ *   - sweet_current_task_main_macho(): current task's main Mach-O base (sweet_abp.c)
+ *   - sweet_surf_ledger_adjust() / sweet_surf_resolve_owner() / sweet_surf_task_alive():
+ *     IOSurface per-task ownership & jetsam footprint accounting (SweetSurface.cpp)
+ *   - sweet_sample_task(): saved-user-state backtrace dump for hung daemons (sweet_sample.c)
+ */
+#include <pexpert/arm64/board_config.h>
+
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+
+#include <mach/mach_types.h>
+#include <mach/vm_statistics.h>
+#include <kern/task.h>
+#include <kern/task_ident.h>
+#include <kern/ipc_tt.h>
+#include <kern/thread.h>
+#include <kern/ledger.h>
+#include <kern/misc_protos.h>
+#include <arm/thread.h>
+#include <vm/vm_map_xnu.h>
+#include <vm/vm_shared_region_xnu.h>
+#include <string.h>
+
+uint64_t sweet_current_task_main_macho(void);
+void sweet_surf_ledger_adjust(task_t task, int ledger_tag, int no_footprint, int64_t delta_bytes);
+kern_return_t sweet_surf_resolve_owner(mach_port_name_t port_name, int is_id_token, task_t *out_task);
+int sweet_surf_task_alive(task_t t);
+void sweet_sample_task(const char *name, int pid, task_t task);
+
+uint64_t
+sweet_current_task_main_macho(void)
+{
+	task_t t = current_task();
+	return t ? (uint64_t)t->mach_header_vm_address : 0;
+}
+
+void
+sweet_surf_ledger_adjust(task_t task, int ledger_tag, int no_footprint, int64_t delta_bytes)
+{
+	if (task == TASK_NULL || task == kernel_task || task->ledger == NULL || delta_bytes == 0) {
+		return;
+	}
+	int idx = 0;
+	bool do_fp = (no_footprint == 0);
+	switch (ledger_tag) {
+	case VM_LEDGER_TAG_NETWORK:
+		idx = task_ledgers.network_nonvolatile;
+		do_fp = false;
+		break;
+	case VM_LEDGER_TAG_MEDIA:
+		idx = do_fp ? task_ledgers.media_footprint : task_ledgers.media_nofootprint;
+		break;
+	case VM_LEDGER_TAG_NEURAL:
+		idx = do_fp ? task_ledgers.neural_footprint : task_ledgers.neural_nofootprint;
+		break;
+	case VM_LEDGER_TAG_DEFAULT:
+		idx = do_fp ? task_ledgers.tagged_footprint : task_ledgers.tagged_nofootprint;
+		break;
+	case VM_LEDGER_TAG_GRAPHICS:
+	default:
+		idx = do_fp ? task_ledgers.graphics_footprint : task_ledgers.graphics_nofootprint;
+		break;
+	}
+	if (delta_bytes > 0) {
+		ledger_credit(task->ledger, idx, (ledger_amount_t)delta_bytes);
+		if (do_fp) {
+			ledger_credit(task->ledger, task_ledgers.phys_footprint, (ledger_amount_t)delta_bytes);
+		}
+	} else {
+		ledger_amount_t amt = (ledger_amount_t)(-delta_bytes);
+		ledger_debit(task->ledger, idx, amt);
+		if (do_fp) {
+			ledger_debit(task->ledger, task_ledgers.phys_footprint, amt);
+		}
+	}
+}
+
+kern_return_t
+sweet_surf_resolve_owner(mach_port_name_t port_name, int is_id_token, task_t *out_task)
+{
+	if (out_task == NULL) {
+		return KERN_INVALID_ARGUMENT;
+	}
+	*out_task = TASK_NULL;
+	if (!MACH_PORT_VALID(port_name)) {
+		return KERN_SUCCESS;
+	}
+	task_t t = TASK_NULL;
+	if (is_id_token) {
+		kern_return_t kr = task_id_token_port_name_to_task(port_name, &t);
+		if (kr != KERN_SUCCESS || t == TASK_NULL) {
+			return KERN_INVALID_ARGUMENT;
+		}
+	} else {
+		t = port_name_to_task_name(port_name);
+		if (t == TASK_NULL) {
+			return KERN_INVALID_ARGUMENT;
+		}
+	}
+	if (t == kernel_task || task_is_a_corpse(t) || !t->active || t->halting) {
+		task_deallocate(t);
+		return KERN_INVALID_ARGUMENT;
+	}
+	*out_task = t;
+	return KERN_SUCCESS;
+}
+
+int
+sweet_surf_task_alive(task_t t)
+{
+	return (t != TASK_NULL && t != kernel_task && t->active && !t->halting && !task_is_a_corpse(t)) ? 1 : 0;
+}
+
+void
+sweet_sample_task(const char *name, int pid, task_t task)
+{
+	vm_map_t map = get_task_map(task);
+	uint64_t slide = 0;
+	int tn = 0;
+	thread_t thread;
+	vm_shared_region_t sr = vm_shared_region_get(task);
+
+	if (sr != NULL) {
+		slide = sr->sr_slide;
+		vm_shared_region_deallocate(sr);
+	}
+	printf("SMP %s[%d] slide 0x%llx mh 0x%llx\n", name, pid, slide, (uint64_t)task->mach_header_vm_address);
+
+	task_lock(task);
+	queue_iterate(&task->threads, thread, thread_t, task_threads) {
+		arm_saved_state_t *ss = find_user_regs(thread);
+		char line[400];
+		int n;
+		uint64_t fp;
+
+		if (ss == NULL || !is_saved_state64(ss)) {
+			continue;
+		}
+		fp = get_saved_state_fp(ss);
+		n = snprintf(line, sizeof(line), "SMP %s t%d pc 0x%llx lr 0x%llx sp 0x%llx bt", name, tn++,
+		    get_saved_state_pc(ss), get_saved_state_lr(ss), get_saved_state_sp(ss));
+		for (int i = 0; i < 16 && fp != 0 && (fp & 7) == 0 && n < (int)sizeof(line) - 20; i++) {
+			uint64_t frame[2];
+			if (vm_map_read_user(map, fp, frame, sizeof(frame)) != KERN_SUCCESS) {
+				break;
+			}
+			n += snprintf(line + n, sizeof(line) - n, " 0x%llx", frame[1]);
+			if (frame[0] <= fp) {
+				break;
+			}
+			fp = frame[0];
+		}
+		printf("%s\n", line);
+	}
+	task_unlock(task);
+}
+
+#endif /* ARM64_BOARD_CONFIG_SWEET */

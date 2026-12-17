@@ -150,6 +150,7 @@ bsd/dev/sweet_adsp.c			standard
 bsd/dev/sweet_sensors.c			standard
 bsd/dev/sweet_voice.c			standard
 bsd/dev/sweet_voicedev.c		standard
+bsd/dev/sweet_vproxy.c			standard
 bsd/dev/sweet_fpc.c			standard
 bsd/dev/sweet_qsee.c			standard
 bsd/dev/sweet_fpcd.c			standard
