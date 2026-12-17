@@ -16,7 +16,7 @@
 #                             cycle exp mon-start mon-stop netlog-start netlog-stop reload attach net net-use build-apt
 #
 # Who did what, and what runs (2026-11-30, HK-05 2026-12-06; tools/agent/phonelog.py + palock.py):
-#   pa27 start TASK [--agent NAME] [--exclusive [--ttl S]] [--force]
+#   pa27 start TASK [--agent NAME] [--model M] [--effort E] [--exclusive [--ttl S]] [--force]
 #                             register active session for TASK (concurrent by default; --exclusive takes a short full lock)
 #   pa27 end [TASK]             end session (and release any lease)     pa27 holder   active sessions, leases & locks
 #   pa27 run [--class shared|daemon:NAME|screen|perf|reboot] [--task T] [--wait S] -- CMD...

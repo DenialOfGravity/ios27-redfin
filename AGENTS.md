@@ -12,7 +12,9 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
   kernelcaches, translated shaders), Google/Qualcomm images and firmware, device dumps/serials/IMEIs,
   Wi-Fi credentials, and Apple ID info. Run `python3 tools/agent/secret-scan.py --staged` before committing.
 - **The phone only through `pa27`** (`~/bin/pa27` → `~/ios27-redfin/tools/agent/pa`). Never invoke `~/bin/pa`
-  (that targets `~/ios-redfin` / iOS 16), raw `ssh`/`scp` with the redfin key, `fastboot`, or `usbipd`. Never flash
+  (that targets `~/ios-redfin` / iOS 16), `fastboot`, or `usbipd`. Raw `ssh` with the redfin key is for read-only
+  diagnosis when `pa27` is stuck (say so in your next checkpoint); never write, deploy, `scp` or reboot outside `pa27`,
+  which tracks temp state, locks and who did what for the other sessions sharing the phone. Never flash
   ABL, XBL, TZ, modem, or other firmware partitions; never relock the bootloader; never overwrite the boot-slot
   fallback without the owner's explicit yes. `pa27 flashed` names that fallback; `[boot]` in `state/redfin.toml` is
   what should be RAM-running, not what is flashed. If `pa27 flashed` says "not recorded", the fallback is unknown.
@@ -42,7 +44,8 @@ These rules bind every agent the same way: Claude, Gemini, Antigravity, Codex an
   (it takes the actor from the session `start` registered), or prefix it with `PA_ACTOR=<ID>/<you>`: agent shells do
   not keep `export` between tool calls. Without it actions, checkpoints and learnings are recorded as `local` and nobody can tell
   who did what; `pa27` prints a warning on every such call. `pa27 start` registers a concurrent session and prints the
-  learnings named in the task's `Learnings` row. Host-only tasks still start this way.
+  learnings named in the task's `Learnings` row. Host-only tasks still start this way. Add `--model` and `--effort`
+  (e.g. `--model claude-opus-5-5 --effort high`) when you know them; they are optional and only feed usage stats.
 - **The phone is shared.** Other sessions may be live (`pa27 holder`). While your temp overrides (`state set|put
   --temp`, `perf on`) are on the phone, keep a lease (`pa27 lease acquire ID --class perf|exclusive`) and revert them
   when done. Never reboot under another session's temp state: `pa27` refuses it; ask that session first. Check

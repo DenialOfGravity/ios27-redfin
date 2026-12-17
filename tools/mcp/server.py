@@ -495,6 +495,15 @@ def _clean_task_token(val: str) -> str:
     return v if _TASK_ID_RE.match(v) else ""
 
 
+def _session_agent(task: str) -> str:
+    """Agent name that `pa27 start TASK --agent NAME` registered ($PF/state/sessions.json), or ''."""
+    try:
+        entry = json.loads((config.PF_ROOT / "state" / "sessions.json").read_text()).get(task) or {}
+        return str(entry.get("agent") or "").strip()
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
 def _infer_task_and_agent(args: list[str]) -> tuple[str, str]:
     """Extract (task, agent) from pa CLI args so concurrent MCP callers don't collide on PA_ACTOR='mcp'."""
     if not args:
@@ -553,7 +562,8 @@ def _prepare_pa_call(
     eff_actor = (actor or "").strip()
     if not eff_actor:
         if eff_task:
-            eff_actor = f"{eff_task}/{inferred_agent or 'mcp'}"
+            # AGT-05: credit the agent the session registered (pa27 start TASK --agent gemini), not 'mcp'.
+            eff_actor = f"{eff_task}/{inferred_agent or _session_agent(eff_task) or 'mcp'}"
         elif inferred_agent:
             eff_actor = inferred_agent
 
@@ -967,7 +977,7 @@ def redfin_guide() -> str:
             "Tools:",
             "  ctx_run(['map'|'find'|'show'|'outline'|'sysctl'|'notes'...], root='repo'|'TASK'|'redfin27-build')",
             "  batch_read(calls) / batch(calls, stop_on_error=False): <=10 calls/turn (batch_read=RO).",
-            "  pa_run(args, task='TASK'): phone ops (pass task= so PA_ACTOR does not collide on 'mcp').",
+            "  pa_run(args, task='TASK'): phone ops; recorded as TASK/<the --agent your pa27 start registered>.",
             "    Read/log: ['snap','--short'] | ['ui','[--wait-idle]'] | ['tap-ui','LABEL'] | ['klog'|'digest'|'oslog'|'sh'|'locks']",
             "    Overlay: ['overlay','put','[--no-restart]','TASK','LOCAL','REMOTE','[MODE]'] | status/drop (redfin_doc('state'))",
             "    Kernel trains: ['train','enqueue','TASK','--ref','task/TASK'] + ['train','boot'] (or ['cycle',...])",
@@ -985,7 +995,7 @@ def redfin_guide() -> str:
             "  Learnings explain how things work (prerequisites, ABIs, addresses, cause -> effect), never state; close-out needs one.",
             "  Say how you verified: human-verified (owner confirmed) > verified (userland, seen from iOS) > verified (driver).",
             "Safety:",
-            "  Session: pa_run(['start','TASK','--agent','<you>'], task='TASK') + ['snap','--short']; finish: ['learn',...] + ['checkpoint','TASK','...','--state','done|paused'] + ['overlay','drop','TASK'] + ['end','TASK'].",
+            "  Session: pa_run(['start','TASK','--agent','<you>','--model','<model>','--effort','<level>'], task='TASK') + ['snap','--short']; finish: ['learn',...] + ['checkpoint','TASK','...','--state','done|paused'] + ['overlay','drop','TASK'] + ['end','TASK'].",
             "  Never flash ABL/XBL/TZ/modem/firmware or relock bootloader. Pushes checked by tools/hooks/pre-push.",
             "  Flash only via pa_run(['flash-boot',NAME]) after owner runs `pa27 approve flash-boot NAME`; never fastboot flash.",
         ]
