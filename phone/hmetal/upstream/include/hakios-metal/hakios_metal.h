@@ -827,6 +827,16 @@ int hakios_metal_cb_submit_times(hakios_metal_cb *cb, int64_t *committed_ns, int
  * [27] draw passes whose class (compressed or linear) differs from the draw pass before in the buffer. */
 int hakios_metal_cb_sync_counts(hakios_metal_cb *cb, unsigned long long *out, int n);
 
+/* (GPU-10) Zero-idle-cost per-call binary frame capture (pa27 framecap).
+ * hakios_metal_framecap_active() is a single relaxed atomic check; all callbacks below are no-ops unless active. */
+int hakios_metal_framecap_active(void);
+void hakios_metal_framecap_frame_end(const char *source);
+void hakios_metal_framecap_cb_event(hakios_metal_cb *cb, unsigned kind, unsigned stage, uint64_t pipeline_id,
+    uint32_t lower_flags, uint64_t cpu_dur_ns, const uint32_t args[6], const char *name, const char *detail,
+    const void *const_bytes, unsigned const_len);
+void hakios_metal_framecap_cb_pipeline(hakios_metal_cb *cb, uint64_t pipeline_id, unsigned flags,
+    const char *label, hakios_metal_program *program, hakios_metal_kernel *kernel, unsigned emulated_flags);
+
 #ifdef __cplusplus
 }
 #endif

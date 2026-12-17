@@ -1380,6 +1380,8 @@ bool CommandBuffer::ensureUbwcZeroed(const Texture& t, const render::Options& op
 bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, const Draw& d, const Bindings& vsGiven, const Bindings& fsGiven,
                          const render::Options& options) {
     const uint64_t pT0 = prof::on() ? prof::now() : 0;
+    const framecap::CallTimer capTimer;
+    const bool capActive = capEnsureAttached();
     if (status_ > kEnqueued) {
         return fail("draw after commit");
     }
@@ -2052,7 +2054,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     // table's journal is on from before its first write, so that a refusal (none comes after the first write) or HM_DEADFILL
     // can take the writes back; a draw that is not armed for HM_DEADFILL turns it off again once written.
     const bool direct = joins && !gmem && !dual && !open_->gmem && !open_->dual && options.dedupRegs && open_->options.dedupRegs &&
-                        !(profileDraws_ && drawsProfiled_.size() < kMaxProfiledDraws) && traceDrawMode_ < 2 && drawDirectOn();
+                        !(profileDraws_ && drawsProfiled_.size() < kMaxProfiledDraws) && traceDrawMode_ < 2 && !capActive && drawDirectOn();
     const size_t directStart = stream_.size();
     DirectDedup directDedup{direct ? &open_->regs : nullptr, false, scTlReg};
     const pm4::RegFilter directFilter{&DirectDedup::hold, &DirectDedup::packet, &directDedup, &DirectDedup::onRegWrite, &DirectDedup::onPacketAt};
@@ -2229,6 +2231,30 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         open_ = takePass();
         open_->perfEnc = perfCur_;   // (ws-hm-perf)
         open_->tracePass = tracePass_;
+        if (capActive) {
+            open_->capPassIdx = capPassSeq_++;
+            if (!capHasPluginCalls_) {
+                framecap::CallRecord rb;
+                rb.passIdx = open_->capPassIdx;
+                rb.kind = framecap::CallKind::kRenderBegin;
+                const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth;
+                rb.args[0] = first != nullptr ? first->width() : 0;
+                rb.args[1] = first != nullptr ? first->height() : 0;
+                rb.args[2] = pass.color0 != nullptr ? uint32_t(pass.color0->format()) : 0;
+                rb.args[3] = first != nullptr ? first->samples() : 1;
+                rb.args[4] = (uint32_t(pass.load) & 3u) | ((uint32_t(pass.store) & 1u) << 2) |
+                             ((uint32_t(pass.depthLoad) & 3u) << 4) | ((uint32_t(pass.depthStore) & 1u) << 6) |
+                             (pass.depth != nullptr ? (uint32_t(pass.depth->format()) << 8) : 0u);
+                rb.args[5] = gmem ? plan.tiles() : 0;
+                if (gmem) rb.lowerFlags |= framecap::kLowerGmem;
+                if (dual) rb.lowerFlags |= framecap::kLowerDual;
+                if (&xrPass == &pass) rb.lowerFlags |= framecap::kLowerXr;
+                if (pass.color0 != nullptr && pass.color0->compressed()) rb.lowerFlags |= framecap::kLowerUbwc;
+                if (render::memlessAttachments(pass) != 0) rb.lowerFlags |= framecap::kLowerMemoryless;
+                if (!gmem) rb.detail = gmemWhy_;
+                cap_->addCall(std::move(rb));
+            }
+        }
         open_->pass = pass;
         open_->options = options;
         open_->table = passTable.gpuAddress();
@@ -2378,8 +2404,41 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         render::drawArea(pass, d, t.area);
         traceDraws_.push_back(std::move(t));
     }
+    uint64_t capPipeId = 0;
+    if (capActive) {
+        const uint64_t vsH = framecap::hashBytes(program.vs.k.words, program.vs.k.numWords * 4ull);
+        const uint64_t fsH = framecap::hashBytes(program.fs.k.words, program.fs.k.numWords * 4ull);
+        capPipeId = uint64_t(uintptr_t(&program)) ^ (vsH * 0x9e3779b97f4a7c15ull) ^ (fsH >> 1);
+        framecap::PipelineInfo pi;
+        pi.pipelineId = capPipeId;
+        pi.flags = (program.blend.enabled ? framecap::kPipeBlend : 0u) | (pass.depth != nullptr ? framecap::kPipeDepth : 0u);
+        pi.label = program.name != nullptr ? program.name : "";
+        pi.vsName = program.vs.k.name != nullptr ? program.vs.k.name : "";
+        pi.fsName = program.fs.k.name != nullptr ? program.fs.k.name : "";
+        pi.vsHash = vsH;
+        pi.fsHash = fsH;
+        pi.vsWords = program.vs.k.numWords;
+        pi.vsMaxReg = program.vs.k.maxReg;
+        pi.vsMaxHalfReg = program.vs.k.maxHalfReg;
+        pi.vsPvtBytes = program.vs.k.pvtmemSize;
+        pi.vsWaveDoubled = program.vs.k.doubleThreadsize ? 1u : 0u;
+        pi.vsConstLen = program.vs.k.constlen;
+        pi.fsWords = program.fs.k.numWords;
+        pi.fsMaxReg = program.fs.k.maxReg;
+        pi.fsMaxHalfReg = program.fs.k.maxHalfReg;
+        pi.fsPvtBytes = program.fs.k.pvtmemSize;
+        pi.fsWaveDoubled = program.fs.k.doubleThreadsize ? 1u : 0u;
+        pi.fsConstLen = program.fs.k.constlen;
+        if (&xrPass == &pass || !xrDecoded_.empty()) pi.emulatedFlags |= framecap::kEmuXr;
+        if (!ycDecoded_.empty()) pi.emulatedFlags |= framecap::kEmuYcbcr;
+        if (pass.rotation != 0) pi.emulatedFlags |= framecap::kEmuRotation;
+        if (pi.emulatedFlags != 0) pi.flags |= framecap::kPipeEmulated;
+        cap_->definePipeline(pi);
+        capRecordStateIfStandalone(program, pass, d, *vsb, *fsb, capPipeId);
+    }
+    const uint32_t capDrawSlot = (capActive && !gmem && !dual && &into == &stream_) ? capStampBefore(false) : 0xffffffffu;
     // (redfin hm-int4) HM_DEADFILL: this draw may be taken back by the next: the stream and dedup state from before it
-    const bool dfArm = !isMlOnly && (dfRole != 0 || df2Victim) && !open_->gmem && !open_->dual && &into == &stream_ && !timed && !traceTs;   // (hm-trace: a stamped draw is not taken back)
+    const bool dfArm = !isMlOnly && (dfRole != 0 || df2Victim) && !open_->gmem && !open_->dual && &into == &stream_ && !timed && !traceTs && capDrawSlot == 0xffffffffu;   // (hm-trace: a stamped draw is not taken back)
     const size_t cullStart = direct ? directStart : stream_.size();   // (ws-hm-cull)
     if (dfArm) {
         open_->dfVictim = df2Victim;   // (ws-hm-cull) HM_DEADFILL=2
@@ -2459,6 +2518,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     }
     if (timed) drawStamp(uint32_t(2 * (drawsProfiled_.size() - 1) + 1));
     if (traceTs) traceStamp(uint32_t(traceDraws_.size() - 1));   // (redfin hm-trace)
+    if (capDrawSlot != 0xffffffffu) capStampAfter(capDrawSlot);
     if (dfArm) {
         open_->df.end = stream_.size();
         std::swap(open_->df.key, dfKey);   // (ws-hm-int13: the old key's storage reused next draw)
@@ -2500,6 +2560,38 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
                 }
             }
         }
+    }
+    if (capActive) {
+        framecap::CallRecord dr;
+        dr.passIdx = open_ != nullptr ? open_->capPassIdx : 0xffffffffu;
+        dr.kind = d.indirect != nullptr ? framecap::CallKind::kDrawIndirect
+                  : d.indexBuffer != nullptr ? framecap::CallKind::kDrawIndexed
+                                             : framecap::CallKind::kDraw;
+        dr.pipelineId = capPipeId;
+        dr.stampSlot = capDrawSlot;
+        dr.cpuStartNs = capTimer.t0;
+        dr.cpuDurNs = capTimer.elapsedNs();
+        if (open_->gmem) dr.lowerFlags |= framecap::kLowerGmem;
+        if (open_->dual) dr.lowerFlags |= framecap::kLowerDual;
+        if (encodeOptions.visCullUse) dr.lowerFlags |= framecap::kLowerBinned;
+        if (direct) dr.lowerFlags |= framecap::kLowerDirect;
+        if (&xrPass == &pass || !xrDecoded_.empty()) dr.lowerFlags |= framecap::kLowerXr | framecap::kLowerEmulated;
+        if (!ycDecoded_.empty()) dr.lowerFlags |= framecap::kLowerYcbcr | framecap::kLowerEmulated;
+        if (pass.rotation != 0) dr.lowerFlags |= framecap::kLowerEmulated;
+        if (d.indexBuffer != nullptr) dr.lowerFlags |= framecap::kLowerIndexed;
+        if (d.indirect != nullptr) dr.lowerFlags |= framecap::kLowerIndirect;
+        if (program.fs.fbRead != 0) dr.lowerFlags |= framecap::kLowerFbRead;
+        if (pass.color0 != nullptr && pass.color0->compressed()) dr.lowerFlags |= framecap::kLowerUbwc;
+        if (render::memlessAttachments(pass) != 0) dr.lowerFlags |= framecap::kLowerMemoryless;
+        dr.args[0] = uint32_t(d.primitive);
+        dr.args[1] = d.vertexCount;
+        dr.args[2] = d.instanceCount;
+        dr.args[3] = d.indexBuffer != nullptr ? uint32_t(d.baseVertex) : d.vertexStart;
+        dr.args[4] = d.indexType;
+        dr.args[5] = open_->gmem ? open_->plan.tiles() : 0u;
+        dr.name = program.name != nullptr ? program.name : "";
+        if (!open_->gmem && !gmemWhy_.empty()) dr.detail = gmemWhy_;
+        capLastCallIdx_ = cap_->addCall(std::move(dr));
     }
     return true;
 }
@@ -2635,6 +2727,7 @@ std::shared_ptr<CommandBuffer> CommandBuffer::freshenDeferred() {
 
 bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::BlitRect s, const Texture& dst, uint32_t dstLevel, render::BlitRect d, bool linear,
                              const render::Options& options) {
+    const framecap::CallTimer capTimer;
     if (status_ > kEnqueued) {
         return fail("blit after commit");
     }
@@ -2703,13 +2796,33 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
     }
     counts_.copies++;
     if (src.compressed() || dst.compressed()) counts_.ubwcCopies++;   // (ws-hm-int6)
+    const uint32_t capSlot = capEnsureAttached() ? capStampBefore(false) : 0xffffffffu;
     stampStart(kPassCopy, d.w, d.h);
     appendStream(stream_, added);
     stampEnd();
+    if (capSlot != 0xffffffffu) capStampAfter(capSlot);
     use(*src.buffer(), false);
     use(*dst.buffer(), true);
     keep(src.buffer());
     keep(dst.buffer());
+    if (cap_ != nullptr) {
+        framecap::CallRecord r;
+        r.kind = framecap::CallKind::kBlitResolve;
+        r.cpuStartNs = capTimer.t0;
+        r.cpuDurNs = capTimer.elapsedNs();
+        r.stampSlot = capSlot;
+        if (src.compressed() || dst.compressed()) r.lowerFlags |= framecap::kLowerUbwc;
+        if (src.info().xr != 0 || dst.info().xr != 0) r.lowerFlags |= framecap::kLowerXr | framecap::kLowerEmulated;
+        if (src.ycbcrDecoded()) r.lowerFlags |= framecap::kLowerYcbcr | framecap::kLowerEmulated;
+        r.args[0] = d.w;
+        r.args[1] = d.h;
+        r.args[2] = uint32_t(src.format());
+        r.args[3] = uint32_t(dst.format());
+        r.args[4] = linear ? 1u : 0u;
+        r.args[5] = (src.compressed() ? 1u : 0u) | (dst.compressed() ? 2u : 0u);
+        r.name = "blit";
+        capLastCallIdx_ = cap_->addCall(std::move(r));
+    }
     return true;
 }
 
@@ -4033,7 +4146,32 @@ void CommandBuffer::closePass(bool lazy) {
         pm4::Stream tiles;
         render::encodeGmem(tiles, open_->pass, plan, bodies, open_->table, open_->options, load, store, open_->read != 0,
                            open_->clears, open_->clearWords, vsc, open_->lrz.base != 0 ? &open_->lrz : nullptr);
-        appendStream(stream_, tiles);
+        if (cap_ != nullptr && open_->capPassIdx != 0xffffffffu) {
+            const uint32_t capPassSlot = capStampBefore(true);
+            open_->capSlot = capPassSlot;
+            appendStream(stream_, tiles);
+            if (capPassSlot != 0xffffffffu) capStampAfter(capPassSlot);
+            uint16_t lf = framecap::kLowerGmem;
+            if (vsc != 0) lf |= framecap::kLowerBinned;
+            const Texture* first = open_->pass.color0 != nullptr ? open_->pass.color0 : open_->pass.depth;
+            cap_->setPassLowering(open_->capPassIdx, lf, plan.tiles(), first != nullptr ? first->samples() : 1u, nullptr);
+            if (capPassSlot != 0xffffffffu) {
+                framecap::CallRecord r;
+                r.passIdx = open_->capPassIdx;
+                r.kind = framecap::CallKind::kRenderEnd;
+                r.stampSlot = capPassSlot;
+                r.lowerFlags = lf;
+                r.args[0] = first != nullptr ? first->width() : 0u;
+                r.args[1] = first != nullptr ? first->height() : 0u;
+                r.args[2] = open_->pass.color0 != nullptr ? uint32_t(open_->pass.color0->format()) : 0u;
+                r.args[3] = first != nullptr ? first->samples() : 1u;
+                r.args[5] = plan.tiles();
+                r.name = "gmem_pass_end";
+                cap_->addCall(std::move(r));
+            }
+        } else {
+            appendStream(stream_, tiles);
+        }
         counts_.gmemPasses++;
         {   // (ws-hm-int6)
             bool ubwc = open_->pass.color0 != nullptr && open_->pass.color0->compressed();
@@ -4179,6 +4317,8 @@ void CommandBuffer::retirePass() {
         p->cull.clear();
         for (auto& mc : p->memlessClears) mc = {};
         p->tracePass = 0xffffffffu;
+        p->capPassIdx = 0xffffffffu;
+        p->capSlot = 0xffffffffu;
         sparePass_ = std::move(p);
     } else {
         open_.reset();
@@ -4186,6 +4326,7 @@ void CommandBuffer::retirePass() {
 }
 
 bool CommandBuffer::clear(const RenderPass& passGiven, const render::Options& options) {
+    const framecap::CallTimer capTimer;
     if (status_ > kEnqueued) {
         return fail("clear after commit");
     }
@@ -4220,9 +4361,28 @@ bool CommandBuffer::clear(const RenderPass& passGiven, const render::Options& op
         const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth;
         stampStart(kPassClear, first ? first->width() : 0, first ? first->height() : 0);
     }
+    const uint32_t capSlot = capEnsureAttached() ? capStampBefore(false) : 0xffffffffu;
     appendStream(stream_, added);
+    if (capSlot != 0xffffffffu) capStampAfter(capSlot);
     stampEnd();
     useAttachments(pass);
+    if (cap_ != nullptr) {
+        const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth;
+        framecap::CallRecord r;
+        r.kind = framecap::CallKind::kClear;
+        r.cpuStartNs = capTimer.t0;
+        r.cpuDurNs = capTimer.elapsedNs();
+        r.stampSlot = capSlot;
+        if (pass.color0 != nullptr && pass.color0->compressed()) r.lowerFlags |= framecap::kLowerUbwc;
+        if (render::memlessAttachments(pass) != 0) r.lowerFlags |= framecap::kLowerMemoryless;
+        if (&xrPass == &pass) r.lowerFlags |= framecap::kLowerXr | framecap::kLowerEmulated;
+        r.args[0] = first != nullptr ? first->width() : 0;
+        r.args[1] = first != nullptr ? first->height() : 0;
+        r.args[2] = first != nullptr ? uint32_t(first->format()) : 0;
+        r.args[3] = first != nullptr ? first->samples() : 1;
+        r.name = "clear";
+        capLastCallIdx_ = cap_->addCall(std::move(r));
+    }
     return true;
 }
 

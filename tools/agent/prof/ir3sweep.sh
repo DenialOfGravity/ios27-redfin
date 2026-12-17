@@ -55,7 +55,7 @@ if [ "$need_build" -eq 1 ]; then
 	CORE="$UP/src/pm4.cpp $UP/src/gpu.cpp $UP/src/command.cpp $UP/src/compute.cpp \
 		$UP/src/texture.cpp $UP/src/render.cpp $UP/src/link.cpp $UP/src/compiler.cpp \
 		$UP/src/metallib.cpp $UP/src/c_api.cpp $UP/src/fake_gpu.cpp \
-		$UP/src/c_api_resources.cpp $UP/src/render_encode.cpp $UP/src/texture_codecs.cpp $UP/src/compiler_cache.cpp"
+		$UP/src/framecap.cpp $UP/src/c_api_resources.cpp $UP/src/render_encode.cpp $UP/src/texture_codecs.cpp $UP/src/compiler_cache.cpp"
 	g++ -std=c++17 -O2 -DHAKIOS_METAL_MESA -I"$UP/include" $DEFS $INCS \
 		-o "$BIN" "$HERE/ir3sweep.cpp" $CORE \
 		-Wl,--start-group $ARCHIVES -Wl,--end-group -lz -lm -lpthread

@@ -687,6 +687,8 @@ bool CommandBuffer::dispatchIndirect(const Kernel& k, const Buffer& args, uint64
 
 bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const Buffer* args, uint64_t offset, const uint32_t* local,
                                 const Bindings& bindings, const uint32_t* immediates, const compute::Options& options) {
+    const framecap::CallTimer capTimer;
+    const bool capActive = capEnsureAttached();
     if (status_ > kEnqueued) {
         return fail("dispatch after commit");
     }
@@ -819,6 +821,30 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
         csLastShared_ = sharedBytes;
     }
     stampStart(kPassDispatch, groups ? groups[0] : 0, groups ? groups[1] : 0);
+    uint64_t capPipeId = 0;
+    uint32_t capSlot = 0xffffffffu;
+    if (capActive) {
+        const uint64_t csHash = framecap::hashBytes(k.words, k.numWords * 4ull);
+        capPipeId = uint64_t(uintptr_t(&k)) ^ (csHash * 0x9e3779b97f4a7c15ull);
+        framecap::PipelineInfo pi;
+        pi.pipelineId = capPipeId;
+        pi.flags = framecap::kPipeCompute;
+        pi.label = k.name != nullptr ? k.name : "";
+        pi.fsName = pi.label;
+        pi.fsHash = csHash;
+        pi.fsWords = k.numWords;
+        pi.fsMaxReg = k.maxReg;
+        pi.fsMaxHalfReg = k.maxHalfReg;
+        pi.fsPvtBytes = k.pvtmemSize;
+        pi.fsWaveDoubled = k.doubleThreadsize ? 1u : 0u;
+        pi.fsConstLen = k.constlen;
+        if (xrUse != b) pi.emulatedFlags |= framecap::kEmuXr;
+        if (!ycDecoded_.empty()) pi.emulatedFlags |= framecap::kEmuYcbcr;
+        if (pi.emulatedFlags != 0) pi.flags |= framecap::kPipeEmulated;
+        cap_->definePipeline(pi);
+        capRecordComputeStateIfStandalone(k, bindings, capPipeId);
+        capSlot = capStampBefore(false);
+    }
     stream_.packet(pm4::kNop, nullptr, 0);   // (a marker between encoders in the stream, for whoever reads it back)
     for (size_t i = 0; i < w.size();) {
         pm4::Header h = pm4::decode(w[i]);
@@ -830,6 +856,7 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
         }
         i += 1 + h.count;
     }
+    if (capSlot != 0xffffffffu) capStampAfter(capSlot);
     stampEnd();
     for (size_t i = 0; i < bindings.buffers.size(); i++) {
         const Binding& bb = bindings.buffers[i];
@@ -856,6 +883,40 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
             use(*t->buffer(), false);
             keep(t->buffer());
         }
+    }
+    if (capActive) {
+        framecap::CallRecord dr;
+        dr.kind = args != nullptr ? framecap::CallKind::kDispatchIndirect : framecap::CallKind::kDispatch;
+        dr.stage = framecap::kStageCs;
+        dr.pipelineId = capPipeId;
+        dr.stampSlot = capSlot;
+        dr.cpuStartNs = capTimer.t0;
+        dr.cpuDurNs = capTimer.elapsedNs();
+        if (args != nullptr) dr.lowerFlags |= framecap::kLowerIndirect;
+        if (xrUse != b) dr.lowerFlags |= framecap::kLowerXr | framecap::kLowerEmulated;
+        if (!ycDecoded_.empty()) dr.lowerFlags |= framecap::kLowerYcbcr | framecap::kLowerEmulated;
+        if (groups != nullptr) {
+            dr.args[0] = groups[0];
+            dr.args[1] = groups[1];
+            dr.args[2] = groups[2];
+        } else {
+            dr.args[0] = uint32_t(offset);
+            dr.args[1] = uint32_t(offset >> 32);
+        }
+        dr.args[3] = loc[0];
+        dr.args[4] = loc[1];
+        dr.args[5] = loc[2];
+        dr.name = k.name != nullptr ? k.name : "";
+        if (immediates != nullptr && k.constlen > 0) {
+            const uint32_t maxB = framecap::maxConstBytes();
+            const uint32_t availB = k.constlen * 16u;
+            const size_t nCopy = std::min(maxB, availB);
+            if (nCopy > 0) {
+                const auto* p = reinterpret_cast<const uint8_t*>(immediates);
+                dr.constBytes.assign(p, p + nCopy);
+            }
+        }
+        capLastCallIdx_ = cap_->addCall(std::move(dr));
     }
     return true;
 }

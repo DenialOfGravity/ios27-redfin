@@ -2718,8 +2718,8 @@ bool FakeGpu::execute(uint64_t address, uint32_t words, int depth) {
                 break;
             }
             case CP_REG_TO_MEM: {
-                // what a profiled command buffer stamps: CP_ALWAYS_ON_COUNTER as one 64-bit value (CNT 2, 64B); the fake
-                // writes a count of the stamps it has carried out, so that the order of two is the order they ran in
+                // what a profiled command buffer stamps: CP_ALWAYS_ON_COUNTER or RBBM_PERFCTR_* as one 64-bit value
+                // (CNT 2, 64B); the fake writes deterministic monotonic counts so capture and stamp tests can read deltas
                 if (h.count != 3) {
                     fault(text("CP_REG_TO_MEM of %llu words, not 3", h.count));
                     return false;
@@ -2727,11 +2727,15 @@ bool FakeGpu::execute(uint64_t address, uint32_t words, int depth) {
                 const uint32_t reg = p[0] & CP_REG_TO_MEM_0_REG__MASK;
                 const uint64_t to = p[1] | uint64_t(p[2]) << 32;
                 uint8_t* d = at(to, 8);
-                if (reg != 0x0980 || !(p[0] & CP_REG_TO_MEM_0_64B) || d == nullptr || to % 8 != 0) {
-                    fault(text("CP_REG_TO_MEM of register %#x to %#llx: the fake serves CP_ALWAYS_ON_COUNTER, 64-bit, into a buffer", reg, to));
+                const bool isPerf = (reg >= 0x0400u && reg < 0x0500u);
+                if ((reg != 0x0980u && !isPerf) || !(p[0] & CP_REG_TO_MEM_0_64B) || d == nullptr || to % 8 != 0) {
+                    fault(text("CP_REG_TO_MEM of register %#x to %#llx: the fake serves CP_ALWAYS_ON_COUNTER or RBBM_PERFCTR_*, 64-bit, into a buffer", reg, to));
                     return false;
                 }
-                const uint64_t now = ++alwaysOn_;
+                const uint64_t now = reg == 0x0980u
+                                         ? ++alwaysOn_
+                                         : (uint64_t(stats_.draws) * 1000ull + uint64_t(stats_.dispatches) * 500ull +
+                                            uint64_t(stats_.packets) * 10ull + uint64_t(reg - 0x0400u));
                 memcpy(d, &now, 8);
                 break;
             }

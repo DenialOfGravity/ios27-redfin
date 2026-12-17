@@ -934,6 +934,19 @@ void CommandBuffer::commit() {
     if (status_ > kEnqueued) {
         return;  // Metal asserts here; committing twice does nothing at all in this driver
     }
+    if (!framecap::active()) framecap::pollTriggerOnCommit();
+    if (capEnsureAttached()) {
+        const uint64_t t = framecap::nowNs();
+        cap_->noteCommit(t);
+        framecap::CallRecord r;
+        r.kind = framecap::CallKind::kCbCommit;
+        r.cpuStartNs = t;
+        r.args[0] = counts_.passes;
+        r.args[1] = counts_.draws;
+        r.args[2] = counts_.dispatches;
+        cap_->addCall(std::move(r));
+        framecap::markFrameEnd("commit");
+    }
     xrEncodeAppend();   // (redfin hm-int5) HM_XR_WB=gpu: the companions' write-backs, the buffer's last work
     queue_.submit(shared_from_this());
 }
@@ -955,6 +968,7 @@ CommandBuffer::~CommandBuffer() {
         queue_.giveBuffer(std::move(drawStamps_));
         queue_.giveBuffer(std::move(traceStamps_));   // (redfin hm-trace)
         queue_.giveBuffer(std::move(perfStamps_));    // (ws-hm-perf)
+        queue_.giveBuffer(std::move(capStamps_));     // (GPU-10)
     }
     pm4::Stream::recycle(std::move(stream_));   // (ws-hm-int13) its storage for a later buffer's stream
 }
@@ -977,6 +991,7 @@ void CommandBuffer::finish(Status s, bool recycle) {
     }
     status_ = s;
     perfDone(s);   // (ws-hm-perf) HM_PERF's events (nothing with it unset)
+    if (cap_ != nullptr) capResolveAll(s);
     if (s == kCompleted && counts_.binnedPasses != 0) queue_.checkVsc();
     if (s == kCompleted && tuning_) {
         for (const PassTime& t : passTimes()) {
@@ -1018,6 +1033,7 @@ void CommandBuffer::finish(Status s, bool recycle) {
 }
 
 bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& to, uint64_t toOffset, uint64_t length) {
+    const framecap::CallTimer capTimer;
     closeCompute();
     closePass();
     if (status_ > kEnqueued) {
@@ -1033,6 +1049,7 @@ bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& 
     }
     counts_.cpCopies++;   // (ws-hm-perf2) no pass stamp times it: counted for HM_PROF
     counts_.cpCopyBytes += length;
+    const uint32_t capSlot = capEnsureAttached() ? capStampBefore(false) : 0xffffffffu;
     if (fromOffset % 4 || toOffset % 4 || length % 4) {
         // the command processor moves words; a copy of bytes goes through the 2D engine instead (a pass of its own).
         // MapKit's snapshot service copies rows of 2 bytes into its textures.
@@ -1044,8 +1061,21 @@ bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& 
         pm4::Stream added;
         render::encodeBytes(added, from.gpuAddress() + fromOffset, to.gpuAddress() + toOffset, length, table.gpuAddress(), table.contents());
         appendStream(stream_, added);
+        if (capSlot != 0xffffffffu) capStampAfter(capSlot);
         use(from, false);
         use(to, true);
+        if (cap_ != nullptr) {
+            framecap::CallRecord r;
+            r.kind = framecap::CallKind::kBlitCopy;
+            r.cpuStartNs = capTimer.t0;
+            r.cpuDurNs = capTimer.elapsedNs();
+            r.stampSlot = capSlot;
+            r.args[0] = uint32_t(length);
+            r.args[1] = uint32_t(length >> 32);
+            r.args[2] = 1;  // byte-2d path
+            r.name = "copy2d";
+            cap_->addCall(std::move(r));
+        }
         return true;
     }
     uint64_t words = length / 4, done = 0;
@@ -1057,12 +1087,25 @@ bool CommandBuffer::copy(const Buffer& from, uint64_t fromOffset, const Buffer& 
         stream_.waitForMe();
         done += n;
     }
+    if (capSlot != 0xffffffffu) capStampAfter(capSlot);
     use(from, false);
     use(to, true);
+    if (cap_ != nullptr) {
+        framecap::CallRecord r;
+        r.kind = framecap::CallKind::kBlitCopy;
+        r.cpuStartNs = capTimer.t0;
+        r.cpuDurNs = capTimer.elapsedNs();
+        r.stampSlot = capSlot;
+        r.args[0] = uint32_t(length);
+        r.args[1] = uint32_t(length >> 32);
+        r.name = "memcpy";
+        cap_->addCall(std::move(r));
+    }
     return true;
 }
 
 bool CommandBuffer::fill(const Buffer& b, uint64_t offset, uint64_t length, uint8_t value) {
+    const framecap::CallTimer capTimer;
     closeCompute();
     closePass();
     if (status_ > kEnqueued) {
@@ -1081,6 +1124,7 @@ bool CommandBuffer::fill(const Buffer& b, uint64_t offset, uint64_t length, uint
     }
     counts_.cpCopies++;   // (ws-hm-perf2) no pass stamp times it: counted for HM_PROF
     counts_.cpCopyBytes += length;
+    const uint32_t capSlot = capEnsureAttached() ? capStampBefore(false) : 0xffffffffu;
     uint32_t word = uint32_t(value) * 0x01010101u;
     uint64_t words = length / 4, base = b.gpuAddress() + offset;
     // the first words written as they are, ...
@@ -1098,7 +1142,20 @@ bool CommandBuffer::fill(const Buffer& b, uint64_t offset, uint64_t length, uint
         stream_.waitForMe();
         have += n;
     }
+    if (capSlot != 0xffffffffu) capStampAfter(capSlot);
     use(b, true);
+    if (cap_ != nullptr) {
+        framecap::CallRecord r;
+        r.kind = framecap::CallKind::kBlitFill;
+        r.cpuStartNs = capTimer.t0;
+        r.cpuDurNs = capTimer.elapsedNs();
+        r.stampSlot = capSlot;
+        r.args[0] = uint32_t(length);
+        r.args[1] = uint32_t(length >> 32);
+        r.args[2] = value;
+        r.name = "fill";
+        cap_->addCall(std::move(r));
+    }
     return true;
 }
 
@@ -2017,6 +2074,267 @@ void CommandBuffer::perfDone(Status s) {
         }
     }
     if (perf::on(perf::kTimestamps)) perf::emit(perf::kCb, gpuTicks_[0], gpuTicks_[1], perfSeq_, fence_);
+}
+
+// --- (GPU-10) framecap --------------------------------------------------------------------------------------------
+
+bool CommandBuffer::capEnsureAttached(const char* label) {
+    if (cap_ != nullptr) return true;
+    if (__builtin_expect(!framecap::active(), 1)) return false;
+    cap_ = framecap::attachCb(label);
+    if (cap_ != nullptr) capCounters_ = cap_->counters();
+    return cap_ != nullptr;
+}
+
+uint32_t CommandBuffer::capStampBefore(bool gmem) {
+    if (cap_ == nullptr || capDead_ || capSlots_ >= kCapMaxSlots) return 0xffffffffu;
+    (void)gmem;
+    const size_t nCtrs = capCounters_.size();
+    const size_t stride = 2 + 2 * nCtrs;
+    if (capStamps_ == nullptr) {
+        std::string why;
+        capStamps_ = queue_.takeBuffer(8ull * stride * kCapMaxSlots, &why);
+        if (capStamps_ == nullptr) {
+            capDead_ = true;
+            return 0xffffffffu;
+        }
+        memset(capStamps_->contents(), 0, 8ull * stride * kCapMaxSlots);
+        keep(capStamps_);
+    }
+    const uint32_t slot = capSlots_++;
+    const size_t before = stream_.size();
+    const uint64_t base = capStamps_->gpuAddress() + 8ull * stride * slot;
+    if (cap_->wfiOnCounters() && nCtrs > 0) stream_.waitForIdle();
+    // Slot layout: [0]=tsBefore (RB_DONE_TS), [1]=tsAfter (RB_DONE_TS), [2..2+N-1]=ctrBefore, [2+N..2+2N-1]=ctrAfter
+    const uint32_t tsEv[4] = {a6xx::CP_EVENT_WRITE_0_EVENT(a6xx::RB_DONE_TS) | a6xx::CP_EVENT_WRITE_0_TIMESTAMP,
+                              uint32_t(base), uint32_t(base >> 32), 0};
+    stream_.packet(a6xx::CP_EVENT_WRITE, tsEv, 4);
+    for (size_t i = 0; i < nCtrs; i++) {
+        const uint64_t a = base + 8ull * (2 + i);
+        const uint32_t w[3] = {a6xx::CP_REG_TO_MEM_0_REG(capCounters_[i].regLo) | a6xx::CP_REG_TO_MEM_0_CNT(2) |
+                                   a6xx::CP_REG_TO_MEM_0_64B,
+                               uint32_t(a), uint32_t(a >> 32)};
+        stream_.packet(a6xx::CP_REG_TO_MEM, w, 3);
+    }
+    carryKeep(before);
+    use(*capStamps_, true);
+    return slot;
+}
+
+void CommandBuffer::capStampAfter(uint32_t slot) {
+    if (cap_ == nullptr || capStamps_ == nullptr || slot >= kCapMaxSlots) return;
+    const size_t nCtrs = capCounters_.size();
+    const size_t stride = 2 + 2 * nCtrs;
+    const size_t before = stream_.size();
+    const uint64_t base = capStamps_->gpuAddress() + 8ull * stride * slot;
+    if (cap_->wfiOnCounters() && nCtrs > 0) stream_.waitForIdle();
+    const uint64_t tsAddr = base + 8ull;
+    const uint32_t tsEv[4] = {a6xx::CP_EVENT_WRITE_0_EVENT(a6xx::RB_DONE_TS) | a6xx::CP_EVENT_WRITE_0_TIMESTAMP,
+                              uint32_t(tsAddr), uint32_t(tsAddr >> 32), 0};
+    stream_.packet(a6xx::CP_EVENT_WRITE, tsEv, 4);
+    for (size_t i = 0; i < nCtrs; i++) {
+        const uint64_t a = base + 8ull * (2 + nCtrs + i);
+        const uint32_t w[3] = {a6xx::CP_REG_TO_MEM_0_REG(capCounters_[i].regLo) | a6xx::CP_REG_TO_MEM_0_CNT(2) |
+                                   a6xx::CP_REG_TO_MEM_0_64B,
+                               uint32_t(a), uint32_t(a >> 32)};
+        stream_.packet(a6xx::CP_REG_TO_MEM, w, 3);
+    }
+    carryKeep(before);
+    use(*capStamps_, true);
+}
+
+void CommandBuffer::capResolveAll(Status s) {
+    if (cap_ == nullptr) return;
+    if (s == kCompleted && capStamps_ != nullptr && capSlots_ > 0) {
+        const size_t nCtrs = capCounters_.size();
+        const size_t stride = 2 + 2 * nCtrs;
+        const auto* q = reinterpret_cast<const volatile uint64_t*>(capStamps_->contents());
+        std::vector<uint64_t> deltas(nCtrs);
+        for (uint32_t slot = 0; slot < capSlots_; slot++) {
+            const uint64_t* slotPtr = const_cast<const uint64_t*>(q) + slot * stride;
+            const uint64_t ts0 = slotPtr[0];
+            const uint64_t ts1 = slotPtr[1];
+            const uint64_t gpuTicks = (ts1 > ts0 && ts0 != 0) ? (ts1 - ts0) : 0;
+            for (size_t i = 0; i < nCtrs; i++) {
+                const uint64_t c0 = slotPtr[2 + i];
+                const uint64_t c1 = slotPtr[2 + nCtrs + i];
+                deltas[i] = c1 >= c0 ? (c1 - c0) : 0;
+            }
+            cap_->resolveStamp(slot, gpuTicks, deltas.data(), nCtrs);
+        }
+    }
+    cap_->finish(uint32_t(s), framecap::nowNs(), gpuTicks_[0], gpuTicks_[1], preGpuTicks_.load(std::memory_order_relaxed),
+                 counts_.passes, counts_.draws, counts_.dispatches, skipped_);
+}
+
+void CommandBuffer::capRecordStateIfStandalone(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vsb,
+                                               const Bindings& fsb, uint64_t pipeId) {
+    if (cap_ == nullptr || capHasPluginCalls_) return;
+    const uint32_t curPass = open_ != nullptr ? open_->capPassIdx : 0xffffffffu;
+    if (capLastPipeId_ != pipeId) {
+        capLastPipeId_ = pipeId;
+        framecap::CallRecord pr;
+        pr.passIdx = curPass;
+        pr.kind = framecap::CallKind::kSetRenderPipeline;
+        pr.pipelineId = pipeId;
+        pr.name = program.name != nullptr ? program.name : "";
+        cap_->addCall(std::move(pr));
+
+        framecap::CallRecord br;
+        br.passIdx = curPass;
+        br.kind = framecap::CallKind::kSetBlendColor;
+        br.pipelineId = pipeId;
+        br.args[0] = program.blend.enabled ? 1u : 0u;
+        br.args[1] = program.blend.srcRgb;
+        br.args[2] = program.blend.dstRgb;
+        br.args[3] = program.blend.srcAlpha;
+        br.args[4] = program.blend.dstAlpha;
+        br.args[5] = program.blend.rgbOp | (program.blend.alphaOp << 8) | (program.blend.writeMask << 16);
+        cap_->addCall(std::move(br));
+    }
+    const uint32_t vpHash = uint32_t(framecap::hashBytes(&d.viewport, sizeof(d.viewport)));
+    if (vpHash != capLastVpHash_) {
+        capLastVpHash_ = vpHash;
+        framecap::CallRecord vr;
+        vr.passIdx = curPass;
+        vr.kind = framecap::CallKind::kSetViewport;
+        vr.args[0] = uint32_t(int32_t(d.viewport.x));
+        vr.args[1] = uint32_t(int32_t(d.viewport.y));
+        vr.args[2] = uint32_t(int32_t(d.viewport.width));
+        vr.args[3] = uint32_t(int32_t(d.viewport.height));
+        vr.args[4] = uint32_t(d.viewport.znear * 1000.0);
+        vr.args[5] = uint32_t(d.viewport.zfar * 1000.0);
+        cap_->addCall(std::move(vr));
+    }
+    const uint32_t scHash = uint32_t(framecap::hashBytes(&d.scissor, sizeof(d.scissor)));
+    if (scHash != capLastScHash_ && d.scissor.width != 0) {
+        capLastScHash_ = scHash;
+        framecap::CallRecord sr;
+        sr.passIdx = curPass;
+        sr.kind = framecap::CallKind::kSetScissor;
+        sr.args[0] = d.scissor.x;
+        sr.args[1] = d.scissor.y;
+        sr.args[2] = d.scissor.width;
+        sr.args[3] = d.scissor.height;
+        cap_->addCall(std::move(sr));
+    }
+    if (pass.depth != nullptr || d.depth.write || d.depth.compare != 7 || d.stencil.enabled) {
+        framecap::CallRecord dr;
+        dr.passIdx = curPass;
+        dr.kind = framecap::CallKind::kSetDepthStencil;
+        dr.args[0] = d.depth.compare;
+        dr.args[1] = d.depth.write ? 1u : 0u;
+        dr.args[2] = d.stencil.enabled ? 1u : 0u;
+        dr.args[3] = d.cullMode;
+        dr.args[4] = d.winding;
+        cap_->addCall(std::move(dr));
+    }
+    const uint32_t maxBytes = framecap::maxConstBytes();
+    for (const auto& [stage, b] : {std::pair<uint8_t, const Bindings*>{framecap::kStageVs, &vsb},
+                                   {framecap::kStageFs, &fsb}}) {
+        for (size_t i = 0; i < b->buffers.size(); i++) {
+            const Binding& x = b->buffers[i];
+            if (x.buffer == nullptr) continue;
+            framecap::CallRecord br;
+            br.passIdx = curPass;
+            br.kind = framecap::CallKind::kBindBuffer;
+            br.stage = stage;
+            br.args[0] = uint32_t(i);
+            br.args[1] = uint32_t(x.offset);
+            br.args[2] = uint32_t(x.offset >> 32);
+            br.args[3] = uint32_t(x.buffer->length());
+            if (maxBytes > 0 && x.buffer->length() <= 4096 && x.buffer->contents() != nullptr && x.offset < x.buffer->length()) {
+                const uint64_t avail = x.buffer->length() - x.offset;
+                const size_t nCopy = size_t(std::min<uint64_t>(avail, maxBytes));
+                const uint8_t* ptr = static_cast<const uint8_t*>(x.buffer->contents()) + x.offset;
+                br.constBytes.assign(ptr, ptr + nCopy);
+                br.args[4] = 1;
+            }
+            cap_->addCall(std::move(br));
+        }
+        for (size_t i = 0; i < b->textures.size(); i++) {
+            const Texture* t = b->textures[i];
+            if (t == nullptr) continue;
+            framecap::CallRecord tr;
+            tr.passIdx = curPass;
+            tr.kind = framecap::CallKind::kBindTexture;
+            tr.stage = stage;
+            if (t->compressed()) tr.lowerFlags |= framecap::kLowerUbwc;
+            if (t->memoryless()) tr.lowerFlags |= framecap::kLowerMemoryless;
+            if (t->info().xr) tr.lowerFlags |= framecap::kLowerXr;
+            if (t->ycbcrDecoded()) tr.lowerFlags |= framecap::kLowerYcbcr;
+            tr.args[0] = uint32_t(i);
+            tr.args[1] = t->width();
+            tr.args[2] = t->height();
+            tr.args[3] = uint32_t(t->format());
+            tr.args[4] = (t->compressed() ? 1u : 0u) | (t->memoryless() ? 2u : 0u) | (t->info().xr ? 4u : 0u);
+            tr.args[5] = t->samples();
+            cap_->addCall(std::move(tr));
+        }
+        for (size_t i = 0; i < b->samplers.size(); i++) {
+            if (!b->samplers[i]) continue;
+            const Sampler& s = *b->samplers[i];
+            framecap::CallRecord sr;
+            sr.passIdx = curPass;
+            sr.kind = framecap::CallKind::kBindSampler;
+            sr.stage = stage;
+            sr.args[0] = uint32_t(i);
+            sr.args[1] = s.words[0];
+            sr.args[2] = s.words[1];
+            sr.args[3] = uint32_t(s.id);
+            cap_->addCall(std::move(sr));
+        }
+    }
+}
+
+void CommandBuffer::capRecordComputeStateIfStandalone(const Kernel& k, const Bindings& bindings, uint64_t pipeId) {
+    (void)k;
+    if (cap_ == nullptr || capHasPluginCalls_) return;
+    if (capLastPipeId_ != pipeId) {
+        capLastPipeId_ = pipeId;
+        framecap::CallRecord pr;
+        pr.kind = framecap::CallKind::kSetComputePipeline;
+        pr.stage = framecap::kStageCs;
+        pr.pipelineId = pipeId;
+        pr.name = k.name != nullptr ? k.name : "";
+        cap_->addCall(std::move(pr));
+    }
+    const uint32_t maxBytes = framecap::maxConstBytes();
+    for (size_t i = 0; i < bindings.buffers.size(); i++) {
+        const Binding& x = bindings.buffers[i];
+        if (x.buffer == nullptr) continue;
+        framecap::CallRecord br;
+        br.kind = framecap::CallKind::kBindBuffer;
+        br.stage = framecap::kStageCs;
+        br.args[0] = uint32_t(i);
+        br.args[1] = uint32_t(x.offset);
+        br.args[2] = uint32_t(x.offset >> 32);
+        br.args[3] = uint32_t(x.buffer->length());
+        if (maxBytes > 0 && x.buffer->length() <= 4096 && x.buffer->contents() != nullptr && x.offset < x.buffer->length()) {
+            const uint64_t avail = x.buffer->length() - x.offset;
+            const size_t nCopy = size_t(std::min<uint64_t>(avail, maxBytes));
+            const uint8_t* ptr = static_cast<const uint8_t*>(x.buffer->contents()) + x.offset;
+            br.constBytes.assign(ptr, ptr + nCopy);
+            br.args[4] = 1;
+        }
+        cap_->addCall(std::move(br));
+    }
+    for (size_t i = 0; i < bindings.textures.size(); i++) {
+        const Texture* t = bindings.textures[i];
+        if (t == nullptr) continue;
+        framecap::CallRecord tr;
+        tr.kind = framecap::CallKind::kBindTexture;
+        tr.stage = framecap::kStageCs;
+        if (t->compressed()) tr.lowerFlags |= framecap::kLowerUbwc;
+        if (t->memoryless()) tr.lowerFlags |= framecap::kLowerMemoryless;
+        tr.args[0] = uint32_t(i);
+        tr.args[1] = t->width();
+        tr.args[2] = t->height();
+        tr.args[3] = uint32_t(t->format());
+        tr.args[4] = (t->compressed() ? 1u : 0u) | (t->memoryless() ? 2u : 0u) | (t->info().xr ? 4u : 0u);
+        tr.args[5] = t->samples();
+        cap_->addCall(std::move(tr));
+    }
 }
 
 }  // namespace hakios::metal

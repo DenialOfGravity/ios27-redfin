@@ -553,6 +553,7 @@ hm_dump_cfg_on(void)
 	double _hmCommitSecs;                    /* (redfin hmv4) HM_TRACE: the commit call's time */
 	void *_hmt;                              /* (redfin hm-trace) HM_TRACE's record (struct hmt_cb) */
 	BOOL _hmFrame;                           /* (redfin hmv3, public: hm_completed is a C function) a render pass here drew the display's IOSurface (hm_frame_target) */
+	BOOL _hmHasPresent;                      /* (GPU-10) presentDrawable: called on this CB */
 	BOOL _hmDeferred;                        /* (ws-hm-defer) recorded by its queue's deferred thread */
 	int _hmDone, _hmWbDone;                  /* (ws-hm-defer) its completed handlers / write-backs taken (atomic) */
 	int64_t _hmCallerNs;                     /* (ws-hm-defer) hm's time on the caller's thread for it (HM_PROF>=2, atomic) */
