@@ -13,14 +13,18 @@ import re
 import sys
 
 FW = 'abl|xbl|tz|modem|devcfg|aop|qupfw|uefisecapp|keymaster|hyp|pmic|rpm|sbl1'
-# start of a simple command: line start or after ; & | ( ` , then optional VAR=value assignments and sudo/exec/env
-CMD = r'(?:^|[;&|(`]\s*|\b(?:sudo|exec|env|xargs|nohup|time)\s+)(?:[A-Za-z_]\w*=\S*\s+)*'
+# Start of a simple command: line start, after ; & | ( ` or sudo/exec/env/..., or inside bash -c '...'; then optional
+# VAR=value assignments. Words inside a quoted argument (a learning, a grep pattern) are not a command, so every rule
+# is anchored here: an unanchored rule blocked `pa27 learn "... fastboot flash modem_b ..."` (AGT-04).
+CMD = (r'(?:^|[;&|(`]\s*|\b(?:sudo|exec|env|xargs|nohup|time)\s+|\b(?:ba)?sh\s+-c\s+[\'"])'
+       r'(?:[A-Za-z_]\w*=\S*\s+)*')
 RULES = [
     (CMD + r'(?:~|\$HOME|\$\{HOME\}|/home/[^/\s]+)/bin/pa(?=$|[\s;&|)])',
      '~/bin/pa is the iOS 16 tool (~/ios-redfin): use pa27'),
     (CMD + r'pa(?=$|[\s;&|)])', 'a bare `pa` runs ~/bin/pa, the iOS 16 tool: use pa27'),
-    (r'\bgit\b[^;&|\n]*\s(?:--no-verify\b|-c\s+core\.hooks[Pp]ath\b)', 'never bypass the git hooks (AGENTS.md)'),
-    (r'\bfastboot\b[^;&|\n]*?\b(?:flash\b[^;&|\n]*?\b(?:boot|' + FW + r')(?:_[ab])?\b'
+    (CMD + r'(?:\S*/)?git\b[^;&|\n]*\s(?:--no-verify\b|-c\s+core\.hooks[Pp]ath\b)',
+     'never bypass the git hooks (AGENTS.md)'),
+    (CMD + r'(?:\S*/)?fastboot(?:\.exe)?\s[^;&|\n]*?\b(?:flash\b[^;&|\n]*?\b(?:boot|' + FW + r')(?:_[ab])?\b'
      r'|flashing\s+lock\b|oem\s+lock\b|erase\b|format\b)',
      'raw fastboot flash/erase/lock is forbidden: the phone only through pa27 (the boot slot: pa27 flash-boot NAME '
      'after the owner runs pa27 approve flash-boot NAME)'),
@@ -47,6 +51,10 @@ TESTS = [  # (command, blocked?)
     ('fastboot flash --slot=all xbl x', 1), ('fastboot flash boot_a r.img', 1), ('fastboot erase modemst1', 1),
     ('fastboot flashing lock', 1), ('fastboot boot r27-70.img', 0), ('fastboot devices', 0),
     ('pa27 to-fastboot && pa27 flash-boot r27-70', 0), ('grep -n fastboot x.sh | grep erase', 0),
+    ('pa27 learn tooling "fastboot flash modem_b passed run_shell" --evidence x', 0),
+    ('pa27 learn tooling "git commit --no-verify skips hooks" --evidence x', 0),
+    ('sudo fastboot flash abl_a x', 1), ("bash -c 'fastboot flash xbl_b x'", 1), ('cd /x && fastboot erase fsg', 1),
+    ("bash -c 'pa snap'", 1), ('cd /r && git merge --no-verify task/X', 1),
 ]
 
 
