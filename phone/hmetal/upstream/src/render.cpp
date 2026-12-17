@@ -1003,8 +1003,18 @@ bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[
         return true;
     }
     const bool isFixed = p.vs.k.name != nullptr && p.vs.k.name[0] == 'f' && strcmp(p.vs.k.name, "fixed_vert_lph_spc") == 0;
-    const bool isBlurVert = !isFixed && p.vs.k.name != nullptr && p.vs.k.name[0] == 'd' && strcmp(p.vs.k.name, "downsample_blur_vert_lph") == 0;
-    if (!isFixed && !isBlurVert) return nope("vs_name");
+    // (GPU-12) iOS 27.3 CA::OGL::Metal attribute-based vertex shaders: all compute position = mvp_matrix * float4(attr0)
+    // with mvp_matrix in [[buffer(2)]] (explicitly excluding VfxXgh, which has no vertex attributes and reads via ldib/vertex_id).
+    const bool isBuf2Vert = !isFixed && p.vs.k.name != nullptr &&
+                            ((p.vs.k.name[0] == 'V' &&
+                              (strcmp(p.vs.k.name, "VfxXh") == 0 || strcmp(p.vs.k.name, "VfxU10Xh") == 0 ||
+                               strcmp(p.vs.k.name, "VfxU10Xhv") == 0 || strcmp(p.vs.k.name, "VfxU11Xh") == 0 ||
+                               strcmp(p.vs.k.name, "VfxLlnXh") == 0)) ||
+                             (p.vs.k.name[0] == 'd' && strcmp(p.vs.k.name, "downsample_blur_vert_lph") == 0) ||
+                             (p.vs.k.name[0] == 'v' && strcmp(p.vs.k.name, "variable_blur_vert_lph") == 0) ||
+                             (p.vs.k.name[0] == 's' &&
+                              (strcmp(p.vs.k.name, "std_vert1_lph") == 0 || strcmp(p.vs.k.name, "sdf_filter_vert_lph") == 0)));
+    if (!isFixed && !isBuf2Vert) return nope("vs_name");
     if (d.indirect != nullptr || d.instanceCount != 1) return nope("inst_or_indirect");
     const bool tri = d.primitive == Primitive::kTriangle, strip = d.primitive == Primitive::kTriangleStrip;
     const bool line = boundsOnly && (d.primitive == Primitive::kLine || d.primitive == Primitive::kLineStrip);
@@ -1021,10 +1031,10 @@ bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[
     GeoSrc src;   // (ws-hm-int12) HM_NOUC: was the mapped bytes, loaded in place
     if (!src.open(vs.buffers[a.bufferIndex])) return nope("src_open");
     const uint64_t len = src.len;
-    // the transform: 16 floats (fixed_vert_lph_spc: first binding != position; downsample_blur_vert_lph: buffer(2))
+    // the transform: 16 floats (fixed_vert_lph_spc: first binding != position; iOS 27 CA Vfx* / *_vert*_lph: buffer(2))
     const float* m = nullptr;
     float mat[16];
-    const uint32_t kStart = isBlurVert ? 2u : 0u, kEnd = isBlurVert ? 3u : 8u;
+    const uint32_t kStart = isBuf2Vert ? 2u : 0u, kEnd = isBuf2Vert ? 3u : 8u;
     for (uint32_t k = kStart; k < kEnd && k < vs.buffers.size(); k++) {
         if (k == a.bufferIndex || vs.buffers[k].buffer == nullptr) continue;
         const Binding& kb = vs.buffers[k];
@@ -2101,6 +2111,17 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
                 fr[2] = std::min<int32_t>(sx1, int32_t(std::ceil(fbox[2] - 0.5 + kRasterSlack)));
                 fr[3] = std::min<int32_t>(sy1, int32_t(std::ceil(fbox[3] - 0.5 + kRasterSlack)));
                 fHave = true;
+            } else {
+                // Conservative scissor/viewport bound for draws whose VS geometry isn't parsed (e.g., VfxXgh):
+                // hardware scissor clips all reads/writes to drawArea, avoiding false fetchDirtyFull poisoning.
+                uint32_t da[4];
+                if (render::drawArea(pass, d, da) && da[0] <= da[2] && da[1] <= da[3]) {
+                    fr[0] = int32_t(da[0]);
+                    fr[1] = int32_t(da[1]);
+                    fr[2] = int32_t(da[2]) + 1;
+                    fr[3] = int32_t(da[3]) + 1;
+                    fHave = true;
+                }
             }
         }
         if (fHave && fr[0] < fr[2] && fr[1] < fr[3]) {

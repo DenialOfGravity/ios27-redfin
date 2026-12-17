@@ -10211,3 +10211,188 @@ TEST(gpu35_fetch_barrier_and_c0_clear_dce) {
         CHECK_EQ(r.fake->stats().fills - fillsBefore2, 1u);
     }
 }
+
+// (GPU-12) iOS 27.3 CA::OGL::Metal Vfx* vertex shaders (attribute 0 in buffer(1), float4x4 mvp_matrix in buffer(2))
+// restore HM_CULL=3 and HM_FETCH_ORDER=3 on UBWC targets while excluding ldib-based VfxXgh.
+TEST(gpu12_ios27_vfx_ca_geometry_cull_and_ubwc_fetch_order) {
+    struct EnvGuard {
+        const char* keys[4] = {"HM_CULL", "HM_DEADFILL", "HM_FETCH_ORDER", "HM_FETCH_LIGHT"};
+        std::string prev[4];
+        bool had[4] = {};
+        EnvGuard() {
+            for (int i = 0; i < 4; i++) {
+                if (const char* e = getenv(keys[i]); e != nullptr) { had[i] = true; prev[i] = e; }
+            }
+        }
+        ~EnvGuard() {
+            for (int i = 0; i < 4; i++) {
+                if (had[i]) setenv(keys[i], prev[i].c_str(), 1);
+                else unsetenv(keys[i]);
+            }
+            render::reloadDrawEnvForTesting();
+        }
+    } guard;
+
+    setenv("HM_CULL", "3", 1);
+    setenv("HM_DEADFILL", "0", 1);
+    setenv("HM_FETCH_ORDER", "3", 1);
+    setenv("HM_FETCH_LIGHT", "1", 1);
+    render::reloadDrawEnvForTesting();
+
+    // Helper: build iOS 27.3 Vfx* bindings with decoy buffer(0), Float4 vertices in buffer(1), mvp_matrix in buffer(2).
+    auto makeVfxRect = [](Gpu& gpu, std::vector<std::shared_ptr<Buffer>>& keep,
+                          float x0, float y0, float x1, float y1, float w, float h) {
+        std::string why;
+        auto decoy = newBuffer(gpu, 64, &why);
+        auto vb = newBuffer(gpu, 6 * 16, &why);
+        auto mb = newBuffer(gpu, 64, &why);
+        CHECK(decoy != nullptr && vb != nullptr && mb != nullptr);
+        // Decoy buffer(0) holds a non-axis-aligned matrix so reading buffer(0) instead of buffer(2) would fail caGeometry.
+        const float badMat[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0};
+        memcpy(decoy->contents(), badMat, 64);
+        const float xy[6][4] = {
+            {x0, y0, 0, 1}, {x1, y0, 0, 1}, {x0, y1, 0, 1},
+            {x1, y0, 0, 1}, {x1, y1, 0, 1}, {x0, y1, 0, 1},
+        };
+        memcpy(vb->contents(), xy, sizeof(xy));
+        const float mvp[16] = {
+            2.0f / w, 0, 0, 0,
+            0, -2.0f / h, 0, 0,
+            0, 0, 1, 0,
+            -1.0f, 1.0f, 0, 1.0f,
+        };
+        memcpy(mb->contents(), mvp, 64);
+        keep.push_back(decoy);
+        keep.push_back(vb);
+        keep.push_back(mb);
+        Bindings b;
+        b.buffers = {Binding{decoy.get(), 0}, Binding{vb.get(), 0}, Binding{mb.get(), 0}};
+        return b;
+    };
+
+    auto makeVfxProg = [](const char* vsName, bool fbRead) {
+        Program p = fbRead ? Program{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, vsName} : flatProgram();
+        p.vs.k.name = vsName;
+        p.name = vsName;
+        p.vertexDescriptor.attributes[0] = VertexAttribute{VertexFormat::kFloat4, 0, 1};
+        p.vertexDescriptor.layouts[1] = VertexLayout{16, VertexStep::kPerVertex, 1};
+        return p;
+    };
+
+    // 1. Full-screen opaque VfxU10Xh cover culls 4 earlier full-screen VfxXh draws (mirrors iOS 27.3 CC CB10 P0 draws 1..5).
+    {
+        Rig r;
+        auto c0 = target(r, 256, 256, kTextureUsageRenderTarget | kTextureUsageRead);
+        CHECK(c0 != nullptr);
+        RenderPass rp{};
+        rp.color0 = c0.get();
+        rp.load = LoadAction::kLoad;
+        rp.store = StoreAction::kStore;
+
+        Program vfxFill = makeVfxProg("VfxXh", false);
+        Program vfxImg = makeVfxProg("VfxU10Xh", false);
+        std::vector<std::shared_ptr<Buffer>> keep;
+        Bindings fullB = makeVfxRect(*r.gpu, keep, 0, 0, 256, 256, 256, 256);
+
+        uint64_t cs0[8] = {}, cs1[8] = {};
+        cullStats(cs0);
+        const uint32_t draws0 = r.fake->stats().draws;
+        render::Options o;
+        o.gmem = false;
+        auto cb = r.queue->commandBuffer();
+        for (int i = 0; i < 4; i++) CHECK(cb->draw(vfxFill, rp, wholeDraw(6, 256, 256), fullB, Bindings{}, o));
+        CHECK(cb->draw(vfxImg, rp, wholeDraw(6, 256, 256), fullB, Bindings{}, o));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        cullStats(cs1);
+
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cs1[0] - cs0[0], 4u);                     // all 4 dead fills culled
+        CHECK_EQ(r.fake->stats().draws - draws0, 1u);      // only the VfxU10Xh cover executed
+    }
+
+    // 2. Negative: VfxXgh (no vertex attributes; ldib-driven) must NEVER be accepted as a cover.
+    {
+        Rig r;
+        auto c0 = target(r, 256, 256, kTextureUsageRenderTarget | kTextureUsageRead);
+        RenderPass rp{};
+        rp.color0 = c0.get();
+        rp.load = LoadAction::kLoad;
+        rp.store = StoreAction::kStore;
+
+        Program vfxFill = makeVfxProg("VfxXh", false);
+        Program vfxXgh = makeVfxProg("VfxXgh", false);
+        std::vector<std::shared_ptr<Buffer>> keep;
+        Bindings fullB = makeVfxRect(*r.gpu, keep, 0, 0, 256, 256, 256, 256);
+
+        uint64_t cs0[8] = {}, cs1[8] = {};
+        cullStats(cs0);
+        const uint32_t draws0 = r.fake->stats().draws;
+        render::Options o;
+        o.gmem = false;
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->draw(vfxFill, rp, wholeDraw(6, 256, 256), fullB, Bindings{}, o));
+        CHECK(cb->draw(vfxXgh, rp, wholeDraw(6, 256, 256), fullB, Bindings{}, o));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        cullStats(cs1);
+
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(cs1[0] - cs0[0], 0u);
+        CHECK_EQ(r.fake->stats().draws - draws0, 2u);
+    }
+
+    // 3. HM_FETCH_ORDER=3 on a real UBWC target: disjoint VfxU10Xh rects elide fbRead barrier, overlapping rect emits it,
+    //    and a scissored non-caGeometry VfxXgh draw does not poison fetchDirtyFull.
+    {
+        Rig r;
+        auto u = ubwcTarget(r, 256, 256);
+        if (u == nullptr) return;
+        RenderPass rp{};
+        rp.color0 = u.get();
+        rp.load = LoadAction::kClear;
+        rp.store = StoreAction::kStore;
+        RenderPass rpLoad = rp;
+        rpLoad.load = LoadAction::kLoad;
+
+        Program wrVfx = makeVfxProg("VfxU10Xh", false);
+        Program fbVfx = makeVfxProg("VfxU10Xh", true);
+        Program wrXgh = makeVfxProg("VfxXgh", false);
+        wrVfx.fs.k.constlen = fbVfx.fs.k.constlen;
+        wrXgh.fs.k.constlen = fbVfx.fs.k.constlen;
+
+        std::vector<std::shared_ptr<Buffer>> keep;
+        Bindings bLeft = makeVfxRect(*r.gpu, keep, 0, 0, 48, 48, 256, 256);
+        Bindings bRight = makeVfxRect(*r.gpu, keep, 192, 192, 240, 240, 256, 256);
+        Draw full = wholeDraw(6, 256, 256);
+        Draw scMid = wholeDraw(6, 256, 256);
+        scMid.scissor = Scissor{64, 64, 32, 32};
+
+        uint64_t fc0[3] = {}, fc1[3] = {};
+        render::fetchCounts(fc0);
+        render::Options o;
+        o.gmem = false;
+        auto cb = r.queue->commandBuffer();
+        // 1st fbRead (after clear): barrier emitted (clears dirty set)
+        CHECK(cb->draw(fbVfx, rp, full, bRight, Bindings{}, o));
+        // Non-fbRead write at [0..48, 0..48] via VfxU10Xh (unscissored!) + scissored VfxXgh at [64..96, 64..96]
+        CHECK(cb->draw(wrVfx, rpLoad, full, bLeft, Bindings{}, o));
+        CHECK(cb->draw(wrXgh, rpLoad, scMid, bLeft, Bindings{}, o));
+        // 2nd fbRead at [192..240, 192..240] (disjoint from both dirty rects): barrier ELIDED on UBWC!
+        CHECK(cb->draw(fbVfx, rpLoad, full, bRight, Bindings{}, o));
+        // 3rd fbRead at [0..48, 0..48] (overlaps bLeft dirty rect): barrier EMITTED!
+        CHECK(cb->draw(fbVfx, rpLoad, full, bLeft, Bindings{}, o));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        render::fetchCounts(fc1);
+
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(fc1[0] - fc0[0], 2u);   // 1st + 3rd emitted
+        CHECK_EQ(fc1[1] - fc0[1], 1u);   // 2nd elided despite UBWC target + unscissored VfxU10Xh + scissored VfxXgh
+    }
+}
