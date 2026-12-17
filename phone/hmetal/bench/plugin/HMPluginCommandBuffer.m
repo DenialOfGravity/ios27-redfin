@@ -562,6 +562,9 @@ HM_REFUSES_OUT_LOUD
 {
 	HMT(HMT_PASS, self);   /* (redfin hm-trace) */
 	hm_perf_begin(_cb, 2);   /* (ws-hm-perf) HM_PERF */
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		hakios_metal_framecap_cb_event(_cb, 12, 3, 0, 0, 0, NULL, NULL, NULL, NULL, 0);
+	}
 	return [[[HakiosMetalComputeCommandEncoder alloc] initWithHakiosCommandBuffer:self] autorelease];
 }
 
@@ -584,6 +587,9 @@ HM_REFUSES_OUT_LOUD
 {
 	HMT(HMT_PASS, self);   /* (redfin hm-trace) */
 	hm_perf_begin(_cb, 3);   /* (ws-hm-perf) HM_PERF */
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		hakios_metal_framecap_cb_event(_cb, 14, 0, 0, 0, 0, NULL, NULL, NULL, NULL, 0);
+	}
 	return [[[HakiosMetalBlitCommandEncoder alloc] initWithHakiosCommandBuffer:self] autorelease];
 }
 
@@ -1081,6 +1087,32 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 		[encoder hakiosTakeResolves:descriptor];   /* hm_read_render_pass judged them */
 		if (hmMsSubst != 0) {   /* (ws-hm-camfix) */
 			objc_setAssociatedObject(encoder, &hm_ms_subst_key, [NSNumber numberWithUnsignedInt:hmMsSubst], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		}
+		if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+			uint32_t fcArgs[6] = {
+				texture != nil ? (unsigned)[texture width] : 0u,
+				texture != nil ? (unsigned)[texture height] : 0u,
+				texture != nil ? (unsigned)[texture pixelFormat] : 0u,
+				texture != nil ? (unsigned)[texture sampleCount] : 1u,
+				(pass.load_action & 3u) | ((pass.store_action & 1u) << 2) |
+				((pass.depth_load_action & 3u) << 4) | ((pass.depth_store_action & 1u) << 6),
+				0u,
+			};
+			uint32_t fcFlags = 0;
+			if (texture != nil) {
+				if (hakios_metal_texture_origin([texture hakiosTexture]) == 3) fcFlags |= (1u << 12);
+				if ([texture storageMode] == MTLStorageModeMemoryless) fcFlags |= (1u << 13);
+			}
+			for (NSUInteger i = 0; i < 8; i++) {
+				MTLRenderPassColorAttachmentDescriptor *ca = [[descriptor colorAttachments] objectAtIndexedSubscript:i];
+				id ct = ca != nil ? [ca texture] : nil;
+				if (ct != nil && [ct isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)ct storageMode] == MTLStorageModeMemoryless) {
+					fcFlags |= (1u << 13);
+				}
+			}
+			if (hmMsSubst != 0) fcFlags |= (1u << 7);
+			hakios_metal_framecap_cb_event(_cb, 10, 0, 0, fcFlags, 0, fcArgs, NULL,
+						       hmMsSubst ? "msaa_fallback" : NULL, NULL, 0);
 		}
 		return encoder;
 	}
@@ -2150,6 +2182,9 @@ hm_completed(hakios_metal_cb *cb, void *context)
 		_sent = dispatch_semaphore_create(0);
 		[self retain];   /* (hmd_sent's) */
 		hmt_commit_call(self->_hmt, _cb, hm_completed, self);   /* (redfin hm-trace) */
+		if (__builtin_expect(hakios_metal_framecap_active(), 0) && (self->_hmFrame || self->_hmHasPresent)) {
+			hakios_metal_framecap_frame_end(self->_hmHasPresent ? "present" : "hm_frame");
+		}
 		hakios_metal_cb_post(_cb, hmd_sent, self);
 		self->_hmCommitSecs = hm_now() - began;
 		hm_fps_commit(hm_now() - began);
@@ -2159,6 +2194,9 @@ hm_completed(hakios_metal_cb *cb, void *context)
 		const double began = hm_now();
 
 		hmt_commit_call(self->_hmt, _cb, hm_completed, self);   /* (redfin hm-trace) */
+		if (__builtin_expect(hakios_metal_framecap_active(), 0) && (self->_hmFrame || self->_hmHasPresent)) {
+			hakios_metal_framecap_frame_end(self->_hmHasPresent ? "present" : "hm_frame");
+		}
 		self->_hmCommitSecs = hm_now() - began;   /* (redfin hmv4) */
 		hm_fps_commit(hm_now() - began);
 	}
@@ -2382,6 +2420,10 @@ hmd_turn(void *context)
 	if (![drawable respondsToSelector:@selector(present)]) {
 		hm_print("refused: -presentDrawable: of a %s, which does not answer -present; nothing is presented\n", class_getName(object_getClass(drawable)));
 		return;
+	}
+	_hmHasPresent = YES;
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		hakios_metal_framecap_cb_event(_cb, 3, 0, 0, 0, 0, NULL, "presentDrawable", NULL, NULL, 0);
 	}
 	[drawable retain];
 	[self addCompletedHandler:^(id<MTLCommandBuffer> cb) {

@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "hakios-metal/compute.hpp"
+#include "hakios-metal/framecap.hpp"
 #include "hakios-metal/render.hpp"
 #include "hakios-metal/gpu.hpp"
 #include "hakios-metal/pm4.hpp"
@@ -344,6 +345,14 @@ public:
         if (!traceDraws_.empty() && traceDraws_.back().cpuUs < 0) traceDraws_.back().cpuUs = us;
     }
     std::vector<TraceDraw> traceDraws() const;
+    // (GPU-10) Zero-idle-cost per-call binary capture helpers (noop unless framecap::active())
+    bool capEnsureAttached(const char* label = nullptr);
+    bool capOn() const { return cap_ != nullptr; }
+    const std::shared_ptr<framecap::CbCollector>& capCollector() const { return cap_; }
+    void capNotePluginCalls() { capHasPluginCalls_ = true; }
+    void capPatchLastCallCpuDur(uint64_t durNs) {
+        if (cap_ != nullptr && capLastCallIdx_ != 0xffffffffu) cap_->patchCallCpuDur(capLastCallIdx_, durNs);
+    }
     // render::Options::gmem for this buffer's draws besides each draw's own (both must allow it): the C API's switch
     void setGmem(bool on) { gmem_ = on; }
     // GMEM's refinements off, for a bisect on the phone: kGmemWholeArea tiles the whole window whatever the draws touch,
@@ -435,6 +444,25 @@ private:
     void traceStamp(uint32_t slot);
     std::shared_ptr<Buffer> drawStamps_;
     void drawStamp(uint32_t slot);
+    void capRecordStateIfStandalone(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vsb,
+                                    const Bindings& fsb, uint64_t pipeId);
+    void capRecordComputeStateIfStandalone(const Kernel& k, const Bindings& bindings, uint64_t pipeId);
+    uint32_t capStampBefore(bool gmem);
+    void capStampAfter(uint32_t slot);
+    void capResolveAll(Status s);
+    std::shared_ptr<framecap::CbCollector> cap_;
+    std::vector<framecap::CounterDesc> capCounters_;
+    std::shared_ptr<Buffer> capStamps_;
+    uint32_t capSlots_ = 0;
+    uint32_t capPassSeq_ = 0;
+    uint32_t capLastCallIdx_ = 0xffffffffu;
+    uint64_t capLastPipeId_ = 0;
+    uint32_t capLastVpHash_ = 0;
+    uint32_t capLastScHash_ = 0;
+    bool capHasPluginCalls_ = false;
+    bool capDead_ = false;
+    static constexpr uint32_t kCapMaxSlots = 2048;
+
     bool gmem_ = true;
     uint32_t gmemOff_ = 0;
     uint32_t gmemMinDraws_ = 0;
@@ -719,6 +747,8 @@ private:
         // (GPU-33) HM_CLEAR_DCE: stream word span [start, end) of each attachment's initial sysmem clearStream in head
         struct ClearSpan { uint32_t start = 0, end = 0; } memlessClears[kMaxColorOutputs] = {};
         uint32_t tracePass = 0xffffffffu;
+        uint32_t capPassIdx = 0xffffffffu;
+        uint32_t capSlot = 0xffffffffu;
     };
     void cullResolve();   // (ws-hm-cull) HM_CULL: the open pass's covered draws made CP_NOPs (closePass, before anything else)
     // (ws-hm-perf2) LAZY (a draw opening the next pass, HM_PASS_FLUSH=lazy): a sysmem pass ends without its tail, its

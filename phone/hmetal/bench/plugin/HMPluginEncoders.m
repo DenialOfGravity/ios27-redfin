@@ -425,6 +425,9 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 - (void)endEncoding
 {
 	HMT(HMT_PASS, _commandBuffer);   /* (redfin hm-trace) */
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		hakios_metal_framecap_cb_event([_commandBuffer hakiosCommandBuffer], 15, 0, 0, 0, 0, NULL, NULL, NULL, NULL, 0);
+	}
 	hm_perf_end([_commandBuffer hakiosCommandBuffer], self);   /* (ws-hm-perf) HM_PERF */
 	[super endEncoding];
 }
@@ -506,6 +509,13 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	[state retain];
 	[_pipeline release];
 	_pipeline = state;
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		hakios_metal_cb *fcb = [_commandBuffer hakiosCommandBuffer];
+		const uint64_t pid = (uint64_t)(uintptr_t)_pipeline;
+		hakios_metal_kernel *fk = _pipeline != nil ? [_pipeline hakiosKernel] : NULL;
+		hakios_metal_framecap_cb_pipeline(fcb, pid, 1u, NULL, NULL, fk, 0u);
+		hakios_metal_framecap_cb_event(fcb, 21, 3, pid, 0, 0, NULL, NULL, NULL, NULL, 0);
+	}
 }
 
 - (void)setBuffer:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index
@@ -893,6 +903,9 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	/* the bindings were handed to hakios-metal at each dispatch, which holds them until the GPU is done */
 	[_scratch release];
 	_scratch = nil;
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		hakios_metal_framecap_cb_event([_commandBuffer hakiosCommandBuffer], 13, 3, 0, 0, 0, NULL, NULL, NULL, NULL, 0);
+	}
 	hm_perf_end([_commandBuffer hakiosCommandBuffer], self);   /* (ws-hm-perf) HM_PERF */
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */
 }
@@ -1040,6 +1053,14 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 
 		_hmPipeLuma = name != NULL && strstr(name, "+luma_boost_l") != NULL;
 	}
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		hakios_metal_cb *fcb = [self hakiosCb];
+		const uint64_t pid = (uint64_t)(uintptr_t)_pipeline;
+		hakios_metal_program *fp = _pipeline != nil ? [_pipeline hakiosProgram] : NULL;
+		const char *pname = fp != NULL ? hakios_metal_program_name(fp) : NULL;
+		hakios_metal_framecap_cb_pipeline(fcb, pid, 0u, pname, fp, NULL, 0u);
+		hakios_metal_framecap_cb_event(fcb, 20, 0, pid, 0, 0, NULL, pname, NULL, NULL, 0);
+	}
 }
 
 /* --- viewport and scissor: stored, handed to the draw; unset means the whole attachment (znear 0, zfar 1) --- */
@@ -1054,6 +1075,12 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	_viewport.znear = viewport.znear;
 	_viewport.zfar = viewport.zfar;
 	_hasViewport = YES;
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		uint32_t a[6] = {(uint32_t)(int32_t)viewport.originX, (uint32_t)(int32_t)viewport.originY,
+				 (uint32_t)(int32_t)viewport.width, (uint32_t)(int32_t)viewport.height,
+				 (uint32_t)(viewport.znear * 1000.0), (uint32_t)(viewport.zfar * 1000.0)};
+		hakios_metal_framecap_cb_event([self hakiosCb], 22, 0, 0, 0, 0, a, NULL, NULL, NULL, 0);
+	}
 }
 
 - (void)setViewports:(const MTLViewport *)viewports count:(NSUInteger)count
@@ -1076,6 +1103,10 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	_scissor.width = (unsigned)rect.width;
 	_scissor.height = (unsigned)rect.height;
 	_hasScissor = YES;
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		uint32_t a[6] = {(uint32_t)rect.x, (uint32_t)rect.y, (uint32_t)rect.width, (uint32_t)rect.height, 0, 0};
+		hakios_metal_framecap_cb_event([self hakiosCb], 23, 0, 0, 0, 0, a, NULL, NULL, NULL, 0);
+	}
 }
 
 - (void)setScissorRects:(const MTLScissorRect *)rects count:(NSUInteger)count
@@ -1188,6 +1219,10 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 - (void)setVertexBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		uint32_t a[6] = {(uint32_t)index, 0, 0, (uint32_t)length, 1u, 0};
+		hakios_metal_framecap_cb_event([self hakiosCb], 27, 1, 0, 0, 0, a, "setVertexBytes", NULL, bytes, (unsigned)length);
+	}
 	NSUInteger arenaOff = 0;
 	HakiosMetalBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:&arenaOff];
 	if (arena != nil) {
@@ -1204,6 +1239,10 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 - (void)setFragmentBytes:(const void *)bytes length:(NSUInteger)length atIndex:(NSUInteger)index
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		uint32_t a[6] = {(uint32_t)index, 0, 0, (uint32_t)length, 1u, 0};
+		hakios_metal_framecap_cb_event([self hakiosCb], 27, 2, 0, 0, 0, a, "setFragmentBytes", NULL, bytes, (unsigned)length);
+	}
 	NSUInteger arenaOff = 0;
 	HakiosMetalBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:&arenaOff];
 	if (arena != nil) {
@@ -1258,6 +1297,14 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 			[ht hakiosShadowUse:_commandBuffer writer:NO];   /* (redfin hmv12) HM_SHADOW_WAIT */
 		}
 		if (index + 1 > *highest) *highest = (unsigned)index + 1;
+		if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+			const unsigned origin = hakios_metal_texture_origin([ht hakiosTexture]);
+			uint32_t tf = (origin == 3 ? (1u << 12) : 0u) | ([ht storageMode] == MTLStorageModeMemoryless ? (1u << 13) : 0u);
+			uint32_t a[6] = {(uint32_t)index, (uint32_t)[ht width], (uint32_t)[ht height], (uint32_t)[ht pixelFormat],
+					 (origin == 3 ? 1u : 0u) | ([ht storageMode] == MTLStorageModeMemoryless ? 2u : 0u),
+					 (uint32_t)[ht sampleCount]};
+			hakios_metal_framecap_cb_event([self hakiosCb], 28, vertex ? 1u : 2u, 0, tf, 0, a, NULL, NULL, NULL, 0);
+		}
 	} else if (_hmFast) {
 		(vertex ? _hmVsTexH : _hmFsTexH)[index] = NULL;
 	}
@@ -1429,6 +1476,11 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	_pass.stencil_state_set = [(HakiosMetalDepthStencilState *)state hakiosStencil] && _pass.stencil != NULL;
 	_pass.stencil_front = *[(HakiosMetalDepthStencilState *)state hakiosStencilFront];
 	_pass.stencil_back = *[(HakiosMetalDepthStencilState *)state hakiosStencilBack];
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		uint32_t a[6] = {_pass.depth_compare, (uint32_t)_pass.depth_write, (uint32_t)_pass.stencil_state_set,
+				 (uint32_t)_pass.cull_mode, (uint32_t)_frontFacingWinding, 0};
+		hakios_metal_framecap_cb_event([self hakiosCb], 25, 0, 0, 0, 0, a, NULL, NULL, NULL, 0);
+	}
 }
 
 /* the blend colour is the encoder's state each later draw reads (the BlendColor / BlendAlpha factors) */
@@ -1439,6 +1491,14 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	_pass.blend_color[1] = green;
 	_pass.blend_color[2] = blue;
 	_pass.blend_color[3] = alpha;
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		uint32_t a[6] = {1u, 0, 0, 0, 0, 0};
+		memcpy(&a[1], &red, 4);
+		memcpy(&a[2], &green, 4);
+		memcpy(&a[3], &blue, 4);
+		memcpy(&a[4], &alpha, 4);
+		hakios_metal_framecap_cb_event([self hakiosCb], 24, 0, 0, 0, 0, a, NULL, NULL, NULL, 0);
+	}
 }
 
 /* inert given the fixed state, each said once: there is no depth and no stencil, so a depth bias or a stencil reference
@@ -1841,7 +1901,20 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 		_vsTexSent = (_vsHighestTexture != 0 || _vsHighestSampler != 0);
 		hakios_metal_cb_set_vertex_textures(cb, vsTex, _vsHighestTexture, vsSamp, _vsHighestSampler);
 	}
+	const double specT0 = __builtin_expect(hakios_metal_framecap_active(), 0) ? hm_now() : 0.0;
 	hakios_metal_program *program = [_pipeline hakiosProgramFor:fs offsets:_fsOffsets count:_fsHighest];
+	if (__builtin_expect(specT0 != 0.0 && program != NULL, 0)) {
+		const double dtNs = (hm_now() - specT0) * 1e9;
+		if (program != [_pipeline hakiosProgram]) {
+			const uint64_t spid = (uint64_t)(uintptr_t)program;
+			hakios_metal_framecap_cb_pipeline(cb, spid, 0u, hakios_metal_program_name(program), program, NULL, 0u);
+		}
+		if (dtNs > 5000.0) {
+			uint32_t sa[6] = {0, 0, 0, 0, (uint32_t)(dtNs / 1000.0), program != [_pipeline hakiosProgram] ? 0u : 1u};
+			hakios_metal_framecap_cb_event(cb, 60, 2, (uint64_t)(uintptr_t)_pipeline, (1u << 10),
+						       (uint64_t)dtNs, sa, hakios_metal_program_name(program), "spec_wait", NULL, 0);
+		}
+	}
 	if (program == NULL) {   /* (redfin hmv7) an uber shader that may not run as it is, and no specialisation for this draw */
 		return;
 	}
@@ -2149,6 +2222,9 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 	/* the bindings were handed to hakios-metal at each draw, which holds them until the GPU is done */
 	[_scratch release];
 	_scratch = nil;
+	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
+		hakios_metal_framecap_cb_event([self hakiosCb], 11, 0, 0, 0, 0, NULL, NULL, NULL, NULL, 0);
+	}
 	hm_perf_end([self hakiosCb], self);   /* (ws-hm-perf) HM_PERF */
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */
 }

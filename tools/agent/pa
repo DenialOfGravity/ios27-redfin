@@ -141,6 +141,9 @@
 #   pa27 trace NAME SECS [--swipe pages|cc|round|none] [--procs LIST] [--app NAME]
 #                             wake the display, record sweettrace (+ Core Animation and hakios-metal events) while
 #                             swiping, pull, analyse -> logs/traces/NAME-*/ report.txt, summary.json, perfetto.json
+#   pa27 framecap NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC]
+#                             arm HakiosMetal per-call frame capture via /var/tmp/hm-framecap-go, enable a6xx
+#                             hardware counters, pull LZ4-compressed .hmcap, analyse -> logs/framecap/NAME-*/
 #   pa27 session NAME [SECS] [--chunk S] [--shots S] [--pull auto|live|end] [--no-analyse] [--no-lock] [--no-rotate]
 #                             free-form UI session recorder (tools/agent/pa-session.sh): you use the phone, it records
 #                             sweettrace in back-to-back chunks, a screenshot every 3 s and the klog (default 180 s; no
@@ -957,6 +960,104 @@ pa_trace() {	# NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]
 	echo "-> ${dir#$P/}/ (report.txt, summary.json, perfetto.json for ui.perfetto.dev)"
 }
 
+pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC]
+	local name=${1:-} proc=backboardd frames=1 ir3= swipe=pages ctr=overview
+	[ -n "$name" ] || { echo "pa27 framecap NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC]"; return 2; }
+	shift
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--proc) proc=$2; shift 2;;
+		--frames) frames=$2; shift 2;;
+		--ir3) ir3=$2; shift 2;;
+		--swipe) swipe=$2; shift 2;;
+		--ctr) ctr=$2; shift 2;;
+		*) echo "unknown option: $1"; return 2;;
+		esac
+	done
+	[[ $name =~ ^[A-Za-z0-9._-]+$ ]] || { echo "NAME: [A-Za-z0-9._-]+"; return 2; }
+	[[ $proc =~ ^[A-Za-z0-9._-]+$ ]] || { echo "proc: [A-Za-z0-9._-]+"; return 2; }
+	[[ $frames =~ ^[0-9]+$ && $frames -ge 1 && $frames -le 32 ]] || { echo "frames: 1..32"; return 2; }
+	if [ -n "$ir3" ] && [ ! -f "$ir3" ]; then echo "missing ir3 TSV: $ir3"; return 2; fi
+
+	local h; h=$(pick_host)
+	local dir=$P/logs/framecap/$name-$(date +%m%d-%H%M%S); mkdir -p "$dir"
+
+	local had_ctr=0 prev_sel=""
+	prev_sel=$(ssh_to "$h" "/var/local/bin/sctl -n kern.sweet_gpuperf_sel" </dev/null 2>/dev/null || true)
+	if [ -n "$prev_sel" ] && [ "$prev_sel" != "off" ] && [ "$prev_sel" != "none" ]; then
+		had_ctr=1
+	elif [ "$ctr" != "off" ] && [ "$ctr" != "none" ]; then
+		if [ "$ctr" = "overview" ]; then
+			run "mon gpuperf overview" | tail -2
+		else
+			ssh_to "$h" "/var/local/bin/sctl kern.sweet_gpuperf_sel=\"$ctr\"" </dev/null >/dev/null
+		fi
+	fi
+
+	local cleanup_done=0
+	_framecap_cleanup() {
+		[ "$cleanup_done" = 1 ] && return
+		cleanup_done=1
+		ssh_to "$h" "rm -f /var/tmp/hm-framecap-go /var/tmp/hmcap-${proc}-*.hmcap /var/tmp/hmcap-${proc}-*.hmcap.tmp /var/tmp/hmcap-${proc}-*.hmcap.lz4" </dev/null >/dev/null 2>&1 || true
+		if [ "$had_ctr" = 0 ] && [ "$ctr" != "off" ] && [ "$ctr" != "none" ]; then
+			run "mon gpuperf off" >/dev/null 2>&1 || true
+		fi
+	}
+	trap _framecap_cleanup RETURN
+
+	if [ "$proc" = "backboardd" ] && [ "$(disp_state)" != "on" ]; then
+		pa_wake >/dev/null || echo "warning: display not confirmed on"
+	fi
+
+	local mark_epoch nonce
+	mark_epoch=$(ssh_to "$h" "date +%s" </dev/null 2>/dev/null || echo 0)
+	nonce="$$-$(date +%s%N)"
+	ssh_to "$h" "rm -f /var/tmp/hmcap-${proc}-*.hmcap /var/tmp/hmcap-${proc}-*.hmcap.tmp /var/tmp/hmcap-${proc}-*.hmcap.lz4 && printf '%s:%s:%s\n' '${proc}' '${frames}' '${nonce}' > /var/tmp/hm-framecap-go && chmod 644 /var/tmp/hm-framecap-go" </dev/null || {
+		echo "framecap: failed to arm /var/tmp/hm-framecap-go"; return 1;
+	}
+
+	if [ "$proc" = "backboardd" ]; then
+		case $swipe in
+		pages) pk "swipe 900 1200 180 1200 220" >/dev/null 2>&1 || true;;
+		cc) pk "swipe 950 8 950 1250 220" >/dev/null 2>&1 || true;;
+		*) ;;
+		esac
+	fi
+
+	local remote_cap="" w=0
+	while [ $w -lt 40 ]; do
+		remote_cap=$(ssh_to "$h" "ls -t /var/tmp/hmcap-${proc}-*.hmcap 2>/dev/null | head -n 1" </dev/null 2>/dev/null || true)
+		if [ -n "$remote_cap" ]; then
+			# ensure atomic rename finished (no .tmp matching prefix)
+			local has_tmp
+			has_tmp=$(ssh_to "$h" "[ -f '${remote_cap}.tmp' ] && echo 1 || echo 0" </dev/null 2>/dev/null || echo 0)
+			[ "$has_tmp" = 0 ] && break
+		fi
+		sleep 0.25
+		w=$((w + 1))
+	done
+	(void_epoch=$mark_epoch; : "$void_epoch")
+	if [ -z "$remote_cap" ]; then
+		echo "framecap: timed out waiting for /var/tmp/hmcap-${proc}-*.hmcap (process idle or HM_FRAMECAP=0?)"
+		return 1
+	fi
+
+	if ssh_to "$h" "/var/local/bin/sweetmon -Z '$remote_cap' '${remote_cap}.lz4'" </dev/null; then
+		run "pull ${remote_cap}.lz4 ${dir#$P/}/capture.hmcap.lz4" | tail -1
+		[ -s "$dir/capture.hmcap.lz4" ] && lz4 -d -q -f "$dir/capture.hmcap.lz4" "$dir/capture.hmcap" && rm -f "$dir/capture.hmcap.lz4"
+	else
+		echo "framecap: sweetmon -Z failed, pulling raw capture"
+		run "pull $remote_cap ${dir#$P/}/capture.hmcap" | tail -1
+	fi
+	[ -s "$dir/capture.hmcap" ] || { echo "framecap: nothing pulled"; return 1; }
+
+	local py_args=("$T/prof/framecap.py" "$dir/capture.hmcap" "--perfetto" "$dir/perfetto.json" "--json" "$dir/summary.json")
+	[ -n "$ir3" ] && py_args+=("--ir3" "$ir3")
+	python3 "${py_args[@]}" > "$dir/report.txt" 2>&1 || { cat "$dir/report.txt"; return 1; }
+	head -n 60 "$dir/report.txt"
+	echo "-> ${dir#$P/}/ (capture.hmcap, report.txt, summary.json, perfetto.json)"
+}
+
 act=${1:-help}; shift 2>/dev/null
 
 should_cap() {	# 0 when stdout goes straight back to a non-interactive caller (agent shell), not a TTY, pipe, or file redirect
@@ -1016,7 +1117,7 @@ pa_run_scoped() {
 pa_dispatch() {
 # Dual-boot OS guard: refuse mutating on-device actions if the phone is currently booted into iOS 16 (Darwin < 25).
 case $act in
-	put|revert|keep|sh|fallback|wake|sleep|tap|tap-ui|swipe|key|phone|phonew|putw|install-*)
+	put|revert|keep|sh|fallback|wake|sleep|tap|tap-ui|swipe|key|phone|phonew|putw|framecap|install-*)
 		pa27_require_ios27 || return $?;;
 	disp|perf)
 		[ -n "${1:-}" ] && [ "$1" != status ] && { pa27_require_ios27 || return $?; };;
@@ -1046,7 +1147,7 @@ if [ "${PA_INNER_LOCKED:-0}" != 1 ]; then
 			PA_CAP_SKIP=1 PA_INNER_LOCKED=1 PF="$P" P="$P" python3 -I "$T/palock.py" exec --class screen -- "$T/pa" "$act" "$@"
 			return $?
 		fi;;
-	trace|session)
+	trace|session|framecap)
 		if [[ "${PA_LOCK_HELD:-}" != *"perf:EX"* ]]; then
 			PA_CAP_SKIP=1 PA_INNER_LOCKED=1 PF="$P" P="$P" python3 -I "$T/palock.py" exec --class perf -- "$T/pa" "$act" "$@"
 			return $?
@@ -1105,6 +1206,7 @@ case $act in
 		python3 -I "$T/bench-pace.py" --summary "$P/logs/bench-pace.tsv" "$@";;
 	perf) pa_perf "$@";;
 	trace) pa_trace "$@";;
+	framecap) pa_framecap "$@";;
 	session) exec bash "$T/pa-session.sh" "$@";;
 	session-stop) touch /tmp/pa-session.stop; echo "stop requested (the session stops its current chunk, pulls and analyses)";;
 	lock) PF="$P" P="$P" python3 -I "$T/phonelog.py" holder; echo "(pa27 lock is retired: use automatic resource locks, pa27 run --class ..., or pa27 lease acquire TASK)"

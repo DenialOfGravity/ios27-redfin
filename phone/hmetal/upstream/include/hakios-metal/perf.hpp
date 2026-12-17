@@ -104,9 +104,14 @@ inline uint32_t nextSeq() {
     return s;
 }
 
-// "GROUP:COUNTABLE@slot=0x<LO> ..." -> the LO registers, in order (at most kMaxCounters; a token without "=" skipped)
-inline std::vector<uint32_t> parseRegs(const char* text) {
-    std::vector<uint32_t> out;
+struct CounterSpec {
+    uint32_t reg = 0;
+    std::string name;
+};
+
+// "GROUP:COUNTABLE@slot=0x<LO> ..." -> {LO, "GROUP:COUNTABLE@slot"} pairs (at most kMaxCounters)
+inline std::vector<CounterSpec> parseSpecs(const char* text) {
+    std::vector<CounterSpec> out;
     if (text == nullptr) return out;
     const char* p = text;
     while (*p != '\0' && out.size() < kMaxCounters) {
@@ -118,22 +123,30 @@ inline std::vector<uint32_t> parseRegs(const char* text) {
             if (*q != '=') continue;
             char* stop = nullptr;
             const unsigned long v = strtoul(q + 1, &stop, 0);
-            if (stop != q + 1 && v != 0 && v < 0x40000) out.push_back(uint32_t(v));
+            if (stop != q + 1 && v != 0 && v < 0x40000) out.push_back(CounterSpec{uint32_t(v), std::string(p, size_t(q - p))});
             break;
         }
         p = end;
     }
     return out;
 }
-// kern.sweet_gpuperf_regs, read again at most once a second (a kernel patch fills it; missing or empty: none)
-inline std::vector<uint32_t> counterRegs() {
+
+// "GROUP:COUNTABLE@slot=0x<LO> ..." -> the LO registers, in order (at most kMaxCounters; a token without "=" skipped)
+inline std::vector<uint32_t> parseRegs(const char* text) {
+    std::vector<uint32_t> out;
+    for (const CounterSpec& s : parseSpecs(text)) out.push_back(s.reg);
+    return out;
+}
+
+// kern.sweet_gpuperf_regs, read again at most once a second (or when FORCE is true)
+inline std::vector<CounterSpec> counterSpecs(bool force = false) {
     static std::mutex lock;
-    static std::vector<uint32_t> regs;
+    static std::vector<CounterSpec> specs;
     static int64_t readAt = 0;
     static bool read = false;
     const int64_t now = int64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
     std::lock_guard<std::mutex> g(lock);
-    if (!read || now - readAt >= 1000) {
+    if (force || !read || now - readAt >= 1000) {
         read = true;
         readAt = now;
 #if defined(__APPLE__)
@@ -141,14 +154,21 @@ inline std::vector<uint32_t> counterRegs() {
         size_t len = sizeof text - 1;
         if (sysctlbyname("kern.sweet_gpuperf_regs", text, &len, nullptr, 0) == 0 && len < sizeof text) {
             text[len] = '\0';
-            regs = parseRegs(text);
+            specs = parseSpecs(text);
         } else {
-            regs.clear();
+            specs.clear();
         }
 #else
-        regs = parseRegs(getenv("HM_PERF_REGS_FOR_TESTING"));
+        specs = parseSpecs(getenv("HM_PERF_REGS_FOR_TESTING"));
 #endif
     }
+    return specs;
+}
+
+// kern.sweet_gpuperf_regs, read again at most once a second (a kernel patch fills it; missing or empty: none)
+inline std::vector<uint32_t> counterRegs() {
+    std::vector<uint32_t> regs;
+    for (const CounterSpec& s : counterSpecs()) regs.push_back(s.reg);
     return regs;
 }
 

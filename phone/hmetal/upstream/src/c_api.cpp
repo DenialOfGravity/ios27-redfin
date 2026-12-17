@@ -1,6 +1,7 @@
 // Queue, command buffer, deferred encoder, program, and render C API (GPU-38).
 // SPDX-License-Identifier: MIT
 #include "c_api_internal.hpp"
+#include <array>
 #include <optional>
 
 namespace {
@@ -658,9 +659,16 @@ void hakios_metal_defer_counts(unsigned long long out[6]) {
 }
 
 hakios_metal_cb* hakios_metal_cb_new(hakios_metal_queue* q) {
+    if (!hakios::metal::framecap::active()) hakios::metal::framecap::pollTriggerOnCommit();
     auto* r = new hakios_metal_cb;
     r->cb = q->queue->commandBuffer();
     r->deferrer = q->deferrer;
+    if (r->cb->capEnsureAttached()) {
+        hakios::metal::framecap::CallRecord cr;
+        cr.kind = hakios::metal::framecap::CallKind::kCbNew;
+        cr.cpuStartNs = hakios::metal::framecap::nowNs();
+        r->cb->capCollector()->addCall(std::move(cr));
+    }
     return r;
 }
 
@@ -1059,6 +1067,7 @@ static std::shared_ptr<CompiledKernel> kernelForYcbcr(hakios_metal_kernel* k, bo
 int dispatchWith(hakios_metal_cb* cb, hakios_metal_kernel* hk, std::shared_ptr<CompiledKernel> ck, bool nonUniform, hakios_metal_buffer* const* buffers, const uint64_t* offsets, unsigned count,
                  hakios_metal_texture* const* textures, unsigned textureCount, hakios_metal_sampler* const* samplers, unsigned samplerCount,
                  const std::function<bool(const CompiledKernel&, const Bindings&)>& dispatch) {
+    const hakios::metal::framecap::CallTimer capTimer;
     Bindings b;
     b.buffers.resize(count);
     for (unsigned i = 0; i < count; i++) {
@@ -1128,6 +1137,7 @@ int dispatchWith(hakios_metal_cb* cb, hakios_metal_kernel* hk, std::shared_ptr<C
         }
     }
     cb->cb->keepAlive(ck);   // the words the dispatch names live until the GPU is done with them
+    cb->cb->capPatchLastCallCpuDur(capTimer.elapsedNs());
     return 0;
 }
 }  // namespace
@@ -1757,6 +1767,7 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
     // (ws-hm-plugcpu) HM_PLUG_FAST: into the command buffer's own two tables, emptied (every field as a new one's) with
     // their arrays' memory kept; otherwise new ones, as before
     prof::Scope tDeferDraw(prof::kDeferDraw);
+    const hakios::metal::framecap::CallTimer capTimer;
     const bool fast = plugFast();
     Bindings vsOwn, fsOwn;
     std::shared_ptr<Buffer> bTmp;
@@ -1925,6 +1936,7 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
             if (t != nullptr) cb->cb->keepAliveOnce(t);
         }
         if (indirect != nullptr) cb->cb->keep(indirect);
+        cb->cb->capPatchLastCallCpuDur(capTimer.elapsedNs());
         return 0;
     }
     // the bound buffers live until the GPU has read them, whatever the caller frees meanwhile
@@ -1941,6 +1953,7 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
         if (t != nullptr) cb->cb->keepAlive(t);
     }
     if (indirect != nullptr) cb->cb->keep(indirect);   // the CP reads the draw's words out of it as it runs
+    cb->cb->capPatchLastCallCpuDur(capTimer.elapsedNs());
     return 0;
 }
 }  // namespace
@@ -2314,6 +2327,92 @@ int hakios_metal_cb_gpu_times(hakios_metal_cb* cb, int64_t* start_ns, int64_t* e
     *start_ns = s - cb->cb->committedNs();
     *end_ns = e - cb->cb->committedNs();
     return 0;
+}
+
+// (GPU-10) Zero-idle-cost binary per-call frame capture C API hooks
+int hakios_metal_framecap_active(void) { return hakios::metal::framecap::active() ? 1 : 0; }
+
+void hakios_metal_framecap_frame_end(const char* source) { hakios::metal::framecap::markFrameEnd(source); }
+
+void hakios_metal_framecap_cb_event(hakios_metal_cb* cb, unsigned kind, unsigned stage, uint64_t pipeline_id, uint32_t lower_flags,
+                                    uint64_t cpu_dur_ns, const uint32_t args[6], const char* name, const char* detail,
+                                    const void* const_bytes, unsigned const_len) {
+    if (!hakios::metal::framecap::active() || cb == nullptr) return;
+    auto post = [cb, kind, stage, pipeline_id, lower_flags, cpu_dur_ns,
+                 a = std::array<uint32_t, 6>{args ? args[0] : 0u, args ? args[1] : 0u, args ? args[2] : 0u,
+                                             args ? args[3] : 0u, args ? args[4] : 0u, args ? args[5] : 0u},
+                 nStr = name != nullptr ? std::string(name) : std::string(),
+                 dStr = detail != nullptr ? std::string(detail) : std::string(),
+                 cBytes = (const_bytes != nullptr && const_len > 0)
+                              ? std::vector<uint8_t>(static_cast<const uint8_t*>(const_bytes),
+                                                     static_cast<const uint8_t*>(const_bytes) +
+                                                         std::min<unsigned>(const_len, hakios::metal::framecap::maxConstBytes()))
+                              : std::vector<uint8_t>()]() mutable {
+        if (!cb->cb->capEnsureAttached()) return;
+        cb->cb->capNotePluginCalls();
+        hakios::metal::framecap::CallRecord r;
+        r.kind = static_cast<hakios::metal::framecap::CallKind>(kind);
+        r.stage = uint8_t(stage);
+        r.pipelineId = pipeline_id;
+        r.lowerFlags = uint16_t(lower_flags);
+        r.cpuStartNs = hakios::metal::framecap::nowNs();
+        r.cpuDurNs = cpu_dur_ns;
+        for (int i = 0; i < 6; i++) r.args[i] = a[i];
+        r.name = std::move(nStr);
+        r.detail = std::move(dStr);
+        r.constBytes = std::move(cBytes);
+        cb->cb->capCollector()->addCall(std::move(r));
+    };
+    if (deferring(cb)) cb->deferrer->post(cb->pending, std::move(post));
+    else post();
+}
+
+void hakios_metal_framecap_cb_pipeline(hakios_metal_cb* cb, uint64_t pipeline_id, unsigned flags, const char* label,
+                                       hakios_metal_program* program, hakios_metal_kernel* kernel, unsigned emulated_flags) {
+    if (!hakios::metal::framecap::active() || cb == nullptr) return;
+    hakios::metal::framecap::PipelineInfo pi;
+    pi.pipelineId = pipeline_id;
+    pi.flags = flags;
+    pi.label = label != nullptr ? label : "";
+    pi.emulatedFlags = uint8_t(emulated_flags);
+    if (program != nullptr && program->program != nullptr) {
+        const Program& p = program->program->program;
+        pi.flags |= (p.blend.enabled ? hakios::metal::framecap::kPipeBlend : 0u);
+        pi.vsName = p.vs.k.name != nullptr ? p.vs.k.name : "";
+        pi.fsName = p.fs.k.name != nullptr ? p.fs.k.name : "";
+        pi.vsHash = hakios::metal::framecap::hashBytes(p.vs.k.words, p.vs.k.numWords * 4ull);
+        pi.fsHash = hakios::metal::framecap::hashBytes(p.fs.k.words, p.fs.k.numWords * 4ull);
+        pi.vsWords = p.vs.k.numWords;
+        pi.vsMaxReg = p.vs.k.maxReg;
+        pi.vsMaxHalfReg = p.vs.k.maxHalfReg;
+        pi.vsPvtBytes = p.vs.k.pvtmemSize;
+        pi.vsWaveDoubled = p.vs.k.doubleThreadsize ? 1u : 0u;
+        pi.vsConstLen = p.vs.k.constlen;
+        pi.fsWords = p.fs.k.numWords;
+        pi.fsMaxReg = p.fs.k.maxReg;
+        pi.fsMaxHalfReg = p.fs.k.maxHalfReg;
+        pi.fsPvtBytes = p.fs.k.pvtmemSize;
+        pi.fsWaveDoubled = p.fs.k.doubleThreadsize ? 1u : 0u;
+        pi.fsConstLen = p.fs.k.constlen;
+    } else if (kernel != nullptr && kernel->kernel != nullptr) {
+        const Kernel& k = kernel->kernel->kernel;
+        pi.flags |= hakios::metal::framecap::kPipeCompute;
+        pi.fsName = k.name != nullptr ? k.name : "";
+        pi.fsHash = hakios::metal::framecap::hashBytes(k.words, k.numWords * 4ull);
+        pi.fsWords = k.numWords;
+        pi.fsMaxReg = k.maxReg;
+        pi.fsMaxHalfReg = k.maxHalfReg;
+        pi.fsPvtBytes = k.pvtmemSize;
+        pi.fsWaveDoubled = k.doubleThreadsize ? 1u : 0u;
+        pi.fsConstLen = k.constlen;
+    }
+    if (pi.emulatedFlags != 0) pi.flags |= hakios::metal::framecap::kPipeEmulated;
+    auto post = [cb, pi = std::move(pi)]() mutable {
+        if (!cb->cb->capEnsureAttached()) return;
+        cb->cb->capCollector()->definePipeline(pi);
+    };
+    if (deferring(cb)) cb->deferrer->post(cb->pending, std::move(post));
+    else post();
 }
 
 }  // extern "C"
