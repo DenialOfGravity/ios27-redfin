@@ -5,25 +5,29 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/AGT-06` (worktree `~/wt27/AGT-06`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Priority | tier 3 of 4 |
+| Value / complexity | 3/5 (cheaper, safer Gemini MCP sessions) / 1/5 |
+| Phone use | none |
 | Owner needed | no |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task AGT-06` shows them) |
+| Related | AGT-04, AGT-05, DSP-02, TEL-02 |
+| Learnings | `tooling` |
 | Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/AGT-06` in `xnu/src` |
+| Kernel changes | none |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+The `redfin-mcp-workflow` skill lives only inside Gemini and predates AGT-04/05. The DSP-02 review
+(mcp-audit.jsonl 2026-12-17) showed invented task IDs, `/mcp` credit, 39 batches over the 48K cap, per-turn
+re-orientation, bundled approval suggestions and a raw ssh call.
 
 ## Goal
 
+A tracked `tools/mcp/gemini-skill.md` the owner pastes into Gemini, matching the server and AGENTS.md as of AGT-05.
+
 ## Steps
 
-1. 
+1. Write `tools/mcp/gemini-skill.md`; link it from `tools/mcp/README.md`.
 
 ## Done when
 
