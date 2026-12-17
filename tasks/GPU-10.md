@@ -67,3 +67,6 @@ host tool renders a per-call table and a Perfetto track:
 - Known from GPU-09's ir3sweep run on QuartzCore 24C69: `glass_background_sdf_*` are 2.3-2.8k ir3 instructions at
   2-8 waves; `path_stroke_curve_vert_*` spill 70 registers; 46 tile shaders are refused because the port claims only
   Apple2.
+
+## Result log
+- 2026-12-17 17:45 GPU-10/antigravity [r27-92 (E8F8812F)]: integrated Hydrogen GPU-10 impl (f047345) into task/GPU-10; read learnings hmetal L11-L18, perf L5-L11, tooling none relevant; host tests 450/450 + 18/18 + 223/223 pass; building hmetal-mesa for live backboardd validation
