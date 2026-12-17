@@ -72,9 +72,10 @@ sweet_exec_is_ui_app(const char *exec_path)
 	    strncmp(exec_path, "/var/containers/Bundle/Application/", 35) != 0) {
 		return false;
 	}
-	if (strstr(exec_path, ".app/") == NULL ||
-	    strstr(exec_path, ".appex/") != NULL ||
-	    strstr(exec_path, ".xpc/") != NULL) {
+	size_t len = strlen(exec_path);
+	if (strnstr(exec_path, ".app/", len) == NULL ||
+	    strnstr(exec_path, ".appex/", len) != NULL ||
+	    strnstr(exec_path, ".xpc/", len) != NULL) {
 		return false;
 	}
 	return true;

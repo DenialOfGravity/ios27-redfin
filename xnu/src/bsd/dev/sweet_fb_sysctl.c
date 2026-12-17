@@ -9,6 +9,7 @@
 #include <sys/sysctl.h>
 #include <kern/task.h>
 #include <libkern/libkern.h>
+#include <pexpert/pexpert.h>
 #include "sweet_gpu_internal.h"
 
 /*

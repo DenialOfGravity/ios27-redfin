@@ -3858,7 +3858,7 @@ AppleCLCD::setHz(uint32_t hz, bool tc)
 		fDsi = (volatile uint8_t *)ml_io_map(SWEET_BL_DSI0_PA, 0x1000);
 	}
 	if (fBlPkt == NULL) {
-		fBlPkt = (volatile uint8_t *)ml_io_map(SWEET_BL_PKT_PA, 0x1000);
+		fBlPkt = (volatile uint32_t *)ml_io_map(SWEET_BL_PKT_PA, 0x1000);
 	}
 	const uint8_t pkt[4] = { 0x53, (uint8_t)(hz == 90 ? 0x38 : 0x28), 0x15, 0x80 };   /* short write, last */
 	bool ok = dsiSend(pkt, sizeof(pkt));
