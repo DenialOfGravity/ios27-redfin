@@ -1,36 +1,81 @@
-# DSP-05: Cut idle background load before DSP-04: locationd spin regression, dasd/kernel_task churn, and APFS 'no free run of blocks' write failures on a full rootfs
+# DSP-05: Clean baseline before DSP-04: telemetry kext-summary panic, locationd spin, dasd/kernel_task churn, and APFS fragmented-allocation scans
 
 | | |
 |---|---|
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/DSP-05` (worktree `~/wt27/DSP-05`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
+| Priority | tier 2 of 4 |
+| Value / complexity | 5/5 (removes a reproducible kernel panic on main's r27-94, and frees the little core plus heat that `locationd` / `dasd` / `kernel_task` burn while idle, so DSP-04's SpringBoard CPU work is measured on a clean phone) / 3/5 |
+| Phone use | medium (one kernel RAM-boot via `pa27 cycle`, `ps` / `pstack` / `a2s` / `tsample` on `locationd` and `dasd`, `sweet-cpu.py` idle baselines, klog counts) |
+| Owner needed | no (unless freeing rootfs space means deleting owner data: ask first) |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task DSP-05` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/DSP-05` in `xnu/src` |
+| Related | DSP-04 (blocked on this), KRN-05, SYS-02, TEL-02, FS-02, GPU-14 |
+| Learnings | `stability`, `userland`, `apfs`, `perf`, `tooling` |
+| Visual check | no |
+| Kernel changes | commits on `task/DSP-05` in `xnu/src` (`libkern/c++/OSKext.cpp` NULL guard; maybe `bsd/miscfs/apfs/apfs_w.c` / `apfs_fsw.c`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+An audit of the 2026-12-17 GPU/DSP sessions found four things that skew every benchmark and one that crashes the phone.
+Nothing in tasks/ tracked any of them.
+
+1. **Kernel panic on main (r27-94, KRN-05 kernel).** The phone "dropped" at 2026-12-17 20:00 during GPU-14
+   (`crashes/gpu14-f16off-drop-20261217-200517`). GPU-14 rebooted it and never recorded the drop.
+   `tools/agent/lastlog.sh` shows a panic: `Kernel data abort` at `pc 0xfffffe0007d504d8`
+   (`OSKext::foreachKextInBacktrace+0x48`), `far 0x8`. The chain is `telemetry_backtrace_add_kexts` <-
+   `telemetry_backtrace_to_string` <- `vm_sanitize_send_telemetry` / `trap_telemetry` /
+   `drain_record_submission_buffer_thread_call`. `gLoadedKextSummaries` is NULL on SWEET. See learnings stability L1
+   and tooling L20; full log in `logs/lastlog-20261218-005245.txt`.
+2. **`locationd` spins again** (userland L4/L6, then L8). On r27-94 it ran at 98.3% (pid 546, respawned about 3 min after
+   boot), with thread 2 in `_pthread_yield_to_enqueuer_4dispatch`. CommCenter and abm-helper were up. It was intermittent
+   across the day: 0% on r27-86/91/92, 84-98% on r27-88/93/94. SYS-02 had reported it fixed.
+3. **`dasd` 70-85% and `kernel_task` 76%, 714 wakeups/s, while idle.** Snapshot at 2026-12-18 00:50, r27-94, no
+   sessions running: SoC at 65 C, cpu0/cpu1 at 74-76% busy. The battery was losing 114 mA on external power
+   (`ext 1, chg 0`). DSP-03 cut `kernel_task` wakeups to 850/s on r27-93, and this is back near that level with no UI load.
+4. **The APFS rootfs is fragmented and 87% full** (5.0 GB free of 36 GB). The current boot logged 8,252
+   `apfs: write: no free run of blocks that long` lines in about 4.6 h. Per apfs L2 each line is one halving retry in
+   `apfs_w_alloc_run`, and each retry scans the chunk bitmaps. Whether that explains part of `kernel_task`'s CPU, or who
+   is writing, is unknown.
+
+DSP-04 needs SpringBoard's little-core CPU and its wake latency measured. With a little core already taken by
+`locationd`, and `dasd` / `kernel_task` competing, DSP-04's numbers would mostly measure this background load.
 
 ## Goal
 
+Main's kernel no longer panics on telemetry. An idle r27-9x phone sits at no more than a few % CPU, with `locationd`
+and `dasd` quiet and no APFS allocation-retry storm. Record an idle baseline that DSP-04 can start from.
+
 ## Steps
 
-1. 
+1. **Telemetry panic.** Add a `gLoadedKextSummaries == NULL` guard in `OSKext::foreachKextInBacktrace` (smallest
+   change to a stock file), or build the summaries at boot if that is cheap. Find which caller fired; one way is a
+   temporary `printf` in `vm_sanitize_send_telemetry`, to see which process trips the VM sanitizer. Build, then
+   `pa27 cycle`. Run `python3 tools/xnu-diff-audit.py --check`.
+2. **`locationd`.** On a spinning boot, take a `pstack` / `a2s` of every thread and compare with userland L6 (libARI
+   `AriClientXpc::registerClient` waits). Check whether the respawn (pid > 500) is what spins: look for a crash or
+   jetsam of the first instance in oslog or `ReportCrash`. Find why ARI registration sometimes gets no server. If
+   there is no clean fix, keep locationd off ARI (L6's alternative) or rate-limit it, and say which.
+3. **`dasd` / `kernel_task`.** `tsample` `dasd` and `sweet-cpu.py` / `pa27 trace` an idle 30 s window. Find what
+   `dasd` is scheduling (activity storm, catch-up after a clock jump, failing AKS calls: userland L7) and what
+   `kernel_task`'s 714 wakeups/s are (vtimer, UFS, APFS, USB).
+4. **APFS.** Find who writes. Count `apfs: write` lines per process if the log can be tagged, or use `fs_usage`-style
+   kdebug. Ask the owner before deleting anything to free space. Consider logging one line per failed allocation
+   instead of one per halving attempt, and see whether the bitmap rescans show up in `kernel_task` time.
+5. **Baseline.** Idle snapshot (`pa27 snap`, 5 min `sweet-cpu.py`) before and after, then hand the numbers to DSP-04's
+   step 1.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- **verified (driver):** the patched kernel boots `verified` and runs the 10-min smoke test with no panics. Whatever
+  path fired the telemetry panic (as found in step 1) runs without one.
+- **verified (userland):** on an idle phone, `locationd` stays under 5% CPU across 3 cold boots. `dasd` and
+  `kernel_task` stay near the DSP-03 r27-93 levels, or the remaining load is explained in a learning.
+  `apfs: write` lines are at least 10x fewer per hour.
 
 ## Stop and report if
 
-## Result log
+- Freeing rootfs space would mean deleting owner data or the shader caches: ask the owner first.
+- Silencing `locationd` breaks Wi-Fi/cellular location or Find My style services the owner relies on.
 
+## Result log

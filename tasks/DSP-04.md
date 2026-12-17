@@ -9,7 +9,7 @@
 | Value / complexity | 4/5 (targets the CPU half of UI sluggishness: `SpringBoard` burning 49% of a core on little A55s during swipes, `app->bb msg -> bb wake` as the #1 per-frame gap 147×, and `touch -> app wake` p90 86.7 ms) / 3/5 |
 | Phone use | heavy (`pa27 trace`, `sweet-cpu.py`, `tsample` + `a2s`, `sweet-prof.py`, `transition-bench.py` A/B) |
 | Owner needed | yes (hands-on confirmation of snappier swipe/touch responsiveness) |
-| Depends on | DSP-03 |
+| Depends on | DSP-03, DSP-05 (idle baseline: telemetry panic, locationd spin, dasd/kernel_task, APFS) |
 | Related | GPU-09, GPU-13 |
 | Learnings | `display`, `perf`, `userland` |
 | Visual check | no |
