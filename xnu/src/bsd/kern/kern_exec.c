@@ -6916,10 +6916,9 @@ exec_extract_strings(struct image_params *imgp)
 
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 	if (imgp->ip_ndp != NULL) {
-		extern bool sweet_exec_inject_env(const char *name, size_t namelen, char *env, size_t size);
+		extern bool sweet_exec_inject_env(struct image_params *imgp, char *env, size_t size);
 		char sweet_inject_buf[512];
-		if (sweet_exec_inject_env(imgp->ip_ndp->ni_cnd.cn_nameptr,
-		    imgp->ip_ndp->ni_cnd.cn_namelen, sweet_inject_buf, sizeof(sweet_inject_buf))) {
+		if (sweet_exec_inject_env(imgp, sweet_inject_buf, sizeof(sweet_inject_buf))) {
 			error = exec_add_user_string(imgp, CAST_USER_ADDR_T(sweet_inject_buf), UIO_SYSSPACE, TRUE);
 			if (error) {
 				goto bad;

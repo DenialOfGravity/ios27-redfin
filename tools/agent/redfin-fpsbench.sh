@@ -69,9 +69,11 @@ if [ -f "$CONF" ]; then
 fi
 c() { timeout 15 python3 -I tools/flame-cmd.py --wait 1 "$*" | grep -v 'bytes:' ; }
 s() { sleep "$1"; }
-ph() { timeout 20 ssh -i ~/.ssh/redfin-claude -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-	-o ConnectTimeout=5 -o LogLevel=ERROR root@192.168.7.2 "$@" 2>/dev/null; }
-ping -c 1 -W 2 192.168.7.2 >/dev/null || { echo "phone not reachable"; exit 1; }
+SSH_KEY="${PA_SSH_KEY:-$HOME/.ssh/redfin-claude}"
+SSH_HOST="${PA_HOST:-192.168.7.2}"
+ph() { timeout 20 ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+	-o ConnectTimeout=5 -o LogLevel=ERROR -o BatchMode=yes "root@$SSH_HOST" "$@" 2>/dev/null; }
+ping -c 1 -W 2 "$SSH_HOST" >/dev/null || { echo "phone not reachable"; exit 1; }
 SSH=0; ph true && SSH=1
 # display state: on | off | unknown (an old kernel without p disp and no display line in the last 256 KiB)
 disp() {
@@ -200,7 +202,10 @@ c "p phase close"
 home; s 1.5; pdump
 c "p phase open2"	# warm launch: the icon again (home page 2 after the close)
 c tap $SETTINGS_XY; s 2.5
-[ $SSH = 1 ] && ! psset && SET=miss
+if [ $SSH = 1 ] && ! psset; then
+	ph "/var/local/bin/openapp com.apple.Preferences" >/dev/null; s 2.5
+	psset || SET=miss
+fi
 pdump
 echo "settings: $SET via $SETVIA"
 CHKS=$(shot settings)
@@ -252,6 +257,9 @@ python3 -I "$T/fps-parse.py" "$KLOG" "$RUN" "$P/logs/fpsbench2.tsv" \
 	chk_settings="$CHKS" chk_cc="$CHKC" ksrc="$KSRC"
 if [ -n "${PROF:-}" ]; then grep -a "SWEET PROF: \(done\|dump\)" "$KLOG" | tail -1; fi
 # (v4) frame consistency during interaction (bench-pace.py), one row per phase in logs/bench-pace.tsv
+if [ -z "${HZ:-}" ] && [ $SSH = 1 ]; then
+	HZ=$(ph "/var/local/bin/sctl kern.sweet_fb_hz" | awk '{print $NF}')
+fi
 [ "$PACE" = 1 ] && [ $SSH = 1 ] && python3 -I "$T/bench-pace.py" "$KLOG" "$RUN" --tsv "$P/logs/bench-pace.tsv" \
 	--hz "${HZ:-90}"
 rm -f "$SEG" /tmp/fpsbench-$$.png

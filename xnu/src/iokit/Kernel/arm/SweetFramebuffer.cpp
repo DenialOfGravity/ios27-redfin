@@ -294,7 +294,7 @@ static uint64_t sweet_vlock_drift_abs, sweet_vlock_drift_max;
  * Line every 5 s while on: SWEET FB: vsync phase 5s: ... ticks .. | wake late avg/max.
  */
 extern "C" uint32_t sweet_vsyncphase, sweet_vsyncphase_grid;
-uint32_t sweet_vsyncphase = 7000, sweet_vsyncphase_grid;	/* default 5000 since 2026-11-05 (sweetvsyncphase=0 = off) */
+uint32_t sweet_vsyncphase = 0, sweet_vsyncphase_grid;	/* DSP-02: 0 on iOS 27 (no type-5 vsync client; keeps INTF1 calibration active) */
 /*
  * PWR-12: kern.sweet_vsync_cont MASK (default 1). The host time a vsync notification carries (a2) is read by CA as
  * mach_continuous_time, the display's always-on clock, which it turns into its media time with the continuous-minus-
@@ -322,7 +322,7 @@ enum { SWEET_PO_DRAWN = 0, SWEET_PO_MDPBUSY, SWEET_PO_UBWC, SWEET_PO_KEEP, SWEET
 static uint32_t sweet_po_st[SWEET_PO_N];        /* 1260: present outcomes this 5 s */
 static uint32_t sweet_po_masks[16];             /* 1260: layer masks of the presented swaps this 5 s */
 static const char *const sweet_po_name[SWEET_PO_N] = { "drawn", "mdp-test", "ubwc", "kept", "not-fitted" };
-uint32_t sweet_fb_hz = 60;
+uint32_t sweet_fb_hz = 90;
 static uint32_t sweet_vphase_ticks;
 static uint64_t sweet_vphase_late_abs, sweet_vphase_late_max;
 #define SWEET_VSYNC_CRIT        0x1
@@ -381,7 +381,7 @@ sweet_swaptrace(char ev, uint32_t arg)
 
 #define SWEET_FB_SWAP_REC_SIZE          0x46c
 #define SWEET_FB_LAYERS                 4
-#define SWEET_FB_NOTIFY_TYPES           8
+#define SWEET_FB_NOTIFY_TYPES           16
 #define SWEET_FB_NOTIFY_VSYNC           5
 #define SWEET_FB_VSYNC_US               16667
 #define SWEET_FB_DOT_PITCH              458     /* ppi, as the iPhone X panel */
@@ -461,6 +461,9 @@ public:
 	uint64_t      fPendingAbs;    /* 0943: when fPending was swapped */
 	uint64_t      fPresentRecAbs; /* 0943: ... and fPresentRec */
 	uint32_t      fHz;            /* 0943: panel refresh, 60 or 90 */
+	uint32_t      fHwHz;          /* DSP-02: last panel/tear-check Hz (ABL boots at 60) */
+	uint32_t      fBaseTearVsync; /* DSP-02: ABL 60 Hz INTF_TEAR_SYNC_VSYNC count */
+	bool          measureFcPeriod(uint32_t edges); /* DSP-02: sample INTF1 frame period */
 	IOLock       *fDsiLock;       /* 0943: one DSI command at a time (brightness, refresh rate) */
 	struct { const void *s; uint32_t id, seed; } fSeen[8];  /* 0943: surfaces' seeds at their last present */
 	uint32_t      fSeenNext;
@@ -2023,7 +2026,7 @@ AppleCLCD::start(IOService *provider)
 		IOLog("SWEET FB: no vsync timer\n");
 		return false;
 	}
-	uint32_t hz = 10;
+	uint32_t hz = 90;
 	PE_parse_boot_argn("sweetfb_hz", &hz, sizeof(hz));
 	fFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;
 	/* 0943: sweetfb_hz=90 also runs the panel and the ticks at 90 Hz (the DCS command goes out below) */
@@ -2076,6 +2079,7 @@ AppleCLCD::start(IOService *provider)
 		IOLog("SWEET FB: pace %u min %u us (0983 modes: 1 hold, 2 at SwapEnd, 3 max(SwapEnd, last+min), 4 quiet; +16 gate)%s\n",
 		    sweet_pace, sweet_pace_min, fPaceTimer ? "" : " (no pace timer)");
 	}
+	fHwHz = 60;
 	fHz = hz == 90 ? 90 : 60;
 	sweet_fb_hz = fHz;     /* 1060 */
 	fDsiLock = IOLockAlloc();
@@ -2168,18 +2172,29 @@ AppleCLCD::start(IOService *provider)
 		}
 		OSSafeReleaseNULL(bl);
 	}
-	if (fHz == 90 && !setHz(90, false)) {
+	if (fHz == 90 && !setHz(90, true)) {
 		IOLog("SWEET FB: sweetfb_hz=90: the panel did not take DCS 0x53 0x38: 60 Hz\n");
 		fHz = 60;
 		sweet_fb_hz = 60;      /* 1060 */
 		fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
 	}
+	if (fFcPeriod == 0) {
+		(void)measureFcPeriod(4);
+	}
 	if (sweet_fbx & SWEET_FBX_MODES) {
 		publishModes();
 	}
 	if (sweet_fb_refresh != 0) {
-		/* 0995: a fixed period now, or (1) the nominal one until the frame counter has measured the panel */
-		publishRefresh(sweet_fb_refresh > 1000 ? sweet_fb_refresh : (fHz == 90 ? 11111111ULL : SWEET_FB_VSYNC_US * 1000ULL));
+		/* 0995 / DSP-02: publish measured INTF1 period when available so IOMFBDisplayRefresh matches TimingElements */
+		uint64_t rns = 0;
+		if (sweet_fb_refresh > 1000) {
+			rns = sweet_fb_refresh;
+		} else if (fFcPeriod != 0) {
+			absolutetime_to_nanoseconds(fFcPeriod, &rns);
+		} else {
+			rns = fHz == 90 ? 11111111ULL : SWEET_FB_VSYNC_US * 1000ULL;
+		}
+		publishRefresh(rns);
 	}
 	sweet_fb_instance = this;
 	PE_parse_boot_argn("sweetwakefix", &sweet_wakefix, sizeof(sweet_wakefix));  /* 1264 */
@@ -2361,9 +2376,9 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
 	}
 	if (sweet_vsyncphase != 0) {
 		fb->fNextVsync = fb->vsyncPhaseNext(now);	/* 1049: US before CA's grid, not on the panel's edges */
-	} else if (sweet_fbx & SWEET_FBX_SWAPQ) {
+	} else if ((sweet_fbx & SWEET_FBX_SWAPQ) || sweet_vlock) {
 		fb->fPhasePeriodAbs = 0;
-		fb->phaseTick(now);	/* 0944: the next tick just after a TE */
+		fb->phaseTick(now);	/* 0944/1321: the next tick just after a TE */
 	} else {
 		fb->fPhasePeriodAbs = 0;
 	}
@@ -3378,13 +3393,20 @@ AppleCLCD::publishModes(void)
 	 * Darwin 26/27 requires binary ElementData (80 B timing, 32 B color), IsPreferred = true,
 	 * DisplayAttributes, and full IOMFBDisplayRefresh alongside the dictionary attributes.
 	 */
-	const uint32_t hz = fHz ? fHz : 60u;
+	const uint32_t hz = fHz ? fHz : 90u;
 	const uint32_t hSync = 32, hBack = 42, hFront = 8, vSync = 8, vBack = 42, vFront = 32;
 	const uint32_t hTotal = fLogicalW + hSync + hBack + hFront;
 	const uint32_t vTotal = fLogicalH + vSync + vBack + vFront;
-	const uint64_t pixelClock = (uint64_t)hTotal * vTotal * hz;
+	uint64_t periodNs = 0;
+	if (fFcPeriod != 0) {
+		absolutetime_to_nanoseconds(fFcPeriod, &periodNs);
+	}
+	if (periodNs < 5000000ULL || periodNs > 50000000ULL) {
+		periodNs = hz == 90 ? 11111111ULL : NSEC_PER_SEC / hz;
+	}
+	const uint32_t frameRate = (uint32_t)(((NSEC_PER_SEC << 16) + periodNs / 2) / periodNs);
+	const uint64_t pixelClock = ((uint64_t)hTotal * vTotal * NSEC_PER_SEC + periodNs / 2) / periodNs;
 	const uint32_t lineRate = (uint32_t)(((pixelClock << 16) / hTotal) / 1000u);
-	const uint32_t frameRate = hz << 16;
 	uint32_t timingData[20] = {
 		0, hTotal, fLogicalW, hSync, hBack, hFront, lineRate, 1, 0,
 		vTotal, fLogicalH, vSync, vBack, vFront, frameRate, 1, 0,
@@ -3477,15 +3499,18 @@ AppleCLCD::publishModes(void)
 		attributes->setObject("ProductAttributes", product);
 		setProperty("DisplayAttributes", attributes);
 		uint64_t frameTicks = 0;
-		nanoseconds_to_absolutetime(NSEC_PER_SEC / hz, &frameTicks);
-		sweet_fb_set_number(refresh, "displayMinRefreshInterval", (1ULL << 32) / hz);
-		sweet_fb_set_number(refresh, "displayMaxRefreshInterval", (1ULL << 32) / hz);
+		nanoseconds_to_absolutetime(periodNs, &frameTicks);
+		uint64_t minInterval = ((periodNs << 32) + 500000000ULL) / 1000000000ULL;
+		sweet_fb_set_number(refresh, "displayMinRefreshInterval", minInterval);
+		sweet_fb_set_number(refresh, "displayMaxRefreshInterval", minInterval);
 		sweet_fb_set_number(refresh, "displayMinRefreshIntervalMachTime", frameTicks);
 		sweet_fb_set_number(refresh, "displayMaxRefreshIntervalMachTime", frameTicks);
 		sweet_fb_set_number(refresh, "displayRefreshStep", 0);
 		sweet_fb_set_number(refresh, "displayRefreshStepMachTime", 0);
 		setProperty("IOMFBDisplayRefresh", refresh);
-		IOLog("SWEET FB: TimingElements %ux%u at %u Hz (ElementData + IsPreferred)\n", fLogicalW, fLogicalH, hz);
+		uint32_t mhz = (uint32_t)(((uint64_t)frameRate * 1000ULL + 32768ULL) >> 16);
+		IOLog("SWEET FB: TimingElements %ux%u at %u.%03u Hz (SyncRate %#x, period %llu ns, nominal %u Hz)\n",
+		    fLogicalW, fLogicalH, mhz / 1000u, mhz % 1000u, frameRate, periodNs, hz);
 	}
 	OSSafeReleaseNULL(timings);
 	OSSafeReleaseNULL(colors);
@@ -3515,20 +3540,27 @@ AppleCLCD::publishRefresh(uint64_t ns)
 	}
 	uint64_t v = ((ns << 32) + 500000000ULL) / 1000000000ULL;
 	uint64_t abs = 0;
+	nanoseconds_to_absolutetime(ns, &abs);
 	sweet_fb_set_number(d, "displayMinRefreshInterval", v);
+	sweet_fb_set_number(d, "displayMinRefreshIntervalMachTime", abs);
 	uint64_t maxNs = 0, stepNs = 0;
 	if (sweet_fb_vrr >= 2 && sweet_fb_vrr <= 16) {
 		/* 0998: the DCP's full set, so that CA sees a variable-rate display (see sweet_fb_vrr) */
 		maxNs = ns * sweet_fb_vrr;
 		stepNs = sweet_fb_vrr_step_ns >= 1000000 && sweet_fb_vrr_step_ns <= ns ? sweet_fb_vrr_step_ns : ns;
-		nanoseconds_to_absolutetime(ns, &abs);
-		sweet_fb_set_number(d, "displayMinRefreshIntervalMachTime", abs);
+		uint64_t maxAbs = 0, stepAbs = 0;
 		sweet_fb_set_number(d, "displayMaxRefreshInterval", ((maxNs << 32) + 500000000ULL) / 1000000000ULL);
-		nanoseconds_to_absolutetime(maxNs, &abs);
-		sweet_fb_set_number(d, "displayMaxRefreshIntervalMachTime", abs);
+		nanoseconds_to_absolutetime(maxNs, &maxAbs);
+		sweet_fb_set_number(d, "displayMaxRefreshIntervalMachTime", maxAbs);
 		sweet_fb_set_number(d, "displayRefreshStep", ((stepNs << 32) + 500000000ULL) / 1000000000ULL);
-		nanoseconds_to_absolutetime(stepNs, &abs);
-		sweet_fb_set_number(d, "displayRefreshStepMachTime", abs);
+		nanoseconds_to_absolutetime(stepNs, &stepAbs);
+		sweet_fb_set_number(d, "displayRefreshStepMachTime", stepAbs);
+	} else {
+		/* DSP-02: keep all 6 DCP refresh keys present on fixed-rate modes too */
+		sweet_fb_set_number(d, "displayMaxRefreshInterval", v);
+		sweet_fb_set_number(d, "displayMaxRefreshIntervalMachTime", abs);
+		sweet_fb_set_number(d, "displayRefreshStep", 0);
+		sweet_fb_set_number(d, "displayRefreshStepMachTime", 0);
 	}
 	setProperty("IOMFBDisplayRefresh", d);
 	d->release();
@@ -3759,6 +3791,64 @@ sweet_fb_vsync_lock(int on)
  * (the line clock of its read pointer) by old/new rate, as the SDE driver does for a mode switch.
  */
 bool
+AppleCLCD::measureFcPeriod(uint32_t edges)
+{
+	if (edges == 0 || fPowerOff || (sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_AUTOREFRESH) & (1u << 31)) == 0) {
+		return false;
+	}
+	uint64_t nomNs = fHz == 90 ? 11111111ULL : SWEET_FB_VSYNC_US * 1000ULL;
+	uint64_t nomAbs = 0, maxWait = 0;
+	nanoseconds_to_absolutetime(nomNs, &nomAbs);
+	nanoseconds_to_absolutetime(nomNs * (edges + 3), &maxWait);
+	uint64_t deadline = mach_absolute_time() + maxWait;
+	/* Skip one in-flight frame first so any preceding DCS 0x53 rate switch has settled. */
+	uint32_t f0 = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT), f = f0;
+	while (f == f0 && mach_absolute_time() < deadline) {
+		IODelay(20);
+		f = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
+	}
+	if (f == f0) {
+		return false;
+	}
+	uint64_t t0 = mach_absolute_time(), t1 = t0;
+	uint32_t base = f, seen = 0;
+	while (seen < edges && (t1 = mach_absolute_time()) < deadline) {
+		IODelay(20);
+		uint32_t fn = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
+		if (fn != f) {
+			t1 = mach_absolute_time();
+			f = fn;
+			seen = f - base;
+		}
+	}
+	if (seen < edges || t1 <= t0) {
+		return false;
+	}
+	uint64_t p = (t1 - t0) / seen;
+	if (p <= nomAbs * 3 / 4 || p >= nomAbs * 5 / 4) {
+		return false;
+	}
+	if (fLock != NULL) {
+		IOLockLock(fLock);
+	}
+	fFcPeriod = p;
+	fFcEdge = t1;
+	fFcFrame = f;
+	fFcTicks = 0;
+	fFcMiss = 0;
+	fFcCal = false;
+	fFcDead = false;
+	if (fLock != NULL) {
+		IOLockUnlock(fLock);
+	}
+	uint64_t pns = 0;
+	absolutetime_to_nanoseconds(p, &pns);
+	IOLog("SWEET FB: measured INTF1 period %llu ns (%llu.%03llu Hz over %u frames)\n",
+	    pns, pns ? 1000000000ULL / pns : 0, pns ? (1000000000000ULL / pns) % 1000 : 0, seen);
+	return true;
+}
+
+bool
 AppleCLCD::setHz(uint32_t hz, bool tc)
 {
 	if (hz != 60 && hz != 90) {
@@ -3768,7 +3858,7 @@ AppleCLCD::setHz(uint32_t hz, bool tc)
 		fDsi = (volatile uint8_t *)ml_io_map(SWEET_BL_DSI0_PA, 0x1000);
 	}
 	if (fBlPkt == NULL) {
-		fBlPkt = (volatile uint32_t *)ml_io_map(SWEET_BL_PKT_PA, 0x1000);
+		fBlPkt = (volatile uint8_t *)ml_io_map(SWEET_BL_PKT_PA, 0x1000);
 	}
 	const uint8_t pkt[4] = { 0x53, (uint8_t)(hz == 90 ? 0x38 : 0x28), 0x15, 0x80 };   /* short write, last */
 	bool ok = dsiSend(pkt, sizeof(pkt));
@@ -3776,24 +3866,58 @@ AppleCLCD::setHz(uint32_t hz, bool tc)
 	if (!ok) {
 		return false;
 	}
-	uint32_t old = fHz;
+	uint32_t old = fHwHz ? fHwHz : fHz;
 	uint64_t period;
 	nanoseconds_to_absolutetime(hz == 90 ? 11111111ULL : SWEET_FB_VSYNC_US * 1000ULL, &period);
+	if (fLock != NULL) {
+		IOLockLock(fLock);
+	}
 	fHz = hz;
+	fHwHz = hz;
 	sweet_fb_hz = hz;      /* 1060 */
 	if (fVsyncAbs != 0) {
 		fVsyncAbs = period;     /* from the next tick on */
 	}
-	if (sweet_fbx & SWEET_FBX_MODES) {
-		publishModes();
+	/* DSP-02: drop stale old-rate INTF1 calibration so phaseFrameCount re-locks cleanly */
+	fFcPeriod = 0;
+	fFcEdge = 0;
+	fFcFrame = 0;
+	fFcTicks = 0;
+	fFcMiss = 0;
+	fFcCal = false;
+	fFcDead = false;
+	fFcEarlyUs = 300;
+	if (fLock != NULL) {
+		IOLockUnlock(fLock);
 	}
 	if (tc && old != hz) {
 		uint32_t v = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC), cnt = v & 0x7ffff;
-		uint32_t ncnt = cnt * old / hz;
-		if (cnt != 0) {
+		if (fBaseTearVsync == 0 && old == 60 && cnt != 0) {
+			fBaseTearVsync = cnt;
+		}
+		uint32_t ncnt = (hz == 60 && fBaseTearVsync != 0) ? fBaseTearVsync :
+		    (fBaseTearVsync != 0 ? (fBaseTearVsync * 60u) / hz : (cnt * old) / hz);
+		if (cnt != 0 && ncnt != 0) {
 			sweet_mdp_wr(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC, (v & ~0x7ffffu) | ncnt);
 		}
 		IOLog("SWEET FB: hz %u: tear-check vsync %#x -> %#x\n", hz, v, sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC));
+	}
+	(void)measureFcPeriod(4);
+	if (sweet_fb_instance != NULL) {
+		if (sweet_fbx & SWEET_FBX_MODES) {
+			publishModes();
+		}
+		if (sweet_fb_refresh != 0) {
+			uint64_t rns = 0;
+			if (sweet_fb_refresh > 1000) {
+				rns = sweet_fb_refresh;
+			} else if (fFcPeriod != 0) {
+				absolutetime_to_nanoseconds(fFcPeriod, &rns);
+			} else {
+				rns = hz == 90 ? 11111111ULL : SWEET_FB_VSYNC_US * 1000ULL;
+			}
+			publishRefresh(rns);
+		}
 	}
 	return true;
 }
@@ -8073,6 +8197,10 @@ sweet_scan_submit_gate(uint32_t gf)
 		 */
 		sweet_scan.st3Id++;
 		uint32_t b = sweet_scan_surf_busy_locked(sid);
+		if (b == 1 && sweet_scan.flipping == NULL && sweet_scan.next == NULL && sweet_scan.laterN == 0) {
+			/* DSP-02: sid is shown with no replacement queued; sleeping here self-deadlocks for 50 ms */
+			b = 0;
+		}
 		if (b != 0) {
 			uint64_t dl, t0 = mach_absolute_time();
 			clock_interval_to_deadline(50, kMillisecondScale, &dl);
@@ -8082,7 +8210,11 @@ sweet_scan_submit_gate(uint32_t gf)
 				sweet_scan.st3Pending++;
 			}
 			SWEET_TRACE_START(SWT_GPU_GATE, proc_selfpid(), sid, sweet_scan.shownSeq, 3);
-			while (sweet_scan.on && sweet_scan.geom && sweet_scan.gate == 3 && sweet_scan_surf_busy_locked(sid) != 0) {
+			while (sweet_scan.on && sweet_scan.geom && sweet_scan.gate == 3) {
+				uint32_t cur = sweet_scan_surf_busy_locked(sid);
+				if (cur == 0 || (cur == 1 && sweet_scan.flipping == NULL && sweet_scan.next == NULL && sweet_scan.laterN == 0)) {
+					break;
+				}
 				if (IOLockSleepDeadline(fb->fLock, &sweet_scan.shownSeq, dl, THREAD_UNINT) == THREAD_TIMED_OUT) {
 					sweet_scan.st3Timeout++;
 					break;
@@ -9697,9 +9829,9 @@ sweet_scan_gate_get(int what)
 			return r;
 		}
 		if (what == 0) {
-			uint32_t g = 1;
+			uint32_t g = 3;
 			PE_parse_boot_argn("sweetscangate", &g, sizeof(g));
-			return g <= 4 ? (int)g : 1;
+			return g <= 4 ? (int)g : 3;
 		}
 		return sweet_scan_tribuf_default();     /* 1112 */
 	}
@@ -9764,9 +9896,9 @@ sweet_scan_set(AppleCLCD *fb, bool on, const char *why)
 		return;
 	}
 	if (on && !sweet_scan.thread) {
-		uint32_t g = 1;         /* 0989: boot-arg sweetscangate=0|1|2 (default 1, the CPU gate); 1105: 3 */
+		uint32_t g = 3;         /* 0989 / DSP-02: boot-arg sweetscangate=0..4 (default 3, per-surface gate) */
 		PE_parse_boot_argn("sweetscangate", &g, sizeof(g));
-		sweet_scan.gate = g <= 4 ? g : 1;
+		sweet_scan.gate = g <= 4 ? g : 3;
 		/* 0996; 1112: tribuf 2 + queue 1 unless boot-arg sweetframeq=0 */
 		int tb = sweet_scan_tribuf_default();
 		sweet_scan.tribuf = tb != 0;
@@ -10802,6 +10934,9 @@ AppleCLCD::phaseFrameCount(uint64_t now)
 					uint64_t ns;
 					absolutetime_to_nanoseconds(p, &ns);
 					if (fRefreshNs == 0 || (ns > fRefreshNs ? ns - fRefreshNs : fRefreshNs - ns) * 10000 > fRefreshNs) {
+						if (sweet_fbx & SWEET_FBX_MODES) {
+							publishModes();
+						}
 						publishRefresh(ns);
 					}
 				}
@@ -11899,13 +12034,14 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		break;
 	case kSweetFBGetBlock:
 		/* 0943 (sweetfbx & 1): block 0x40 = the current mode: colour and timing ids at +4 */
-		if ((sweet_fbx & SWEET_FBX_MODES) && args->structureOutputDescriptor == NULL && args->structureOutput != NULL) {
+		if ((sweet_fbx & SWEET_FBX_MODES) && args->structureOutputDescriptor == NULL && args->structureOutput != NULL &&
+		    args->scalarInputCount >= 1 && args->scalarInput[0] == 0x40 && args->structureOutputSize >= 12) {
 			bzero(args->structureOutput, args->structureOutputSize);
-			if (args->scalarInputCount >= 1 && args->scalarInput[0] == 0x40 && args->structureOutputSize >= 12) {
-				uint32_t ids[2] = { SWEET_FB_COLOR_ID, SWEET_FB_TIMING_ID };
-				memcpy((uint8_t *)args->structureOutput + 4, ids, sizeof(ids));
-			}
+			uint32_t ids[2] = { SWEET_FB_COLOR_ID, SWEET_FB_TIMING_ID };
+			memcpy((uint8_t *)args->structureOutput + 4, ids, sizeof(ids));
 			structDone = true;
+		} else {
+			ret = kIOReturnUnsupported;
 		}
 		break;
 	case kSweetFBSwapWait:

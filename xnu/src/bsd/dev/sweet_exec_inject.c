@@ -6,8 +6,10 @@
  *
  * Why this exists:
  *   iOS 27 launchd strips DYLD_* variables from job EnvironmentVariables in launchd.plist.
- *   Setting kern.sweet_exec_inject to "LIBRARY NAME [NAME...] [; LIBRARY NAME...]" appends
- *   DYLD_INSERT_LIBRARIES=... during exec_extract_strings() for matching binary basenames.
+ *   Setting kern.sweet_exec_inject to "LIBRARY TARGET [TARGET...] [; LIBRARY TARGET...]" appends
+ *   DYLD_INSERT_LIBRARIES=... during exec_extract_strings() for matching binary basenames or `@ui`
+ *   foreground UI apps (SpringBoard, /Applications/*.app/*, /private/var/containers/Bundle/Application/*,
+ *   excluding .appex/.xpc extensions), verified on disk via vnode_lookup so a missing dylib never aborts boot.
  *   Set boot-arg `sweet_no_inject=1` (or write an empty string to kern.sweet_exec_inject)
  *   to disable injection completely.
  */
@@ -16,10 +18,15 @@
 #include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
+#include <sys/imgact.h>
+#include <sys/namei.h>
 #include <sys/proc_internal.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 #include <sys/user.h>
+#include <sys/vnode.h>
+
+#define SWEET_EXEC_KEY "executable_path="
 
 static TUNABLE(uint32_t, sweet_no_inject, "sweet_no_inject", 0);
 
@@ -28,21 +35,91 @@ static char sweet_exec_inject_conf[4096] =
     "/var/local/lib/ios27-shims/sweet_cb_barrier.dylib SpringBoard; "
     "/var/local/lib/ios27-shims/sweet_poster_shim.dylib PosterBoard; "
     "/var/local/lib/ios27-shims/sweet_mad_shim.dylib mobileactivationd; "
-    "/var/local/lib/SweetHaptics.dylib SpringBoard Preferences";
+    "/var/local/lib/SweetHaptics.dylib SpringBoard Preferences; "
+    "/var/local/lib/SweetFPS.dylib @ui";
 
 SYSCTL_STRING(_kern, OID_AUTO, sweet_exec_inject, CTLFLAG_RW | CTLFLAG_LOCKED,
     sweet_exec_inject_conf, sizeof(sweet_exec_inject_conf),
-    "LIBRARY NAME... [; LIBRARY NAME...]: programs started with DYLD_INSERT_LIBRARIES");
+    "LIBRARY NAME|@ui... [; LIBRARY NAME|@ui...]: programs started with DYLD_INSERT_LIBRARIES");
+
+static bool
+sweet_exec_has_dyld_insert(const struct image_params *imgp)
+{
+	const char *cur = imgp->ip_endargv;
+	const char *end = imgp->ip_strendp;
+
+	if (cur == NULL || end == NULL || cur >= end) {
+		return false;
+	}
+	for (int i = 0; i < imgp->ip_envc && cur < end; i++) {
+		if (strncmp(cur, "DYLD_INSERT_LIBRARIES=", 22) == 0) {
+			return true;
+		}
+		cur += strlen(cur) + 1;
+	}
+	return false;
+}
+
+static bool
+sweet_exec_is_ui_app(const char *exec_path)
+{
+	if (exec_path == NULL || *exec_path != '/') {
+		return false;
+	}
+	if (strncmp(exec_path, "/System/Library/CoreServices/SpringBoard.app/", 45) != 0 &&
+	    strncmp(exec_path, "/Applications/", 14) != 0 &&
+	    strncmp(exec_path, "/private/var/containers/Bundle/Application/", 43) != 0 &&
+	    strncmp(exec_path, "/var/containers/Bundle/Application/", 35) != 0) {
+		return false;
+	}
+	if (strstr(exec_path, ".app/") == NULL ||
+	    strstr(exec_path, ".appex/") != NULL ||
+	    strstr(exec_path, ".xpc/") != NULL) {
+		return false;
+	}
+	return true;
+}
+
+static bool
+sweet_exec_dylib_exists(const char *library, size_t liblen)
+{
+	char path[256];
+	vnode_t vp = NULLVP;
+
+	if (liblen == 0 || liblen >= sizeof(path) || library[0] != '/') {
+		return false;
+	}
+	memcpy(path, library, liblen);
+	path[liblen] = '\0';
+	if (vnode_lookup(path, 0, &vp, vfs_context_kernel()) != 0) {
+		return false;
+	}
+	vnode_put(vp);
+	return true;
+}
 
 bool
-sweet_exec_inject_env(const char *name, size_t namelen, char *env, size_t size)
+sweet_exec_inject_env(struct image_params *imgp, char *env, size_t size)
 {
 	const char *p = sweet_exec_inject_conf;
+	const char *name;
+	size_t namelen;
+	const char *exec_path = NULL;
+	bool is_ui = false, ui_checked = false;
 	size_t used;
 	bool any = false;
 
-	if (sweet_no_inject || name == NULL || namelen == 0 || *p == '\0' || size < 32) {
+	if (sweet_no_inject || imgp == NULL || imgp->ip_ndp == NULL || *p == '\0' || size < 32) {
 		return false;
+	}
+	name = imgp->ip_ndp->ni_cnd.cn_nameptr;
+	namelen = imgp->ip_ndp->ni_cnd.cn_namelen;
+	if (name == NULL || namelen == 0 || sweet_exec_has_dyld_insert(imgp)) {
+		return false;
+	}
+	if (imgp->ip_strings != NULL &&
+	    strncmp(imgp->ip_strings, SWEET_EXEC_KEY, sizeof(SWEET_EXEC_KEY) - 1) == 0) {
+		exec_path = imgp->ip_strings + (sizeof(SWEET_EXEC_KEY) - 1);
 	}
 	used = strlcpy(env, "DYLD_INSERT_LIBRARIES=", size);
 	while (*p != '\0') {
@@ -59,17 +136,34 @@ sweet_exec_inject_env(const char *name, size_t namelen, char *env, size_t size)
 		}
 		liblen = (size_t)(p - library);
 		while (*p == ' ') {
-			const char *word = ++p;
+			const char *word;
+			size_t wlen;
 
+			while (*p == ' ') {
+				p++;
+			}
+			if (*p == '\0' || *p == ';') {
+				break;
+			}
+			word = p;
 			while (*p != '\0' && *p != ' ' && *p != ';') {
 				p++;
 			}
-			if (!matched && (size_t)(p - word) == namelen && liblen != 0 &&
-			    strncmp(word, name, namelen) == 0) {
-				matched = true;
+			wlen = (size_t)(p - word);
+			if (!matched && liblen != 0) {
+				if (wlen == 3 && strncmp(word, "@ui", 3) == 0) {
+					if (!ui_checked) {
+						is_ui = sweet_exec_is_ui_app(exec_path);
+						ui_checked = true;
+					}
+					matched = is_ui;
+				} else if (wlen == namelen && strncmp(word, name, namelen) == 0) {
+					matched = true;
+				}
 			}
 		}
-		if (matched && liblen != 0 && used + 1 + liblen < size) {
+		if (matched && liblen != 0 && used + 1 + liblen < size &&
+		    sweet_exec_dylib_exists(library, liblen)) {
 			if (any) {
 				env[used++] = ':';
 			}

@@ -1,0 +1,296 @@
+/*
+ * SweetFPS.dylib (DSP-02, ported from ios-redfin phone/fps/SweetFPS.m):
+ * Rewrites UIKit / app 60 fps CADisplayLink requests onto Pixel 5's 90 Hz display heartbeat on iOS 27.3.
+ *
+ * Why this exists:
+ *   On iPhone12,3 (D421AP) iOS 27.3 userland, CADeviceSupportsAPT is false (non-ProMotion), so VRR is disabled.
+ *   When SweetFramebuffer runs the Samsung S6E3HC2 OLED panel at 90 Hz (~89.9 Hz physical TE), explicit 60 fps
+ *   CADisplayLink requests (UIKit's com.apple.UIKit.inProcessAnimationManager scroll/spring settle animations
+ *   and app display links) quantize via CAFrameRateToFrameInterval onto 90 / n (45 Hz or 30 Hz).
+ *
+ *   Injected into SpringBoard and foreground @ui apps by kern.sweet_exec_inject (/var/local/lib/SweetFPS.dylib).
+ *   Configuration precedence:
+ *     1. Environment `SWEET_FPS` (and `SWEET_FPS_TARGET`, `SWEET_FPS_MIN`)
+ *     2. `/var/local/sweetfps` ("MODE [TARGET]", when readable outside app sandboxes)
+ *     3. Sysctls `kern.sweet_fps` (default 2) and `kern.sweet_fb_hz` (readable inside all app sandboxes)
+ *
+ *   Modes (`SWEET_FPS` / `kern.sweet_fps` bitmask):
+ *     0         disabled (no methods hooked)
+ *     bit 0 (1) log CADisplayLink rate requests via NSLog ("SweetFPS: ...")
+ *     bit 1 (2) rewrite preferredFramesPerSecond / preferredFrameRateRange in [min, target) -> target
+ *     bit 2 (4) also append log lines to /var/tmp/sweetfps.log (when writable)
+ *     bit 3 (8) rewrite to 0 / CAFrameRateRangeDefault instead of target
+ */
+#import <Foundation/Foundation.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+
+static unsigned sf_mode;
+static float sf_target = 90.0f;
+static float sf_min = 46.0f;
+static bool sf_target_fixed;
+static FILE *sf_file;
+
+static int
+sf_sysctl_int(const char *name, int fallback)
+{
+	int v = fallback;
+	size_t len = sizeof(v);
+
+	if (sysctlbyname(name, &v, &len, NULL, 0) != 0) {
+		return fallback;
+	}
+	return v;
+}
+
+static float
+sf_active_target(void)
+{
+	if (sf_target_fixed) {
+		return sf_target;
+	}
+	int hz = sf_sysctl_int("kern.sweet_fb_hz", (int)sf_target);
+	return hz > 0 ? (float)hz : sf_target;
+}
+
+static void
+sf_log(NSString *what)
+{
+	char th[64] = "";
+	pthread_getname_np(pthread_self(), th, sizeof(th));
+	const char *q = dispatch_queue_get_label(DISPATCH_CURRENT_QUEUE_LABEL);
+	NSString *line = [NSString stringWithFormat:@"SweetFPS: %s[%d] thread '%s' queue '%s'%s: %@",
+	    getprogname(), getpid(), th, q ? q : "", pthread_main_np() ? " (main)" : "", what];
+	NSLog(@"%@", line);
+	if (sf_file != NULL) {
+		fprintf(sf_file, "%s\n", line.UTF8String);
+		fflush(sf_file);
+	}
+}
+
+static NSString *
+sf_caller(void)
+{
+	NSArray<NSNumber *> *a = [NSThread callStackReturnAddresses];
+	NSMutableString *s = [NSMutableString string];
+	for (NSUInteger i = 2; i < a.count && i < 6; i++) {
+		[s appendFormat:@" %#llx", a[i].unsignedLongLongValue];
+	}
+	return s;
+}
+
+static NSString *
+sf_state(id link)
+{
+	double hb = 0, mr = 0;
+	long mfd = 0, fi = 0, afps = 0;
+	SEL s;
+
+	if ([link respondsToSelector:(s = sel_registerName("heartbeatRate"))]) {
+		hb = ((double (*)(id, SEL))objc_msgSend)(link, s);
+	}
+	if ([link respondsToSelector:(s = sel_registerName("maximumRefreshRate"))]) {
+		mr = ((double (*)(id, SEL))objc_msgSend)(link, s);
+	}
+	if ([link respondsToSelector:(s = sel_registerName("minimumFrameDuration"))]) {
+		mfd = ((long (*)(id, SEL))objc_msgSend)(link, s);
+	}
+	if ([link respondsToSelector:(s = sel_registerName("frameInterval"))]) {
+		fi = ((long (*)(id, SEL))objc_msgSend)(link, s);
+	}
+	if ([link respondsToSelector:(s = sel_registerName("actualFramesPerSecond"))]) {
+		afps = ((long (*)(id, SEL))objc_msgSend)(link, s);
+	}
+	return [NSString stringWithFormat:@"[heartbeat %g (%.2f/s) maxRefresh %g (%.2f/s) minFrameDuration %ld frameInterval %ld actualFPS %ld]",
+	    hb, hb > 0 ? 1.0 / hb : 0.0, mr, mr > 0 ? 1.0 / mr : 0.0, mfd, fi, afps];
+}
+
+static bool
+sf_rewrites(float rate, float target)
+{
+	if (!(sf_mode & 2)) {
+		return false;
+	}
+	if (!sf_target_fixed && target <= 60.0f) {
+		return false;
+	}
+	return rate >= sf_min && rate < target;
+}
+
+static void
+sf_hook(void)
+{
+	Class c = objc_getClass("CADisplayLink");
+	if (c == Nil) {
+		return;
+	}
+
+	SEL s1 = sel_registerName("setPreferredFramesPerSecond:");
+	Method m1 = class_getInstanceMethod(c, s1);
+	if (m1 != NULL) {
+		__block void (*orig)(id, SEL, NSInteger) = NULL;
+		IMP n = imp_implementationWithBlock(^(id self, NSInteger fps) {
+			float target = sf_active_target();
+			NSInteger v = fps;
+			if (sf_rewrites((float)fps, target)) {
+				v = (sf_mode & 8) ? 0 : (NSInteger)target;
+			}
+			if (sf_mode & 1) {
+				sf_log([NSString stringWithFormat:@"%p setPreferredFramesPerSecond:%ld%@ from%@",
+				    self, (long)fps, v != fps ? [NSString stringWithFormat:@" -> %ld", (long)v] : @"", sf_caller()]);
+			}
+			orig(self, s1, v);
+			if (sf_mode & 1) {
+				sf_log([NSString stringWithFormat:@"%p after: %@", self, sf_state(self)]);
+			}
+		});
+		orig = (void (*)(id, SEL, NSInteger))method_setImplementation(m1, n);
+	}
+
+	SEL s2 = sel_registerName("setPreferredFrameRateRange:");
+	Method m2 = class_getInstanceMethod(c, s2);
+	if (m2 != NULL) {
+		__block void (*orig)(id, SEL, CAFrameRateRange) = NULL;
+		IMP n = imp_implementationWithBlock(^(id self, CAFrameRateRange r) {
+			float target = sf_active_target();
+			CAFrameRateRange v = r;
+			float top = r.maximum > 0 ? r.maximum : r.preferred;
+			if (sf_rewrites(top, target)) {
+				v = (sf_mode & 8) ? CAFrameRateRangeDefault : CAFrameRateRangeMake(r.minimum, target, target);
+			}
+			if (sf_mode & 1) {
+				sf_log([NSString stringWithFormat:@"%p setPreferredFrameRateRange:{%g %g %g}%@ from%@",
+				    self, r.minimum, r.maximum, r.preferred,
+				    CAFrameRateRangeIsEqualToRange(v, r) ? @"" :
+				    [NSString stringWithFormat:@" -> {%g %g %g}", v.minimum, v.maximum, v.preferred], sf_caller()]);
+			}
+			orig(self, s2, v);
+			if (sf_mode & 1) {
+				sf_log([NSString stringWithFormat:@"%p after: %@", self, sf_state(self)]);
+			}
+		});
+		orig = (void (*)(id, SEL, CAFrameRateRange))method_setImplementation(m2, n);
+	}
+
+	SEL s3 = sel_registerName("setFrameInterval:");
+	Method m3 = class_getInstanceMethod(c, s3);
+	if (m3 != NULL) {
+		__block void (*orig)(id, SEL, NSInteger) = NULL;
+		IMP n = imp_implementationWithBlock(^(id self, NSInteger k) {
+			if (sf_mode & 1) {
+				sf_log([NSString stringWithFormat:@"%p setFrameInterval:%ld from%@", self, (long)k, sf_caller()]);
+			}
+			orig(self, s3, k);
+		});
+		orig = (void (*)(id, SEL, NSInteger))method_setImplementation(m3, n);
+	}
+
+	SEL s4 = sel_registerName("addToRunLoop:forMode:");
+	Method m4 = class_getInstanceMethod(c, s4);
+	if (m4 != NULL) {
+		__block void (*orig)(id, SEL, NSRunLoop *, NSRunLoopMode) = NULL;
+		IMP n = imp_implementationWithBlock(^(CADisplayLink *self, NSRunLoop *rl, NSRunLoopMode mode) {
+			if (sf_mode & 1) {
+				CAFrameRateRange r = self.preferredFrameRateRange;
+				sf_log([NSString stringWithFormat:@"%p addToRunLoop mode %@ fps %ld range {%g %g %g} from%@",
+				    self, mode, (long)self.preferredFramesPerSecond, r.minimum, r.maximum, r.preferred, sf_caller()]);
+			}
+			orig(self, s4, rl, mode);
+			if (sf_mode & 1) {
+				sf_log([NSString stringWithFormat:@"%p added: %@", self, sf_state(self)]);
+				__weak CADisplayLink *weak = self;
+				dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+				    dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+					CADisplayLink *l = weak;
+					if (l != nil) {
+						sf_log([NSString stringWithFormat:@"%p 2 s later: paused %d %@", l, l.paused, sf_state(l)]);
+					}
+				});
+			}
+		});
+		orig = (void (*)(id, SEL, NSRunLoop *, NSRunLoopMode))method_setImplementation(m4, n);
+	}
+}
+
+__attribute__((constructor)) static void
+sf_init(void)
+{
+	const char *e = getenv("SWEET_FPS");
+	char buf[64] = "";
+
+	/* Children spawned by SpringBoard or UI apps must not inherit DYLD_INSERT_LIBRARIES. */
+	unsetenv("DYLD_INSERT_LIBRARIES");
+
+	if (e == NULL) {
+		FILE *f = fopen("/var/local/sweetfps", "r");
+		if (f != NULL) {
+			if (fgets(buf, sizeof(buf), f) != NULL) {
+				e = buf;
+			}
+			fclose(f);
+		}
+	}
+	if (e != NULL) {
+		char *end = NULL;
+		sf_mode = (unsigned)strtoul(e, &end, 0);
+		if (end != NULL && *end == ' ') {
+			float t = (float)strtod(end + 1, NULL);
+			if (t > 0.0f) {
+				sf_target = t;
+				sf_target_fixed = true;
+			}
+		}
+	} else {
+		int m = sf_sysctl_int("kern.sweet_fps", 0);
+		sf_mode = m > 0 ? (unsigned)m : 0;
+	}
+
+	if ((e = getenv("SWEET_FPS_TARGET")) != NULL) {
+		float t = (float)atof(e);
+		if (t > 0.0f) {
+			sf_target = t;
+			sf_target_fixed = true;
+		}
+	} else if (!sf_target_fixed) {
+		int hz = sf_sysctl_int("kern.sweet_fb_hz", 90);
+		if (hz > 0) {
+			sf_target = (float)hz;
+		}
+	}
+	if ((e = getenv("SWEET_FPS_MIN")) != NULL) {
+		float mn = (float)atof(e);
+		if (mn > 0.0f) {
+			sf_min = mn;
+		}
+	}
+
+	if (sf_mode == 0) {
+		return;
+	}
+	if (sf_mode & 4) {
+		sf_file = fopen("/var/tmp/sweetfps.log", "a");
+	}
+	sf_hook();
+
+	const char *prog = getprogname();
+	if (prog != NULL && strcmp(prog, "SpringBoard") == 0) {
+		int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+		if (fd >= 0) {
+			dprintf(fd, "sweet: fps %s[%d]: CADisplayLink hooked (mode %#x, target %.0f Hz, min %.0f)\n",
+			    prog, getpid(), sf_mode, sf_active_target(), sf_min);
+			close(fd);
+		}
+	}
+	if (sf_mode & 1) {
+		sf_log([NSString stringWithFormat:@"on, mode %#x target %g min %g", sf_mode, sf_active_target(), sf_min]);
+	}
+}
