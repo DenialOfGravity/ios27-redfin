@@ -3,7 +3,7 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## todo (4)
+## todo (5)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -11,6 +11,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-11](GPU-11.md) | Optimize Liquid Glass (glass_background_sdf) ir3 codegen, FP16 register pressure, and A620 occupancy | unassigned | tier 2 of 4 | 4/5 (directly targets Liquid Glass's heaviest fragment shaders on Adreno 620 — 2.3–2.8k ir3 instructions at 2–8 waves — to cut GPU frame time and transition hitches) / 4/5 | medium (host `ir3sweep.sh` iteration first, then `HakiosMetal.bundle` deploy + `transition-bench.py` A/B and visual check via `pa27`) | no | GPU-09 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-02](TEL-02.md) | Kernel physical SIM slot switch (P1), modem RFC 549_38_0.mbn, live SIM unlock, registration, and cellular data/calls | unassigned | tier 2 of 4 | 5/5 (switches Pixel 5 from blank eSIM P2 to the physical SIM tray P1 in-kernel, brings MPSS out of OFFLINE mode with RFC 549_38_0.mbn, and unlocks live SIM PIN, carrier registration, cellular data, and calls on iOS 27.3 D421AP) / 3/5 | heavy (live modem QMI slot switch, RFC staging, SIM PIN unlock, NAS registration, `pdp_ip0` data, and voice/SMS smoke via `pa27`) | yes (explicit approval before backing up `/var/local/fw/rmtfs/*.img`, switching UIM slot / staging `549_38_0.mbn`, plus hands-on SIM PIN unlock and carrier/data/call verification) | TEL-01 |
+| [DSP-02](DSP-02.md) | Default 90 Hz display refresh with measured INTF1 TimingElements, clean fFcPeriod calibration, scangate_mode=3, and iOS 27 SweetFPS.dylib | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (29)
 
