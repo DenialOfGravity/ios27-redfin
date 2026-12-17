@@ -770,7 +770,7 @@ def print_report(cap: Capture, analysis: Dict[str, Any], ir3_loaded: bool, args:
     # Per-call ordered trace
     if not args.no_calls:
         print("\n-- Per-call trace --")
-        ctr_hdr = " ".join(f"{c.name.split(':')[-1].split('@')[0][:10]:>10s}" for c in cap.counters[:4])
+        ctr_hdr = " ".join(f"{c.name.split('@')[0][:10]:>10s}" for c in cap.counters[:4])
         print(f"{'SEQ':>4s} {'F':>2s} {'CB':>2s} {'P':>3s} {'CALL':<14s} {'CPU_us':>8s} {'GPU_us':>8s}"
               + (f" {ctr_hdr}" if ctr_hdr else "")
               + "  PIPELINE / PARAMS / LOWER / HAZARDS")
@@ -817,7 +817,7 @@ def print_report(cap: Capture, analysis: Dict[str, Any], ir3_loaded: bool, args:
     passes = sorted(analysis["pass_rollup"].values(), key=lambda x: -(x["pass_gpu_ticks"] or x["draw_gpu_ticks"]))
     if passes:
         print("\n-- Per-pass rollup --")
-        ctr_hdr = " ".join(f"{c.name.split(':')[-1].split('@')[0][:10]:>10s}" for c in cap.counters[:4])
+        ctr_hdr = " ".join(f"{c.name.split('@')[0][:10]:>10s}" for c in cap.counters[:4])
         print(f"{'CB':>2s} {'P':>3s} {'SIZE':>11s} {'MODE':<13s} {'DRW':>4s} {'CPU_us':>8s} {'GPU_us':>8s}"
               + (f" {ctr_hdr}" if ctr_hdr else "")
               + "  WHY / HAZARDS")

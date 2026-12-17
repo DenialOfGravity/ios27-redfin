@@ -994,12 +994,16 @@ pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pag
 		fi
 	fi
 
-	local cleanup_done=0
+	_FRAMECAP_CLEANUP_DONE=0
+	_FRAMECAP_H="$h"
+	_FRAMECAP_PROC="$proc"
+	_FRAMECAP_HAD_CTR="$had_ctr"
+	_FRAMECAP_CTR="$ctr"
 	_framecap_cleanup() {
-		[ "$cleanup_done" = 1 ] && return
-		cleanup_done=1
-		ssh_to "$h" "rm -f /var/tmp/hm-framecap-go /var/tmp/hmcap-${proc}-*.hmcap /var/tmp/hmcap-${proc}-*.hmcap.tmp /var/tmp/hmcap-${proc}-*.hmcap.lz4" </dev/null >/dev/null 2>&1 || true
-		if [ "$had_ctr" = 0 ] && [ "$ctr" != "off" ] && [ "$ctr" != "none" ]; then
+		[ "${_FRAMECAP_CLEANUP_DONE:-0}" = 1 ] && return
+		_FRAMECAP_CLEANUP_DONE=1
+		ssh_to "$_FRAMECAP_H" "rm -f /var/tmp/hm-framecap-go /var/tmp/hmcap-${_FRAMECAP_PROC}-*.hmcap /var/tmp/hmcap-${_FRAMECAP_PROC}-*.hmcap.tmp /var/tmp/hmcap-${_FRAMECAP_PROC}-*.hmcap.lz4" </dev/null >/dev/null 2>&1 || true
+		if [ "${_FRAMECAP_HAD_CTR:-1}" = 0 ] && [ "${_FRAMECAP_CTR:-off}" != "off" ] && [ "${_FRAMECAP_CTR:-off}" != "none" ]; then
 			run "mon gpuperf off" >/dev/null 2>&1 || true
 		fi
 	}
