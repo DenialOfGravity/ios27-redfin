@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | AGT-06/claude |
 | Branch | `task/AGT-06` (worktree `~/wt27/AGT-06`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-17 16:05 AGT-06/claude [r27-90 (B62F9F6F)]: starting: read tooling L16-L19 (AGT-05 actor/test/batch-cap entries, the basis of sections 2-3); committed f339387: tools/mcp/gemini-skill.md + README link
