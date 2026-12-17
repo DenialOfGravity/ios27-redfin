@@ -11,7 +11,7 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
 - **Apple XNU** (Apple Inc., APSL-2.0): `xnu-12377.121.6` from
   <https://github.com/apple-oss-distributions/xnu>.
 - **ios-redfin** (DenialOfGravity, <https://github.com/DenialOfGravity/ios-redfin>, MIT / APSL-2.0):
-  Pixel 5 SM7250 hardware drivers, shim, tooling, `pa`/`ctx`/`state` agent workflow, and the Adreno 620
+  Pixel 5 SM7250 hardware drivers, shim, tooling, `pa`/`ctx`/`state` agent workflow, `phone/fps/SweetFPS.m`, and the Adreno 620
   `phone/hmetal/` port (`NativeAdreno` `0x4147` transport, `phone/hmetal/redfin/NativeAdrenoABI.h`,
   modular `phone/hmetal/bench/plugin/` bundle, A620 `ChipInfo`/fixtures, and stage cache/YCbCr/rotation work).
 - **ios-sweet** (dipa-studio, <https://github.com/dipa-studio/ios-sweet>, MIT) and **ios-flame**

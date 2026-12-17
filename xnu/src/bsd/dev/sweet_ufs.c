@@ -2652,6 +2652,14 @@ static char sweet_canary_line[300] = "SWEET CANARY: not run";
 SYSCTL_STRING(_kern, OID_AUTO, sweet_canary, CTLFLAG_RD | CTLFLAG_LOCKED, sweet_canary_line, sizeof(sweet_canary_line),
     "1313: which boot-time canaries of the previous boot survived the reset");
 
+extern int sweet_tb24;
+
+static inline uint64_t
+sweet_abs_to_ms(uint64_t abs)
+{
+	return abs / (sweet_tb24 ? 24000ULL : 19200ULL);
+}
+
 static int
 sweet_canary(volatile uint64_t *c, const char *name, uint64_t pa, char *out, size_t len)
 {
@@ -2661,7 +2669,7 @@ sweet_canary(volatile uint64_t *c, const char *name, uint64_t pa, char *out, siz
 	bool ok = c[0] == mg && nb == ~b;
 	int n;
 	if (ok) {
-		n = snprintf(out, len, " | %s 0x%llx survived (boot %llu, written at %llu ms)", name, pa, b, c[2] / 19200);
+		n = snprintf(out, len, " | %s 0x%llx survived (boot %llu, written at %llu ms)", name, pa, b, sweet_abs_to_ms(c[2]));
 	} else {
 		n = snprintf(out, len, " | %s 0x%llx lost (%016llx %016llx)", name, pa, c[0], c[1]);
 	}
@@ -2717,7 +2725,7 @@ sweet_lastlog_start(void)
 			uuid[i] = p->uuid[i];
 		}
 		uuid[40] = 0;
-		uint64_t wpos = p->wpos, ms = p->last_abs / 19200;   /* 19.2 MHz, as the klog's own stamps */
+		uint64_t wpos = p->wpos, ms = sweet_abs_to_ms(p->last_abs);   /* tb24-aware klog ms */
 		uint64_t len = wpos > SWEET_LL_DATA ? SWEET_LL_DATA : wpos;
 		snprintf(sweet_ll_prev, sizeof(sweet_ll_prev), "boot %llu slot %d pa 0x%llx len %llu wpos %llu size %u%s uuid %s "
 		    "ended at uptime %llu.%03llu s | this boot %llu slot %d", p->boot, prev,
@@ -2758,7 +2766,7 @@ sweet_lastlog_start(void)
 	if (prev >= 0) {
 		printf("SWEET LASTLOG: previous boot %llu, %llu bytes, ended at uptime %llu.%03llu s (kern.sweet_lastlog: %s)\n",
 		    hs[prev]->boot, hs[prev]->wpos > SWEET_LL_DATA ? (uint64_t)SWEET_LL_DATA : hs[prev]->wpos,
-		    (hs[prev]->last_abs / 19200) / 1000, (hs[prev]->last_abs / 19200) % 1000, sweet_ll_prev);
+		    sweet_abs_to_ms(hs[prev]->last_abs) / 1000, sweet_abs_to_ms(hs[prev]->last_abs) % 1000, sweet_ll_prev);
 	} else {
 		printf("SWEET LASTLOG: previous boot none (no valid slot at 0x%llx)\n", SWEET_LL_PA);
 	}
@@ -2830,7 +2838,7 @@ sweet_log_append(const char *c, int size)
 				sweet_log_put(c + start, i - start);
 			}
 			char ts[24];
-			uint64_t ms = mach_absolute_time() / 19200;
+			uint64_t ms = sweet_abs_to_ms(mach_absolute_time());
 			int n = snprintf(ts, sizeof(ts), "[%4llu.%03llu] ", ms / 1000, ms % 1000);
 			sweet_log_put(ts, n);
 			start = i;

@@ -5,16 +5,16 @@ device = "redfin"
 ios = "27.3 (24C69)"
 adopted = "2026-12-15T22:02:48Z"
 from_dump = "state/snapshots/2026-12-15T2202Z-adopt.dump"
-note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown\" entry (builds/ios27-userland); SYS-03 adopted the SYS-01 firmware trees (hashes only), RedwoodAudio/bluetool/SweetHaptics and the r27-70 baseline, then r27-73 (haptics AHS notifier, camera-flash ADT); GPU-09 r27-76 (big-core rebal hold/pull, CPU busy meter)"
+note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown\" entry (builds/ios27-userland); SYS-03 adopted the SYS-01 firmware trees (hashes only), RedwoodAudio/bluetool/SweetHaptics and the r27-70 baseline, then r27-73 (haptics AHS notifier, camera-flash ADT); GPU-09 r27-76 (big-core rebal hold/pull, CPU busy meter); DSP-02 r27-88 (default 90 Hz display + measured INTF1 TimingElements, scangate_mode=3, SweetFPS.dylib, GPU-09 HakiosMetal.bundle, tb24 klog ts)"
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-76"
-base = "r27-73"
-kernel_dir = "builds/xnu/task_GPU-09-fabe301933"
-kernel_branch = "task/GPU-09"
-kernel_sha = "fabe301933f134c0fd7ca6715989cd7b31142aef"
-kernel_uuid = "87A389DA-756E-3598-8995-DDD63728E19D"
+image = "r27-88"
+base = "r27-87"
+kernel_dir = "builds/xnu/task_DSP-02-b696441afb"
+kernel_branch = "task/DSP-02"
+kernel_sha = "b696441afb74552872ff68c78a4f855b00a7a48c"
+kernel_uuid = "F67B3C99-780C-376F-93EE-45A774788F0C"
 cmdline_file = "cmdlines/r27-70.cmdline"
 bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 sweetblmin=512 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1"
 
@@ -298,6 +298,17 @@ ref = "task/SYS-03"
 sha = "4e57ac67cf"
 restart = "SpringBoard"
 
+[[file]]
+path = "/var/local/lib/SweetFPS.dylib"
+source = "builds/ios27-userland/task_DSP-02-2944af76d6/var/local/lib/SweetFPS.dylib"
+sha256 = "77412802b7160d640690fb2017fdb76096d9eb7b1b145fbd8ba712b2b2d42a32"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/DSP-02"
+sha = "2944af76d6"
+restart = "SpringBoard"
+
 
 # Bundle directories: every file with its sha256; apply installs the whole bundle from source.
 [[bundle]]
@@ -327,14 +338,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-06-c7a1682b8a/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-09-89c075bcfa/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-06"
-sha = "c7a1682b8a"
+ref = "task/GPU-09"
+sha = "89c075bcfa"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "d716d31d779d89f00a19d1988af9f62ed728ee727d5b9ba3200c704a2d37d3fd", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "72eb84506c651c9d284a6595c58465b67429ca74f8abaa5b7b5827342935be27", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.

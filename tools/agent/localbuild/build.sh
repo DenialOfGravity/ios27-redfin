@@ -281,12 +281,13 @@ build_ios27-userland() {
 	local U=$TW/out; rm -rf "$U"; mkdir -p "$U/var/local/bin" "$U/var/local/lib/ios27-shims" "$U/System/Library/xpc"
 	bash phone/ios27-shims/build.sh || return 1
 	cp phone/ios27-shims/out/*.dylib "$U/var/local/lib/ios27-shims/"
-	# SYS-03: the SYS-01 subsystem userland (rebuilt: bit-identical to what SYS-01 deployed)
-	bash phone/audio/build.sh && bash phone/bt/build.sh && bash phone/haptics/build.sh || return 1
+	# SYS-03 / DSP-02: subsystem & 90 Hz CADisplayLink userland
+	bash phone/audio/build.sh && bash phone/bt/build.sh && bash phone/haptics/build.sh && bash phone/fps/build.sh || return 1
 	mkdir -p "$U/System/Library/Audio/Plug-Ins/HAL"
 	cp -R phone/audio/out/RedwoodAudio.driver "$U/System/Library/Audio/Plug-Ins/HAL/"
 	install -m755 phone/bt/out/bluetool "$U/var/local/bin/bluetool"
 	install -m755 phone/haptics/out/SweetHaptics.dylib "$U/var/local/lib/SweetHaptics.dylib"
+	install -m755 phone/fps/out/SweetFPS.dylib "$U/var/local/lib/SweetFPS.dylib"
 	# SYS-03: the iOS 16 on-phone debugging tools (phone/tools: sweetmon, sweettrace, sweetctl, pvm, tsample, ...,
 	# toybox-full). A name that is also a pinned bootstrap import below keeps the pinned binary (it is overwritten).
 	bash phone/tools/build.sh || return 1

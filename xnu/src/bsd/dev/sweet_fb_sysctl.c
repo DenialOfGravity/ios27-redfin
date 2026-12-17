@@ -9,6 +9,7 @@
 #include <sys/sysctl.h>
 #include <kern/task.h>
 #include <libkern/libkern.h>
+#include <pexpert/pexpert.h>
 #include "sweet_gpu_internal.h"
 
 /*
@@ -270,6 +271,38 @@ SYSCTL_UINT(_kern, OID_AUTO, sweet_wakefix, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_
 SYSCTL_QUAD(_kern, OID_AUTO, sweet_fb_frames, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_fb_frames,
     "SWEET FB: frames that reached the panel (panel-buffer shown + direct-scanout latched)");
 SYSCTL_INT(_kern, OID_AUTO, sweet_fb_hz, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_fb_hz, 0, "SWEET FB: panel refresh, Hz");
+
+/* DSP-02: CADisplayLink rate rewrite mode for SweetFPS.dylib (0 off, 1 log, 2 rewrite [46,hz)->hz, +4 file, +8 default) */
+static int sweet_fps_mode = -1;
+static int
+sweet_fps_get(void)
+{
+	if (sweet_fps_mode < 0) {
+		uint32_t v = 2;
+		PE_parse_boot_argn("sweetfps", &v, sizeof(v));
+		sweet_fps_mode = (int)(v & 0xfu);
+	}
+	return sweet_fps_mode;
+}
+static int
+sysctl_sweet_fps SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int value = 0, changed = 0;
+	int error = sysctl_io_number(req, sweet_fps_get(), sizeof(value), &value, &changed);
+	if (error || !changed) {
+		return error;
+	}
+	if (value < 0 || value > 15) {
+		return EINVAL;
+	}
+	sweet_fps_mode = value;
+	printf("SWEET FB: sweet_fps %d (SweetFPS.dylib mode: 0 off, 1 log, 2 rewrite [46,hz)->hz, +4 /var/tmp/sweetfps.log, +8 default)\n",
+	    value);
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_fps, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_fps, "I", "SWEET FB: SweetFPS.dylib CADisplayLink rate mode (0 off, 1 log, 2 rewrite to panel Hz)");
 
 /*
  * 1258: kern.sweet_surf_inuse 0..15 (boot-arg sweetsurfinuse sets the start value; default 0 = 0983 exactly): non-zero

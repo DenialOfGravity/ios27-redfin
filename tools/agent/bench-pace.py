@@ -90,6 +90,7 @@ def load(klog, run):
     lo = float(TS.match(L[s[-1]]).group(1))
     hi = float(TS.match(L[e[-1]]).group(1))
     marks, parts, lost = [], collections.defaultdict(dict), 0
+    ts_ratios = []
     for l in L[s[-1]:]:
         m = TS.match(l)
         t = float(m.group(1)) if m else None
@@ -101,11 +102,19 @@ def load(klog, run):
             lost += int(m.group(2))
         for rx, names in PARTS:
             for m in rx.finditer(l):
+                ft = float(m.group(1))
+                if rx is F1 and t is not None and ft > 60.0:
+                    ts_ratios.append(t / ft)
                 d = parts[(m.group(1), m.group(2))]
-                d['t'] = float(m.group(1))
+                d['t'] = ft
                 for i, name in enumerate(names):
                     v = m.group(i + 3)
                     d[name] = v if name == 'oc' else float(v)
+    # Pre-DSP-02 tb24=1 kernels stamped [ts] at mach_absolute_time()/19200 (1.25x absolutetime_to_nanoseconds).
+    if ts_ratios and 1.22 <= statistics.median(ts_ratios) <= 1.28:
+        lo *= 0.8
+        hi *= 0.8
+        marks = [(t * 0.8, name) for t, name in marks]
     frames, incomplete = [], 0
     for d in parts.values():
         if not lo <= d['t'] <= hi:
