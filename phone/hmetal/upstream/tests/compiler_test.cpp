@@ -1754,7 +1754,7 @@ TEST(a_linked_stage_manifest_keeps_its_linked_functions) {
         std::printf("       (no compiler in this build: the cache did not run)\n");
         return;
     }
-    std::vector<uint8_t> bc = bitcodeOf("tri_flat_vs"), lbc = bitcodeOf("tri_flat_fs");
+    std::vector<uint8_t> bc = bitcodeOf("tri_flat_vs"), lbc = bitcodeOf("hm_vis_fn");
     CHECK(!bc.empty() && !lbc.empty());
     if (bc.empty() || lbc.empty()) return;
     char base[] = "/tmp/hakios-metal-linked-test-XXXXXX";
@@ -1765,7 +1765,7 @@ TEST(a_linked_stage_manifest_keeps_its_linked_functions) {
     setenv("HM_CACHE_WRITE_ASYNC", "0", 1);
     unsetenv("HM_CACHE_MANIFEST");
     LinkedFunction lf;
-    lf.name = "hm_test_linked";
+    lf.name = "hm_vis_fn";
     lf.bitcode = lbc;
     FunctionConstant wide;
     wide.index = 3;
@@ -1776,6 +1776,7 @@ TEST(a_linked_stage_manifest_keeps_its_linked_functions) {
     {
         LinkedScope scope({lf});
         auto first = compileStage(bc.data(), bc.size(), &why, constants);
+        if (first == nullptr) std::printf("       linked compile refused: %s\n", why.c_str());
         CHECK(first != nullptr);
         name = stageCacheFileName(bc.data(), bc.size(), constants);
     }
