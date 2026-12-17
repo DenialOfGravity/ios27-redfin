@@ -5,32 +5,46 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/TEL-03` (worktree `~/wt27/TEL-03`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task TEL-03` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
+| Priority | tier 2 of 4 |
+| Value / complexity | 5/5 (completes live iOS 27.3 cellular bring-up by enabling `pdp_ip0` mobile data with Wi-Fi off and eliminating the ~15 s post-PIN emulated `bbreset` registration delay) / 3/5 |
+| Phone use | heavy (live `CommCenter` oslog, `WDS`/`DSD`/`WDA` QMI traces, `pdp_ip0` `nettest` with Wi-Fi off, and `sweet_qmux.c` / `sweet_pdp` testing via `pa27`) |
+| Owner needed | yes (hands-on SIM PIN unlock and confirmation of mobile data loading with Wi-Fi off + faster registration) |
+| Depends on | TEL-02 |
+| Related | TEL-01, TEL-02 |
+| Learnings | `cellular`, `sim-pin`, `userland` |
+| Visual check | no |
 | Kernel changes | commits on `task/TEL-03` in `xnu/src` |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+On `r27-91` (`TEL-02`, `5ce7d60`, `kern.uuid 20A4DC9B-E5F8-394D-91A3-F4790EBD6A8A`), physical SIM P1 PIN unlock, carrier registration, voice calls, and SMS are `human-verified` working, but two cellular gaps remain:
+
+1. **Mobile data does not load (`WDS StartNetworkInterface` never called):**
+   - `kern.sweet_data_stats` on `r27-91` after SIM unlock and registration shows `data ON (sweetbb 0x1f rules 1 fwd 1 opts 4)`, `router WDA format set (tries 1, result 0/0x0)`, `WDS BindMuxDataPort` (`bind 6`, `ok 0x0`), and `DSD` forwarded (`8`), yet **`starts ok 0 err 0`** and `gw cc 0 own 0`.
+   - `CommCenter` never issues `WDS StartNetworkInterface` (`0x0020`) to bring up `pdp_ip0` (possibly due to APN/carrier-bundle config, `ApplePDPHelper` / `ACDP-Helper` interface setup, `DSD` data system status, or `CommCenter` data-capable gate `sweet_cc_datacap` / `vf438` — check `ios16/cellular L1` and `CommCenter` oslog).
+2. **Slow post-PIN carrier registration (~15 s extra delay):**
+   - After `UIM_VerifyPIN` (`0x0026`) succeeded at `t=484.759` and MPSS reached `modem srv full` in `1.26 s` (`t=486.770`), `CommCenter` pushed `BSP 0xa000` / `PDC 0x0027` and sent `DMS SetOperatingMode(4=reset)` at `t=487.503`, triggering `sweet_qmux.c` emulated `bbreset #1` (`qmux1/2` did not re-open until `t=502.926`, withholding PLMN until `t=506.133`, ~21 s after PIN unlock).
 
 ## Goal
 
+Bring live cellular mobile data (`pdp_ip0`) online end-to-end on iOS 27.3 (`D421AP`) so Safari and `nettest` load pages over cellular with Wi-Fi off, and make post-PIN carrier registration fast (avoiding unnecessary post-PIN `bbreset` / PLMN hold delays).
+
 ## Steps
 
-1. 
+1. After SIM PIN unlock on `r27-91`, capture `CommCenter` oslog (`--debug`) and `klog` focusing on `DataServiceController`, `QMIDataContextIP`, `ApplePDPHelper`, `DSD`, `WDS`, APN/carrier bundle loading, and `sweet_cc_datacap` to see why `CommCenter` does not send `WDS StartNetworkInterface` (`0x0020`).
+2. Fix the cellular data blocker (in `sweet_qmux.c` / `sweet_pdp` / `sweet_abp.c` or carrier/APN config as indicated by oslog), then verify `WDS StartNetworkInterface` succeeds (`starts ok >= 1`), `pdp_ip0` gets an IP/gateway, and `/var/local/bin/nettest` succeeds with Wi-Fi off (`verified (userland)`).
+3. Inspect why `CommCenter` sends `DMS SetOperatingMode(4=reset)` right after SIM unlock (`t=487.503`) and whether `BSP 0xa000`/`PDC` or `republish` deferral can be tuned so registration completes in a few seconds instead of >20 s.
+4. Coordinate with the owner for hands-on confirmation of mobile data loading (Wi-Fi off) and faster registration (`human-verified`).
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- `kern.sweet_data_stats` shows `WDS StartNetworkInterface` (`starts ok >= 1`), `pdp_ip0` carries live IPv4/IPv6 traffic, and `/var/local/bin/nettest` passes with Wi-Fi off (`verified (driver)` + `verified (userland)`).
+- Post-PIN carrier registration completes promptly without unnecessary `bbreset` stalls (`verified (driver)` + `verified (userland)`).
+- Owner confirms mobile data loads cleanly in apps/Safari with Wi-Fi off and registration speed is acceptable (`human-verified`).
 
 ## Stop and report if
 
-## Result log
+- `CommCenter` requires a new iOS 27.3 `ApplePDPHelper` / `ACDP-Helper` kernel or userland interface beyond `sweet_pdp` + `AppleIPAppender` that needs a larger design change.
+- Any `WDS` profile write risks modifying modem NV profiles (keep `sweet_qmux` profile backup/protection intact).
 
+## Result log
