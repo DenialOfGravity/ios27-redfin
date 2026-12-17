@@ -202,7 +202,7 @@ c "p phase close"
 home; s 1.5; pdump
 c "p phase open2"	# warm launch: the icon again (home page 2 after the close)
 c tap $SETTINGS_XY; s 2.5
-if [ $SSH = 1 ] && ! psset; then
+if [ $SSH = 1 ] && { [ "$SETVIA" = openapp ] || ! psset; }; then
 	ph "/var/local/bin/openapp com.apple.Preferences" >/dev/null; s 2.5
 	psset || SET=miss
 fi

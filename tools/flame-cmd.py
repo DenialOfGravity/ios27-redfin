@@ -40,13 +40,20 @@ except OSError:
     # The Mac has no ARP entry for the phone yet: the subnet broadcast needs none.
     tx.sendto(text.encode(), ('192.168.7.255', 5141))
 end = time.time() + a.wait if rx else 0
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'logs', 'usb-live.log'), 'ab') as f:
-    while time.time() < end:
-        try:
-            data, _ = rx.recvfrom(65536)
-        except socket.timeout:
-            continue
-        f.write(data)
-        for line in data.decode(errors='replace').splitlines():
-            if a.all or 'POKE:' in line or 'SWEET CMD' in line:
-                print(line, flush=True)
+if rx:
+    try:
+        from agent.pf_env import get_pf
+        log_dir = os.path.join(get_pf(), 'logs')
+    except Exception:
+        log_dir = os.path.join(os.path.expanduser('~/ios27-redfin-data'), 'logs')
+    os.makedirs(log_dir, exist_ok=True)
+    with open(os.path.join(log_dir, 'usb-live.log'), 'ab') as f:
+        while time.time() < end:
+            try:
+                data, _ = rx.recvfrom(65536)
+            except socket.timeout:
+                continue
+            f.write(data)
+            for line in data.decode(errors='replace').splitlines():
+                if a.all or 'POKE:' in line or 'SWEET CMD' in line:
+                    print(line, flush=True)

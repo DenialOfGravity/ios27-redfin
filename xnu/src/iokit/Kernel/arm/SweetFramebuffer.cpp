@@ -2252,6 +2252,14 @@ AppleCLCD::resumeVsyncAction(OSObject *target, void *arg0 __unused, void *arg1 _
 {
 	AppleCLCD *fb = (AppleCLCD *)target;
 	if (fb != NULL && fb->fVsync != NULL && !fb->fPowerOff) {
+		if (fb->fLock != NULL) {
+			IOLockLock(fb->fLock);
+			fb->fFcEdge = 0;
+			fb->fFcCal = false;
+			fb->fFcTicks = 0;
+			fb->fFcMiss = 0;
+			IOLockUnlock(fb->fLock);
+		}
 		fb->fNextVsync = 0;
 		fb->fVsync->setTimeoutUS(fb->fHz == 90 ? 11111 : SWEET_FB_VSYNC_US);
 	}
@@ -2283,6 +2291,12 @@ AppleCLCD::vidleResumeAction(OSObject *target, void *arg0 __unused, void *arg1 _
 	bool idle = fb->fVsyncIdle;
 	fb->fVsyncIdle = false;
 	fb->fVidleKickAbs = mach_absolute_time();
+	if (idle) {
+		fb->fFcEdge = 0;
+		fb->fFcCal = false;
+		fb->fFcTicks = 0;
+		fb->fFcMiss = 0;
+	}
 	IOLockUnlock(fb->fLock);
 	if (idle) {
 		sweet_vsync_idle_resumes++;
@@ -10873,14 +10887,25 @@ AppleCLCD::phaseFrameCount(uint64_t now)
 	if (fFcDead || fVsyncAbs == 0) {
 		return;
 	}
+	if ((sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_AUTOREFRESH) & (1u << 31)) == 0) {
+		fFcEdge = 0;
+		fFcCal = false;
+		fFcTicks = 0;
+		fFcMiss = 0;
+		return;
+	}
 	uint64_t lead, early, period = fFcPeriod ? fFcPeriod : fVsyncAbs;
 	bool cal = (sweet_vsync & SWEET_VSYNC_CAL) != 0;
 	nanoseconds_to_absolutetime((uint64_t)sweet_vsync_lead * 1000, &lead);     /* 0995: default 500 us */
 	nanoseconds_to_absolutetime((uint64_t)(cal ? fFcEarlyUs : 300) * 1000, &early);
 	if (fFcCal && fFcEdge != 0 && cal) {
-		/* 0995: the edge this calibration tick was put before (the nearest predicted one) already went by? */
+		/* 0995 / DSP-02: check if edge went by; re-anchor if phase slipped across AP sleep or hit 2 ms ceiling */
 		uint32_t want = fFcFrame + (uint32_t)((now - fFcEdge + period / 2) / period);
-		if ((int32_t)(sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT) - want) >= 0) {
+		int32_t diff = (int32_t)(sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT) - want);
+		if (diff > 0 || diff < -1 || (diff == 0 && fFcEarlyUs >= 2000)) {
+			fFcEdge = 0;
+			fFcEarlyUs = 300;
+		} else if (diff == 0) {
 			fFcCal = false;         /* no poll for the next edge: this tick goes out now, as a normal one */
 			fFcTicks = 24;          /* calibrate again in 8 ticks, with a larger margin */
 			fFcEarlyUs = fFcEarlyUs + 250 > 2000 ? 2000 : fFcEarlyUs + 250;
@@ -10930,10 +10955,11 @@ AppleCLCD::phaseFrameCount(uint64_t now)
 				fFcPeriod = p;
 				period = p;
 				if (sweet_fb_refresh == 1) {
-					/* 0995: the measured period as CA's heartbeat source, when it moved by more than 0.01 % */
+					/* 0995 / DSP-02: republish IORegistry heartbeat only when >=16-frame chord shifts > 0.2 % */
 					uint64_t ns;
 					absolutetime_to_nanoseconds(p, &ns);
-					if (fRefreshNs == 0 || (ns > fRefreshNs ? ns - fRefreshNs : fRefreshNs - ns) * 10000 > fRefreshNs) {
+					if (fRefreshNs == 0 ||
+					    (frames >= 16 && (ns > fRefreshNs ? ns - fRefreshNs : fRefreshNs - ns) * 500 > fRefreshNs)) {
 						if (sweet_fbx & SWEET_FBX_MODES) {
 							publishModes();
 						}
@@ -11967,6 +11993,11 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 			if (off != fFB->fPowerOff) {
 				fFB->fPowerOff = off;
 				fFB->fFadeStep = blanking ? 7 : 0;
+				/* DSP-02: drop pre-sleep INTF1 phase anchor (keep fFcPeriod) so post-wake calibration never wedges */
+				fFB->fFcEdge = 0;
+				fFB->fFcCal = false;
+				fFB->fFcTicks = 0;
+				fFB->fFcMiss = 0;
 				if (off) {
 					fFB->fDirty = false;
 					fFB->fPendingValid = false;
