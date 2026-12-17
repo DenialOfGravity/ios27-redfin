@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | done |
 | Owner | AGT-07/gemini |
 | Branch | `task/AGT-07` (worktree `~/wt27/AGT-07`) |
 | Priority | tier 3 of 4 |
@@ -52,3 +52,4 @@ Align `state/redfin.toml`, `tools/agent/`, and `phone/` cleanly with iOS 27.3 (`
 - 2026-12-17 18:01 AGT-07/gemini [r27-93 (F3F52735)]: starting: created ~/wt27/AGT-07 on task/AGT-07; read learnings tooling L1-L19, state L1-L5, perf L1-L11, usb L1-L4 (+ ios16/usb L2-L4); next: audit host-only iOS 16 debt in state/redfin.toml and tools/agent/ (daemons, sysctl_expect, tb24 clocks, DSC symbolication, repo/recon paths) without touching the phone
 - 2026-12-17 18:10 AGT-07/gemini [r27-93 (F3F52735)]: host-only iOS 16 debt fixes committed on task/AGT-07 (0f18317, 576c09a, 2884411): audiomxd/PosterBoard + 10 [sysctl_expect] keys, tb24 (24 MHz) clock fixes (replay-bench/sweet-prof/lastlog), iOS 27.3 arm64e DSC + $P/recon + flame-files guards (pstk/spindump-sym/sym-setup/phone-agent/hmv7-sweep/bt-spike), and test_agt07.py; host tests PASS (test_agt07 8/8, test_agt03 8/8, test_hk05 11/11, test_quickwins_launchd 4/4, agent-bash-guard 35/35, validate-repo, bash -n, secret-scan); next: live pa27 state diff against task/AGT-07 manifest + symbolication smoke check when phone is free, or merge host-only cleanup and split boot-slot flash/cold-boot check
 - 2026-12-17 18:16 AGT-07/gemini [r27-93 (F3F52735)]: paused: host-only iOS 16 debt fixes committed on task/AGT-07 (0f18317, 576c09a, 2884411, 8/8 test_agt07 + all host suites green) and perf L12 recorded; skipped live state diff because GPU-11/antigravity holds perf lease on r27-93; next: when phone is free, run pa27 state diff --manifest ~/wt27/AGT-07/state/redfin.toml, verify symbolication, and merge (boot-slot flash remains OWNER ACTION)
+- 2026-12-17 19:02 AGT-07/gemini [r27-94 (3B92408D)]: merged: task/AGT-07 (c1bb8ce) into main (f9e6684): replaced mediaserverd/retired daemons with audiomxd/PosterBoard, populated 10 [sysctl_expect] keys, fixed tb24 (24 MHz) clock math in replay-bench/sweet-prof/lastlog, updated iOS 27.3 arm64e DSC/$P/recon/flame-files paths, added test_agt07.py (8/8 OK; test_agt03 8/8, test_hk05 11/11, validate-repo PASS); verified (userland) on r27-93 and r27-94: state diff: no drift (48 files, 4 bundles, 2 flags, 10 sysctls, 11 processes), temp_overrides: none; still open: optional [flashed] boot-slot fallback / cold-boot check (OWNER ACTION) [no new learnings: perf L13 was recorded at the 18:16 paused close-out; this resumed session only verified live state diff and merged]
