@@ -3,14 +3,19 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## todo (4)
+## doing (1)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
+| [TEL-02](TEL-02.md) | Kernel physical SIM slot switch (P1), modem RFC 549_38_0.mbn, live SIM unlock, registration, and cellular data/calls | TEL-02/mcp | tier 2 of 4 | 5/5 (switches Pixel 5 from blank eSIM P2 to the physical SIM tray P1 in-kernel, brings MPSS out of OFFLINE mode with RFC 549_38_0.mbn, and unlocks live SIM PIN, carrier registration, cellular data, and calls on iOS 27.3 D421AP) / 3/5 | heavy (live modem QMI slot switch, RFC staging, SIM PIN unlock, NAS registration, `pdp_ip0` data, and voice/SMS smoke via `pa27`) | yes (explicit approval before backing up `/var/local/fw/rmtfs/*.img`, switching UIM slot / staging `549_38_0.mbn`, plus hands-on SIM PIN unlock and carrier/data/call verification) | TEL-01 |
+
+## todo (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-10](GPU-10.md) | Per-call frame capture: every Metal call in one frame, with state, GPU time and counters | unassigned | tier 2 of 4 | 4/5 (shows, per call, where a frame's CPU and GPU time goes and which Apple-GPU assumptions cost most on Adreno 620, so each new iOS feature can be mapped instead of guessed) / 4/5 | medium (captures of backboardd and SpringBoard frames, checks against `HM_TRACE` / `HM_PERF` numbers) | no | GPU-09 (profiling guide, sweettrace 3) |
 | [GPU-11](GPU-11.md) | Optimize Liquid Glass (glass_background_sdf) ir3 codegen, FP16 register pressure, and A620 occupancy | unassigned | tier 2 of 4 | 4/5 (directly targets Liquid Glass's heaviest fragment shaders on Adreno 620 — 2.3–2.8k ir3 instructions at 2–8 waves — to cut GPU frame time and transition hitches) / 4/5 | medium (host `ir3sweep.sh` iteration first, then `HakiosMetal.bundle` deploy + `transition-bench.py` A/B and visual check via `pa27`) | no | GPU-09 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
-| [TEL-02](TEL-02.md) | Kernel physical SIM slot switch (P1), modem RFC 549_38_0.mbn, live SIM unlock, registration, and cellular data/calls | unassigned | tier 2 of 4 | 5/5 (switches Pixel 5 from blank eSIM P2 to the physical SIM tray P1 in-kernel, brings MPSS out of OFFLINE mode with RFC 549_38_0.mbn, and unlocks live SIM PIN, carrier registration, cellular data, and calls on iOS 27.3 D421AP) / 3/5 | heavy (live modem QMI slot switch, RFC staging, SIM PIN unlock, NAS registration, `pdp_ip0` data, and voice/SMS smoke via `pa27`) | yes (explicit approval before backing up `/var/local/fw/rmtfs/*.img`, switching UIM slot / staging `549_38_0.mbn`, plus hands-on SIM PIN unlock and carrier/data/call verification) | TEL-01 |
 
 ## done (31)
 

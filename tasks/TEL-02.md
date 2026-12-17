@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | TEL-02/mcp |
 | Branch | `task/TEL-02` (worktree `~/wt27/TEL-02`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 5/5 (switches Pixel 5 from blank eSIM P2 to the physical SIM tray P1 in-kernel, brings MPSS out of OFFLINE mode with RFC 549_38_0.mbn, and unlocks live SIM PIN, carrier registration, cellular data, and calls on iOS 27.3 D421AP) / 3/5 |
@@ -53,4 +53,4 @@ Bring the Pixel 5 physical SIM slot (P1) and cellular radio fully online on iOS 
 - Any `rmtfs` write error or `SWEET MDM` crash occurs.
 
 ## Result log
-
+- 2026-12-17 14:37 TEL-02/mcp [r27-88 (F67B3C99)]: Started TEL-02 worktree (owner approved rmtfs *.pre-tel02 backup, 59 549_*.mbn RFC staging, and kernel P1 slot switch); read learnings cellular L1-L6, ios16/cellular L1-L5, ios16/sim-pin L1, userland L1-L6 / next: back up rmtfs/*.img, stage 59 549_*.mbn into /var/local/fw/modem/, implement sweet_qmux.c P1 UIM slot switch + pull-firmware.sh update
