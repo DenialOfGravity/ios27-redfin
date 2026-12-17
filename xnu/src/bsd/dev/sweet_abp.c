@@ -487,12 +487,17 @@ sweet_abp_init(void)
  * and deadlocks Settings -> Cellular in -[PSUICarrierSpaceManager capabilities].
  * And for CommCenter:
  *   3. capabilities::radio::QMuxPendingRequestLimitCount (0x1cfca3f00) -> mov w0, #0x32; ret (50; Mav17=5 returns 0!)
- *   4. capabilities::abs::shouldBoot  (0x1cfc873b0) -> mov w0, #0; ret     (skip .bbfw download when sweetabp & 2)
+ *   4. capabilities::ct::supportsGemini (0x1cfc7cb74) -> mov w0, #0; ret (single physical SIM P1; prevents D421AP Dual-SIM
+ *      MSIM reconfiguration from forcing DMS SetOperatingMode=1/Airplane Mode + 16 NAS clients on Mav17)
+ *   5. capabilities::ct::supportsDataSubscriptionController (0x1cfc7d7ac) -> mov w0, #0; ret (matches single-SIM Mav17)
+ *   6. capabilities::abs::shouldBoot  (0x1cfc873b0) -> mov w0, #0; ret     (skip .bbfw download when sweetabp & 2)
  */
 
 #define DSC27_GETRADIO_VA       0x1a7e84964ULL
 #define DSC27_GETVENDOR_VA      0x1a7e849acULL
 #define DSC27_QMUXLIMIT_VA      0x1cfca3f00ULL
+#define DSC27_SUPPORTS_GEMINI_VA  0x1cfc7cb74ULL
+#define DSC27_SUPPORTS_DATASUB_VA 0x1cfc7d7acULL
 #define DSC27_SHOULDBOOT_VA     0x1cfc873b0ULL
 
 static const uint32_t dsc27_getradio_expect[6] = {
@@ -509,6 +514,18 @@ static const uint32_t dsc27_qmuxlimit_expect[6] = {
 	0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0x900f23c8, 0x912a2108
 };
 static const uint32_t dsc27_qmuxlimit_patch[2] = { 0x52800640u, 0xd65f03c0u };  /* mov w0, #50; ret */
+
+static const uint32_t dsc27_gemini_expect[6] = {
+	0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xf00f24e8, 0x91114108
+};
+static const uint32_t dsc27_datasub_expect[6] = {
+	0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xd00f24e8, 0x9103a108
+};
+static const uint32_t dsc27_ret0_patch[2] = { 0x52800000u, 0xd65f03c0u };       /* mov w0, #0; ret */
+
+static int sweet_abp_single_sim = 1;
+SYSCTL_INT(_kern, OID_AUTO, sweet_abp_single_sim, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abp_single_sim, 0,
+    "TEL-02: 1 (default) = patch CommCenter supportsGemini/supportsDataSubscriptionController=0 for single physical SIM P1 on Mav17");
 
 static const uint32_t dsc27_shouldboot_expect[6] = {
 	0xf00f2488, 0x91142108, 0x08dffd08, 0x36000088, 0xf00f2488, 0x39514900 /* pacstrip: ldaprb -> ldarb */
@@ -622,6 +639,10 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 		return;
 	}
 	abp_patch_dsc2(p, name, slide, DSC27_QMUXLIMIT_VA, dsc27_qmuxlimit_expect, dsc27_qmuxlimit_patch, "QMuxLimit=50");
+	if (sweet_abp_single_sim) {
+		abp_patch_dsc2(p, name, slide, DSC27_SUPPORTS_GEMINI_VA, dsc27_gemini_expect, dsc27_ret0_patch, "supportsGemini=0");
+		abp_patch_dsc2(p, name, slide, DSC27_SUPPORTS_DATASUB_VA, dsc27_datasub_expect, dsc27_ret0_patch, "supportsDataSub=0");
+	}
 	if (!(sweet_abp_flags & ABP_BIT_FAKEBOOT)) {
 		return;
 	}
