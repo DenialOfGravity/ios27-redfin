@@ -1,0 +1,163 @@
+ir3/sched: bound pre-RA latency-hiding deferral by live register pressure
+
+When an sy (texture/load) or ss (SFU/shared) producer is in flight,
+choose_instr_dec(..., true) previously jumped straight to
+choose_instr_inc(..., true, true) ahead of choose_instr_dec(..., false),
+allowing up to 8 concurrent sy and 8 concurrent ss operations regardless of
+live register pressure. On Adreno 620 (mergedregs, reg_size_vec4 = 64), this
+doubles live register pressure in heavy QuartzCore shaders, forcing 22
+spills in compute_apl_fast and halving or thirding wave occupancy in Liquid
+Glass shaders (glass_background_sdf_*, glass_background_*, narrow_blur_*).
+
+Track live GPR pressure in half-reg units (using reg_size on gen >= 6 and
+excluding shared registers) from ir3_calc_liveness() and keep upstream
+latency-hiding behavior unchanged while live_regs < pressure_limit
+(5/8 of reg_size_vec4, i.e. 40 half-regs = 5 vec4 on A620). Once
+live_regs reaches pressure_limit, drain pressure-reducing/neutral
+instructions (choose_instr_dec(false)) before increasing pressure and cap
+in-flight sy/ss producers at 2.
+
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -11,6 +11,9 @@
+ 
+ #include "ir3.h"
+ #include "ir3_compiler.h"
++#include "ir3_ra.h"
++#undef d
++#undef di
+ 
+ #if MESA_DEBUG
+ #define SCHED_DEBUG (ir3_shader_debug & IR3_DBG_SCHEDMSGS)
+@@ -100,6 +103,9 @@
+     */
+    int sy_index, first_outstanding_sy_index;
+    int ss_index, first_outstanding_ss_index;
++   struct ir3_liveness *live;
++   int live_regs;
++   int pressure_limit;
+ };
+ 
+ struct ir3_sched_node {
+@@ -154,6 +160,7 @@
+ #define foreach_sched_node(__n, __list)                                        \
+    list_for_each_entry (struct ir3_sched_node, __n, __list, dag.link)
+ 
++static int live_delta(struct ir3_instruction *instr);
+ static void sched_node_init(struct ir3_sched_ctx *ctx,
+                             struct ir3_instruction *instr);
+ static void sched_node_add_dep(struct ir3_sched_ctx *ctx,
+@@ -275,6 +282,8 @@
+       ctx->remaining_kills--;
+    }
+ 
++   ctx->live_regs += live_delta(instr);
++
+    struct ir3_sched_node *n = instr->data;
+ 
+    /* If this instruction is a meta:collect src, mark the remaining
+@@ -549,6 +558,34 @@
+    return regs;
+ }
+ 
++static unsigned
++reg_units(struct ir3_instruction *instr)
++{
++   unsigned regs = 0;
++   bool merged = instr->block->shader->compiler->gen >= 6;
++
++   foreach_dst (dst, instr) {
++      if (!is_dest_gpr(dst) || (dst->flags & IR3_REG_SHARED))
++         continue;
++      regs += merged ? reg_size(dst) : reg_elems(dst);
++   }
++
++   return regs;
++}
++
++static int
++live_delta(struct ir3_instruction *instr)
++{
++   int delta = (!instr->uses || instr->uses->entries == 0) ? 0 : (int)reg_units(instr);
++   foreach_ssa_src_n (src, n, instr) {
++      if (__is_false_dep(instr, n) || instr->block != src->block)
++         continue;
++      if (is_only_nonscheduled_use(src, instr))
++         delta -= (int)reg_units(src);
++   }
++   return delta;
++}
++
+ /* find net change to live values if instruction were scheduled: */
+ static int
+ live_effect(struct ir3_instruction *instr)
+@@ -610,10 +647,11 @@
+     * and prevents unacceptably large increases in register pressure from too
+     * many outstanding texture instructions.
+     */
+-   if (ctx->sy_index - ctx->first_outstanding_sy_index >= 8 && is_sy_producer(instr))
++   int max_inflight = (ctx->live_regs >= ctx->pressure_limit) ? 2 : 8;
++   if (ctx->sy_index - ctx->first_outstanding_sy_index >= max_inflight && is_sy_producer(instr))
+       return true;
+ 
+-   if (ctx->ss_index - ctx->first_outstanding_ss_index >= 8 && is_ss_producer(instr))
++   if (ctx->ss_index - ctx->first_outstanding_ss_index >= max_inflight && is_ss_producer(instr))
+       return true;
+ 
+    return false;
+@@ -719,7 +757,10 @@
+       return chosen;
+    }
+ 
+-   return choose_instr_inc(ctx, notes, defer, true);
++   if (ctx->live_regs < ctx->pressure_limit)
++      return choose_instr_inc(ctx, notes, defer, true);
++
++   return NULL;
+ }
+ 
+ enum choose_instr_inc_rank {
+@@ -867,6 +908,16 @@
+    if (chosen)
+       return chosen->instr;
+ 
++   if (ctx->live_regs >= ctx->pressure_limit) {
++      chosen = choose_instr_inc(ctx, notes, true, true);
++      if (chosen)
++         return chosen->instr;
++
++      chosen = choose_instr_inc(ctx, notes, false, true);
++      if (chosen)
++         return chosen->instr;
++   }
++
+    chosen = choose_instr_inc(ctx, notes, false, false);
+    if (chosen)
+       return chosen->instr;
+@@ -1114,6 +1165,17 @@
+    ctx->ss_delay = 0;
+    ctx->sy_index = ctx->first_outstanding_sy_index = 0;
+    ctx->ss_index = ctx->first_outstanding_ss_index = 0;
++   ctx->live_regs = 0;
++   if (ctx->live) {
++      unsigned name;
++      bool merged = ctx->compiler->gen >= 6;
++      BITSET_FOREACH_SET (name, ctx->live->live_in[block->index], ctx->live->definitions_count) {
++         struct ir3_register *reg = ctx->live->definitions[name];
++         if (!is_dest_gpr(reg) || (reg->flags & IR3_REG_SHARED))
++            continue;
++         ctx->live_regs += merged ? reg_size(reg) : reg_elems(reg);
++      }
++   }
+ 
+    /* The terminator has to stay at the end. Instead of trying to set up
+     * dependencies to achieve this, it's easier to just remove it now and add it
+@@ -1227,6 +1289,8 @@
+    struct ir3_sched_ctx *ctx = rzalloc(NULL, struct ir3_sched_ctx);
+ 
+    ctx->compiler = ir->compiler;
++   ctx->live = ir3_calc_liveness(ctx, ir);
++   ctx->pressure_limit = MAX2(16, (int)(ctx->compiler->reg_size_vec4 * 5 / 8));
+ 
+    foreach_block (block, &ir->block_list) {
+       foreach_instr (instr, &block->instr_list) {
