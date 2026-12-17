@@ -564,6 +564,8 @@ class Phase3TrainAndTestRunnerTests(unittest.TestCase, SandboxMixin):
         import contextvars
         ns = {
             're': __import__('re'),
+            'json': json,
+            'config': __import__('types').SimpleNamespace(PF_ROOT=Path(tempfile.mkdtemp(prefix='hk05-pf-'))),
             'LONG_PA_ACTIONS': {'build', 'cycle', 'session', 'trace', 'fpsbench'},
             'LOCK_WAIT_PA_ACTIONS': {'overlay', 'run', 'state', 'put', 'wake', 'shot'},
             'LONG_PA_WAIT_S': 90,
@@ -612,6 +614,22 @@ class Phase3TrainAndTestRunnerTests(unittest.TestCase, SandboxMixin):
         self.assertEqual(e4.get('PA_ACTOR'), 'DSP-15/mcp')
         a5, e5 = prep(['snap', '--short'], actor='MED-05/claude')
         self.assertEqual(e5.get('PA_ACTOR'), 'MED-05/claude')
+
+        # AGT-05: with a registered session, task= credits the session's agent instead of 'mcp'
+        (ns['config'].PF_ROOT / 'state').mkdir(parents=True, exist_ok=True)
+        (ns['config'].PF_ROOT / 'state' / 'sessions.json').write_text(json.dumps({'DSP-15': {'task': 'DSP-15', 'agent': 'gemini'}}))
+        _, e6 = prep(['checkpoint', 'DSP-15', 'x'], task='DSP-15')
+        self.assertEqual(e6.get('PA_ACTOR'), 'DSP-15/gemini')
+        _, e7 = prep(['snap', '--short'], task='DSP-15')
+        self.assertEqual(e7.get('PA_ACTOR'), 'DSP-15/gemini')
+        _, e8 = prep(['snap', '--short'], task='GPU-20')          # no session: unchanged fallback
+        self.assertEqual(e8.get('PA_ACTOR'), 'GPU-20/mcp')
+        _, e9 = prep(['snap', '--short'], task='DSP-15', actor='DSP-15/codex')   # explicit actor still wins
+        self.assertEqual(e9.get('PA_ACTOR'), 'DSP-15/codex')
+        (ns['config'].PF_ROOT / 'state' / 'sessions.json').write_text('{not json')    # corrupt file: fall back, don't crash
+        _, e10 = prep(['snap', '--short'], task='DSP-15')
+        self.assertEqual(e10.get('PA_ACTOR'), 'DSP-15/mcp')
+        shutil.rmtree(ns['config'].PF_ROOT, ignore_errors=True)
 
 
 if __name__ == '__main__':

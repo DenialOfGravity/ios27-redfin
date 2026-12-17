@@ -11,7 +11,7 @@ Every agent, session and the owner share three files in the workspace (PF):
 
   phonelog.py add ACTION [--args S] [--rc N] [--detail S]   journal one action
   phonelog.py log [N] [--task T] [--json]                   the newest N entries (default 20)
-  phonelog.py start TASK [--agent NAME] [--force] | end | holder | touch
+  phonelog.py start TASK [--agent NAME] [--model M] [--effort E] [--force] | end | holder | touch
                                                             the holder's lease ends after PA_HOLD_LEASE_MIN (20) min
                                                             without pa27 activity: then anyone may pa27 start (journaled)
   phonelog.py approve ACTION NAME                           the owner, in a terminal: allow ACTION (flash-boot) for NAME
@@ -333,6 +333,8 @@ def cmd_start(a):
         sess = palock.atomic_load_json(SESSIONS, dict)
         prev_since = sess.get(a.task, {}).get('since', now())
         sess[a.task] = {'task': a.task, 'agent': a.agent, 'since': prev_since, 'touched': now(), 'exclusive': bool(a.exclusive)}
+        # AGT-05: optional, for stats only (which model / reasoning effort did the work); kept in the journal too.
+        sess[a.task].update({k: v for k, v in (('model', a.model.strip()), ('effort', a.effort.strip())) if v})
         palock.atomic_save_json(SESSIONS, sess)
 
     detail = None
@@ -350,7 +352,7 @@ def cmd_start(a):
             save(HOLDER, {})
         detail = 'concurrent session (resource-scoped locks active)'
 
-    journal('start', by=me, detail=detail)
+    journal('start', by=me, detail=detail, model=a.model.strip() or None, effort=a.effort.strip() or None)
     others = [f"{v['task']}/{v.get('agent', '?')}" for k, v in active_sessions().items() if k != a.task]
     co = f" (co-active sessions: {', '.join(others)})" if others else ''
     print(f"session registered: {me} [{detail}]{co}. Set PA_ACTOR={me}; end with: pa27 end {a.task}")
@@ -780,6 +782,8 @@ def main():
     p = sp.add_parser('log'); p.add_argument('n', nargs='?', type=int, default=20); p.add_argument('--task')
     p.add_argument('--json', action='store_true'); p.set_defaults(f=cmd_log)
     p = sp.add_parser('start'); p.add_argument('task'); p.add_argument('--agent', default=os.environ.get('PA_AGENT') or getpass.getuser())
+    p.add_argument('--model', default=os.environ.get('PA_MODEL', ''), help='optional, for stats (e.g. claude-opus-5-5)')
+    p.add_argument('--effort', default=os.environ.get('PA_EFFORT', ''), help='optional, for stats (e.g. high)')
     p.add_argument('--exclusive', action='store_true'); p.add_argument('--ttl', type=int, default=600)
     p.add_argument('--force', action='store_true'); p.set_defaults(f=cmd_start)
     p = sp.add_parser('end'); p.add_argument('task', nargs='?', default=''); p.set_defaults(f=cmd_end)
