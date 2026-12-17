@@ -1,14 +1,19 @@
 # Task index
 
-Generated from the task files by `pa tasks` tooling (track.py index) on every state change: do not edit it.
-The task file is the truth. Live view with activity and STALE flags: `pa tasks` (`--all` for done ones).
+Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
+The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (2)
+## doing (1)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
+| [AGT-03](AGT-03.md) | Agent tooling: forwarded actions keep PA_ACTOR, reboot guard for other sessions' temp state, pa27 wording in tool text | AGT-03/claude | tier 2 of 4 | 4/5 (stops concurrent sessions contaminating each other's experiments; every phone action attributed; no copy-paste route to the iOS 16 tool) / 2/5 | none (host tooling and docs; tested in /tmp sandboxes) | no | nothing |
+
+## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-09](GPU-09.md) | Compositor frame pacing: backboardd little-core placement, long single IBs, swap-chain depth, and perf tooling gaps | GPU-09/claude | tier 2 of 4 | 4/5 (the remaining ~7-9% of transition frames at 3+ vsyncs and a ~24 ms median frame at only ~25% GPU busy) / 3/5 | heavy (transition-bench A/B runs, per-thread CPU-cluster telemetry, IB timing) | no | GPU-07 |
-| [AGT-03](AGT-03.md) | Agent tooling: forwarded actions keep PA_ACTOR, reboot guard for other sessions' temp state, pa27 wording in tool text | AGT-03/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## todo (4)
 
