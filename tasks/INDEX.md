@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [GPU-09](GPU-09.md) | Compositor frame pacing: backboardd little-core placement, long single IBs, swap-chain depth, and perf tooling gaps | GPU-09/claude | tier 2 of 4 | 4/5 (the remaining ~7-9% of transition frames at 3+ vsyncs and a ~24 ms median frame at only ~25% GPU busy) / 3/5 | heavy (transition-bench A/B runs, per-thread CPU-cluster telemetry, IB timing) | no | GPU-07 |
-
 ## todo (4)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -18,7 +12,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-02](TEL-02.md) | Kernel physical SIM slot switch (P1), modem RFC 549_38_0.mbn, live SIM unlock, registration, and cellular data/calls | unassigned | tier 2 of 4 | 5/5 (switches Pixel 5 from blank eSIM P2 to the physical SIM tray P1 in-kernel, brings MPSS out of OFFLINE mode with RFC 549_38_0.mbn, and unlocks live SIM PIN, carrier registration, cellular data, and calls on iOS 27.3 D421AP) / 3/5 | heavy (live modem QMI slot switch, RFC staging, SIM PIN unlock, NAS registration, `pdp_ip0` data, and voice/SMS smoke via `pa27`) | yes (explicit approval before backing up `/var/local/fw/rmtfs/*.img`, switching UIM slot / staging `549_38_0.mbn`, plus hands-on SIM PIN unlock and carrier/data/call verification) | TEL-01 |
 
-## done (28)
+## done (29)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -39,6 +33,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-05](GPU-05.md) | Fix iOS 27.3 Maps VectorKit usage=0x1 texture render-target refusal in ImageCopy passes | GPU-05/antigravity | tier 2 of 4 | 4/5 (unblocks VectorKit 128-slice `ImageCopy` atlas/tile passes in iOS 27.3 Apple Maps without failing command buffers) / 2/5 | medium (deploy `HakiosMetal.bundle`, launch `Maps`, verify 0 render-pass refusals and inspect rendered map tiles/overlays via `pa27 shot`) | no (userland `HakiosMetal.bundle` update via `pa27`) | GPU-04 |
 | [GPU-06](GPU-06.md) | Enable AMP big-core UI scheduling, quiet hot-path console/klog traces, and benchmark frame pacing | GPU-06/antigravity | tier 2 of 4 | 5/5 (cuts pre-submit `hid->submit` `p95 82-195 ms` stalls and `10x-100x` wall-vs-CPU thread starvation by pinning UI/CA/defer threads to 2.2/2.4 GHz A76 cores and removing console/klog hot-path serialization) / 3/5 | heavy (A/B `pa27 trace` / swipe benchmarks, sysctl & kernel/plugin tuning, and cold/warm verification on `r27-55`) | no (sysctl / overlay / RAM-boot testing via `pa27`) | GPU-04, KRN-04 |
 | [GPU-07](GPU-07.md) | Mitigate single-ring MercuryPosterExtension GPU contention, IOSurfaceLock waits, and GMU wake hitches | claude | tier 2 of 4 | 4/5 (eliminates 75% GPU ring saturation from background poster rendering during transitions, cuts 27 ms `SpringBoard` `IOSurfaceLock` stalls, and smooths 283 ms GMU slumber wake hitches) / 3/5 | heavy (live Lock/Home/NC/CC transition benchmarks, GPU submit & `surf_coh` telemetry, and GMU slumber/wake profiling on `r27-55`) | no (RAM-boot / `HakiosMetal.bundle` / sysctl testing via `pa27`) | GPU-04 |
+| [GPU-09](GPU-09.md) | Compositor frame pacing: backboardd little-core placement, long single IBs, swap-chain depth, and perf tooling gaps | GPU-09/claude | tier 2 of 4 | 4/5 (the remaining ~7-9% of transition frames at 3+ vsyncs and a ~24 ms median frame at only ~25% GPU busy) / 3/5 | heavy (transition-bench A/B runs, per-thread CPU-cluster telemetry, IB timing) | no | GPU-07 |
 | [KRN-04](KRN-04.md) | Port remaining ios-redfin core platform, power/thermal, watchdog, and diagnostic kernel modules | unassigned | tier 2 of 4 | 4/5 (prevents `watchdogd` panics, restores SM7250 cpufreq/thermals, enables stall/perf diagnostics for Phase 3 & 4) / 3/5 | light (boot + sysctl/telemetry smoke checks via `pa27`) | no | KRN-02, KRN-03 |
 | [NET-01](NET-01.md) | Wi-Fi auto-join on iOS 27.3: rejoin the saved network after boot without the owner tapping it in Settings | unassigned | tier 2 of 4 | 4/5 (Wi-Fi up on every boot gives a second link: `pa27` falls back to it and usb L1's `kern.sweet_usb_reattach` recovery needs it; profiling sessions stop dying with the USB gadget) / 2/5 | light (a few boots, wifid logs, `sysctl kern.sweet_wifi_*`) | no (the network is already saved: the owner joined it by hand on r27-76, 2026-12-16) | nothing |
 | [SYS-01](SYS-01.md) | Port remaining Pixel 5 (SM7250) hardware subsystems from `ios-redfin` (iOS 16) to `ios27-redfin` (iOS 27.3) | SYS-01/antigravity | tier 2 of 4 | 5/5 (brings Pixel 5 iOS 27.3 to hardware parity with `ios-redfin`: sensors/ALS, charger, Wi-Fi, BT, audio, camera, video, cellular, haptics, NFC, Touch ID) / 5/5 | heavy (staged kernel builds, firmware/daemon deployment, and live subsystem verification via `pa27`) | yes (staged hardware checks such as unplugged battery/charger test, Wi-Fi/BT pairing, audio/camera/call/fingerprint tests) | KRN-04, DSP-01, GPU-01, USR-03 |
