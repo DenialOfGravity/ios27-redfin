@@ -50,3 +50,4 @@ Reduce `glass_background_sdf_*` `ir3` instruction count and register pressure on
 - `glass_background_sdf_*` is already predominantly FP16 in AIR/NIR and the 2.3–2.8k `ir3` instruction count / 2–8 wave occupancy is intrinsic to unrolled SDF/blur loops with no practical `air_to_nir` / `ir3` win.
 
 ## Result log
+- 2026-12-17 17:57 GPU-11/antigravity [r27-93 (F3F52735)]: integrated Hydrogen GPU-11 impl (b9699cf -> task/GPU-11): ir3-sched-pressure.patch + 8-bit scratch promote; read learnings hmetal L11-L18, perf L5-L11, display L4-L8; ir3sweep: 203/249 ok, 0 spills (-160), glass_background_sdf waves 2->6 / 4->8 / 8->10-12; next: rebuild hmetal-mesa + format-8 cache seed and A/B on device
