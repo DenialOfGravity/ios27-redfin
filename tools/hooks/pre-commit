@@ -1,5 +1,8 @@
 #!/bin/bash
-# pre-commit (HK-07): a merge finished with git commit after conflicts gets the pre-merge-commit check.
+# pre-commit: secret/PII/private-path scan of the staged changes (AGENTS.md "Keep out of git", AGT-04); then, for a
+# merge finished with git commit after conflicts, the pre-merge-commit check (HK-07).
 GIT_DIR=$(git rev-parse --git-dir) || exit 0
+python3 -I "$(git rev-parse --show-toplevel)/tools/agent/secret-scan.py" --staged ||
+	{ echo "pre-commit: secret-scan.py findings above; nothing was committed." >&2; exit 1; }
 [ -f "$GIT_DIR/MERGE_HEAD" ] || exit 0
 exec "$(dirname "$0")/pre-merge-commit"

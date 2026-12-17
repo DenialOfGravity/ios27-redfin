@@ -152,6 +152,15 @@
 #                             ~/attic/<date> with INDEX.tsv. Report in logs/tidy/. Keep list: tools/agent/tidy-keep.txt
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/pf-env.sh"
+# AGT-04: agent shells (Claude Code Bash, Codex, MCP run_shell) do not keep `export` between tool calls, so PA_ACTOR
+# set once after pa27 start is lost. Inside ~/wt27/<ID>, take the actor from the session pa27 start registered for
+# <ID> ($PF/state/sessions.json = phonelog.py SESSIONS). An explicit PA_ACTOR always wins.
+if [ -z "${PA_ACTOR:-}" ] && [[ $PWD =~ /wt27/([A-Za-z0-9_-]+)(/|$) ]]; then
+	_ag=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],{}).get("agent",""))' \
+		"$PF/state/sessions.json" "${BASH_REMATCH[1]}" 2>/dev/null)
+	[ -n "$_ag" ] && export PA_ACTOR="${BASH_REMATCH[1]}/$_ag"
+	unset _ag
+fi
 T=${T:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)}	# tools/agent in the checkout
 PA_LIB=1 source "$T/phone-agent.sh" || { echo "pa: cannot load phone-agent.sh"; exit 2; }
 [ -n "${PA_ACTOR:-}" ] && PF="$P" P="$P" python3 -I "$T/phonelog.py" touch 2>/dev/null	# the holder's lease: renewed by its own pa27 calls

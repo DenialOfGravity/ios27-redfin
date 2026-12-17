@@ -126,8 +126,12 @@ FORBIDDEN_FLASH_PARTITIONS = (
     "sbl1",
 )
 
+# AGT-04: one simple command ([^;&|\n]); A/B names (abl_a, modem_b: `_` is a word character, so a bare \b after the
+# name never matched them), --slot flags, the boot slot (pa27 flash-boot needs the owner's approval), erase/format
+# (modemst/fsg hold the IMEI and calibration). Mirrors tools/hooks/agent-bash-guard.py.
 _FORBIDDEN_FLASH_RE = re.compile(
-    r"\bfastboot\b.*\b(?:flash\s+(?:" + "|".join(FORBIDDEN_FLASH_PARTITIONS) + r")\b|flashing\s+lock\b|oem\s+lock\b)",
+    r"\bfastboot\b[^;&|\n]*?\b(?:flash\b[^;&|\n]*?\b(?:boot|" + "|".join(FORBIDDEN_FLASH_PARTITIONS) + r")(?:_[ab])?\b"
+    r"|flashing\s+lock\b|oem\s+lock\b|erase\b|format\b)",
     re.IGNORECASE,
 )
 
@@ -629,7 +633,21 @@ def _check_safe_shell(command: str, cwd_path: Path) -> None:
         raise ValueError("command must not be empty")
     if _FORBIDDEN_FLASH_RE.search(command):
         raise ValueError("Blocked: flashing firmware partitions or locking bootloader is forbidden.")
+    why = _bash_guard().check(command)  # AGT-04: same hard rules as local Claude sessions (~/bin/pa, --no-verify, ...)
+    if why:
+        raise ValueError(f"Blocked by tools/hooks/agent-bash-guard.py: {why}")
     # pushes: tools/hooks/pre-push (core.hooksPath) refuses private camera content for every client alike
+
+
+@functools.lru_cache(maxsize=1)
+def _bash_guard():
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[2] / "tools" / "hooks" / "agent-bash-guard.py"
+    spec = importlib.util.spec_from_file_location("agent_bash_guard", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _client_ip(request: Request) -> str:
@@ -969,7 +987,7 @@ def redfin_guide() -> str:
             "Safety:",
             "  Session: pa_run(['start','TASK','--agent','<you>'], task='TASK') + ['snap','--short']; finish: ['learn',...] + ['checkpoint','TASK','...','--state','done|paused'] + ['overlay','drop','TASK'] + ['end','TASK'].",
             "  Never flash ABL/XBL/TZ/modem/firmware or relock bootloader. Pushes checked by tools/hooks/pre-push.",
-            "  Flash only via pa_run(['flash-boot',NAME]) after owner runs `pa approve flash-boot NAME`; never fastboot flash.",
+            "  Flash only via pa_run(['flash-boot',NAME]) after owner runs `pa27 approve flash-boot NAME`; never fastboot flash.",
         ]
     )
     return "\n".join(lines)

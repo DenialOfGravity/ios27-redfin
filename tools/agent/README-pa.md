@@ -1,35 +1,35 @@
 # pa (tools/agent/pa)
 
-The phone agent as a direct command. `pa help` lists everything; `pa help ACTION` shows one action. The one-line list of
+The phone agent as a direct command. `pa27 help` lists everything; `pa27 help ACTION` shows one action. The one-line list of
 every command is in docs/tools.md; this file has the details that don't fit there.
 
-    pa status | pa snap | pa sh CMD | pa put LOCAL REMOTE [MODE] [--kg NOTE] | pa get REMOTE LOCAL
-    pa klog [--tail N] [--grep RE] [--count RE] | pa holder | pa q ACTION | pa <any phone-agent action>
+    pa27 status | pa27 snap | pa27 sh CMD | pa27 put LOCAL REMOTE [MODE] [--kg NOTE] | pa27 get REMOTE LOCAL
+    pa27 klog [--tail N] [--grep RE] [--count RE] | pa27 holder | pa27 q ACTION | pa27 <any phone-agent action>
 
 - Same code as phone-agent.sh (loaded with PA_LIB=1). Screen/boot actions share /tmp/pa-phone.lock with the agent;
   the rest run in parallel.
 - cycle, exp, mon-start/stop, reload, attach, net, net-use, build-apt go through the running agent's queue.
-- `pa put` = `state put --temp`: recorded test install (.st-new, sha check, old -> .st-prev once, mv), managed roots
-  only. `pa revert file:PATH` undoes it, `pa keep KEY --manifest FILE` makes it permanent. `pa state ...` = state.py.
+- `pa27 put` = `state put --temp`: recorded test install (.st-new, sha check, old -> .st-prev once, mv), managed roots
+  only. `pa27 revert file:PATH` undoes it, `pa27 keep KEY --manifest FILE` makes it permanent. `pa27 state ...` = state.py.
 - Locks (`HK-05`, `tools/agent/palock.py`, `/tmp/pa-locks/`): ordered resource-scoped `flock`s (`train`, `perf`,
-  `screen`, `state`, `daemon-<name>`, `pmem-klog`, plus crash-safe `want-train`/`want-perf` barriers). `pa start TASK`
-  registers a concurrent session (`pa start TASK --exclusive` or `pa lease acquire` for temporary exclusive control);
-  `pa run --class ... -- CMD` holds a resource lock across multi-step sequences; `pa overlay`, `pa train`, and `pa test`
+  `screen`, `state`, `daemon-<name>`, `pmem-klog`, plus crash-safe `want-train`/`want-perf` barriers). `pa27 start TASK`
+  registers a concurrent session (`pa27 start TASK --exclusive` or `pa27 lease acquire` for temporary exclusive control);
+  `pa27 run --class ... -- CMD` holds a resource lock across multi-step sequences; `pa27 overlay`, `pa27 train`, and `pa27 test`
   let multiple agents deploy overlays/trains and capture partitioned test outputs simultaneously.
-- Journal and checked boots (phonelog.py): `pa log`, `pa note`, `pa flashed`; `pa boot`/`cycle` verify the kernel by
-  kern.uuid, the agent re-checks whenever iOS reappears, `pa snap` prints the result first. See `pa help start`.
+- Journal and checked boots (phonelog.py): `pa27 log`, `pa27 note`, `pa27 flashed`; `pa27 boot`/`cycle` verify the kernel by
+  kern.uuid, the agent re-checks whenever iOS reappears, `pa27 snap` prints the result first. See `pa27 help start`.
 - Installed as `~/bin/pa27` (symlink to `tools/agent/pa` in `~/ios27-redfin`, which stays on `main`). Runs natively inside WSL/Linux (`PA_MAX_LINES` output cap applies automatically when stdout is non-TTY and not piped/redirected).
-- `pa wake` (final 2026-11-19): no input within 15 s of a backboardd start (its pid's line in the hm starts file;
+- `pa27 wake` (final 2026-11-19): no input within 15 s of a backboardd start (its pid's line in the hm starts file;
   PA_WAKE_BBD_QUIET=N changes it), since an early touch leaves SpringBoard hanging the screen; after the wake it checks
   kern.sweet_fb_frames moves within 3 s of a no-op swipe (an idle screen draws nothing), else one real power off/on (key 0, pause, key 0) and checks again;
   "WAKE FAILED: frames still not moving" = the screen is stuck.
-- `pa shot` reads through /var/local/bin/pmemsnap when it is installed (re-reads the black runs a ~1 s /dev/pmem read
+- `pa27 shot` reads through /var/local/bin/pmemsnap when it is installed (re-reads the black runs a ~1 s /dev/pmem read
   of a slot redrawn every frame produces; PA_SHOT_PLAIN=1 = the plain file-server read).
-- `pa snap [--drift]` reads the sysctls listed in pa-snap.sysctls and shows temp overrides + the last state diff counts.
+- `pa27 snap [--drift]` reads the sysctls listed in pa-snap.sysctls and shows temp overrides + the last state diff counts.
   Its first lines are the Metal driver per process: `FALLBACK: NAME -> SweetMetal2 for AGE: REASON` for each process
   the hakios-metal dispatcher tripped, or `metal: all on hm`.
 - `pa fallback [clear PROC...|clear all|test PROC]` (ws-hm-fallback, 2026-11-19): the dispatcher's trip markers with
-  their reasons (MARKER.why, /var/local/hmetal/trips/NAME.why), the hm build (from the journal's `pa put` lines), fallback.log.
+  their reasons (MARKER.why, /var/local/hmetal/trips/NAME.why), the hm build (from the journal's `pa27 put` lines), fallback.log.
   `clear` deletes the trip marker (the owner allows clearing to return to the newest driver) and restarts the process
   once on purpose. `test PROC` arms /var/local/hmetal/trip-test: the next start trips with reason "test".
   Deliberate restarts (`sweetctl kill NAME`, render, respring) are not counted toward a trip: sweetctl notes them in
@@ -58,7 +58,7 @@ every command is in docs/tools.md; this file has the details that don't fit ther
   Same classes as pa trace (0x21/0xa6, 0x31), -m 8M events, ~9-22 MB/s (hands1: ~20 MB/s while busy). --pull auto = keep everything on the
   phone and pull after the stop when /private/var has room (no ssh copies during the session), else pull + delete each
   chunk while the next records. Pull ~30 MB/s (~60 s for 180 s).
-- Screenshots: every --shots s the `pa shot` path (64 bytes of VIG0 registers, fb-shot.py --where, the scanout surface
+- Screenshots: every --shots s the `pa27 shot` path (64 bytes of VIG0 registers, fb-shot.py --where, the scanout surface
   from /dev/pmem; read-only) -> shots/NNN.png + .thumb.jpg; PC times in shots.tsv, mapped to trace time through the
   ssh clock probe and each chunk's wall clock. UBWC-compressed scanout (xnu 1111 path) gives no image ("ubwc" rows).
 - Kernel log: the sweetmon copy (logs/mon/klog-*.txt) cut to the window; the ring (`klog`) if sweetmon isn't running.

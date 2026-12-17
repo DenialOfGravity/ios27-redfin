@@ -31,7 +31,9 @@ FORBIDDEN_PATH_RE = re.compile(
     r'|^phone/(?:appleid|sweetstore|installd)/'
     r'|(?:^|/)(?:sweetfpdecrypt\.c|sweetadhocsign\.m|sweetipa\.m|ipainstall\.m|ipainstall-ents\.plist|org\.iosonpixel\.sweetipad\.plist)$'
     r'|^tasks/STR-\d+\.md$'
-    r'|^docs/learnings/(?:accounts|apsd|codesign|fairplay|ipatool|store)\.md$',
+    r'|^docs/learnings/(?:accounts|apsd|codesign|fairplay|ipatool|store)\.md$'
+    # AGT-04: Qualcomm firmware (MBN/MDT and split .bNN parts) and rmtfs/EFS images (IMEI, calibration)
+    r'|\.(?:mbn|mdt|b\d\d)$|(?:^|/)(?:modemst[12]|fsg|fsc|persist|efs\w*)\.img$',
     re.I,
 )
 
