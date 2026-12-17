@@ -259,18 +259,36 @@ def dump_times(rows, span_us):
     return out
 
 
-KLOG_HZ = 19.2e6            # klog [s] = mach absolute / 19.2 MHz (the replay's T0 is mach absolute)
+KLOG_HZ_TB24 = 24.0e6       # tb24=1 (iOS 27.3): mach_absolute_time() and DSP-02+ klog [s] run at 24 MHz
+KLOG_HZ_RAW = 19.2e6        # tb24=0 (iOS 16 / raw CNTPCT): 19.2 MHz
+KLOG_HZ = KLOG_HZ_TB24
 LAUNCH_TOL_S = 1.5
+
+
+def detect_klog_hz(klog, t0_abs, line_ts=None):
+    """Pick 24 MHz (tb24=1) vs 19.2 MHz (tb24=0) for converting SWEET REPLAY T0 (mach_absolute_time) to klog [s]."""
+    if line_ts is not None and line_ts > 10.0 and t0_abs > 0:
+        e24 = abs(t0_abs / KLOG_HZ_TB24 - line_ts)
+        e192 = abs(t0_abs / KLOG_HZ_RAW - line_ts)
+        if min(e24, e192) <= 3.0 and abs(e24 - e192) > 2.0:
+            return KLOG_HZ_TB24 if e24 <= e192 else KLOG_HZ_RAW
+    if 'tb24=0' in klog:
+        return KLOG_HZ_RAW
+    if 'tb24=1' in klog:
+        return KLOG_HZ_TB24
+    return KLOG_HZ
 
 
 def fidelity(h, klog):
     """('ok' | 'diverged', cut s from T0 or None, launches seen): each launch of the session matched in order within
     LAUNCH_TOL_S of its time; the first one missing (or an app of the session launched when none was due) makes the
     run diverge from the start of the segment before it: the earlier phases still count, the rest is 'diverged'"""
-    m = re.search(r'SWEET REPLAY: start \d+ samples T0 (\d+)', klog)
+    m = re.search(r'^(?:\[\s*([\d.]+)\]\s*)?.*SWEET REPLAY: start \d+ samples T0 (\d+)', klog, re.M)
     if not m:
         return 'no-start', None, []
-    t0 = int(m.group(1)) / KLOG_HZ
+    t0_abs = int(m.group(2))
+    line_ts = float(m.group(1)) if m.group(1) else None
+    t0 = t0_abs / detect_klog_hz(klog, t0_abs, line_ts)
     names = {n for _, n in h.get('launches', [])} | {x for x in h.get('warm', '-').split() if x != '-'}
     got = [(float(mm.group(1)) - t0, mm.group(2)) for mm in
            re.finditer(r'^\[\s*([\d.]+)\]\s*exec (\S+)\s*$', klog, re.M) if mm.group(2) in names]
