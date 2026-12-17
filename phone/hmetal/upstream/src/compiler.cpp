@@ -3251,6 +3251,9 @@ bool stageManifestRead(const std::string& path, StageManifest* m) {
     cacheWritesDrain();   // (redfin hm-int5) HM_CACHE_WRITE_ASYNC: this process's own writes first
     std::string data;
     if (!readFile(path, &data)) return false;
+    return comp::stageManifestParse(data, m);
+}
+bool comp::stageManifestParse(const std::string& data, StageManifest* m) {
     CacheReader r{reinterpret_cast<const uint8_t*>(data.data()), reinterpret_cast<const uint8_t*>(data.data()) + data.size()};
     if (r.u32() != kManifestMagic) return false;
     m->key = r.str();
@@ -3268,6 +3271,11 @@ bool stageManifestRead(const std::string& path, StageManifest* m) {
         m->known.binding = r.u32();
         const std::string b = r.str();
         m->known.bytes.assign(b.begin(), b.end());
+        if (r.ok && r.p != r.end) {   // (GPU-09) the fold mask
+            if (r.u32() != kManifestFoldTag) return false;
+            const std::string f = r.str();
+            m->known.fold.assign(f.begin(), f.end());
+        }
     }
     return r.ok && r.p == r.end;
 }

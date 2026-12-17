@@ -411,6 +411,13 @@ void stageManifestSave(const std::string& name, const void* bitcode, size_t size
     if (known != nullptr) {
         w.u32(known->binding);
         w.str(std::string(known->bytes.begin(), known->bytes.end()));
+        // (GPU-09) the fold mask: a stage specialised with one (hakios_metal_program_specialize's control/read mask) is
+        // named by the folded bytes alone (stageCacheName), so without it a host or the pre-warm files it under a name
+        // the phone never looks up. Readers before GPU-09 refuse a manifest with it (they check the end).
+        if (!known->fold.empty()) {
+            w.u32(kManifestFoldTag);
+            w.str(std::string(known->fold.begin(), known->fold.end()));
+        }
     }
     writeFileAtomically(d + "/src" + name.substr(0, name.size() - 6) + ".src", w.out);
 }
@@ -422,14 +429,20 @@ void stageManifestSave(const std::string& name, const void* bitcode, size_t size
 // 421 stages the compositor read from disk in a warm trace had one: a key change would have compiled the other 380 on the
 // phone, in the draw. One access() per disk hit (a disk hit happens once per stage and process: the memo answers after).
 bool manifestBackfillOn() { return envOn("HM_CACHE_MANIFEST_BACKFILL", true); }
-bool stageManifestPresent(const std::string& name) {
+bool stageManifestPresent(const std::string& name, const KnownBuffer* known) {
     const char* dir = getenv("HAKIOS_METAL_CACHE");
     if (dir == nullptr || dir[0] == 0 || name.size() < 7) return true;   // (nowhere to write one: as if present)
-    return access((std::string(dir) + "/src" + name.substr(0, name.size() - 6) + ".src").c_str(), F_OK) == 0;
+    const std::string path = std::string(dir) + "/src" + name.substr(0, name.size() - 6) + ".src";
+    if (known == nullptr || known->fold.empty()) return access(path.c_str(), F_OK) == 0;
+    // a specialisation with a fold mask: present only with the mask in it (manifests before GPU-09 lack it)
+    std::string data;
+    if (!readFile(path, &data)) return false;
+    StageManifest m;
+    return stageManifestParse(data, &m) && m.known.fold == known->fold;
 }
 void stageManifestBackfill(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants,
                            uint32_t iboBase, const KnownBuffer* known) {
-    if (!manifestOn() || !manifestBackfillOn() || stageManifestPresent(name)) return;
+    if (!manifestOn() || !manifestBackfillOn() || stageManifestPresent(name, known)) return;
     totalsAdd(12, 1);
     if (!cacheWriteAsyncOn()) {
         stageManifestSave(name, bitcode, size, constants, iboBase, known);
@@ -438,7 +451,7 @@ void stageManifestBackfill(const std::string& name, const void* bitcode, size_t 
     auto bc = std::make_shared<std::string>(static_cast<const char*>(bitcode), size);
     std::shared_ptr<KnownBuffer> kb = known != nullptr ? std::make_shared<KnownBuffer>(*known) : nullptr;
     cacheWriteLater([name, bc, constants, iboBase, kb] {
-        if (!stageManifestPresent(name)) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get());
+        if (!stageManifestPresent(name, kb.get())) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get());
     });
 }
 
