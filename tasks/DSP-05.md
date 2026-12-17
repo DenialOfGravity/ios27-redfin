@@ -79,3 +79,4 @@ and `dasd` quiet and no APFS allocation-retry storm. Record an idle baseline tha
 - Silencing `locationd` breaks Wi-Fi/cellular location or Find My style services the owner relies on.
 
 ## Result log
+- 2026-12-18 00:55 DSP-05/claude [r27-94 (3B92408D)]: opened (no code yet): read learnings userland L4/L6/L7, apfs L1, perf L12, tooling L7, ios16 none relevant. Recorded stability L1 (verified (driver) by the lastlog register dump plus objdump: telemetry -> OSKext::foreachKextInBacktrace NULL gLoadedKextSummaries panic on r27-94, the cause of GPU-14's unexplained 20:00 drop), tooling L20 (crashdump vs lastlog.sh), userland L8 (locationd spin back at 98% with cellular up, pstack+a2s), and apfs L2 (the no-free-run lines are halving retries). Read-only phone use: snap, ps, pstack/a2s locationd, lastlog.sh. Left on phone: none. next: whoever takes it starts at step 1 (OSKext NULL guard + cycle)
