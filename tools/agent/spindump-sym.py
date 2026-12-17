@@ -3,20 +3,71 @@
 
 The phone's spindump (/usr/sbin/spindump PROC SECS MS -o FILE) samples every process's user + kernel stacks but
 prints shared-cache frames as `??? (QuartzCore + 2651160) [0x19a39f418]`: the device has no local symbols. This
-rewrites them as `CA::Render::... + 28 (QuartzCore + 2651160)` using the dyld shared cache on the PC
-(~/redfin-work/dsc, the phone's iOS 16.7 cache; per-image symbol tables from `ipsw dyld macho IMG --symbols`, cached
-in PF/work/syms/), and kernel frames `__kernel__ + OFF` from the kernel Mach-O (--kernel builds/xnu/<dir>, default:
+rewrites them as `CA::Render::... + 28 (QuartzCore + 2651160)` using the iOS 27.3 dyld shared cache on the PC
+(~/redfin27-work/dsc/dyld_shared_cache_arm64e or $DSC; per-image symbol tables from `ipsw dyld macho IMG --symbols`,
+cached in PF/work/syms/), and kernel frames `__kernel__ + OFF` from the kernel Mach-O (--kernel builds/xnu/<dir>, default:
 the last-booted image's kernel). Images outside the cache (backboardd, app binaries) stay as they are.
 --top N adds a summary: for the focus process, the N heaviest leaf frames of threads that were not idle.
 
   python3 tools/agent/spindump-sym.py logs/research/mtltrace/sd2.spindump.txt -o sd2.sym.txt --top 25
 """
-import argparse, bisect, gzip, os, re, subprocess, sys, collections
+import argparse, bisect, gzip, os, re, shutil, subprocess, sys, collections
 
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.realpath(__file__)))
 from pf_env import get_pf
 PF = get_pf()
-DSC = os.environ.get('DSC', os.path.expanduser('~/redfin-work/dsc/dyld_shared_cache_arm64'))
+
+
+def default_dsc(env=None, home=None):
+    env = os.environ if env is None else env
+    home = os.path.expanduser('~') if home is None else home
+    if env.get('DSC'):
+        return os.path.expanduser(env['DSC'])
+    cands = (
+        os.path.join(home, 'redfin27-work/dsc/dyld_shared_cache_arm64e'),
+        os.path.join(home, 'redfin27-work/dsc27/dyld_shared_cache_arm64e'),
+        os.path.join(home, 'redfin27-work/mnt-cryptex/root/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e'),
+        os.path.join(home, 'redfin27-work/mnt-cryptex/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64e'),
+    )
+    for cand in cands:
+        if os.path.exists(cand):
+            return cand
+    return cands[0]
+
+
+def default_ipsw(env=None, home=None):
+    env = os.environ if env is None else env
+    home = os.path.expanduser('~') if home is None else home
+    if env.get('IPSW'):
+        return os.path.expanduser(env['IPSW'])
+    found = shutil.which('ipsw')
+    if found:
+        return found
+    for cand in (
+        os.path.join(home, 'redfin27-build/toolchain/bin/ipsw'),
+        os.path.join(home, 'redfin-build/toolchain/bin/ipsw'),
+    ):
+        if os.path.exists(cand):
+            return cand
+    return 'ipsw'
+
+
+def default_macho_dirs(pf=PF):
+    out = []
+    for sub in ('builds/hmetal-mesa', 'builds/hmetal'):
+        base = os.path.join(pf, sub)
+        if os.path.isdir(base):
+            cands = sorted(
+                (os.path.getmtime(os.path.join(base, d)), os.path.join(base, d))
+                for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))
+            )
+            if cands:
+                out.append(cands[-1][1])
+    return out
+
+
+DSC = default_dsc()
+IPSW = default_ipsw()
 SYMDIR = os.path.join(PF, 'work', 'syms')
 FRAME = re.compile(r'\?\?\? \((?P<img>[^()]+?) \+ (?P<off>\d+)\) \[(?P<addr>0x[0-9a-f]+)\]')
 IDLE = re.compile(r'mach_msg|__psynch_cvwait|__workq_kernreturn|__semwait|kevent|__select|__ulock_wait|thread_suspend'
@@ -42,7 +93,7 @@ def image_table(img, cache={}):
     os.makedirs(SYMDIR, exist_ok=True)
     f = os.path.join(SYMDIR, re.sub(r'[^A-Za-z0-9._+-]', '_', img) + '.txt')
     if not os.path.exists(f):
-        r = subprocess.run(['ipsw', 'dyld', 'macho', DSC, img, '--symbols'], capture_output=True, text=True)
+        r = subprocess.run([IPSW, 'dyld', 'macho', DSC, img, '--symbols'], capture_output=True, text=True)
         open(f, 'w').write(r.stdout)
     ents = []
     for line in open(f, errors='replace'):
@@ -125,14 +176,14 @@ def main():
     ap.add_argument('--kernel', help='kernel build dir (default: the last-booted image\'s)')
     ap.add_argument('--top', type=int, default=0)
     ap.add_argument('--macho-dir', action='append', default=[],
-                    help='where to find images outside the shared cache by file name (default: the hm-int14 build)')
+                    help='where to find images outside the shared cache by file name (default: latest builds/hmetal-mesa/)')
     a = ap.parse_args()
     text = open(a.report, errors='replace').read()
     m = re.search(r'slide (0x[0-9a-f]+)', text)
     slide = int(m.group(1), 16) if m else 0
     kdir = a.kernel or last_kernel_dir()
     ktab, kbase = kernel_table(kdir) if kdir else (None, 0)
-    dirs = a.macho_dir or [os.path.join(PF, 'builds/hmetal/ws-hm-int14-3a027e8')]
+    dirs = a.macho_dir or default_macho_dirs(PF)
 
     def sub(mm):
         img, off, addr = mm.group('img'), int(mm.group('off')), int(mm.group('addr'), 16)

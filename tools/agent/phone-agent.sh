@@ -20,27 +20,27 @@
 #   adb-to-fastboot            TWRP: adb reboot bootloader
 #   fb-info                    fastboot getvar of a few read-only variables (no writes)
 #   fb-reboot-bootloader       fastboot reboot bootloader (from the bootloader or fastbootd; no flashing)
-#   files VERB ARGS            tools/flame-files.py VERB ARGS   (VERB: put get mkdir read chmod link)
+#   files VERB ARGS            (retired on ios27-redfin; use pa27 put/get or /var/local/bin/pmem-dump over SSH)
 #   poke TEXT                  tools/flame-cmd.py TEXT          (the phone's command server)
-#   install-audio NAME         tools/redfin-install-audio.sh NAME
+#   install-audio NAME         (legacy iOS 16 helper; use state apply / pa27 overlay on ios27-redfin)
 #   fpsbench [LABEL [PA]]     touch-driven UI benchmark (tools/agent/redfin-fpsbench.sh v3) -> one row, logs/fpsbench2.tsv; ≤560 s (TEMP gate)
 #   klog [PA]                  the kernel log ring -> logs/klog.txt (tools/agent/klog.py)
 #   flash-boot NAME            flash NAME to the current boot slot (the fallback a power press boots and the base new
 #                              images build on), then reboot into it and verify. Needs the owner's approval first:
 #                              the owner types  pa27 approve flash-boot NAME  in a terminal (once, 30 min)
 #   twrp-pull                  TWRP: /vendor mounted read-only, ADSP + amplifier firmware and the audio
-#                              configuration copied to ios-redfin-tree/ios-redfin/recon/fw-adsp
+#                              configuration copied to $P/recon/fw-adsp
 #   twrp-pull-sensors          TWRP: /vendor/etc/sensors, /vendor/dsp, /vendor/etc/acdbdata and /sys/devices/soc0 (read
-#                              only) to ios-redfin-tree/ios-redfin/recon/fw-adsp/sensors-*.tar
+#                              only) to $P/recon/fw-adsp/sensors-*.tar
 #   twrp-pull-camera           TWRP: listings of /vendor/lib64/camera and /vendor/etc/camera, and copies (read only) of the
 #                              sensor module files (*sensormodule*) and any actuator/OIS/EEPROM/flash files, /vendor/etc/camera,
 #                              and the live DT's camera nodes (qcom,cam-sensor@N, qcom,actuator@N, qcom,ois@N, qcom,eeprom@N,
-#                              qcom,camera-flash@N), to ios-redfin-tree/ios-redfin/recon/camera. (On redfin the actuator, OIS
+#                              qcom,camera-flash@N), to $P/recon/camera. (On redfin the actuator, OIS
 #                              and EEPROM data are inside the sensormodule files: tools/redfin-camsensor.py -a.)
 #   twrp-pull-qol              TWRP: BT firmware (crbtfw/crnv), CS35L41/rt5514 firmware, /vendor/etc/bluetooth + audio xml,
-#                              the persist partition (sensor/camera/audio calibration), camera com.qti.tuned, BT DT nodes -> recon/fw-qol
-#   twrp-pull-venus            TWRP: /vendor/firmware/venus.mdt + venus.b0* (read only) -> recon/fw/venus
-#   twrp-pull-ipa              TWRP: /vendor/firmware/ipa_fws.* (read only) -> recon/fw/ipa
+#                              the persist partition (sensor/camera/audio calibration), camera com.qti.tuned, BT DT nodes -> $P/recon/fw-qol
+#   twrp-pull-venus            TWRP: /vendor/firmware/venus.mdt + venus.b0* (read only) -> $P/recon/fw/venus
+#   twrp-pull-ipa              TWRP: /vendor/firmware/ipa_fws.* (read only) -> $P/recon/fw/ipa
 #   twrp-pull-log              TWRP: the last 8 MiB of userdata (holds the persistent kernel log; read only) -> logs/sweetlog-<time>.bin
 #   twrp-sh CMD                TWRP: adb shell CMD (timeout TWRP_SH_TIMEOUT s, default 120). Read-only use only: never mount
 #                              userdata/metadata, never wipe/format/write a partition; scratch in /tmp
@@ -630,25 +630,33 @@ run_action() {	# one request line
 	fb-info) for v in product current-slot is-userspace battery-voltage battery-soc-ok off-mode-charge unlocked; do timeout 10 "$FB" getvar $v 2>&1 | grep -v -E '^(Finished|Total time)'; done;;
 	fb-reboot-bootloader) timeout 30 "$FB" reboot bootloader;;
 	files)
+		if [ ! -f "$REPO/tools/flame-files.py" ]; then
+			echo "files: tools/flame-files.py is retired on ios27-redfin; use pa27 put/get or /var/local/bin/pmem-dump over SSH" >&2
+			return 1
+		fi
 		read -r verb args <<<"$rest"
 		case $verb in put|get|mkdir|read|chmod|link) ;; *) echo "verb not allowed"; return 1;; esac
 		# shellcheck disable=SC2086
 		(cd "$REPO" && timeout 300 python3 -I tools/flame-files.py "$verb" $args);;
 	poke) (cd "$REPO" && timeout 30 python3 -I tools/flame-cmd.py --wait "${PA_POKE_WAIT:-3}" "$rest");;
 	install-audio)
+		if [ ! -f "$REPO/tools/redfin-install-audio.sh" ]; then
+			echo "install-audio: tools/redfin-install-audio.sh is retired on ios27-redfin; use pa27 state apply / overlay" >&2
+			return 1
+		fi
 		ok_name "$rest" || { echo "bad name"; return 1; }
 		(cd "$REPO" && timeout 300 bash tools/redfin-install-audio.sh "$P/$rest");;
 	fpsbench) read -r l pa <<<"$rest"; REPO=$REPO timeout 560 bash "$T/redfin-fpsbench.sh" "${l:-run}" ${pa:-};;
 	klog) (cd "$REPO" && timeout 300 python3 "$T/klog.py" $rest);;
 	twrp-pull)
-		local dst=$P/ios-redfin-tree/ios-redfin/recon/fw-adsp
+		local dst=$P/recon/fw-adsp
 		mkdir -p "$dst"
 		timeout 30 "$ADB" shell 'mount | grep -q " /vendor " || mount -o ro /vendor' ; timeout 10 "$ADB" shell 'mount | grep " /vendor "'
 		timeout 120 "$ADB" exec-out 'cd /vendor/firmware && ls adsp* *cs35l41* *.jsn 2>/dev/null | xargs tar cf -' > "$dst/adsp-fw.tar"
 		timeout 60 "$ADB" exec-out 'cd /vendor/etc && ls mixer_paths*.xml audio_platform_info*.xml audio_policy*.xml 2>/dev/null | xargs tar cf -' > "$dst/audio-etc.tar"
 		ls -la "$dst"; tar tvf "$dst/adsp-fw.tar" | head -40; tar tvf "$dst/audio-etc.tar";;
 	twrp-pull-sensors)
-		local dst=$P/ios-redfin-tree/ios-redfin/recon/fw-adsp
+		local dst=$P/recon/fw-adsp
 		mkdir -p "$dst"
 		timeout 30 "$ADB" shell 'mount | grep -q " /vendor " || mount -o ro /vendor'
 		timeout 120 "$ADB" exec-out 'cd /vendor/etc && tar cf - sensors' > "$dst/sensors-etc.tar"
@@ -657,7 +665,7 @@ run_action() {	# one request line
 		timeout 60 "$ADB" exec-out 'cd /sys/devices/soc0 && for f in *; do [ -f "$f" ] && echo "$f=$(cat $f 2>/dev/null)"; done' > "$dst/soc0.txt"
 		ls -la "$dst"; tar tf "$dst/sensors-etc.tar" | head -20; tar tf "$dst/sensors-etc.tar" | wc -l; cat "$dst/soc0.txt";;
 	twrp-pull-camera)
-		local dst=$P/ios-redfin-tree/ios-redfin/recon/camera
+		local dst=$P/recon/camera
 		mkdir -p "$dst"
 		timeout 30 "$ADB" -d shell 'mount | grep -q " /vendor " || mount -o ro /vendor'
 		timeout 60 "$ADB" -d exec-out 'ls -laR /vendor/lib64/camera /vendor/lib/camera /vendor/etc/camera 2>&1' > "$dst/listing.txt"
@@ -667,7 +675,7 @@ run_action() {	# one request line
 		ls -la "$dst"; tar tf "$dst/sensormodules.tar" | head -40; tar tf "$dst/dt-camera-nodes.tar" | grep -c . ; wc -l "$dst/listing.txt";;
 	twrp-pull-qol)
 		# everything the QoL workstreams still need, read only, in one TWRP session -> recon/fw-qol
-		local dst=$P/ios-redfin-tree/ios-redfin/recon/fw-qol
+		local dst=$P/recon/fw-qol
 		mkdir -p "$dst"
 		timeout 30 "$ADB" -d shell 'mount | grep -q " /vendor " || mount -o ro /vendor'
 		timeout 30 "$ADB" -d shell 'mkdir -p /mnt/vendor/persist; mount | grep -q " /mnt/vendor/persist " || mount -o ro /dev/block/by-name/persist /mnt/vendor/persist' ; timeout 10 "$ADB" -d shell 'mount | grep -E " /vendor | /mnt/vendor/persist "'
@@ -680,14 +688,14 @@ run_action() {	# one request line
 		ls -la "$dst"; for t in "$dst"/*.tar; do echo "== $t"; tar tvf "$t" | head -30; done; cat "$dst/listing.txt";;
 	twrp-pull-venus)
 		# Venus (video) firmware, read only -> recon/fw/venus (never into git)
-		local dst=$P/ios-redfin-tree/ios-redfin/recon/fw/venus
+		local dst=$P/recon/fw/venus
 		mkdir -p "$dst"
 		timeout 30 "$ADB" -d shell 'mount | grep -q " /vendor " || mount -o ro /vendor'
 		timeout 120 "$ADB" -d exec-out 'cd /vendor/firmware && tar cf - venus.mdt venus.b0* 2>/dev/null' > "$dst/venus.tar"
 		(cd "$dst" && tar xf venus.tar && ls -la && sha256sum venus.mdt venus.b0* | cut -c1-16);;
 	twrp-pull-ipa)
 		# IPA firmware (cellular data), read only -> recon/fw/ipa (never into git)
-		local dst=$P/ios-redfin-tree/ios-redfin/recon/fw/ipa
+		local dst=$P/recon/fw/ipa
 		mkdir -p "$dst"
 		timeout 30 "$ADB" -d shell 'mount | grep -q " /vendor " || mount -o ro /vendor'
 		timeout 120 "$ADB" -d exec-out 'cd /vendor/firmware && tar cf - ipa_fws.* 2>/dev/null' > "$dst/ipa.tar"
@@ -747,9 +755,11 @@ run_action() {	# one request line
 		timeout 900 "${PSSH[@]}" "cat $src" > "$d.part"
 		got=$(stat -c %s "$d.part")
 		if [ "$got" != "$size" ]; then
-			echo "ssh gave $got of $size bytes: file server instead"
-			(cd "$REPO" && timeout 900 python3 -I tools/flame-files.py get "$src" "$d.part")
-			got=$(stat -c %s "$d.part")
+			if [ -f "$REPO/tools/flame-files.py" ]; then
+				echo "ssh gave $got of $size bytes: file server instead"
+				(cd "$REPO" && timeout 900 python3 -I tools/flame-files.py get "$src" "$d.part")
+				got=$(stat -c %s "$d.part")
+			fi
 			[ "$got" = "$size" ] || { echo "pull failed: $got of $size bytes"; return 1; }
 		fi
 		t1=$(date +%s.%N)
