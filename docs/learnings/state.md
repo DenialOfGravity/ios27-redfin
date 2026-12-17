@@ -17,3 +17,4 @@ Evidence: task/SYS-03; state.py --manifest wt diff: no drift on r27-70
 ### L4 · 2026-12-16 12:48 · SYS-03/claude · r27-73 (002308F4) · observed
 pa cycle (and exp, mon-start, reload, ...) is FORWARDed to the running phone-agent.sh, i.e. main's checkout and main's environment: a worktree's tools/agent/mkimage.py edits and env vars (MKIMAGE_ADT_*) are silently not used. For worktree image changes run the worktree's mkimage.py directly (P=PF=~/ios27-redfin-data REPO=$PWD python3 -I tools/agent/mkimage.py NAME KDIR BASE), then pa to-fastboot + pa boot NAME.
 Evidence: r27-72 (cycle, no ADT edit) vs r27-73 (direct mkimage, README 'ADT edit /product/camera flash=1')
+- confirmed 2026-12-17 01:17 by AGT-03/claude on r27-84 (FFA23322)
