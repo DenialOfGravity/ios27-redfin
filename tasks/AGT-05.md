@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | AGT-05/claude |
 | Branch | `task/AGT-05` (worktree `~/wt27/AGT-05`) |
 | Priority | tier 3 of 4 |
@@ -55,3 +55,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 
 ## Result log
 - 2026-12-17 14:56 AGT-05/claude [r27-88 (F67B3C99)]: starting: read tooling L12, L14, L16 (L16: agent shells don't keep PA_ACTOR, the local half of this fix); committed task/AGT-05 (92bca3c): MCP pa_run actor from sessions.json, pa27 start --model/--effort, AGENTS.md read-only raw ssh rule; host tests pass
+- 2026-12-17 14:56 AGT-05/claude [r27-88 (F67B3C99)]: merged: task/AGT-05 (92bca3c) into main (70725cd). verified (host): test_hk05 11/11, test_agt03, guard 35/35, full server import maps TEL-02 -> TEL-02/gemini. Live for remote agents after redfin27-mcp restart (not done: TEL-02/gemini session is open).
