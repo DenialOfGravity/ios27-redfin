@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | AGT-07/gemini |
 | Branch | `task/AGT-07` (worktree `~/wt27/AGT-07`) |
 | Priority | tier 3 of 4 |
 | Value / complexity | 4/5 (fixes broken `RedwoodAudio` restarts, `tb24` timing skew in trace/replay scripts, unsymbolicated `tsample`/crash stacks, empty `[sysctl_expect]` checks, and unknown boot-slot fallback) / 2/5 |
@@ -49,3 +49,4 @@ Align `state/redfin.toml`, `tools/agent/`, and `phone/` cleanly with iOS 27.3 (`
 - Cold non-fastboot testing reveals missing SM7250 QMP USB3 PHY / `QSCRATCH_GENERAL_CFG` init in `sweet_usb.c` (split into a dedicated kernel fix before flashing).
 
 ## Result log
+- 2026-12-17 18:01 AGT-07/gemini [r27-93 (F3F52735)]: starting: created ~/wt27/AGT-07 on task/AGT-07; read learnings tooling L1-L19, state L1-L5, perf L1-L11, usb L1-L4 (+ ios16/usb L2-L4); next: audit host-only iOS 16 debt in state/redfin.toml and tools/agent/ (daemons, sysctl_expect, tb24 clocks, DSC symbolication, repo/recon paths) without touching the phone
