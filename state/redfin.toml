@@ -5,16 +5,16 @@ device = "redfin"
 ios = "27.3 (24C69)"
 adopted = "2026-12-15T22:02:48Z"
 from_dump = "state/snapshots/2026-12-15T2202Z-adopt.dump"
-note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown\" entry (builds/ios27-userland); SYS-03 adopted the SYS-01 firmware trees (hashes only), RedwoodAudio/bluetool/SweetHaptics and the r27-70 baseline, then r27-73 (haptics AHS notifier, camera-flash ADT); GPU-09 r27-76 (big-core rebal hold/pull, CPU busy meter); DSP-02 r27-88 (default 90 Hz display + measured INTF1 TimingElements, scangate_mode=3, SweetFPS.dylib, GPU-09 HakiosMetal.bundle, tb24 klog ts)"
+note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown\" entry (builds/ios27-userland); SYS-03 adopted the SYS-01 firmware trees (hashes only), RedwoodAudio/bluetool/SweetHaptics and the r27-70 baseline, then r27-73 (haptics AHS notifier, camera-flash ADT); GPU-09 r27-76 (big-core rebal hold/pull, CPU busy meter); DSP-02 r27-88 (default 90 Hz display + measured INTF1 TimingElements, scangate_mode=3, SweetFPS.dylib, GPU-09 HakiosMetal.bundle, tb24 klog ts); TEL-02 r27-91 (kernel P1 SIM slot switch, 549_38_0.mbn RFC, single-SIM CommCenter supportsGemini/supportsDataSubscriptionController=0)"
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-88"
-base = "r27-87"
-kernel_dir = "builds/xnu/task_DSP-02-b696441afb"
-kernel_branch = "task/DSP-02"
-kernel_sha = "b696441afb74552872ff68c78a4f855b00a7a48c"
-kernel_uuid = "F67B3C99-780C-376F-93EE-45A774788F0C"
+image = "r27-91"
+base = "r27-90"
+kernel_dir = "builds/xnu/task_TEL-02-191eda2421"
+kernel_branch = "task/TEL-02"
+kernel_sha = "191eda24216fe27fe2106b0ca59253e05307866e"
+kernel_uuid = "20A4DC9B-E5F8-394D-91A3-F4790EBD6A8A"
 cmdline_file = "cmdlines/r27-70.cmdline"
 bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 sweetblmin=512 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1"
 
