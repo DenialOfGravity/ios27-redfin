@@ -17,6 +17,7 @@
 #     modem.mdt modem.bNN modemr.jsn               modem DSP (runs the WLAN firmware), from the modem partition
 #     wlanmdsp.mbn modemuw.jsn                     WLAN user PD, fetched by the modem over TFTP
 #     bdwlan-redfin.bin bdwlan-u-redfin.bin        WLAN board data
+#     modem_pr/so/*.mbn (549_38_0.mbn, ...)        modem per-board RF card (RFC) modules, fetched flat over TFTP
 # Not pulled here: the modemst1/modemst2/fsg/fsc partitions rmtfs serves (they hold the IMEI: a partition backup,
 # not firmware), the ADSP sensors PD's files (/vendor/etc/sensors, acdbdata, persist/sensors: the persist
 # partition holds calibration, see tools/redfin-install-hexagon-wsl.sh) and the camera module files (vendor
@@ -66,8 +67,8 @@ find_pull "$OUT" a650_sqe.fw a650_gmu.bin 'a620_zap.mdt' 'a620_zap.b[0-9][0-9]'
 find_pull "$OUT" adsp.mdt 'adsp.b[0-9][0-9]' adspr.jsn adsps.jsn adspua.jsn
 # Bluetooth (phone/bt/btd.c; the WCN3998 on redfin reads ROM 0x32)
 find_pull "$OUT" 'crbtfw*.tlv' 'crnv*.bin'
-# modem DSP + WLAN (phone/wifi; tools/redfin-install-wifi-wsl.sh)
-find_pull "$OUT/modem" modem.mdt 'modem.b[0-9][0-9]' modemr.jsn wlanmdsp.mbn modemuw.jsn 'bdwlan*redfin.bin'
+# modem DSP + WLAN + per-board RF card modules (phone/wifi, sweet_efs.c TFTP; TEL-02)
+find_pull "$OUT/modem" modem.mdt 'modem.b[0-9][0-9]' modemr.jsn wlanmdsp.mbn modemuw.jsn 'bdwlan*redfin.bin' 'modem_pr/so/*.mbn'
 
 echo "pull-firmware.sh: $OUT: $got pulled, $kept already there, $miss missing; $(find "$OUT" -type f | wc -l | tr -d ' ') files"
 [ "$miss" -eq 0 ] || echo "pull-firmware.sh: missing files are listed above (names from the code: see the header)"

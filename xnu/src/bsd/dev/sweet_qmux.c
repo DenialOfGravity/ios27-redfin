@@ -139,6 +139,21 @@ static int pinhold_pend;                /* 1265: a Verify PIN was held: replay c
 static uint32_t pinhold_pipe, pinhold_sess;
 static unsigned pinhold_cid;
 
+/*
+ * TEL-02: automatic kernel-level physical SIM slot selection (P1 nano-SIM tray) before SweetABP publishes READY.
+ * Fresh Pixel 5 rmtfs copies boot with UIM Logical Slot 1 mapped to Physical Slot 2 (blank internal eUICC, 0 apps)
+ * and Physical Slot 1 INACTIVE, while rules_p2/rules_o1 block userland UIM_SwitchSlot (0x0046).
+ * Bit 0 (1, default): before ready=1, query DMS 0x0020/0x002d + UIM_GetSlotsStatus (0x0047); if P1 holds a non-eUICC
+ * physical SIM and is not active on Logical Slot 1, send UIM_SwitchSlot (0x0046, L1 -> P1) and poll UIM_GetCardStatus
+ * (0x002f) until the SIM application enumerates (bounded by P1_TOTAL_CAP_MS so empty trays / errors never stall boot).
+ * Bit 1 (2, opt-in): if DMS_GetOperatingMode (0x002d) reports LOW_POWER (1), also send DMS_SetOperatingMode(ONLINE=0).
+ */
+#define SBB_UIM_SLOT_PORT       (SBB_QMUX_PORT0 + SBB_QMUX_NPORTS - 4u)
+static int sweet_uim_p1_slot = 1;
+static int p1slot_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n);
+static void p1slot_poll(uint64_t now);
+static void p1slot_reset(void);
+
 /* ---- the modem's QMI servers ---- */
 
 #define NSRV    96
@@ -4600,7 +4615,8 @@ data_stats(char *buf, size_t len)
 static bool
 d_port_reserved(uint32_t port)
 {
-	return port == SBB_PDSR_PORT || (D != NULL && (port == D_PROF_PORT || port == D_WDA_PORT));  /* 1122: PDSR always */
+	return port == SBB_PDSR_PORT || port == SBB_UIM_SLOT_PORT ||
+	    (D != NULL && (port == D_PROF_PORT || port == D_WDA_PORT));  /* 1122: PDSR; TEL-02: UIM P1 slot init */
 }
 
 /*
@@ -5556,6 +5572,9 @@ sweet_qmux_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 	if (d_own_answer(h, d, n)) {    /* 1080: an answer to the router's own data request */
 		return;
 	}
+	if (p1slot_qrtr(h, d, n)) {     /* TEL-02: pre-publish DMS/UIM P1 slot probe & switch */
+		return;
+	}
 	if (n >= 7 && d[0] == 0x02) {
 		uint16_t txn = (uint16_t)(d[1] | (d[2] << 8));
 		for (int i = 0; i < NPEND; i++) {
@@ -5933,10 +5952,445 @@ pinhold_kick(void)
 	    sweet_uim_pin_hold_ms, pipe_name[pinhold_pipe], pinhold_sess, pinhold_cid, pinhold_kicks);
 }
 
+/* ---- TEL-02: pre-publish physical SIM slot (P1) selection & DMS boot probe ---- */
+
+#define P1_REQ_TIMEOUT_MS       2000u
+#define P1_TOTAL_CAP_MS         6000u
+#define P1_CARD_POLL_MS         250u
+#define P1_CARD_MAX_POLLS       10u
+
+enum {
+	P1_IDLE = 0,
+	P1_DMS_CAP,
+	P1_DMS_MODE,
+	P1_DMS_ONLINE,
+	P1_GET_SLOTS,
+	P1_SWITCH_SLOT,
+	P1_VERIFY_SLOTS,
+	P1_WAIT_CARD,
+	P1_DONE,
+};
+
+static struct {
+	int st;
+	int done;
+	int recheck;
+	int inflight;
+	unsigned tries;
+	unsigned card_polls;
+	int switched;
+	unsigned switches;
+	uint16_t txn;
+	uint16_t req_msg;
+	uint8_t req_svc;
+	uint64_t start_ms;
+	uint64_t sent_ms;
+	uint64_t wait_until;
+	int dms_mode;
+	unsigned offline_reason;
+	unsigned radio_ifs;
+	unsigned switch_res;
+	unsigned switch_err;
+	char slots_desc[128];
+	char card_desc[128];
+} p1s = { .dms_mode = -1, .switch_res = 0xffff, .switch_err = 0xffff };
+
+static const char *
+p1_dms_mode_name(int m)
+{
+	switch (m) {
+	case 0: return "online";
+	case 1: return "low-power";
+	case 2: return "factory-test";
+	case 3: return "offline";
+	case 4: return "resetting";
+	case 5: return "shutting-down";
+	case 6: return "persistent-lpm";
+	case 7: return "mode-only-lpm";
+	default: return "unknown";
+	}
+}
+
+static void
+p1slot_reset(void)
+{
+	if (p1s.st != P1_IDLE || p1s.done) {
+		p1s.st = P1_IDLE;
+		p1s.done = 0;
+		p1s.recheck = 0;
+		p1s.inflight = 0;
+		p1s.tries = 0;
+		p1s.card_polls = 0;
+		p1s.switched = 0;
+		p1s.start_ms = 0;
+		p1s.sent_ms = 0;
+		p1s.wait_until = 0;
+	}
+}
+
+static int
+p1slot_send(unsigned svc, uint16_t msg, const uint8_t *tl, uint32_t tn, uint64_t now)
+{
+	int si = srv_find(svc);
+	uint8_t b[7 + 32];
+	if (si < 0 || tn > 32) {
+		return -1;
+	}
+	p1s.txn = (p1s.txn < 0xfd00u || p1s.txn >= 0xfdffu) ? 0xfd00u : (uint16_t)(p1s.txn + 1u);
+	b[0] = 0x00;
+	b[1] = (uint8_t)p1s.txn;
+	b[2] = (uint8_t)(p1s.txn >> 8);
+	b[3] = (uint8_t)msg;
+	b[4] = (uint8_t)(msg >> 8);
+	b[5] = (uint8_t)tn;
+	b[6] = 0;
+	if (tn > 0 && tl != NULL) {
+		memcpy(b + 7, tl, tn);
+	}
+	if (sbb_qrtr_send(SBB_QRTR_DATA, SBB_UIM_SLOT_PORT, srv[si].node, srv[si].port, b, 7u + tn) != 0) {
+		cnt.sendfail++;
+		return -1;
+	}
+	p1s.inflight = 1;
+	p1s.req_svc = (uint8_t)svc;
+	p1s.req_msg = msg;
+	p1s.sent_ms = now;
+	return 0;
+}
+
+static void
+p1slot_parse_slots(const uint8_t *tl, uint32_t tn, uint32_t *p1_card, uint32_t *p1_act,
+    uint8_t *p1_log, int *p1_euicc)
+{
+	uint32_t l = 0, l2 = 0;
+	const uint8_t *p = tlv_find(tl, tn, 0x10, &l);
+	const uint8_t *x = tlv_find(tl, tn, 0x11, &l2);
+	*p1_card = 0;
+	*p1_act = 0;
+	*p1_log = 0;
+	*p1_euicc = -1;
+	p1s.slots_desc[0] = 0;
+	if (!p || l < 1) {
+		snprintf(p1s.slots_desc, sizeof(p1s.slots_desc), "no-tlv10");
+		return;
+	}
+	uint32_t o = 1, xo = 1, nx = (x && l2 >= 1) ? x[0] : 0;
+	int off = 0;
+	for (uint32_t i = 0; i < p[0] && o + 10u <= l; i++) {
+		uint32_t card = 0, act = 0;
+		memcpy(&card, p + o, 4);
+		memcpy(&act, p + o + 4, 4);
+		uint8_t logical = p[o + 8], il = p[o + 9];
+		if (o + 10u + il > l) {
+			break;
+		}
+		o += 10u + il;
+		int euicc = -1, apps = -1;
+		if (i < nx && xo + 6u <= l2) {
+			apps = x[xo + 4];
+			uint8_t atrl = x[xo + 5];
+			if (xo + 6u + atrl + 1u <= l2) {
+				euicc = x[xo + 6u + atrl];
+			}
+			xo += 6u + atrl + 1u;
+		}
+		if (i == 0) {
+			*p1_card = card;
+			*p1_act = act;
+			*p1_log = logical;
+			*p1_euicc = euicc;
+		}
+		if (off < (int)sizeof(p1s.slots_desc) - 24) {
+			off += snprintf(p1s.slots_desc + off, sizeof(p1s.slots_desc) - (size_t)off,
+			    "%sP%u:c%u,a%u,L%u,e%d,ap%d,ic%u", i ? "|" : "", i + 1u, card, act, logical,
+			    euicc, apps, il);
+		}
+	}
+}
+
+static int
+p1slot_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
+{
+	if (h->dst_port != SBB_UIM_SLOT_PORT) {
+		return 0;
+	}
+	if (!p1s.inflight || n < 7 || d[0] != 0x02) {
+		return 1;       /* consume unsolicited indications on SBB_UIM_SLOT_PORT cleanly */
+	}
+	uint16_t txn = (uint16_t)(d[1] | (d[2] << 8));
+	uint16_t msg = (uint16_t)(d[3] | (d[4] << 8));
+	if (txn != p1s.txn || msg != p1s.req_msg) {
+		return 1;
+	}
+	p1s.inflight = 0;
+	p1s.tries = 0;
+	uint32_t ml = (uint32_t)(d[5] | (d[6] << 8));
+	if (ml > n - 7u || !tlvs_ok(d + 7, ml)) {
+		malformed++;
+		LOG("P1 SIM slot: malformed response msg 0x%04x (%u B)\n", msg, n);
+		p1s.st = P1_DONE;
+		p1s.done = 1;
+		p1s.recheck = 0;
+		return 1;
+	}
+	unsigned res = 0xffff, er = 0xffff;
+	result_of(d, n, &res, &er);
+	const uint8_t *tl = d + 7;
+
+	switch (p1s.st) {
+	case P1_DMS_CAP: {
+		uint32_t l = 0;
+		const uint8_t *v = (res == 0) ? tlv_find(tl, ml, 0x01, &l) : NULL;
+		if (v && l >= 11u) {
+			uint8_t nrif = v[10];
+			char rbuf[48];
+			int ro = 0;
+			rbuf[0] = 0;
+			for (uint8_t i = 0; i < nrif && 11u + i < l && ro < (int)sizeof(rbuf) - 6; i++) {
+				ro += snprintf(rbuf + ro, sizeof(rbuf) - (size_t)ro, "%s%u", i ? "," : "", v[11u + i]);
+			}
+			p1s.radio_ifs = nrif;
+			LOG("P1 boot check: DMS GetDeviceCap ok: data_cap=%u sim_cap=%u radio_ifs=%u [%s]\n",
+			    v[8], v[9], nrif, rbuf);
+		} else {
+			LOG("P1 boot check: DMS GetDeviceCap res=%u err=0x%x\n", res, er);
+		}
+		p1s.st = P1_DMS_MODE;
+		break;
+	}
+	case P1_DMS_MODE: {
+		uint32_t l = 0, ol = 0;
+		const uint8_t *v = (res == 0) ? tlv_find(tl, ml, 0x01, &l) : NULL;
+		const uint8_t *ov = (res == 0) ? tlv_find(tl, ml, 0x10, &ol) : NULL;
+		if (v && l >= 1u) {
+			p1s.dms_mode = v[0];
+			p1s.offline_reason = (ov && ol >= 2u) ? (unsigned)(ov[0] | (ov[1] << 8)) :
+			    ((ov && ol >= 1u) ? ov[0] : 0u);
+			LOG("P1 boot check: DMS GetOperatingMode = %d (%s), offline_reason=0x%x\n",
+			    p1s.dms_mode, p1_dms_mode_name(p1s.dms_mode), p1s.offline_reason);
+		} else {
+			LOG("P1 boot check: DMS GetOperatingMode res=%u err=0x%x\n", res, er);
+		}
+		if ((sweet_uim_p1_slot & 2) && res == 0 && p1s.dms_mode == 1) {
+			p1s.st = P1_DMS_ONLINE;
+		} else {
+			p1s.st = P1_GET_SLOTS;
+		}
+		break;
+	}
+	case P1_DMS_ONLINE:
+		LOG("P1 boot check: DMS SetOperatingMode(ONLINE) -> res=%u err=0x%x\n", res, er);
+		if (res == 0) {
+			p1s.dms_mode = 0;
+		}
+		p1s.st = P1_GET_SLOTS;
+		break;
+
+	case P1_GET_SLOTS: {
+		if (res != 0) {
+			LOG("P1 SIM slot: UIM GetSlotsStatus (0x0047) failed: res=%u err=0x%x\n", res, er);
+			p1s.st = P1_DONE;
+			p1s.done = 1;
+			p1s.recheck = 0;
+			break;
+		}
+		uint32_t p1_card = 0, p1_act = 0;
+		uint8_t p1_log = 0;
+		int p1_euicc = -1;
+		p1slot_parse_slots(tl, ml, &p1_card, &p1_act, &p1_log, &p1_euicc);
+		LOG("P1 SIM slot: UIM GetSlotsStatus: %s\n", p1s.slots_desc);
+		if ((sweet_uim_p1_slot & 1) && p1_card == 2u && p1_euicc != 1 && (p1_act != 1u || p1_log != 1u)) {
+			LOG("P1 SIM slot: physical SIM present in P1 but inactive (act=%u L%u): switching L1 -> P1 (UIM 0x0046)\n",
+			    p1_act, p1_log);
+			p1s.st = P1_SWITCH_SLOT;
+		} else if (p1_card == 2u && p1_act == 1u && p1_log == 1u) {
+			LOG("P1 SIM slot: physical SIM in P1 already active on Logical Slot 1\n");
+			p1s.st = P1_WAIT_CARD;
+		} else {
+			LOG("P1 SIM slot: no physical SIM in P1 (card=%u act=%u L%u euicc=%d): unchanged\n",
+			    p1_card, p1_act, p1_log, p1_euicc);
+			p1s.st = P1_DONE;
+			p1s.done = 1;
+			p1s.recheck = 0;
+		}
+		break;
+	}
+	case P1_SWITCH_SLOT:
+		p1s.switch_res = res;
+		p1s.switch_err = er;
+		if (res != 0) {
+			LOG("P1 SIM slot: UIM SwitchSlot (0x0046) L1 -> P1 FAILED: res=%u err=0x%x\n", res, er);
+			p1s.st = P1_DONE;
+			p1s.done = 1;
+			p1s.recheck = 0;
+		} else {
+			p1s.switched = 1;
+			p1s.switches++;
+			LOG("P1 SIM slot: UIM SwitchSlot (0x0046) L1 -> P1 ok (#%u)\n", p1s.switches);
+			p1s.st = P1_VERIFY_SLOTS;
+		}
+		break;
+
+	case P1_VERIFY_SLOTS: {
+		if (res == 0) {
+			uint32_t p1_card = 0, p1_act = 0;
+			uint8_t p1_log = 0;
+			int p1_euicc = -1;
+			p1slot_parse_slots(tl, ml, &p1_card, &p1_act, &p1_log, &p1_euicc);
+			LOG("P1 SIM slot: post-switch GetSlotsStatus: %s\n", p1s.slots_desc);
+		}
+		p1s.st = P1_WAIT_CARD;
+		break;
+	}
+	case P1_WAIT_CARD: {
+		uint32_t l = 0;
+		const uint8_t *p = (res == 0) ? tlv_find(tl, ml, 0x10, &l) : NULL;
+		p1s.card_polls++;
+		uint16_t gw_pri = 0xffff;
+		uint8_t ncards = 0, cs = 0, cerr = 0, napps = 0, atype = 0, astate = 0, pin1 = 0;
+		if (p && l >= 9u) {
+			memcpy(&gw_pri, p, 2);
+			ncards = p[8];
+			if (ncards >= 1u && l >= 15u) {
+				cs = p[9];
+				cerr = p[13];
+				napps = p[14];
+				if (napps >= 1u && l >= 22u) {
+					atype = p[15];
+					astate = p[16];
+					uint8_t aidl = p[21];
+					if (22u + aidl + 2u <= l) {
+						pin1 = p[22u + aidl + 1u];
+					}
+				}
+			}
+		}
+		snprintf(p1s.card_desc, sizeof(p1s.card_desc),
+		    "gw=0x%04x cards=%u cs=%u err=%u apps=%u type=%u state=%u pin1=%u",
+		    gw_pri, ncards, cs, cerr, napps, atype, astate, pin1);
+		unsigned max_polls = p1s.switched ? P1_CARD_MAX_POLLS : 2u;
+		if (res == 0 && ncards >= 1u && cs == 1u && napps >= 1u && astate >= 2u) {
+			LOG("P1 SIM slot: card L1 ready (poll %u): %s\n", p1s.card_polls, p1s.card_desc);
+			p1s.st = P1_DONE;
+			p1s.done = 1;
+			p1s.recheck = 0;
+		} else if (p1s.card_polls >= max_polls) {
+			LOG("P1 SIM slot: card L1 after %u poll(s): res=%u %s\n", p1s.card_polls, res, p1s.card_desc);
+			p1s.st = P1_DONE;
+			p1s.done = 1;
+			p1s.recheck = 0;
+		} else {
+			p1s.wait_until = sbb_ms() + P1_CARD_POLL_MS;
+		}
+		break;
+	}
+	default:
+		p1s.st = P1_DONE;
+		p1s.done = 1;
+		p1s.recheck = 0;
+		break;
+	}
+	return 1;
+}
+
+static void
+p1slot_poll(uint64_t now)
+{
+	if (p1s.st == P1_IDLE) {
+		p1s.start_ms = now ? now : 1u;
+		p1s.tries = 0;
+		p1s.card_polls = 0;
+		p1s.switched = 0;
+		p1s.inflight = 0;
+		p1s.wait_until = 0;
+		p1s.st = P1_DMS_CAP;
+	}
+	if (p1s.st == P1_DONE) {
+		p1s.done = 1;
+		p1s.recheck = 0;
+		return;
+	}
+	if (p1s.start_ms && now > p1s.start_ms && now - p1s.start_ms >= P1_TOTAL_CAP_MS) {
+		LOG("P1 SIM slot: init cap %u ms reached at state %d: proceeding\n", P1_TOTAL_CAP_MS, p1s.st);
+		p1s.inflight = 0;
+		p1s.st = P1_DONE;
+		p1s.done = 1;
+		p1s.recheck = 0;
+		return;
+	}
+	if (p1s.inflight) {
+		if (now > p1s.sent_ms && now - p1s.sent_ms >= P1_REQ_TIMEOUT_MS) {
+			p1s.inflight = 0;
+			if (++p1s.tries >= 2u) {
+				LOG("P1 SIM slot: state %d msg 0x%04x timed out twice: advancing\n", p1s.st, p1s.req_msg);
+				p1s.tries = 0;
+				if (p1s.st == P1_DMS_CAP) {
+					p1s.st = P1_DMS_MODE;
+				} else if (p1s.st == P1_DMS_MODE || p1s.st == P1_DMS_ONLINE) {
+					p1s.st = P1_GET_SLOTS;
+				} else {
+					p1s.st = P1_DONE;
+					p1s.done = 1;
+					p1s.recheck = 0;
+					return;
+				}
+			}
+		} else {
+			return;
+		}
+	}
+	if (now < p1s.wait_until) {
+		return;
+	}
+	int rc = -1;
+	switch (p1s.st) {
+	case P1_DMS_CAP:
+		rc = p1slot_send(0x02, 0x0020, NULL, 0, now);
+		break;
+	case P1_DMS_MODE:
+		rc = p1slot_send(0x02, 0x002d, NULL, 0, now);
+		break;
+	case P1_DMS_ONLINE: {
+		static const uint8_t online_tlv[4] = { 0x01, 0x01, 0x00, 0x00 };
+		rc = p1slot_send(0x02, 0x002e, online_tlv, sizeof(online_tlv), now);
+		break;
+	}
+	case P1_GET_SLOTS:
+	case P1_VERIFY_SLOTS:
+		rc = p1slot_send(0x0b, 0x0047, NULL, 0, now);
+		break;
+	case P1_SWITCH_SLOT: {
+		static const uint8_t sw_tlv[11] = {
+			0x01, 0x01, 0x00, 0x01,                         /* TLV 0x01: logical_slot u8 = 1 */
+			0x02, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00        /* TLV 0x02: physical_slot u32 = 1 */
+		};
+		rc = p1slot_send(0x0b, 0x0046, sw_tlv, sizeof(sw_tlv), now);
+		break;
+	}
+	case P1_WAIT_CARD:
+		rc = p1slot_send(0x0b, 0x002f, NULL, 0, now);
+		break;
+	default:
+		p1s.st = P1_DONE;
+		p1s.done = 1;
+		p1s.recheck = 0;
+		return;
+	}
+	if (rc != 0) {
+		p1s.wait_until = now + 200u;
+	}
+}
+
 static void
 update_ready(void)
 {
-	int ok = srv_find(0x02) >= 0 && srv_find(0x03) >= 0 && srv_find(0x0b) >= 0;
+	int srv_ok = srv_find(0x02) >= 0 && srv_find(0x03) >= 0 && srv_find(0x0b) >= 0;
+	if (!srv_ok) {
+		p1slot_reset();
+	} else if ((sweet_uim_p1_slot != 0 && !p1s.done) || p1s.recheck) {
+		p1slot_poll(sbb_ms());
+	}
+	int ok = srv_ok && (sweet_uim_p1_slot == 0 || p1s.done);
 	if (ok == ready) {
 		return;
 	}
@@ -6068,6 +6522,7 @@ sweet_qmux_start(void)
 	}
 	PE_parse_boot_argn("sweetqmifilter", &qmi_filter, sizeof(qmi_filter));
 	PE_parse_boot_argn("sweetqmirules", &qmi_rules, sizeof(qmi_rules));
+	PE_parse_boot_argn("sweetuimp1", &sweet_uim_p1_slot, sizeof(sweet_uim_p1_slot));
 	on = true;
 	policy_poll(true);      /* (the built-in default: the root is not mounted yet) */
 	LOG("router on (%lu bytes of state), filter %d, rules %d (%s), err 0x%x, reuse %d, kick %d, holdnas %d/%d ms\n",
@@ -6458,6 +6913,50 @@ sysctl_uim_pin_hold SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_uim_pin_hold_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_pin_hold, "I",
     "redfin 1265: ms after the modem's READY during which a UIM Verify PIN is answered DEVICE_NOT_READY instead of forwarded (CommCenter retries; keeps the cached-PIN unlock off the modem while it loads the WLAN PD). Default 45000; 0 = off");
+
+/* TEL-02: kern.sweet_uim_p1_slot + kern.sweet_uim_p1_status */
+static int
+sysctl_uim_p1_slot SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int v = sweet_uim_p1_slot, changed = 0;
+	int e = sysctl_io_number(req, v, sizeof(v), &v, &changed);
+	if (e || !changed) {
+		return e;
+	}
+	if (proc_suser(req->p) != 0) {
+		return EPERM;
+	}
+	if (v < 0 || v > 3) {
+		return EINVAL;
+	}
+	sweet_uim_p1_slot = v;
+	if (v != 0) {
+		p1s.st = P1_IDLE;
+		p1s.inflight = 0;
+		p1s.recheck = 1;
+	}
+	printf("SWEET QMUX: kern.sweet_uim_p1_slot = %d (switches %u)\n", v, p1s.switches);
+	sbb_wake();
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_uim_p1_slot, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_p1_slot, "I",
+    "TEL-02: bit 0 (1, default) = ensure UIM Logical Slot 1 maps to Physical Slot 1 (nano-SIM tray) before SweetABP READY; bit 1 (2) = also send DMS SetOperatingMode(ONLINE) if modem boots in LPM (1); 0 = off");
+
+static int
+sysctl_uim_p1_status SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char buf[384];
+	snprintf(buf, sizeof(buf),
+	    "cfg=%d st=%d done=%d switches=%u sw_res=0x%x/0x%x dms_mode=%d(%s) offline_reason=0x%x radio_ifs=%u slots=[%s] card=[%s]",
+	    sweet_uim_p1_slot, p1s.st, p1s.done, p1s.switches, p1s.switch_res, p1s.switch_err,
+	    p1s.dms_mode, p1_dms_mode_name(p1s.dms_mode), p1s.offline_reason, p1s.radio_ifs,
+	    p1s.slots_desc[0] ? p1s.slots_desc : "-", p1s.card_desc[0] ? p1s.card_desc : "-");
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_uim_p1_status, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_p1_status, "A",
+    "TEL-02: kernel P1 SIM slot selection and boot DMS operating mode status");
 
 
 static int
