@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | DSP-02/mcp |
 | Branch | `task/DSP-02` (worktree `~/wt27/DSP-02`) |
 | Priority | tier 2 of 4 |
@@ -68,3 +68,4 @@ Default `SweetFramebuffer` to **90 Hz** (`sweetfb_hz=60` override kept) with boo
 - 2026-12-17 13:34 DSP-02/mcp [r27-88 (F67B3C99)]: r27-88 (F67B3C99, task/DSP-02 b696441) verified (driver): cycle result ok (panic 0, CRASH 0); TimingElements & IOMFBDisplayRefresh logged 1x at cold boot (89.827 Hz, SyncRate 0x59d3a6, 0 republishes over 496 s); 2 full sleep/GMU-slumber/wake cycles re-anchored vsync lock 5s cleanly (cal ok 13, late 2-3, lost 0, avg drift 19-25 us vs r27-87's cal ok 0 late 56 wedge)
 - 2026-12-17 13:44 DSP-02/mcp [r27-88 (F67B3C99)]: r27-88 (F67B3C99) 90 Hz benchmarks verified (userland): transition-bench dsp02-r88-90hz (0 stage compiles, 3 slumber wakes, gate3 waits=0, peak 346 latches/5s at p50=11.1ms, swap->latch=17.7ms, longest IB=63.7ms) kept vsync lock 5s calibrated post-sleep (cal ok 13-14, late 2-4, lost 0); redfin-fpsbench dsp02-r88-90hz-134032 ran cleanly from ~/wt27/DSP-02 (flame-cmd FileNotFoundError=0, 3548 pace frames, 0 incomplete/lost): fps all 28.8 (pages 23.2, settings 30.9, cc 35.4, GPU 7.58ms/fr, s2l50 17.35ms), settings scroll 708 active frames 81.8% 1v on-time (11.1ms, 8.2 hitch/100, gpu p50/p95/max 7.4/7.6/10.4ms), close 75.2% on-time (8.3 hitch/100); TimingElements logged 1x total over 28.4k klog lines; 0 UBWC/SMMU/panic errors; locks idle
 - 2026-12-17 13:51 DSP-02/gemini [r27-88 (F67B3C99)]: recorded learnings display L7-L8 & perf L11; committed state/redfin.toml on task/DSP-02 (f6f2086: [boot] r27-88 F67B3C99 + SweetFPS.dylib 77412802 + GPU-09 HakiosMetal 72eb8450); state diff against git:task/DSP-02:state/redfin.toml: no drift (48 files, 4 bundles, 2 flags, 0 sysctls, 9 processes); pa27 merge-check DSP-02: ok (r27-88 built from b696441a, 24 min uptime, 0 panics/crashes, merge-tree vs main clean); ready to merge task/DSP-02 into main
+- 2026-12-17 13:56 DSP-02/gemini [r27-88 (F67B3C99)]: merged: task/DSP-02 (f6f2086) into main (56521d1): default 90 Hz display (measured INTF1 TimingElements + post-sleep fFcEdge re-anchor + 0.2% republish deadband, verified (driver) & verified (userland) on r27-88 F67B3C99), scangate_mode=3, SweetFPS.dylib (@ui vnode-checked exec inject + kern.sweet_fps), GPU-09 HakiosMetal.bundle promoted, tb24 klog [ts] scaling & flame-cmd PF log path; overlay dropped; state diff: no drift (48 files, 4 bundles, 2 flags, 0 sysctls, 9 processes)
