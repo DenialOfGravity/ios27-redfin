@@ -72,12 +72,8 @@ SWEET_WEAK kern_return_t sweet_surf_resolve_owner(uint32_t port_name, int is_id_
 	(void)port_name; (void)is_id_token; if (out_task) *out_task = TASK_NULL; return KERN_FAILURE;
 }
 SWEET_WEAK int sweet_surf_task_alive(task_t t) { return t != TASK_NULL ? 1 : 0; }
-SWEET_WEAK void sweet_pace_acc_read(uint64_t out[15]) { if (out) memset(out, 0, 15 * sizeof(uint64_t)); }
-SWEET_WEAK uint64_t sweet_pace_cur_thread(void) { return 0; }
-SWEET_WEAK void sweet_pace_sched(int on) { (void)on; }
-SWEET_WEAK void sweet_pace_set_sb(int pid) { (void)pid; }
-SWEET_WEAK void sweet_pace_tick_abs(uint64_t abs) { (void)abs; }
-SWEET_WEAK void sweet_pace_wake_read(uint64_t out[8]) { if (out) memset(out, 0, 8 * sizeof(uint64_t)); }
+/* GPU-09: the sweet_pace_* stubs are gone: osfmk/kern/sweet_ui_sched.c defines them (sweet_pace_sched and
+ * sweet_pace_tick_abs are variables; stubbed as functions they put the sysctl's stores into __TEXT_EXEC) */
 
 SWEET_WEAK int sweet_gpu_ready(void) { return 0; }
 SWEET_WEAK int sweet_gpu_cpu_flip(uint64_t pa) { (void)pa; return -1; }

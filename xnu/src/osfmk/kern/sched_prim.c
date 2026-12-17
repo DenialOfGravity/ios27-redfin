@@ -3656,6 +3656,13 @@ thread_dispatch(
 
 			thread->computation_metered += (processor->last_dispatch - thread->computation_epoch);
 #if defined(ARM64_BOARD_CONFIG_SWEET)
+			{
+				extern uint32_t sweet_pace_sched;
+				extern void sweet_pace_account(thread_t thread, processor_t processor);
+				if (__improbable(sweet_pace_sched != 0)) {
+					sweet_pace_account(thread, processor);  /* GPU-09: 1114 kern.sweet_pace_trace & 4 */
+				}
+			}
 			if (__improbable(thread->sched_flags & TH_SFLAG_SWEET_UI_ANY)) {
 				extern void sweet_ui_account(thread_t thread, processor_t processor);
 				sweet_ui_account(thread, processor);
