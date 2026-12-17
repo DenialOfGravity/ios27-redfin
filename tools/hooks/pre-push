@@ -45,9 +45,13 @@ while read -r lref lsha rref rsha; do
 		hit=$(git rev-list --objects "${range[@]}" | awk '{print $1}' | grep -xFf <(echo "$blobs") | head -3)
 		if [ -n "$hit" ]; then echo "pre-push: REFUSED $rref: contains a forbidden private/Apple blob ($hit)"; bad=1; fi
 	fi
-	if [ "$rsha" != "$zero" ] && [ -f "$REPO_ROOT/tools/agent/secret-scan.py" ]; then
-		if ! python3 "$REPO_ROOT/tools/agent/secret-scan.py" --range "$rsha..$lsha"; then
-			echo "pre-push: REFUSED $rref: secret-scan.py reported findings in $rsha..$lsha"; bad=1
+	if [ -f "$REPO_ROOT/tools/agent/secret-scan.py" ]; then
+		# AGT-04: a new remote ref used to skip this scan; scan it from the remote's main (or its whole history)
+		if [ "$rsha" != "$zero" ]; then srange="$rsha..$lsha"
+		elif base=$(git rev-parse -q --verify "refs/remotes/$remote/main"); then srange="$base..$lsha"
+		else srange="$lsha"; fi
+		if ! python3 "$REPO_ROOT/tools/agent/secret-scan.py" --range "$srange"; then
+			echo "pre-push: REFUSED $rref: secret-scan.py reported findings in $srange"; bad=1
 		fi
 	fi
 done
