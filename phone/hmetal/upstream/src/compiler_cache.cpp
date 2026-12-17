@@ -373,7 +373,7 @@ void memoKeep(const std::string& key, std::string blob) {
 }
 
 // (redfin hm-trace) the process's cache counts (cacheTotals) and the trace's events for each
-std::atomic<uint64_t> gTotals[12];
+std::atomic<uint64_t> gTotals[13];   // [12] (GPU-09) manifests backfilled at a disk hit
 void totalsAdd(int i, uint64_t n) { gTotals[i].fetch_add(n, std::memory_order_relaxed); }
 std::string traceStageName(const std::string& name) { return name.size() > 1 ? name.substr(1, 12) : std::string("(no cache)"); }
 
@@ -413,6 +413,33 @@ void stageManifestSave(const std::string& name, const void* bitcode, size_t size
         w.str(std::string(known->bytes.begin(), known->bytes.end()));
     }
     writeFileAtomically(d + "/src" + name.substr(0, name.size() - 6) + ".src", w.out);
+}
+
+
+// (GPU-09) HM_CACHE_MANIFEST_BACKFILL=1 (default): a stage or kernel read from the writable cache without its src/
+// manifest (filed by a build before HM_CACHE_MANIFEST, or unpacked from a stage tarball) gets one at that hit, so that a
+// host (bench/hm-seed) can rebuild it for the next HAKIOS_METAL_CACHE_FORMAT / codegen key. On rtr-0007 only 41 of the
+// 421 stages the compositor read from disk in a warm trace had one: a key change would have compiled the other 380 on the
+// phone, in the draw. One access() per disk hit (a disk hit happens once per stage and process: the memo answers after).
+bool manifestBackfillOn() { return envOn("HM_CACHE_MANIFEST_BACKFILL", true); }
+bool stageManifestPresent(const std::string& name) {
+    const char* dir = getenv("HAKIOS_METAL_CACHE");
+    if (dir == nullptr || dir[0] == 0 || name.size() < 7) return true;   // (nowhere to write one: as if present)
+    return access((std::string(dir) + "/src" + name.substr(0, name.size() - 6) + ".src").c_str(), F_OK) == 0;
+}
+void stageManifestBackfill(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants,
+                           uint32_t iboBase, const KnownBuffer* known) {
+    if (!manifestOn() || !manifestBackfillOn() || stageManifestPresent(name)) return;
+    totalsAdd(12, 1);
+    if (!cacheWriteAsyncOn()) {
+        stageManifestSave(name, bitcode, size, constants, iboBase, known);
+        return;
+    }
+    auto bc = std::make_shared<std::string>(static_cast<const char*>(bitcode), size);
+    std::shared_ptr<KnownBuffer> kb = known != nullptr ? std::make_shared<KnownBuffer>(*known) : nullptr;
+    cacheWriteLater([name, bc, constants, iboBase, kb] {
+        if (!stageManifestPresent(name)) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get());
+    });
 }
 
 }  // namespace comp

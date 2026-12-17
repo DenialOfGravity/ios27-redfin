@@ -93,11 +93,16 @@ bool memoOn();
 std::unique_ptr<CompiledStage> memoFind(const std::string& key);
 std::shared_ptr<const std::string> memoBlobFind(const std::string& key);
 void memoKeep(const std::string& key, std::string blob);
-extern std::atomic<uint64_t> gTotals[12];
+extern std::atomic<uint64_t> gTotals[13];
 void totalsAdd(int i, uint64_t n);
 std::string traceStageName(const std::string& name);
 constexpr uint32_t kManifestMagic = 0x52534d48;
 bool manifestOn();
 void stageManifestSave(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants,
                        uint32_t iboBase, const KnownBuffer* known);
+// (GPU-09) a disk hit without its src/ manifest writes one (HM_CACHE_MANIFEST_BACKFILL, default 1; async with the cache writes)
+bool manifestBackfillOn();
+bool stageManifestPresent(const std::string& name);
+void stageManifestBackfill(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants,
+                           uint32_t iboBase, const KnownBuffer* known);
 }  // namespace hakios::metal::comp

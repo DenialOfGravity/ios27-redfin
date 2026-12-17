@@ -1611,6 +1611,63 @@ TEST(a_compiled_stage_comes_back_from_the_memo_and_leaves_a_manifest) {
     unsetenv("HAKIOS_METAL_CACHE");
 }
 
+// (GPU-09) a stage found in the writable cache without its manifest (filed before HM_CACHE_MANIFEST, or unpacked from a
+// tarball) gets one at that disk hit, which reads back as what made the stage; HM_CACHE_MANIFEST_BACKFILL=0 leaves it out
+TEST(a_disk_hit_without_a_manifest_backfills_one) {
+    if (!hasCompiler()) {
+        std::printf("       (no compiler in this build: the cache did not run)\n");
+        return;
+    }
+    std::vector<uint8_t> bc = bitcodeOf("tri_flat_vs");
+    CHECK(!bc.empty());
+    if (bc.empty()) return;
+    char base[] = "/tmp/hakios-metal-backfill-test-XXXXXX";
+    CHECK(mkdtemp(base) != nullptr);
+    setenv("HAKIOS_METAL_CACHE", base, 1);
+    unsetenv("HAKIOS_METAL_CACHE_SEED");
+    setenv("HM_STAGE_MEMO", "0", 1);          // (the memo would answer before the disk)
+    setenv("HM_CACHE_WRITE_ASYNC", "0", 1);   // (the stage file and the manifest written before compileStage returns)
+    setenv("HM_CACHE_MANIFEST", "0", 1);      // filed without a manifest, as an older build did
+    KnownBuffer known;
+    known.binding = 9;
+    known.bytes = {9, 8, 7, 6};
+    std::string why;
+    auto first = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+    CHECK(first != nullptr);
+    const std::string name = stageCacheFileName(bc.data(), bc.size(), {}, 0, &known);
+    CHECK(!name.empty());
+    const std::string src = std::string(base) + "/src" + name.substr(0, name.size() - 6) + ".src";
+    StageManifest m;
+    CHECK(!stageManifestRead(src, &m));
+    unsetenv("HM_CACHE_MANIFEST");
+    setenv("HM_CACHE_MANIFEST_BACKFILL", "0", 1);
+    const CompileStats a = compileStats();
+    auto off = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+    CHECK(off != nullptr && first != nullptr && off->words == first->words);
+    CHECK(!stageManifestRead(src, &m));
+    unsetenv("HM_CACHE_MANIFEST_BACKFILL");
+    auto hit = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+    const CompileStats b = compileStats();
+    CHECK(hit != nullptr && first != nullptr && hit->words == first->words);
+    CHECK_EQ(b.misses - a.misses, 0u);   // both from the disk: nothing compiled
+    CHECK(stageManifestRead(src, &m));
+    CHECK(m.hasKnown && m.known.binding == 9 && m.known.bytes == known.bytes && m.bitcodeSize == bc.size());
+    CHECK(m.key == stageCacheKeyText() && "/" + m.stageName == name);
+    const RewarmCounts n = stageCacheRewarm(nullptr, nullptr);
+    CHECK_EQ(n.manifests, 1u);
+    CHECK_EQ(n.present, 1u);
+    CHECK_EQ(n.made, 0u);
+    remove(src.c_str());
+    remove((std::string(base) + "/bc/" + m.bitcodeName).c_str());
+    remove((std::string(base) + name).c_str());
+    rmdir((std::string(base) + "/src").c_str());
+    rmdir((std::string(base) + "/bc").c_str());
+    rmdir(base);
+    unsetenv("HAKIOS_METAL_CACHE");
+    unsetenv("HM_STAGE_MEMO");
+    unsetenv("HM_CACHE_WRITE_ASYNC");
+}
+
 // (redfin hm-int3) a compute kernel (compileAir: ycbcr_decode here) goes through the stage cache as a stage does: compiled
 // once, then answered by the memo, filed in the writable cache with a manifest tagged as a kernel (kKernelCacheTag),
 // read back from the file alone (memo off) the same, and made again by the pre-warm once its file is gone

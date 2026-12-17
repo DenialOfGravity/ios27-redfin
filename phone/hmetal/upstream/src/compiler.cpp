@@ -2916,6 +2916,7 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
             if (hakios::trace::on()) hakios::trace::event("stage-disk", s->name + " " + traceStageName(name), trT0, d, blob.size());
             memoKeep(memoKey, std::move(blob));
             verifyLater(name, "cache", *s, bitcode, size, constants, iboBase, known, rotation, ycbcr);
+            if (rotation == 0 && (ycbcr == nullptr || !ycbcr->any())) stageManifestBackfill(name, bitcode, size, constants, iboBase, known);
             return s;
         }
     }
@@ -3178,6 +3179,7 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
             if (hakios::trace::on()) hakios::trace::event("kernel-disk", k->name + " " + traceStageName(name), trT0, d, blob.size());
             memoKeep(memoKey, std::move(blob));
             verifyKernelLater(name, "cache", *k, bitcode, size, constants, nonUniform, ycbcr);
+            if (ycbcr == nullptr || !ycbcr->any()) stageManifestBackfill(name, bitcode, size, constants, cacheTag, nullptr);
             return k;
         }
     }
