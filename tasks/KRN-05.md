@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | KRN-05/gemini |
 | Branch | `task/KRN-05` (worktree `~/wt27/KRN-05`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (eliminates silent weak-stub traps like GPU-09's `pace_trace` panic, restores IOSurface jetsam accounting and cellular voice-proxy/sampler hooks, and recovers XNU rebase headroom) / 3/5 |
@@ -49,3 +49,4 @@ Remove all 101 overridden stubs and resolve the 13 non-power unoverridden stubs 
 - Removing `sweet_vfs_compat.c` HFS+ hooks breaks any APFS `MNT_CPROTECT` assumption in `PosterBoard`/`keybagd`.
 
 ## Result log
+- 2026-12-17 18:21 KRN-05/gemini [r27-93 (F3F52735)]: starting: created ~/wt27/KRN-05 on task/KRN-05; read learnings build L1-L2, surface L1-L2, cellular L1-L8, apfs L1; next: audit AKS sel 142 in 24C69 DSC, retire 114 weak stubs in sweet_krn04_stubs.c, add sweet_task_helpers.c / sweet_emulate.c / sweet_vproxy.c, clean vfs_syscalls.c & pe_fiq.c, verify xnu-diff-audit and build kernel on host
