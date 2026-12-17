@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -84,6 +85,8 @@ int build(const std::string& cache, const std::string& seed) {
         const bool hasKnown = m.hasKnown;
         const KnownBuffer& known = m.known;
         const KnownBuffer* kp = hasKnown ? &known : nullptr;
+        std::optional<LinkedScope> scope;   // (GPU-09) the linked functions the phone compiled it with
+        if (!m.linked.empty()) scope.emplace(m.linked);
         const std::string here = stageCacheFileName(bc.data(), bc.size(), constants, iboBase, kp);
         if (key != stageCacheKeyText()) {
             otherKey++;   // made under another format or Mesa: compiled anew under ours (a new name)

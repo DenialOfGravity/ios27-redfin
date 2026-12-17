@@ -98,13 +98,15 @@ void totalsAdd(int i, uint64_t n);
 std::string traceStageName(const std::string& name);
 constexpr uint32_t kManifestMagic = 0x52534d48;
 constexpr uint32_t kManifestFoldTag = 0x444c4f46;   // (GPU-09) "FOLD": the known buffer's fold mask follows
+constexpr uint32_t kManifestLinkTag = 0x314b4e4c;   // (GPU-09) "LNK1": the linked functions (name, bc/ name, size) follow
+constexpr uint32_t kManifestMoreTag = 0x31524f4d;   // (GPU-09) "MOR1": bits 64-255 of wide function constants follow
 bool stageManifestParse(const std::string& data, StageManifest* m);
 bool manifestOn();
 void stageManifestSave(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants,
-                       uint32_t iboBase, const KnownBuffer* known);
+                       uint32_t iboBase, const KnownBuffer* known), const std::vector<LinkedFunction>* linked = nullptr;
 // (GPU-09) a disk hit without its src/ manifest writes one (HM_CACHE_MANIFEST_BACKFILL, default 1; async with the cache writes)
 bool manifestBackfillOn();
-bool stageManifestPresent(const std::string& name, const KnownBuffer* known);
+bool stageManifestPresent(const std::string& name, const KnownBuffer* known, size_t linkedCount);
 void stageManifestBackfill(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants,
                            uint32_t iboBase, const KnownBuffer* known);
 }  // namespace hakios::metal::comp

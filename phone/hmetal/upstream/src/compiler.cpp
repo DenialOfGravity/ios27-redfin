@@ -1,6 +1,7 @@
 #include "hakios-metal/compiler.hpp"
 #include "compiler_internal.hpp"
 
+#include <optional>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -2980,8 +2981,9 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
         if (!cached.empty() && known != nullptr && cacheWriteAsyncOn()) {   // (redfin hm-int5) after returning
             auto bc = std::make_shared<std::string>(static_cast<const char*>(bitcode), size);
             auto kb = std::make_shared<KnownBuffer>(*known);
-            cacheWriteLater([cached, blob, name, bc, constants, iboBase, kb, saveManifest] {
-                if (writeFileAtomically(cached, blob) && saveManifest) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get());
+            auto lkc = std::make_shared<const std::vector<LinkedFunction>>(currentLinkedFunctions());   // (GPU-09: no LinkedScope there)
+            cacheWriteLater([cached, blob, name, bc, constants, iboBase, kb, saveManifest, lkc] {
+                if (writeFileAtomically(cached, blob) && saveManifest) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get(), lkc.get());
             });
         } else if (!cached.empty() && writeFileAtomically(cached, blob) && saveManifest) {
             stageManifestSave(name, bitcode, size, constants, iboBase, known);
@@ -3250,8 +3252,18 @@ bool compileManifestEntry(const void* bitcode, size_t size, std::string* why, co
 bool stageManifestRead(const std::string& path, StageManifest* m) {
     cacheWritesDrain();   // (redfin hm-int5) HM_CACHE_WRITE_ASYNC: this process's own writes first
     std::string data;
-    if (!readFile(path, &data)) return false;
-    return comp::stageManifestParse(data, m);
+    if (!readFile(path, &data) || !comp::stageManifestParse(data, m)) return false;
+    // (GPU-09) the linked functions' bitcode, from the bc/ beside the manifest's src/
+    const size_t at = path.rfind("/src/");
+    if (m->linked.empty()) return true;
+    if (at == std::string::npos) return false;
+    const std::string bcDir = path.substr(0, at) + "/bc/";
+    for (size_t i = 0; i < m->linked.size(); i++) {
+        std::string b;
+        if (!readFile(bcDir + m->linkedBitcodeNames[i], &b) || b.size() != m->linked[i].bitcode.size()) return false;
+        m->linked[i].bitcode.assign(b.begin(), b.end());
+    }
+    return true;
 }
 bool comp::stageManifestParse(const std::string& data, StageManifest* m) {
     CacheReader r{reinterpret_cast<const uint8_t*>(data.data()), reinterpret_cast<const uint8_t*>(data.data()) + data.size()};
@@ -3271,10 +3283,31 @@ bool comp::stageManifestParse(const std::string& data, StageManifest* m) {
         m->known.binding = r.u32();
         const std::string b = r.str();
         m->known.bytes.assign(b.begin(), b.end());
-        if (r.ok && r.p != r.end) {   // (GPU-09) the fold mask
-            if (r.u32() != kManifestFoldTag) return false;
+    }
+    // (GPU-09) tagged additions: FOLD (the known buffer's fold mask), LNK1 (linked functions), MOR1 (wide constants)
+    while (r.ok && r.p != r.end) {
+        const uint32_t tag = r.u32();
+        if (tag == kManifestFoldTag && m->hasKnown) {
             const std::string f = r.str();
             m->known.fold.assign(f.begin(), f.end());
+        } else if (tag == kManifestLinkTag) {
+            const uint32_t n = r.count(12);
+            for (uint32_t i = 0; i < n && r.ok; i++) {
+                LinkedFunction l;
+                l.name = r.str();
+                m->linkedBitcodeNames.push_back(r.str());
+                l.bitcode.resize(r.u32());   // (sized here; stageManifestRead fills it from bc/)
+                m->linked.push_back(std::move(l));
+            }
+        } else if (tag == kManifestMoreTag) {
+            const uint32_t n = r.count(28);
+            for (uint32_t i = 0; i < n && r.ok; i++) {
+                const uint32_t at = r.u32();
+                if (at >= m->constants.size()) return false;
+                r.raw(m->constants[at].more, sizeof(m->constants[at].more));
+            }
+        } else {
+            return false;
         }
     }
     return r.ok && r.p == r.end;
@@ -3308,6 +3341,8 @@ RewarmCounts stageCacheRewarm(int (*busy)(void*), void* ctx) {
             continue;
         }
         const KnownBuffer* kp = m.hasKnown ? &m.known : nullptr;
+        std::optional<LinkedScope> scope;   // (GPU-09) as the stage was compiled
+        if (!m.linked.empty()) scope.emplace(m.linked);
         const std::string name = stageCacheName(bc.data(), bc.size(), m.constants, m.iboBase, kp);
         bool have = access((d + name).c_str(), R_OK) == 0;
         for (const char* p = seed; !have && p != nullptr && *p != 0;) {

@@ -1747,6 +1747,67 @@ TEST(a_folded_specialisation_manifest_keeps_its_mask) {
     unsetenv("HM_CACHE_WRITE_ASYNC");
 }
 
+// (GPU-09) a stage compiled with linked visible functions (RenderBox's uber shaders link theirs) is named with them; its
+// manifest names them and keeps their bitcode in bc/, so the name rebuilt from it under a LinkedScope is the phone's
+TEST(a_linked_stage_manifest_keeps_its_linked_functions) {
+    if (!hasCompiler()) {
+        std::printf("       (no compiler in this build: the cache did not run)\n");
+        return;
+    }
+    std::vector<uint8_t> bc = bitcodeOf("tri_flat_vs"), lbc = bitcodeOf("tri_flat_fs");
+    CHECK(!bc.empty() && !lbc.empty());
+    if (bc.empty() || lbc.empty()) return;
+    char base[] = "/tmp/hakios-metal-linked-test-XXXXXX";
+    CHECK(mkdtemp(base) != nullptr);
+    setenv("HAKIOS_METAL_CACHE", base, 1);
+    unsetenv("HAKIOS_METAL_CACHE_SEED");
+    setenv("HM_STAGE_MEMO", "0", 1);
+    setenv("HM_CACHE_WRITE_ASYNC", "0", 1);
+    unsetenv("HM_CACHE_MANIFEST");
+    LinkedFunction lf;
+    lf.name = "hm_test_linked";
+    lf.bitcode = lbc;
+    FunctionConstant wide;
+    wide.index = 3;
+    wide.bits = 0x1122334455667788ull;
+    wide.more[0] = 0x99;
+    const FunctionConstants constants = {wide};
+    std::string why, name, plain;
+    {
+        LinkedScope scope({lf});
+        auto first = compileStage(bc.data(), bc.size(), &why, constants);
+        CHECK(first != nullptr);
+        name = stageCacheFileName(bc.data(), bc.size(), constants);
+    }
+    plain = stageCacheFileName(bc.data(), bc.size(), constants);
+    CHECK(!name.empty() && name != plain);   // the linked function is part of the name
+    const std::string src = std::string(base) + "/src" + name.substr(0, name.size() - 6) + ".src";
+    StageManifest m;
+    CHECK(stageManifestRead(src, &m));
+    CHECK_EQ(m.linked.size(), size_t(1));
+    if (m.linked.size() == 1) CHECK(m.linked[0].name == lf.name && m.linked[0].bitcode == lf.bitcode);
+    CHECK(m.constants.size() == 1 && m.constants[0].more[0] == 0x99 && m.constants[0].bits == wide.bits);
+    {
+        LinkedScope scope(m.linked);
+        CHECK(stageCacheFileName(bc.data(), bc.size(), m.constants, m.iboBase) == name);
+    }
+    const std::string dirs[] = {std::string(base) + "/src", std::string(base) + "/bc", std::string(base)};
+    for (const std::string& d : dirs) {
+        if (DIR* dir = opendir(d.c_str())) {
+            while (dirent* e = readdir(dir)) {
+                if (e->d_name[0] != '.') remove((d + "/" + e->d_name).c_str());
+            }
+            closedir(dir);
+        }
+    }
+    rmdir(dirs[0].c_str());
+    rmdir(dirs[1].c_str());
+    rmdir(base);
+    unsetenv("HAKIOS_METAL_CACHE");
+    unsetenv("HM_STAGE_MEMO");
+    unsetenv("HM_CACHE_WRITE_ASYNC");
+}
+
 // (redfin hm-int3) a compute kernel (compileAir: ycbcr_decode here) goes through the stage cache as a stage does: compiled
 // once, then answered by the memo, filed in the writable cache with a manifest tagged as a kernel (kKernelCacheTag),
 // read back from the file alone (memo off) the same, and made again by the pre-warm once its file is gone

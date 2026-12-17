@@ -384,7 +384,7 @@ std::string traceStageName(const std::string& name) { return name.size() > 1 ? n
 // (Apple's QuartzCore functions among it): it stays on the phone and in the PC's project folder, never in git.
 bool manifestOn() { return envOn("HM_CACHE_MANIFEST", true); }
 void stageManifestSave(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase,
-                       const KnownBuffer* known) {
+                       const KnownBuffer* known), const std::vector<LinkedFunction>* linked) {
     const char* dir = getenv("HAKIOS_METAL_CACHE");
     if (!manifestOn() || dir == nullptr || dir[0] == 0 || name.size() < 2) return;
     Hash128 bh;
@@ -419,6 +419,35 @@ void stageManifestSave(const std::string& name, const void* bitcode, size_t size
             w.str(std::string(known->fold.begin(), known->fold.end()));
         }
     }
+    // (GPU-09) the linked visible functions (stageCacheName hashes them) and wide constants' upper bits: without them a
+    // host or the pre-warm compiles another stage than the phone did, under a name the phone never looks up
+    const std::vector<LinkedFunction>& lk = linked != nullptr ? *linked : currentLinkedFunctions();
+    if (!lk.empty()) {
+        w.u32(kManifestLinkTag);
+        w.u32(uint32_t(lk.size()));
+        for (const LinkedFunction& l : lk) {
+            Hash128 lh;
+            lh.mix(l.bitcode.data(), l.bitcode.size());
+            const std::string ln = lh.hex() + ".bc";
+            const std::string lp = d + "/bc/" + ln;
+            if (access(lp.c_str(), F_OK) != 0) writeFileAtomically(lp, std::string(l.bitcode.begin(), l.bitcode.end()));
+            w.str(l.name);
+            w.str(ln);
+            w.u32(uint32_t(l.bitcode.size()));
+        }
+    }
+    uint32_t wide = 0;
+    for (const FunctionConstant& c : constants) wide += (c.more[0] | c.more[1] | c.more[2]) != 0;
+    if (wide != 0) {
+        w.u32(kManifestMoreTag);
+        w.u32(wide);
+        for (size_t i = 0; i < constants.size(); i++) {
+            const FunctionConstant& c = constants[i];
+            if ((c.more[0] | c.more[1] | c.more[2]) == 0) continue;
+            w.u32(uint32_t(i));
+            w.raw(c.more, sizeof(c.more));
+        }
+    }
     writeFileAtomically(d + "/src" + name.substr(0, name.size() - 6) + ".src", w.out);
 }
 
@@ -429,29 +458,32 @@ void stageManifestSave(const std::string& name, const void* bitcode, size_t size
 // 421 stages the compositor read from disk in a warm trace had one: a key change would have compiled the other 380 on the
 // phone, in the draw. One access() per disk hit (a disk hit happens once per stage and process: the memo answers after).
 bool manifestBackfillOn() { return envOn("HM_CACHE_MANIFEST_BACKFILL", true); }
-bool stageManifestPresent(const std::string& name, const KnownBuffer* known) {
+bool stageManifestPresent(const std::string& name, const KnownBuffer* known, size_t linkedCount) {
     const char* dir = getenv("HAKIOS_METAL_CACHE");
     if (dir == nullptr || dir[0] == 0 || name.size() < 7) return true;   // (nowhere to write one: as if present)
     const std::string path = std::string(dir) + "/src" + name.substr(0, name.size() - 6) + ".src";
-    if (known == nullptr || known->fold.empty()) return access(path.c_str(), F_OK) == 0;
-    // a specialisation with a fold mask: present only with the mask in it (manifests before GPU-09 lack it)
+    if ((known == nullptr || known->fold.empty()) && linkedCount == 0) return access(path.c_str(), F_OK) == 0;
+    // a fold mask or linked functions: present only with them in it (manifests before GPU-09 lack both)
     std::string data;
     if (!readFile(path, &data)) return false;
     StageManifest m;
-    return stageManifestParse(data, &m) && m.known.fold == known->fold;
+    return stageManifestParse(data, &m) && (known == nullptr || m.known.fold == known->fold) &&
+           m.linkedBitcodeNames.size() == linkedCount;
 }
 void stageManifestBackfill(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants,
                            uint32_t iboBase, const KnownBuffer* known) {
-    if (!manifestOn() || !manifestBackfillOn() || stageManifestPresent(name, known)) return;
+    const std::vector<LinkedFunction>& lk = currentLinkedFunctions();
+    if (!manifestOn() || !manifestBackfillOn() || stageManifestPresent(name, known, lk.size())) return;
     totalsAdd(12, 1);
     if (!cacheWriteAsyncOn()) {
-        stageManifestSave(name, bitcode, size, constants, iboBase, known);
+        stageManifestSave(name, bitcode, size, constants, iboBase, known, &lk);
         return;
     }
     auto bc = std::make_shared<std::string>(static_cast<const char*>(bitcode), size);
     std::shared_ptr<KnownBuffer> kb = known != nullptr ? std::make_shared<KnownBuffer>(*known) : nullptr;
-    cacheWriteLater([name, bc, constants, iboBase, kb] {
-        if (!stageManifestPresent(name, kb.get())) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get());
+    auto lkc = std::make_shared<const std::vector<LinkedFunction>>(lk);   // (the writer thread has no LinkedScope)
+    cacheWriteLater([name, bc, constants, iboBase, kb, lkc] {
+        if (!stageManifestPresent(name, kb.get(), lkc->size())) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get(), lkc.get());
     });
 }
 
