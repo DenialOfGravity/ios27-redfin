@@ -1033,8 +1033,8 @@ esac
 # warn on every call that is not read-only. The owner in a terminal: export PA_ACTOR=owner to silence it.
 if [ -z "${PA_ACTOR:-}" ] && [ -z "${PA_ACTOR_DEFAULT:-}" ] && [ "${PA_INNER_LOCKED:-0}" != 1 ]; then
 	case $act in help|-h|--help|os|start|log|holder|locks|tasks|learnings|resume|session-stop) ;;
-	*) echo "pa: WARNING: PA_ACTOR is not set, so this is recorded as 'local'. Run pa27 start TASK --agent NAME," \
-		"then export PA_ACTOR=TASK/NAME (owner: PA_ACTOR=owner)" >&2;;
+	*) echo "pa27: WARNING: PA_ACTOR is not set, so this is recorded as 'local'. Run pa27 start TASK --agent NAME," \
+		"then call pa27 from ~/wt27/TASK, or prefix PA_ACTOR=TASK/NAME (owner: PA_ACTOR=owner)" >&2;;
 	esac
 fi
 # Outer-boundary resource locks (HK-05): hold screen.lock across the whole wake/sleep/shot/tap/swipe/key sequence,
