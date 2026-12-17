@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [AGT-03](AGT-03.md) | Agent tooling: forwarded actions keep PA_ACTOR, reboot guard for other sessions' temp state, pa27 wording in tool text | AGT-03/claude | tier 2 of 4 | 4/5 (stops concurrent sessions contaminating each other's experiments; every phone action attributed; no copy-paste route to the iOS 16 tool) / 2/5 | none (host tooling and docs; tested in /tmp sandboxes) | no | nothing |
-
 ## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -24,7 +18,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-01](TEL-01.md) | Live SIM/cellular data & registration (IPC Router bridge) + iPhone13,2 (D53gAP) device-ID migration with D421AP display curvature | unassigned | tier 2 of 4 | 5/5 (unlocks live SIM PIN/detection, carrier registration, cellular data/calls, and drops brittle dyld shared-cache baseband COW patches via native Qualcomm `Mav20` device ID while preserving Pixel 5's `39 pt` display curvature) / 4/5 | heavy (live `CommCenter` IPC Router / QMI traffic, SIM registration, cellular data, and `D53gAP` visual/display checks via `pa27`) | yes (live SIM PIN unlock, carrier registration/data/call verification, and approval before any rootfs cutover if switching IPSW) | SYS-02 |
 
-## done (26)
+## done (27)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -37,6 +31,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [USR-04](USR-04.md) | iOS 27.3 SpringBoard, Notification Centre, PosterBoard & First-Party App Stability | USR-04/gemini | tier 1 of 4 | 5/5 (turns bootable Lock Screen/Home Screen into a stable, usable daily-interactive iOS 27.3 UI with working apps & wallpapers) / 3/5 | heavy (live `pa27` crash capture, `pstack`/`oslog` inspection, touch/gesture tests, and OLED screenshot verification) | no (RAM-only boot + rootfs userland updates via `pa27`) | USR-03 |
 | [AGT-01](AGT-01.md) | Fix pa27 shot/wake/klog and build.sh hmetal-mesa path on ios27-redfin | AGT-01/antigravity | tier 2 of 4 | 4/5 (restores one-command OLED screenshots, screen wake, live klog, and Mesa Metal rebuilds for every agent) / 2/5 | light (verify `pa27 shot`, `pa27 wake`, `pa27 klog` live against `192.168.7.2`) | no (tooling-only edits in `tools/` and `build.sh`) | DSP-01, USR-03 |
 | [AGT-02](AGT-02.md) | Agent discipline: verification levels, actor warning, bench path hygiene, iOS 16 learnings mirror, learnings quality gate | AGT-02/claude | tier 2 of 4 | 4/5 (every later session reads better learnings, says how it verified, and is attributed in the journal) / 2/5 | none (host tooling and docs only) | no | nothing |
+| [AGT-03](AGT-03.md) | Agent tooling: forwarded actions keep PA_ACTOR, reboot guard for other sessions' temp state, pa27 wording in tool text | AGT-03/claude | tier 2 of 4 | 4/5 (stops concurrent sessions contaminating each other's experiments; every phone action attributed; no copy-paste route to the iOS 16 tool) / 2/5 | none (host tooling and docs; tested in /tmp sandboxes) | no | nothing |
 | [FS-01](FS-01.md) | Port HakiOS in-kernel R/W APFS VFS module for iOS 27 /private/var & rootfs | unassigned | tier 2 of 4 | 4/5 (native APFS semantics on `/private/var`, drops HFS+ workarounds) / 4/5 | light (kernel boot + APFS mount/persistence test on a non-destructive image/volume) | yes (explicit approval required before any partition table change; image-backed / RAM testing needs no approval) | KRN-02, USR-01 |
 | [GPU-02](GPU-02.md) | Fix iOS 27 RenderBox SMMU faults and backboardd Liquid Glass glass_background_sdf resets | unassigned | tier 2 of 4 | 4/5 (unlocks full Adreno 620 GPU acceleration for SpringBoard, iconservicesagent, WidgetRenderer_Default, and SwiftUI/UIKit apps + eliminates heavy Liquid Glass transition resets) / 4/5 | heavy (live `pa27` Metal/SMMU fault debugging, `HM_HANG_DUMP` traces, `metal_procs=` opt-in tests, and OLED screenshot verification) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-01, USR-04 |
 | [GPU-03](GPU-03.md) | Patch Mesa A620 device limits, harden compute barrier & IBO validation, audit icon/app Metal rendering, and zero state drift | GPU-03/mcp | tier 2 of 4 | 4/5 (aligns Mesa 25.0.7 ir3 codegen with A620 64-vec4/4096-fiber silicon, prevents illegal THREAD128 & barrier deadlocks, verifies uncached icon & first-party app Metal rendering, and restores zero state drift) / 3/5 | heavy (cold RAM-boot with cleared `IconsCache` & stage cache, first-party app Metal launch + OLED screenshot verification, and `pa27 state diff` cleanup) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-02 |

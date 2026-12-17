@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | AGT-03/claude |
 | Branch | `task/AGT-03` (worktree `~/wt27/AGT-03`) |
 | Priority | tier 2 of 4 |
@@ -62,3 +62,4 @@ A self-audit of Claude vs Gemini/Antigravity sessions (2026-12-17) found:
 
 ## Result log
 - 2026-12-17 01:13 AGT-03/claude [r27-84 (FFA23322)]: Read learnings: tooling L1-L10, state L4 (forwarded actions run in main's env; extended here to PA_ACTOR). On task/AGT-03 (6d08e01): queue() #actor line + phone-agent.sh runs under it; temp overrides record actor; palock refuses reboot under another active session's temp state (PA_REBOOT_OVER_TEMP / owner warn), train stops cleanly; pa27 wording in tool text + learnings headers; AGENTS.md rules. Verified (host, sandboxed): test_agt03 8/8, test_hk05 11/11, bash -n / py_compile. Next: merge, pa27 reload when no cycle runs, verify attribution from journal.
+- 2026-12-17 01:18 AGT-03/claude [r27-84 (FFA23322)]: merged: task/AGT-03 (6d08e01, 9acb3bb) into main (a50186a, bf72439). Forwarded actions carry PA_ACTOR (#actor line); temp overrides record actor; palock refuses reboots under another active session's temp state (PA_REBOOT_OVER_TEMP / owner warn; train stops cleanly); infer_task matches ~/wt27; pa reload no longer deadlocks the inbox (bare wait); pa27 wording in tool text, learnings headers, AGENTS.md (+ phone-sharing rule). Verified (host): test_agt03 8/8, test_hk05 11/11; live agent: reload x2 completes, collector/netlog reused, pa27 q round trip 1 s. Not yet seen live: a forwarded cycle journaled under its PA_ACTOR and a cross-session reboot refusal (next cycle / next --temp by a session). Learnings tooling L12, L13, L14; state L4 confirmed. Collision GPU-09 vs TEL-01 resolved by the sessions (GPU-09 revert all 01:12, TEL-01 hands-off).
