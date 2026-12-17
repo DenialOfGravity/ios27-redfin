@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | AGT-05/claude |
 | Branch | `task/AGT-05` (worktree `~/wt27/AGT-05`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-17 14:56 AGT-05/claude [r27-88 (F67B3C99)]: starting: read tooling L12, L14, L16 (L16: agent shells don't keep PA_ACTOR, the local half of this fix); committed task/AGT-05 (92bca3c): MCP pa_run actor from sessions.json, pa27 start --model/--effort, AGENTS.md read-only raw ssh rule; host tests pass
