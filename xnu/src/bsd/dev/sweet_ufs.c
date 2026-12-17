@@ -371,7 +371,8 @@ ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 	deadline += mach_absolute_time();
 	bool sleepable = su.wait && su.ready && ml_get_interrupts_enabled() &&
 	    !ml_at_interrupt_context() && get_preemption_level() == 0;
-	uint64_t spin_until = 0, sleep_interval = 0;
+	uint64_t spin_until = 0, sleep_interval = 0, spin_step = 0;
+	nanoseconds_to_absolutetime(NSEC_PER_USEC, &spin_step);
 	if (sleepable) {
 		nanoseconds_to_absolutetime(CMD_SPIN_NS, &spin_until);
 		spin_until += mach_absolute_time();
@@ -408,7 +409,12 @@ ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 				thread_block(THREAD_CONTINUE_NULL);
 			}
 		} else {
-			delay(1);
+			/* DSP-03: busy-spin 1 us instead of delay(1), which blocks on a 1 us vtimer
+			 * because cpu_idle_latency is 0 on SWEET (eliminates 78k vtimer IRQs/s storm). */
+			uint64_t t1 = now + spin_step;
+			while (mach_absolute_time() < t1) {
+				__builtin_arm_yield();
+			}
 		}
 	}
 	__builtin_arm_dsb(0xf);
