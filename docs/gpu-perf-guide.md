@@ -12,8 +12,8 @@ been run on iOS 27 yet and may need fixes. Update the column when you run one. U
 | 0b | `tools/agent/prof/stagedis.cpp` | host | ir3 disassembly of a cached `.stage` from `/var/local/hmetal/cache` | carried over (path fixed) |
 | 1 | `tools/agent/prof/mosaic.sh` | phone, no backboardd restart | pixel-exact FNV checksums of `hmbench` cells across `HM_*` flags | carried over |
 | 2 | `prof/perfrun.sh`, `prof/texmatrix.sh`, `hmbench` | phone | a6xx perf counters (`kern.sweet_gpuperf_sel` / `kern.sweet_gpuperf`) per workload | carried over |
-| 3a | `pa27 trace NAME SECS [--swipe pages\|cc\|none]` (sweettrace 3; analyses into `logs/traces/NAME-*/` report.txt, summary.json, perfetto.json) | phone + host | CPU timeline: who ran where, waits, IB submit/retire, swap/latch | **works** (r27-76, r27-80): ~260-330k events/s kept even at idle (mostly MACH_IDLE, ~35k interrupts/s, locationd's yield spin), so 8 s ≈ 130 MB → 33 MB LZ4, 1.4 s pull; needs 85d3dd5 (waits for the summary line) |
-| 3b | `pa27 perf on --restart` (HM_PERF=0xf temp + `mon gpuperf overview`) / `pa27 perf off`, read with `hm-passes.py` | phone + host | per-encoder GPU time (1), per-pass (2), shader stats (4), counter deltas per pass (8), as kdebug 0x21/0xA6 events in the trace | **works** (r27-80 bits 1-4; rtr-0002 HM_PERF=0xf: `hm-passes.py` per-pass MB rd/wr, GB/s, SP busy, ALU %, TP miss %, trace `gpu09-c1`) |
+| 3a | `pa27 trace NAME SECS [--swipe pages\|cc\|round\|none]` (sweettrace 3; analyses into `logs/traces/NAME-*/` report.txt, summary.json, perfetto.json) | phone + host | CPU timeline: who ran where, waits, IB submit/retire, swap/latch | **works** (r27-76, r27-80): ~260-330k events/s kept even at idle (mostly MACH_IDLE, ~35k interrupts/s, locationd's yield spin), so 8 s ≈ 130 MB → 33 MB LZ4, 1.4 s pull; needs 85d3dd5 (waits for the summary line) |
+| 3b | `pa27 perf on --restart` (HM_PERF=0xf temp + `mon gpuperf overview`) / `pa27 perf off`, read with `hm-passes.py` (`--slow N`: the N slowest single encoders with their own counters; `--proc SpringBoard`) | phone + host | per-encoder GPU time (1), per-pass (2), shader stats (4), counter deltas per pass (8), as kdebug 0x21/0xA6 events in the trace | **works** (r27-80 bits 1-4; rtr-0002 HM_PERF=0xf: `hm-passes.py` per-pass MB rd/wr, GB/s, SP busy, ALU %, TP miss %, trace `gpu09-c1`) |
 | 3c | `HM_TRACE=2 HM_TRACE_DRAW_TS=1` + `prof/drawcost.py` / `hm-trace.py` / `prof/prof.sh` | phone + host | per-draw GPU µs by draw index, with area and pipeline name | **works** (rtr-0002, `logs/hmt/gpu09-d1.hmt`) with `HM_TRACE_DIR=/var/tmp HM_TRACE_TRIGGER=/var/tmp/hm-trace-go`: iOS 27 has no `/var/local/hmetal/ca`, and backboardd (mobile) cannot create `/var/local/hmetal/trace` (root 755). `prof.sh` sets both |
 | 3d | `tsample` + `prof/tsample-top.py`, `pstack`, `tprobe -t` | phone + host | CPU stack samples of a busy thread; thread QoS/priority | **tsample works** (r27-80) but frames are `image+offset` only: symbolicate with `ipsw dyld a2s` against the iOS 27 shared cache (not wired into tsample-top yet); pstack/tprobe not run |
 | 3e | sweetmon collector `/api/trace/start` kind `prof` (see `tools/agent/sweetmon/e2e-test.sh`) + `sweet-prof.py` | phone + host | kernel PC sampler (`sweet_prof`), all CPUs | **works** on kernels with 81725db (rtr-0002: 4 s of backboardd at 1000 Hz, 816 samples); up to r27-82 the command server dropped every poke line (KRN-02 stub). Shared-cache frames print as `?cache 0x...` until symbolicated (`sweet-prof.py --sym`) |
@@ -66,7 +66,12 @@ Watch for `spills > 0` / `pvtmem > 0`, `max_waves` dropping across an occupancy 
 
 1. Get the screen animating (swipe to Home, then run the gesture loop in `transition-bench.py` or by hand).
 2. Optional GPU spans: `pa27 perf on --restart` (sets HM_PERF=0xf as a temp override and restarts the render server).
-3. `pa27 trace NAME 10 --swipe pages`. It pulls the trace and writes `logs/traces/NAME-*/report.txt`, `summary.json`
+3. `pa27 trace NAME 10 --swipe pages` (`--swipe round`: transition-bench's lock, wake, Lock -> Home, pages, NC, CC).
+   The trace holds the phone lock: gestures sent from another shell wait until it is over, so drive them with
+   `--swipe`. `pa27 perf on` turns HM_PERF on for backboardd only; for SpringBoard add
+   `pa27 state set /var/local/hmetal/env:SpringBoard:HM_PERF 0xf --temp` and restart (`sweetctl render`).
+   `hm-passes.py TRACE --slow 10` lists single outlier encoders (a 37 ms pass among 0.5 ms ones vanishes in the means):
+   `UCHE_WR_REQ` far above pixels / 8 with ALU% near 0 is private-memory traffic (stp/ldp, hmetal L13). It pulls the trace and writes `logs/traces/NAME-*/report.txt`, `summary.json`
    and `perfetto.json`. Open the JSON in ui.perfetto.dev: CPU tracks, backboardd / SpringBoard threads, GPU
    submit/retire, and with HM_PERF, per-encoder and per-pass GPU spans. `frame-causes.py` and `sweet-cpu.py` read the
    same `.swtr`.
