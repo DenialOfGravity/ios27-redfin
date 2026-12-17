@@ -9,7 +9,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [GPU-09](GPU-09.md) | Compositor frame pacing: backboardd little-core placement, long single IBs, swap-chain depth, and perf tooling gaps | GPU-09/claude | tier 2 of 4 | 4/5 (the remaining ~7-9% of transition frames at 3+ vsyncs and a ~24 ms median frame at only ~25% GPU busy) / 3/5 | heavy (transition-bench A/B runs, per-thread CPU-cluster telemetry, IB timing) | no | GPU-07 |
 
-## todo (4)
+## todo (5)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -17,6 +17,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-11](GPU-11.md) | Optimize Liquid Glass (glass_background_sdf) ir3 codegen, FP16 register pressure, and A620 occupancy | unassigned | tier 2 of 4 | 4/5 (directly targets Liquid Glass's heaviest fragment shaders on Adreno 620 — 2.3–2.8k ir3 instructions at 2–8 waves — to cut GPU frame time and transition hitches) / 4/5 | medium (host `ir3sweep.sh` iteration first, then `HakiosMetal.bundle` deploy + `transition-bench.py` A/B and visual check via `pa27`) | no | GPU-09 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-01](TEL-01.md) | Live SIM/cellular data & registration (IPC Router bridge) + iPhone13,2 (D53gAP) device-ID migration with D421AP display curvature | unassigned | tier 2 of 4 | 5/5 (unlocks live SIM PIN/detection, carrier registration, cellular data/calls, and drops brittle dyld shared-cache baseband COW patches via native Qualcomm `Mav20` device ID while preserving Pixel 5's `39 pt` display curvature) / 4/5 | heavy (live `CommCenter` IPC Router / QMI traffic, SIM registration, cellular data, and `D53gAP` visual/display checks via `pa27`) | yes (live SIM PIN unlock, carrier registration/data/call verification, and approval before any rootfs cutover if switching IPSW) | SYS-02 |
+| [TEL-02](TEL-02.md) | Kernel physical SIM slot switch (P1), modem RFC 549_38_0.mbn, live SIM unlock, registration, and cellular data/calls | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (27)
 
