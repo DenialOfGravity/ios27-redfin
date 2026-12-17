@@ -81,20 +81,16 @@ find_gicr_pe_base()
 #define GICD_IROUTER(n)         (0x6000 + 8 * (n))
 #define SWEET_SPI_MAX           1020
 
-static struct {
-	void (*fn)(void *arg);
-	void *arg;
-} sweet_spi[SWEET_SPI_MAX];
+static struct { void (*fn)(void *arg); void *arg; } sweet_spi[SWEET_SPI_MAX];
 
 static void
 sweet_gicd_rwp(void)
 {
-	while (gicd_read32(GICD_CTLR) & GICD_CTLR_RWP) {
-		;
-	}
+	while (gicd_read32(GICD_CTLR) & GICD_CTLR_RWP) {}
 }
 
 bool sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg);
+bool sweet_spi_route_any(uint32_t intid);
 void sweet_spi_mask(uint32_t intid, bool masked);
 bool sweet_spi_dispatch(uint32_t intid);
 void sweet_gic_cpu_resume(void);
@@ -102,9 +98,8 @@ void sweet_gic_cpu_resume(void);
 bool
 sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg)
 {
-	if (intid < 32 || intid >= SWEET_SPI_MAX || fn == NULL || gicd_base == 0) {
+	if (intid < 32 || intid >= SWEET_SPI_MAX || fn == NULL || gicd_base == 0)
 		return false;
-	}
 	uint64_t mpidr = __builtin_arm_rsr64("MPIDR_EL1") & 0xFF00FFFFFFULL;
 	gicd_write32(GICD_ICENABLER(intid / 32), 1u << (intid % 32));
 	sweet_gicd_rwp();
@@ -121,12 +116,21 @@ sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg)
 	return true;
 }
 
+bool
+sweet_spi_route_any(uint32_t intid)
+{
+	if (intid < 32 || intid >= SWEET_SPI_MAX || gicd_base == 0 || (gicd_read32(0x0004) & (1u << 25)))
+		return false;
+	*(volatile uint64_t *)(gicd_base + GICD_IROUTER(intid)) = 1ULL << 31;
+	sweet_gicd_rwp();
+	return true;
+}
+
 void
 sweet_spi_mask(uint32_t intid, bool masked)
 {
-	if (intid >= 32 && intid < SWEET_SPI_MAX && gicd_base) {
+	if (intid >= 32 && intid < SWEET_SPI_MAX && gicd_base)
 		gicd_write32(masked ? GICD_ICENABLER(intid / 32) : GICD_ISENABLER(intid / 32), 1u << (intid % 32));
-	}
 }
 
 void
@@ -140,14 +144,11 @@ sweet_gic_cpu_resume(void)
 			if (waker & GICR_WAKER_CHILDRENASLEEP) {
 				waker &= ~GICR_WAKER_PROCESSORSLEEP;
 				gicr_write32(GICR_WAKER, waker);
-				while (gicr_read32(GICR_WAKER) & GICR_WAKER_CHILDRENASLEEP) {
-					;
-				}
+				while (gicr_read32(GICR_WAKER) & GICR_WAKER_CHILDRENASLEEP) {}
 			}
 			gicr_write32(GICR_IGROUPR0, 0xFFFFFFFF);
-			for (unsigned int i = 0; i < 32; i += 4) {
+			for (unsigned int i = 0; i < 32; i += 4)
 				gicr_write32(GICR_IPRIORITYR0 + i, 0xA0A0A0A0);
-			}
 			gicr_write32(GICR_ISENABLER0, (1U << sweet_vtimer_intid) | (1U << SWEET_IPI_SGI));
 			__builtin_arm_dsb(DSB_SY);
 		}
@@ -164,9 +165,8 @@ sweet_gic_cpu_resume(void)
 bool
 sweet_spi_dispatch(uint32_t intid)
 {
-	if (intid >= SWEET_SPI_MAX || sweet_spi[intid].fn == NULL) {
+	if (intid >= SWEET_SPI_MAX || sweet_spi[intid].fn == NULL)
 		return false;
-	}
 	sweet_spi[intid].fn(sweet_spi[intid].arg);
 	return true;
 }

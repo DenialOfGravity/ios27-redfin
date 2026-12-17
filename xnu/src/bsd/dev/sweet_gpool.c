@@ -49,7 +49,9 @@ extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, u
 extern void ml_io_unmap(vm_offset_t addr, vm_size_t sz);
 extern kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
     thread_t *new_thread);
+#if __AMP__
 extern void thread_bind_cluster_type(thread_t, char cluster_type, bool soft_bind);
+#endif
 
 static LCK_GRP_DECLARE(gb_grp, "sweet_gpool");
 static LCK_MTX_DECLARE(gb_lock, &gb_grp);
@@ -668,7 +670,9 @@ gb_zero_one(void)
 static void
 gb_zero_thread(void *arg __unused, wait_result_t wr __unused)
 {
+#if __AMP__
 	thread_bind_cluster_type(current_thread(), 'E', true);  /* little cores, soft */
+#endif
 	for (;;) {
 		if (!gb_zero_one()) {
 			thread_block(THREAD_CONTINUE_NULL);     /* (assert_wait'ed under the lock) */
