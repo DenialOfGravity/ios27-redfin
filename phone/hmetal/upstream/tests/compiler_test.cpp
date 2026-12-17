@@ -1611,6 +1611,204 @@ TEST(a_compiled_stage_comes_back_from_the_memo_and_leaves_a_manifest) {
     unsetenv("HAKIOS_METAL_CACHE");
 }
 
+// (GPU-09) a stage found in the writable cache without its manifest (filed before HM_CACHE_MANIFEST, or unpacked from a
+// tarball) gets one at that disk hit, which reads back as what made the stage; HM_CACHE_MANIFEST_BACKFILL=0 leaves it out
+TEST(a_disk_hit_without_a_manifest_backfills_one) {
+    if (!hasCompiler()) {
+        std::printf("       (no compiler in this build: the cache did not run)\n");
+        return;
+    }
+    std::vector<uint8_t> bc = bitcodeOf("tri_flat_vs");
+    CHECK(!bc.empty());
+    if (bc.empty()) return;
+    char base[] = "/tmp/hakios-metal-backfill-test-XXXXXX";
+    CHECK(mkdtemp(base) != nullptr);
+    setenv("HAKIOS_METAL_CACHE", base, 1);
+    unsetenv("HAKIOS_METAL_CACHE_SEED");
+    setenv("HM_STAGE_MEMO", "0", 1);          // (the memo would answer before the disk)
+    setenv("HM_CACHE_WRITE_ASYNC", "0", 1);   // (the stage file and the manifest written before compileStage returns)
+    setenv("HM_CACHE_MANIFEST", "0", 1);      // filed without a manifest, as an older build did
+    KnownBuffer known;
+    known.binding = 9;
+    known.bytes = {9, 8, 7, 6};
+    std::string why;
+    auto first = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+    CHECK(first != nullptr);
+    const std::string name = stageCacheFileName(bc.data(), bc.size(), {}, 0, &known);
+    CHECK(!name.empty());
+    const std::string src = std::string(base) + "/src" + name.substr(0, name.size() - 6) + ".src";
+    StageManifest m;
+    CHECK(!stageManifestRead(src, &m));
+    unsetenv("HM_CACHE_MANIFEST");
+    setenv("HM_CACHE_MANIFEST_BACKFILL", "0", 1);
+    const CompileStats a = compileStats();
+    auto off = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+    CHECK(off != nullptr && first != nullptr && off->words == first->words);
+    CHECK(!stageManifestRead(src, &m));
+    unsetenv("HM_CACHE_MANIFEST_BACKFILL");
+    auto hit = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+    const CompileStats b = compileStats();
+    CHECK(hit != nullptr && first != nullptr && hit->words == first->words);
+    CHECK_EQ(b.misses - a.misses, 0u);   // both from the disk: nothing compiled
+    CHECK(stageManifestRead(src, &m));
+    CHECK(m.hasKnown && m.known.binding == 9 && m.known.bytes == known.bytes && m.bitcodeSize == bc.size());
+    CHECK(m.key == stageCacheKeyText() && "/" + m.stageName == name);
+    const RewarmCounts n = stageCacheRewarm(nullptr, nullptr);
+    CHECK_EQ(n.manifests, 1u);
+    CHECK_EQ(n.present, 1u);
+    CHECK_EQ(n.made, 0u);
+    remove(src.c_str());
+    remove((std::string(base) + "/bc/" + m.bitcodeName).c_str());
+    remove((std::string(base) + name).c_str());
+    rmdir((std::string(base) + "/src").c_str());
+    rmdir((std::string(base) + "/bc").c_str());
+    rmdir(base);
+    unsetenv("HAKIOS_METAL_CACHE");
+    unsetenv("HM_STAGE_MEMO");
+    unsetenv("HM_CACHE_WRITE_ASYNC");
+}
+
+// (GPU-09) a stage specialised with a fold mask is named by the folded bytes alone; its manifest keeps the mask, so the
+// name rebuilt from the manifest (hm-seed, the pre-warm) is the phone's, and a manifest written without the mask (as
+// before GPU-09) is backfilled at the next disk hit
+TEST(a_folded_specialisation_manifest_keeps_its_mask) {
+    if (!hasCompiler()) {
+        std::printf("       (no compiler in this build: the cache did not run)\n");
+        return;
+    }
+    std::vector<uint8_t> bc = bitcodeOf("tri_flat_vs");
+    CHECK(!bc.empty());
+    if (bc.empty()) return;
+    char base[] = "/tmp/hakios-metal-fold-test-XXXXXX";
+    CHECK(mkdtemp(base) != nullptr);
+    setenv("HAKIOS_METAL_CACHE", base, 1);
+    unsetenv("HAKIOS_METAL_CACHE_SEED");
+    setenv("HM_STAGE_MEMO", "0", 1);
+    setenv("HM_CACHE_WRITE_ASYNC", "0", 1);
+    unsetenv("HM_CACHE_MANIFEST");
+    KnownBuffer known;
+    known.binding = 11;
+    known.bytes = {5, 6, 7, 8, 9, 10, 11, 12};
+    known.fold = {1, 0, 1, 0, 0, 0, 0, 1};
+    std::string why;
+    auto first = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+    CHECK(first != nullptr);
+    const std::string name = stageCacheFileName(bc.data(), bc.size(), {}, 0, &known);
+    KnownBuffer unfolded = known;
+    unfolded.fold.clear();
+    CHECK(name != stageCacheFileName(bc.data(), bc.size(), {}, 0, &unfolded));   // the mask is part of the name
+    const std::string src = std::string(base) + "/src" + name.substr(0, name.size() - 6) + ".src";
+    StageManifest m;
+    CHECK(stageManifestRead(src, &m));
+    CHECK(m.hasKnown && m.known.bytes == known.bytes && m.known.fold == known.fold);
+    CHECK("/" + m.stageName == name);
+    CHECK(stageCacheFileName(bc.data(), bc.size(), m.constants, m.iboBase, &m.known) == name);
+    // a manifest without the mask (written before GPU-09): the next disk hit writes it again with the mask
+    {
+        std::string data;
+        FILE* f = fopen(src.c_str(), "rb");
+        CHECK(f != nullptr);
+        if (f != nullptr) {
+            char buf[65536];
+            size_t n = fread(buf, 1, sizeof(buf), f);
+            fclose(f);
+            data.assign(buf, n);
+        }
+        const size_t cut = data.size() - (4 + 4 + known.fold.size());   // tag, length, mask
+        FILE* w = fopen(src.c_str(), "wb");
+        CHECK(w != nullptr);
+        if (w != nullptr) {
+            fwrite(data.data(), 1, cut, w);
+            fclose(w);
+        }
+        StageManifest old;
+        CHECK(stageManifestRead(src, &old));
+        CHECK(old.known.fold.empty());
+    }
+    auto hit = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);   // a disk hit: backfilled with the mask
+    CHECK(hit != nullptr);
+    StageManifest back;
+    CHECK(stageManifestRead(src, &back));
+    CHECK(back.known.fold == known.fold);
+    const std::string dirs[] = {std::string(base) + "/src", std::string(base) + "/bc", std::string(base)};
+    for (const std::string& d : dirs) {
+        if (DIR* dir = opendir(d.c_str())) {
+            while (dirent* e = readdir(dir)) {
+                if (e->d_name[0] != '.') remove((d + "/" + e->d_name).c_str());
+            }
+            closedir(dir);
+        }
+    }
+    rmdir(dirs[0].c_str());
+    rmdir(dirs[1].c_str());
+    rmdir(base);
+    unsetenv("HAKIOS_METAL_CACHE");
+    unsetenv("HM_STAGE_MEMO");
+    unsetenv("HM_CACHE_WRITE_ASYNC");
+}
+
+// (GPU-09) a stage compiled with linked visible functions (RenderBox's uber shaders link theirs) is named with them; its
+// manifest names them and keeps their bitcode in bc/, so the name rebuilt from it under a LinkedScope is the phone's
+TEST(a_linked_stage_manifest_keeps_its_linked_functions) {
+    if (!hasCompiler()) {
+        std::printf("       (no compiler in this build: the cache did not run)\n");
+        return;
+    }
+    std::vector<uint8_t> bc = bitcodeOf("tri_flat_vs"), lbc = bitcodeOf("hm_vis_fn");
+    CHECK(!bc.empty() && !lbc.empty());
+    if (bc.empty() || lbc.empty()) return;
+    char base[] = "/tmp/hakios-metal-linked-test-XXXXXX";
+    CHECK(mkdtemp(base) != nullptr);
+    setenv("HAKIOS_METAL_CACHE", base, 1);
+    unsetenv("HAKIOS_METAL_CACHE_SEED");
+    setenv("HM_STAGE_MEMO", "0", 1);
+    setenv("HM_CACHE_WRITE_ASYNC", "0", 1);
+    unsetenv("HM_CACHE_MANIFEST");
+    LinkedFunction lf;
+    lf.name = "hm_vis_fn";
+    lf.bitcode = lbc;
+    FunctionConstant wide;
+    wide.index = 3;
+    wide.bits = 0x1122334455667788ull;
+    wide.more[0] = 0x99;
+    const FunctionConstants constants = {wide};
+    std::string why, name, plain;
+    {
+        LinkedScope scope({lf});
+        auto first = compileStage(bc.data(), bc.size(), &why, constants);
+        if (first == nullptr) std::printf("       linked compile refused: %s\n", why.c_str());
+        CHECK(first != nullptr);
+        name = stageCacheFileName(bc.data(), bc.size(), constants);
+    }
+    plain = stageCacheFileName(bc.data(), bc.size(), constants);
+    CHECK(!name.empty() && name != plain);   // the linked function is part of the name
+    const std::string src = std::string(base) + "/src" + name.substr(0, name.size() - 6) + ".src";
+    StageManifest m;
+    CHECK(stageManifestRead(src, &m));
+    CHECK_EQ(m.linked.size(), size_t(1));
+    if (m.linked.size() == 1) CHECK(m.linked[0].name == lf.name && m.linked[0].bitcode == lf.bitcode);
+    CHECK(m.constants.size() == 1 && m.constants[0].more[0] == 0x99 && m.constants[0].bits == wide.bits);
+    {
+        LinkedScope scope(m.linked);
+        CHECK(stageCacheFileName(bc.data(), bc.size(), m.constants, m.iboBase) == name);
+    }
+    const std::string dirs[] = {std::string(base) + "/src", std::string(base) + "/bc", std::string(base)};
+    for (const std::string& d : dirs) {
+        if (DIR* dir = opendir(d.c_str())) {
+            while (dirent* e = readdir(dir)) {
+                if (e->d_name[0] != '.') remove((d + "/" + e->d_name).c_str());
+            }
+            closedir(dir);
+        }
+    }
+    rmdir(dirs[0].c_str());
+    rmdir(dirs[1].c_str());
+    rmdir(base);
+    unsetenv("HAKIOS_METAL_CACHE");
+    unsetenv("HM_STAGE_MEMO");
+    unsetenv("HM_CACHE_WRITE_ASYNC");
+}
+
 // (redfin hm-int3) a compute kernel (compileAir: ycbcr_decode here) goes through the stage cache as a stage does: compiled
 // once, then answered by the memo, filed in the writable cache with a manifest tagged as a kernel (kKernelCacheTag),
 // read back from the file alone (memo off) the same, and made again by the pre-warm once its file is gone

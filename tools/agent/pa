@@ -138,7 +138,7 @@
 #   pa27 perf on|off [--restart] | status
 #                             GPU profiling: sweetmon counters (`mon gpuperf overview`) + HM_PERF=0xf as a temp
 #                             override of /var/local/hmetal/env (--restart: restart the render server so it applies)
-#   pa27 trace NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]
+#   pa27 trace NAME SECS [--swipe pages|cc|round|none] [--procs LIST] [--app NAME]
 #                             wake the display, record sweettrace (+ Core Animation and hakios-metal events) while
 #                             swiping, pull, analyse -> logs/traces/NAME-*/ report.txt, summary.json, perfetto.json
 #   pa27 session NAME [SECS] [--chunk S] [--shots S] [--pull auto|live|end] [--no-analyse] [--no-lock] [--no-rotate]
@@ -901,7 +901,7 @@ pa_perf() {	# on [--restart] | off [--restart] | status
 
 pa_trace() {	# NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]
 	local name=${1:-} secs=${2:-8} swipe=pages procs=backboardd,SpringBoard app=SpringBoard
-	[ -n "$name" ] || { echo "pa27 trace NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]"; return 2; }
+	[ -n "$name" ] || { echo "pa27 trace NAME SECS [--swipe pages|cc|round|none] [--procs LIST] [--app NAME]"; return 2; }
 	shift 2 2>/dev/null
 	while [ $# -gt 0 ]; do case $1 in --swipe) swipe=$2; shift 2;; --procs) procs=$2; shift 2;; --app) app=$2; shift 2;; *) shift;; esac; done
 	[[ $name =~ ^[A-Za-z0-9._-]+$ && $secs =~ ^[0-9]+$ && $secs -le 60 ]] || { echo "NAME: [A-Za-z0-9._-]; SECS <= 60"; return 2; }
@@ -915,6 +915,16 @@ pa_trace() {	# NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]
 		case $swipe in
 		pages) pk "swipe 900 1200 180 1200 250" >/dev/null 2>&1; sleep 0.9; pk "swipe 180 1200 900 1200 250" >/dev/null 2>&1; sleep 0.9;;
 		cc) pk "swipe 950 8 950 1250 250" >/dev/null 2>&1; sleep 1.2; pk "swipe 540 2335 540 1500 120" >/dev/null 2>&1; sleep 1.2;;
+		round)	# GPU-09: transition-bench.py's round (lock, wake, Lock -> Home, pages, NC, CC), ~15 s; this function holds
+			# the phone lock, so gestures sent from another shell would wait until the trace is over
+			local g
+			pk "key 0 100" >/dev/null 2>&1; sleep 1.5; pk "key 0 100" >/dev/null 2>&1; sleep 1.5
+			for g in "swipe 540 2330 540 1100 220:1.6" "swipe 900 1200 180 1200 250:1.0" "swipe 180 1200 900 1200 250:1.0" \
+				"swipe 300 8 300 1500 260:1.4" "swipe 540 2330 540 1300 160:1.4" "swipe 1000 8 1000 1250 260:1.4" \
+				"swipe 540 2330 540 1500 140:1.4"; do
+				[ "$(date +%s)" -lt $end ] || break
+				pk "${g%:*}" >/dev/null 2>&1; sleep "${g##*:}"
+			done;;
 		*) sleep 1;;
 		esac
 	done

@@ -277,6 +277,10 @@ struct StageManifest {
     FunctionConstants constants;
     bool hasKnown = false;
     KnownBuffer known;
+    // (GPU-09) the visible functions the stage was compiled with (MTLLinkedFunctions: RenderBox's uber shaders), their
+    // bitcode read from the manifest's bc/ by stageManifestRead (stageCacheName hashes them: compile under a LinkedScope)
+    std::vector<LinkedFunction> linked;
+    std::vector<std::string> linkedBitcodeNames;
 };
 bool stageManifestRead(const std::string& path, StageManifest* m);
 // (redfin hm-cache) the pre-warm (compiler.cpp stageCacheRewarm): the manifests' stages missing under this key compiled

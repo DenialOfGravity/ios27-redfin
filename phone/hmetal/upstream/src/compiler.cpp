@@ -1,6 +1,7 @@
 #include "hakios-metal/compiler.hpp"
 #include "compiler_internal.hpp"
 
+#include <optional>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -529,6 +530,106 @@ bool dropUnreadScratch(nir_shader* nir) {
     return true;
 }
 
+// (GPU-09) HM_SCRATCH_PROMOTE=1 (default): private memory (scratch) that is only ever addressed at constant offsets,
+// promoted to registers. The front end puts a local struct or array that is indexed with a value it cannot see through
+// into scratch; once a specialisation folds that value (RenderBox's uber_vertex+fa16* fragment shaders copy a ~164-byte
+// record of their draw's buffer into a local array and index it with a byte of the configuration), every load_scratch
+// and store_scratch has a constant offset, but they stay memory operations: ir3 emits one stp/ldp per dword, and in a
+// fragment shader private memory is laid out per fiber (pvtmem_per_wave is only set for compute), so each one is a
+// separate UCHE request. The Lock Screen clock's fa16jbipa4 specialisation (448 words, 41 stp + 12 ldp) took 37 ms
+// for a 722x276 pass on the A620: ~10 M write requests, 320 MB written, ALU 2 % busy (rtr-0007, hm-passes --slow).
+// Sound only when every scratch access of the shader has a constant offset, aligned to its components, with 16- or 32-bit
+// components, and no two accesses overlap with a different start or size: each element (a 4- or 2-byte slot) then
+// becomes a local variable of its own and nir_lower_vars_to_ssa makes the values SSA (with phis across control flow); a
+// slot read before any store reads an undefined value, as scratch memory would hold. 16-bit: RenderBox's uber_vertex
+// (3968 words, 67 stp + 51 ldp) stores half vec4s at constant offsets (rtr-0007/r27-86 seed). Off when any access is
+// indirect, of another bit size, unaligned, overlapping another of a different shape, or past kMaxBytes; then nothing
+// changes.
+bool promoteConstantScratch(nir_shader* nir) {
+    constexpr uint64_t kMaxBytes = 4096;
+    const bool debug = getenv("HM_SCRATCH_PROMOTE_DEBUG") != nullptr;
+    auto bail = [&](const char* why, nir_instr* instr) {
+        if (debug) {
+            fprintf(stderr, "promote: %s: %s\n", nir->info.name ? nir->info.name : "?", why);
+            nir_print_instr(instr, stderr);
+            fprintf(stderr, "\n");
+        }
+        return false;
+    };
+    // owner[byte] = 1 + the start of the slot that covers it (0 = none); size[start] = that slot's bytes
+    std::vector<uint32_t> owner(kMaxBytes, 0);
+    std::vector<uint8_t> size(kMaxBytes, 0);
+    bool any = false;
+    nir_foreach_function_impl(impl, nir) {
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr(instr, block) {
+                if (instr->type != nir_instr_type_intrinsic) continue;
+                nir_intrinsic_instr* in = nir_instr_as_intrinsic(instr);
+                const bool load = in->intrinsic == nir_intrinsic_load_scratch, store = in->intrinsic == nir_intrinsic_store_scratch;
+                if (!load && !store) continue;
+                any = true;
+                const nir_src& off = store ? in->src[1] : in->src[0];
+                const unsigned bits = store ? in->src[0].ssa->bit_size : in->def.bit_size;
+                const unsigned comps = store ? in->src[0].ssa->num_components : in->def.num_components;
+                if (!nir_src_is_const(off)) return bail("dynamic offset", instr);
+                if (bits != 32 && bits != 16) return bail("bit size", instr);
+                const uint64_t at = nir_src_as_uint(off), sz = bits / 8;
+                if (at % sz != 0 || at + comps * sz > kMaxBytes) return bail("unaligned or too far", instr);
+                for (unsigned c = 0; c < comps; c++) {
+                    const uint64_t st = at + c * sz;
+                    for (uint64_t k = st; k < st + sz; k++) {
+                        if (owner[k] != 0 && (owner[k] != st + 1 || size[st] != sz)) return bail("overlapping shapes", instr);
+                        owner[k] = uint32_t(st + 1);
+                    }
+                    size[st] = uint8_t(sz);
+                }
+            }
+        }
+    }
+    if (!any) return false;
+    nir_foreach_function_impl(impl, nir) {
+        std::vector<nir_variable*> vars(kMaxBytes, nullptr);
+        nir_builder b = nir_builder_create(impl);
+        auto var = [&](uint64_t at, unsigned bits) {
+            if (vars[at] == nullptr)
+                vars[at] = nir_local_variable_create(impl, bits == 16 ? glsl_uint16_t_type() : glsl_uint_type(), "hm_scratch");
+            return vars[at];
+        };
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr_safe(instr, block) {
+                if (instr->type != nir_instr_type_intrinsic) continue;
+                nir_intrinsic_instr* in = nir_instr_as_intrinsic(instr);
+                if (in->intrinsic == nir_intrinsic_store_scratch) {
+                    const uint64_t at = nir_src_as_uint(in->src[1]);
+                    const unsigned bits = in->src[0].ssa->bit_size, sz = bits / 8;
+                    const unsigned mask = nir_intrinsic_write_mask(in);
+                    b.cursor = nir_before_instr(instr);
+                    for (unsigned c = 0; c < in->src[0].ssa->num_components; c++) {
+                        if (mask & (1u << c)) nir_store_var(&b, var(at + c * sz, bits), nir_channel(&b, in->src[0].ssa, c), 1);
+                    }
+                    nir_instr_remove(instr);
+                } else if (in->intrinsic == nir_intrinsic_load_scratch) {
+                    const uint64_t at = nir_src_as_uint(in->src[0]);
+                    const unsigned bits = in->def.bit_size, sz = bits / 8;
+                    b.cursor = nir_before_instr(instr);
+                    nir_def* comp[NIR_MAX_VEC_COMPONENTS];
+                    for (unsigned c = 0; c < in->def.num_components; c++) comp[c] = nir_load_var(&b, var(at + c * sz, bits));
+                    nir_def_replace(&in->def, nir_vec(&b, comp, in->def.num_components));
+                }
+            }
+        }
+        nir_metadata_preserve(impl, nir_metadata_control_flow);
+    }
+    nir->scratch_size = 0;
+    nir_lower_vars_to_ssa(nir);
+    nir_copy_prop(nir);
+    nir_opt_constant_folding(nir);
+    nir_opt_dce(nir);
+    return true;
+}
+
+bool scratchPromoteOn() { return envOn("HM_SCRATCH_PROMOTE", true); }
+
 bool scratchFoldOn() {
 #ifdef __APPLE__
     return envOn("HM_SCRATCH_FOLD", true);
@@ -549,6 +650,11 @@ bool lutTexOn() { return envOn("HM_LUT_TEX", true); }
 }  // namespace
 namespace comp {
 uint32_t codegenFlags() { return (scratchFoldOn() ? 1u : 0u) | (fcOutputFoldOn() ? 0u : 2u) | (lutTexOn() ? 0u : 8u); }
+// (GPU-09) the stage cache's key: codegenFlags plus bit 5 (32u) for HM_SCRATCH_PROMOTE, so a stage made before it (one
+// stp/ldp per scratch dword) is not taken for it. (16u was the first promotion, 32-bit slots only: its stages of shaders
+// with 16-bit scratch kept their stp/ldp, so the bit moved when 16-bit slots came.) Not in codegenFlags: the front-end memo and the read/control masks
+// (keyed by codegenFlags) come before the promotion and stay valid, seeded masks included.
+uint32_t stageCodegenFlags() { return codegenFlags() | (scratchPromoteOn() ? 32u : 0u); }
 
 // (redfin hm-int4) HM_FE_MEMO=1 (default): the front end's NIR of a stage that is specialised (compileStage with a
 // KnownBuffer) is kept, and every later specialisation of the same bitcode + constants starts from a clone of it instead
@@ -761,6 +867,7 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
         }
         dropUnreadScratch(t.nir);
     }
+    if (scratchPromoteOn()) promoteConstantScratch(t.nir);   // (GPU-09) after the folding: the offsets are constants now
     tFoldNs += monoNs() - t1;
     return true;
 }
@@ -1660,6 +1767,12 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why, bool nonU
     // (and what the widening left -- f2f16 of an f2f32 -- folded as ir3's own passes leave nothing to fold: its variant
     // lowering asserts that the loop has no more to do)
     bool optMore = nir_shader_intrinsics_pass(nir, widenHalfVarying, nir_metadata_control_flow, nullptr);
+    // (GPU-09) HM_SCRATCH_PROMOTE once more: ir3's own optimisation loop (ir3_finalize_nir) folds what translate's did
+    // not (RenderBox's fa16jbipa4 / fa17fipa4 index their local record with a value that becomes 0 only here)
+    if (scratchPromoteOn() && promoteConstantScratch(nir)) {
+        optMore = true;
+        clock.mark("promoteConstantScratch", nir);
+    }
     if (rotation != 0 && nir->info.stage == MESA_SHADER_VERTEX) {
         optMore = nir_shader_intrinsics_pass(nir, rotateVertexPosition, nir_metadata_control_flow, &rotation) || optMore;
     }
@@ -2758,7 +2871,7 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
     std::string memoKey = name;
     if (memoKey.empty() && memoOn()) {
         Hash128 h;
-        const uint32_t chip[2] = {a6xx::chip().chipId, codegenFlags()};
+        const uint32_t chip[2] = {a6xx::chip().chipId, stageCodegenFlags()};
         h.mix(chip, sizeof(chip));
         h.mix(bitcode, size);
         for (const FunctionConstant& c : constants) {
@@ -2823,6 +2936,7 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
             if (hakios::trace::on()) hakios::trace::event("stage-disk", s->name + " " + traceStageName(name), trT0, d, blob.size());
             memoKeep(memoKey, std::move(blob));
             verifyLater(name, "cache", *s, bitcode, size, constants, iboBase, known, rotation, ycbcr);
+            if (rotation == 0 && (ycbcr == nullptr || !ycbcr->any())) stageManifestBackfill(name, bitcode, size, constants, iboBase, known);
             return s;
         }
     }
@@ -2867,8 +2981,9 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
         if (!cached.empty() && known != nullptr && cacheWriteAsyncOn()) {   // (redfin hm-int5) after returning
             auto bc = std::make_shared<std::string>(static_cast<const char*>(bitcode), size);
             auto kb = std::make_shared<KnownBuffer>(*known);
-            cacheWriteLater([cached, blob, name, bc, constants, iboBase, kb, saveManifest] {
-                if (writeFileAtomically(cached, blob) && saveManifest) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get());
+            auto lkc = std::make_shared<const std::vector<LinkedFunction>>(currentLinkedFunctions());   // (GPU-09: no LinkedScope there)
+            cacheWriteLater([cached, blob, name, bc, constants, iboBase, kb, saveManifest, lkc] {
+                if (writeFileAtomically(cached, blob) && saveManifest) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get(), lkc.get());
             });
         } else if (!cached.empty() && writeFileAtomically(cached, blob) && saveManifest) {
             stageManifestSave(name, bitcode, size, constants, iboBase, known);
@@ -3040,7 +3155,7 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
     std::string memoKey = name;
     if (memoKey.empty() && memoOn()) {
         Hash128 h;
-        const uint32_t chip[3] = {a6xx::chip().chipId, codegenFlags(), cacheTag};
+        const uint32_t chip[3] = {a6xx::chip().chipId, stageCodegenFlags(), cacheTag};
         h.mix(chip, sizeof(chip));
         h.mix(bitcode, size);
         for (const FunctionConstant& c : constants) {
@@ -3085,6 +3200,7 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
             if (hakios::trace::on()) hakios::trace::event("kernel-disk", k->name + " " + traceStageName(name), trT0, d, blob.size());
             memoKeep(memoKey, std::move(blob));
             verifyKernelLater(name, "cache", *k, bitcode, size, constants, nonUniform, ycbcr);
+            if (ycbcr == nullptr || !ycbcr->any()) stageManifestBackfill(name, bitcode, size, constants, cacheTag, nullptr);
             return k;
         }
     }
@@ -3136,7 +3252,20 @@ bool compileManifestEntry(const void* bitcode, size_t size, std::string* why, co
 bool stageManifestRead(const std::string& path, StageManifest* m) {
     cacheWritesDrain();   // (redfin hm-int5) HM_CACHE_WRITE_ASYNC: this process's own writes first
     std::string data;
-    if (!readFile(path, &data)) return false;
+    if (!readFile(path, &data) || !comp::stageManifestParse(data, m)) return false;
+    // (GPU-09) the linked functions' bitcode, from the bc/ beside the manifest's src/
+    const size_t at = path.rfind("/src/");
+    if (m->linked.empty()) return true;
+    if (at == std::string::npos) return false;
+    const std::string bcDir = path.substr(0, at) + "/bc/";
+    for (size_t i = 0; i < m->linked.size(); i++) {
+        std::string b;
+        if (!readFile(bcDir + m->linkedBitcodeNames[i], &b) || b.size() != m->linked[i].bitcode.size()) return false;
+        m->linked[i].bitcode.assign(b.begin(), b.end());
+    }
+    return true;
+}
+bool comp::stageManifestParse(const std::string& data, StageManifest* m) {
     CacheReader r{reinterpret_cast<const uint8_t*>(data.data()), reinterpret_cast<const uint8_t*>(data.data()) + data.size()};
     if (r.u32() != kManifestMagic) return false;
     m->key = r.str();
@@ -3154,6 +3283,32 @@ bool stageManifestRead(const std::string& path, StageManifest* m) {
         m->known.binding = r.u32();
         const std::string b = r.str();
         m->known.bytes.assign(b.begin(), b.end());
+    }
+    // (GPU-09) tagged additions: FOLD (the known buffer's fold mask), LNK1 (linked functions), MOR1 (wide constants)
+    while (r.ok && r.p != r.end) {
+        const uint32_t tag = r.u32();
+        if (tag == kManifestFoldTag && m->hasKnown) {
+            const std::string f = r.str();
+            m->known.fold.assign(f.begin(), f.end());
+        } else if (tag == kManifestLinkTag) {
+            const uint32_t n = r.count(12);
+            for (uint32_t i = 0; i < n && r.ok; i++) {
+                LinkedFunction l;
+                l.name = r.str();
+                m->linkedBitcodeNames.push_back(r.str());
+                l.bitcode.resize(r.u32());   // (sized here; stageManifestRead fills it from bc/)
+                m->linked.push_back(std::move(l));
+            }
+        } else if (tag == kManifestMoreTag) {
+            const uint32_t n = r.count(28);
+            for (uint32_t i = 0; i < n && r.ok; i++) {
+                const uint32_t at = r.u32();
+                if (at >= m->constants.size()) return false;
+                r.raw(m->constants[at].more, sizeof(m->constants[at].more));
+            }
+        } else {
+            return false;
+        }
     }
     return r.ok && r.p == r.end;
 }
@@ -3186,6 +3341,8 @@ RewarmCounts stageCacheRewarm(int (*busy)(void*), void* ctx) {
             continue;
         }
         const KnownBuffer* kp = m.hasKnown ? &m.known : nullptr;
+        std::optional<LinkedScope> scope;   // (GPU-09) as the stage was compiled
+        if (!m.linked.empty()) scope.emplace(m.linked);
         const std::string name = stageCacheName(bc.data(), bc.size(), m.constants, m.iboBase, kp);
         bool have = access((d + name).c_str(), R_OK) == 0;
         for (const char* p = seed; !have && p != nullptr && *p != 0;) {

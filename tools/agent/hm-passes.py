@@ -2,7 +2,7 @@
 """hm-passes.py: per-pass / per-encoder GPU breakdown from hakios-metal's HM_PERF kdebug events in a sweettrace file.
 
   hm-passes.py TRACE.swtr [--proc backboardd] [--from MS] [--to MS] [--top N] [--cbs N] [--ctr overview|NAME,...]
-               [--labels FILE] [--json OUT]
+               [--slow N] [--labels FILE] [--json OUT]
 
 Events (class 0x21 subclass 0xA6, code << 2; phone/hmetal/upstream/include/hakios-metal/perf.hpp, src/command.cpp):
   HM_ENC  (1) a1 GPU start tick, a2 GPU end tick (CP_ALWAYS_ON 19.2 MHz; the end after a WFI), a3 kind<<56 | seq<<16 | i
@@ -51,6 +51,7 @@ def main():
     ap.add_argument('--cbs', type=int, default=3, help='CB shapes to print in full')
     ap.add_argument('--ctr', default='overview')
     ap.add_argument('--labels', help='file of candidate label strings (one per line) to reverse the FNV hashes')
+    ap.add_argument('--slow', type=int, default=0, help='also list the N slowest single encoders with their counters')
     ap.add_argument('--json')
     a = ap.parse_args()
     ctrn = OVERVIEW if a.ctr == 'overview' else a.ctr.split(',')
@@ -137,6 +138,16 @@ def main():
               f"GPU median {pct(noenc, .5):.2f} p90 {pct(noenc, .9):.2f} ms, total {sum(noenc):.0f} ms "
               f"({sum(noenc) / (sum(noenc) + tot) * 100:.0f}% of stamped GPU time)")
 
+    def ctr_cols(nm, n, ms_):
+        rd = 32 * (nm.get('UCHE_RD_CH0', 0) + nm.get('UCHE_RD_CH1', 0)) / n / 1e6
+        wr = 32 * nm.get('UCHE_WR_REQ', 0) / n / 1e6
+        alw = nm.get('RBBM_ALWAYS', 0)
+        spb = 100 * nm.get('SP_BUSY', 0) / alw if alw else float('nan')
+        alu = 100 * nm.get('SP_ALU', 0) / nm['SP_BUSY'] if nm.get('SP_BUSY') else float('nan')
+        tpm = 100 * nm.get('TP_L1_MISS', 0) / nm['TP_L1_REQ'] if nm.get('TP_L1_REQ') else float('nan')
+        gbs = (rd + wr) / ms_ if ms_ > 0 else 0
+        return rd, wr, gbs, spb, alu, tpm
+
     groups = collections.defaultdict(list)
     for e in E:
         groups[sig(e)].append(e)
@@ -150,14 +161,8 @@ def main():
             for n, val in x.get('ctr', {}).items():
                 csum[n] += val
         nm = {ctrn[n] if n < len(ctrn) else f'c{n}': val for n, val in csum.items()}
-        rd = 32 * (nm.get('UCHE_RD_CH0', 0) + nm.get('UCHE_RD_CH1', 0)) / len(v) / 1e6
-        wr = 32 * nm.get('UCHE_WR_REQ', 0) / len(v) / 1e6
         ms_ = sum(d) / len(d)
-        gbs = (rd + wr) / ms_ if ms_ > 0 else 0
-        alw = nm.get('RBBM_ALWAYS', 0)
-        spb = 100 * nm.get('SP_BUSY', 0) / alw if alw else float('nan')
-        alu = 100 * nm.get('SP_ALU', 0) / nm['SP_BUSY'] if nm.get('SP_BUSY') else float('nan')
-        tpm = 100 * nm.get('TP_L1_MISS', 0) / nm['TP_L1_REQ'] if nm.get('TP_L1_REQ') else float('nan')
+        rd, wr, gbs, spb, alu, tpm = ctr_cols(nm, len(v), ms_)
         p = v[0].get('pass')
         pixms = p['w'] * p['h'] / ms_ / 1e3 if p and ms_ > 0 else float('nan')   # kpix per ms
         share = sum(d) / tot * 100
@@ -166,6 +171,20 @@ def main():
         if len(rows) <= a.top:
             print(f"{k[:74]:74s} {len(v) / ncb:5.2f} {ms_:7.3f} {pct(d, .5):6.3f} {pct(d, .9):6.3f} {share:5.1f} "
                   f"{rd:6.2f} {wr:6.2f} {gbs:5.2f} {spb:6.1f} {alu:5.1f} {tpm:7.1f} {pixms:7.0f}")
+    if a.slow:
+        # GPU-09: single outliers (one 100 ms encoder among hundreds of 0.5 ms ones) vanish in the per-signature means
+        print(f"\n{a.slow} slowest single encoders (t = ms from the trace start; counters of that encoder alone):")
+        print(f"  {'t ms':>9s} {'seq':>7s} {'i':>3s} {'ms':>8s} {'MB rd':>7s} {'MB wr':>6s} {'GB/s':>5s} {'SPbsy%':>6s} "
+              f"{'ALU%':>5s} {'TPmiss%':>7s}  signature / raw counters")
+        for e in sorted(E, key=lambda x: -(x['e'] - x['s']))[:a.slow]:
+            ms_ = (e['e'] - e['s']) * TICK_MS
+            nm = {ctrn[n] if n < len(ctrn) else f'c{n}': val for n, val in e.get('ctr', {}).items()}
+            rd, wr, gbs, spb, alu, tpm = ctr_cols(nm, 1, ms_)
+            t_ms = (e['t'] - T.start_abs) * T.numer / T.denom / 1e6
+            print(f"  {t_ms:9.1f} {e['seq']:7d} {e['i']:3d} {ms_:8.2f} {rd:7.2f} {wr:6.2f} {gbs:5.2f} {spb:6.1f} {alu:5.1f} "
+                  f"{tpm:7.1f}  {sig(e)[:60]}")
+            if nm:
+                print('            ' + ' '.join(f'{k}={v}' for k, v in sorted(nm.items())))
     # CB shapes: the sequence of signatures (sizes only) per CB, most common first
     shapes = collections.Counter()
     shape_ex = {}
