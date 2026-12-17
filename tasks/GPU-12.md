@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | GPU-12/rorya |
 | Branch | `task/GPU-12` (worktree `~/wt27/GPU-12`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 5/5 (eliminates 119/119 sysmem fallbacks in Control Centre / CoreAnimation Liquid Glass frames, including 80-draw `fbRead` / icon compositing passes currently doing DDR read-modify-writes per draw) / 4/5 |
@@ -47,3 +47,4 @@ Support GMEM binning (including UBWC load/resolve and `fbRead` / programmable-bl
 - A620 UBWC GMEM load/resolve overhead + binning cost still loses to sysmem+UBWC even on the 80-draw / `fbRead` Pass 7 (`ios16/gmem` L1 confirmed on iOS 27.3 for UBWC targets too).
 
 ## Result log
+- 2026-12-17 22:36 GPU-12/rorya [r27-94 (3B92408D)]: starting: created ~/wt27/GPU-12 (task/GPU-12) from main (04dfaad) and inspecting UBWC GMEM binning paths in render_encode.cpp, render.cpp, fake_gpu.cpp, and HMPluginTelemetry.m; read learnings hmetal L20-L22, perf L11-L13, display L6-L8, ios16/gmem L1-L5, ios16/gpu L15/L19/L31
