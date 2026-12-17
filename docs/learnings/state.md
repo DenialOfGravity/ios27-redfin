@@ -18,3 +18,7 @@ Evidence: task/SYS-03; state.py --manifest wt diff: no drift on r27-70
 pa cycle (and exp, mon-start, reload, ...) is FORWARDed to the running phone-agent.sh, i.e. main's checkout and main's environment: a worktree's tools/agent/mkimage.py edits and env vars (MKIMAGE_ADT_*) are silently not used. For worktree image changes run the worktree's mkimage.py directly (P=PF=~/ios27-redfin-data REPO=$PWD python3 -I tools/agent/mkimage.py NAME KDIR BASE), then pa to-fastboot + pa boot NAME.
 Evidence: r27-72 (cycle, no ADT edit) vs r27-73 (direct mkimage, README 'ADT edit /product/camera flash=1')
 - confirmed 2026-12-17 01:17 by AGT-03/claude on r27-84 (FFA23322)
+
+### L5 · 2026-12-17 12:59 · AGT-04/claude · r27-87 (AB4556AB) · observed
+state/redfin.toml [boot] names the image that should be RAM-running (pa27 boot / cycle), not the image in the boot slot. The flashed fallback that a power press or crash boots is recorded only by pa27 flashed ($PF/state/flashed-boot.json, written by pa27 flash-boot or pa27 flashed NAME) and a [flashed] manifest section; on iOS 27 neither has ever been set, and the journal has no flash entries, so the boot-slot content is unknown. Reading [boot] as 'flashed' led a session to tell the owner the slot held r27-66, an image they never approved.
+Evidence: pa27 flashed 2026-12-17: 'boot slot fallback: not recorded ... main's manifest has no [flashed] section yet'; journal.jsonl action counts (no flash/approve); transcript 8f8190b1 (r27-66 correction)
