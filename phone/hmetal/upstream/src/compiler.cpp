@@ -538,11 +538,12 @@ bool dropUnreadScratch(nir_shader* nir) {
 // fragment shader private memory is laid out per fiber (pvtmem_per_wave is only set for compute), so each one is a
 // separate UCHE request. The Lock Screen clock's fa16jbipa4 specialisation (448 words, 41 stp + 12 ldp) took 37 ms
 // for a 722x276 pass on the A620: ~10 M write requests, 320 MB written, ALU 2 % busy (rtr-0007, hm-passes --slow).
-// Sound only when every scratch access of the shader has a constant offset, aligned to its components, with 16- or 32-bit
-// components, and no two accesses overlap with a different start or size: each element (a 4- or 2-byte slot) then
-// becomes a local variable of its own and nir_lower_vars_to_ssa makes the values SSA (with phis across control flow); a
-// slot read before any store reads an undefined value, as scratch memory would hold. 16-bit: RenderBox's uber_vertex
-// (3968 words, 67 stp + 51 ldp) stores half vec4s at constant offsets (rtr-0007/r27-86 seed). Off when any access is
+// Sound only when every scratch access of the shader has a constant offset, aligned to its components, with 8-, 16-, or
+// 32-bit components, and no two accesses overlap with a different start or size: each element (a 4-, 2-, or 1-byte
+// slot) then becomes a local variable of its own and nir_lower_vars_to_ssa makes the values SSA (with phis across
+// control flow); a slot read before any store reads an undefined value, as scratch memory would hold. 16-bit: RenderBox's
+// uber_vertex (3968 words, 67 stp + 51 ldp) stores half vec4s at constant offsets (rtr-0007/r27-86 seed). 8-bit:
+// QuartzCore's fixed_vert_* (33-36 stp) stores 1-byte flags at constant offsets (GPU-11). Off when any access is
 // indirect, of another bit size, unaligned, overlapping another of a different shape, or past kMaxBytes; then nothing
 // changes.
 bool promoteConstantScratch(nir_shader* nir) {
@@ -572,7 +573,7 @@ bool promoteConstantScratch(nir_shader* nir) {
                 const unsigned bits = store ? in->src[0].ssa->bit_size : in->def.bit_size;
                 const unsigned comps = store ? in->src[0].ssa->num_components : in->def.num_components;
                 if (!nir_src_is_const(off)) return bail("dynamic offset", instr);
-                if (bits != 32 && bits != 16) return bail("bit size", instr);
+                if (bits != 32 && bits != 16 && bits != 8) return bail("bit size", instr);
                 const uint64_t at = nir_src_as_uint(off), sz = bits / 8;
                 if (at % sz != 0 || at + comps * sz > kMaxBytes) return bail("unaligned or too far", instr);
                 for (unsigned c = 0; c < comps; c++) {
@@ -592,7 +593,8 @@ bool promoteConstantScratch(nir_shader* nir) {
         nir_builder b = nir_builder_create(impl);
         auto var = [&](uint64_t at, unsigned bits) {
             if (vars[at] == nullptr)
-                vars[at] = nir_local_variable_create(impl, bits == 16 ? glsl_uint16_t_type() : glsl_uint_type(), "hm_scratch");
+                vars[at] = nir_local_variable_create(
+                    impl, bits == 8 ? glsl_uint8_t_type() : bits == 16 ? glsl_uint16_t_type() : glsl_uint_type(), "hm_scratch");
             return vars[at];
         };
         nir_foreach_block(block, impl) {
@@ -650,11 +652,11 @@ bool lutTexOn() { return envOn("HM_LUT_TEX", true); }
 }  // namespace
 namespace comp {
 uint32_t codegenFlags() { return (scratchFoldOn() ? 1u : 0u) | (fcOutputFoldOn() ? 0u : 2u) | (lutTexOn() ? 0u : 8u); }
-// (GPU-09) the stage cache's key: codegenFlags plus bit 5 (32u) for HM_SCRATCH_PROMOTE, so a stage made before it (one
-// stp/ldp per scratch dword) is not taken for it. (16u was the first promotion, 32-bit slots only: its stages of shaders
-// with 16-bit scratch kept their stp/ldp, so the bit moved when 16-bit slots came.) Not in codegenFlags: the front-end memo and the read/control masks
-// (keyed by codegenFlags) come before the promotion and stay valid, seeded masks included.
-uint32_t stageCodegenFlags() { return codegenFlags() | (scratchPromoteOn() ? 32u : 0u); }
+// (GPU-09/GPU-11) the stage cache's key: codegenFlags plus bit 6 (64u) for HM_SCRATCH_PROMOTE, so a stage made before it (one
+// stp/ldp per scratch dword) is not taken for it. (16u was 32-bit slots only; 32u added 16-bit slots; 64u adds 8-bit
+// slots so QuartzCore fixed_vert_* stages made under 32u keep not being reused.) Not in codegenFlags: the front-end memo
+// and the read/control masks (keyed by codegenFlags) come before the promotion and stay valid, seeded masks included.
+uint32_t stageCodegenFlags() { return codegenFlags() | (scratchPromoteOn() ? 64u : 0u); }
 
 // (redfin hm-int4) HM_FE_MEMO=1 (default): the front end's NIR of a stage that is specialised (compileStage with a
 // KnownBuffer) is kept, and every later specialisation of the same bitcode + constants starts from a clone of it instead

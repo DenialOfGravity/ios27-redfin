@@ -2432,3 +2432,58 @@ TEST(gpu35_fs_wave64_notex) {
         CHECK(tex1->stage.k.doubleThreadsize);
     }
 }
+
+TEST(gpu11_promote_8bit_scratch_eliminates_spills) {
+    if (!hasCompiler()) {
+        std::printf("       (no compiler in this build: 8-bit scratch promotion check did not run)\n");
+        return;
+    }
+    struct EnvGuard {
+        std::string prevPromote, prevCache;
+        bool hadPromote = false, hadCache = false;
+        EnvGuard() {
+            if (const char* e = getenv("HM_SCRATCH_PROMOTE"); e != nullptr) { hadPromote = true; prevPromote = e; }
+            if (const char* e = getenv("HAKIOS_METAL_CACHE"); e != nullptr) { hadCache = true; prevCache = e; }
+        }
+        ~EnvGuard() {
+            if (hadPromote) setenv("HM_SCRATCH_PROMOTE", prevPromote.c_str(), 1);
+            else unsetenv("HM_SCRATCH_PROMOTE");
+            if (hadCache) setenv("HAKIOS_METAL_CACHE", prevCache.c_str(), 1);
+            else unsetenv("HAKIOS_METAL_CACHE");
+        }
+    } guard;
+
+    std::vector<uint8_t> bc = bitcodeOf("scratch_u8_vs");
+    CHECK(!bc.empty());
+    if (bc.empty()) return;
+
+    const uint32_t ubo[4] = {2, 0, 0, 0};
+    KnownBuffer known;
+    known.binding = 0;
+    known.bytes.assign(reinterpret_cast<const uint8_t*>(ubo), reinterpret_cast<const uint8_t*>(ubo) + sizeof ubo);
+
+    std::string why;
+    setenv("HM_SCRATCH_PROMOTE", "0", 1);
+    setenv("HAKIOS_METAL_CACHE", "/tmp", 1);
+    const std::string keyOff = stageCacheFileName(bc.data(), bc.size(), {}, 0, &known);
+    unsetenv("HAKIOS_METAL_CACHE");
+    auto off = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+    CHECK(off != nullptr);
+    if (off != nullptr) {
+        CHECK(off->stage.k.pvtmemSize > 0);
+        CHECK(off->ir3.spills > 0);
+    }
+
+    setenv("HM_SCRATCH_PROMOTE", "1", 1);
+    setenv("HAKIOS_METAL_CACHE", "/tmp", 1);
+    const std::string keyOn = stageCacheFileName(bc.data(), bc.size(), {}, 0, &known);
+    unsetenv("HAKIOS_METAL_CACHE");
+    auto on = compileStage(bc.data(), bc.size(), &why, {}, 0, &known);
+    CHECK(on != nullptr);
+    if (on != nullptr) {
+        CHECK_EQ(on->stage.k.pvtmemSize, 0u);
+        CHECK_EQ(on->ir3.spills, 0u);
+        CHECK(keyOn != keyOff);
+        if (off != nullptr) CHECK(on->words != off->words);
+    }
+}
