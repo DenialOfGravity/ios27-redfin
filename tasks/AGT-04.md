@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | AGT-04/claude |
 | Branch | `task/AGT-04` (worktree `~/wt27/AGT-04`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (closes the firmware-flash hole in redfin27-mcp run_shell, puts "keep out of git" into hooks, attributes every pa27 call, restores the merge/boot-slot rules agents were missing) / 2/5 |
@@ -46,4 +46,4 @@ actor inference from a worktree, guard blocking/allowing sample commands. No pho
 A hook change would block the owner's normal commit/push flow or `pa27 checkpoint`/`learn` commits on main.
 
 ## Result log
-
+- 2026-12-17 12:55 AGT-04/claude [r27-87 (AB4556AB)]: starting: read learnings tooling L2, L8, L12-L14 (L8: bare pa in a script resolves to ~/bin/pa; L2: track.py commits to REPO_MAIN, test with a scratch clone). Plan: 5 patches from the 2026-12-17 setup audit (brief).

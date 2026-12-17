@@ -3,13 +3,14 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
+## doing (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
+| [AGT-04](AGT-04.md) | Agent guardrails audit: MCP flash guard, secret-scan hooks, PA_ACTOR inference, restored AGENTS.md rules, Claude Bash guard | AGT-04/claude | tier 2 of 4 | 4/5 (closes the firmware-flash hole in redfin27-mcp run_shell, puts "keep out of git" into hooks, attributes every pa27 call, restores the merge/boot-slot rules agents were missing) / 2/5 | none (host tooling and docs only) | no | nothing |
 | [DSP-02](DSP-02.md) | Default 90 Hz display refresh with measured INTF1 TimingElements, clean fFcPeriod calibration, scangate_mode=3, and iOS 27 SweetFPS.dylib | DSP-02/mcp | tier 2 of 4 | 5/5 (unlocks Pixel 5's native 90 Hz OLED refresh rate on iOS 27.3, eliminates 89.75-vs-90.00 Hz TimingElements beat drift, removes routine scangate=1 CPU sleeps, and stops UIKit/app 60 fps requests quantizing to 30/45 Hz) / 3/5 | heavy (RAM-boot 90 Hz kernel + `SweetFPS.dylib` overlay/deploy, `p fc` / `vsync lock` verification, `transition-bench.py` and `pa27 fpsbench` A/B, and clean visual check) | no (RAM-only boot + managed userland deployment via `pa27`) | DSP-01, GPU-01, GPU-09 |
 
-## todo (5)
+## todo (4)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -17,7 +18,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-11](GPU-11.md) | Optimize Liquid Glass (glass_background_sdf) ir3 codegen, FP16 register pressure, and A620 occupancy | unassigned | tier 2 of 4 | 4/5 (directly targets Liquid Glass's heaviest fragment shaders on Adreno 620 — 2.3–2.8k ir3 instructions at 2–8 waves — to cut GPU frame time and transition hitches) / 4/5 | medium (host `ir3sweep.sh` iteration first, then `HakiosMetal.bundle` deploy + `transition-bench.py` A/B and visual check via `pa27`) | no | GPU-09 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-02](TEL-02.md) | Kernel physical SIM slot switch (P1), modem RFC 549_38_0.mbn, live SIM unlock, registration, and cellular data/calls | unassigned | tier 2 of 4 | 5/5 (switches Pixel 5 from blank eSIM P2 to the physical SIM tray P1 in-kernel, brings MPSS out of OFFLINE mode with RFC 549_38_0.mbn, and unlocks live SIM PIN, carrier registration, cellular data, and calls on iOS 27.3 D421AP) / 3/5 | heavy (live modem QMI slot switch, RFC staging, SIM PIN unlock, NAS registration, `pdp_ip0` data, and voice/SMS smoke via `pa27`) | yes (explicit approval before backing up `/var/local/fw/rmtfs/*.img`, switching UIM slot / staging `549_38_0.mbn`, plus hands-on SIM PIN unlock and carrier/data/call verification) | TEL-01 |
-| [AGT-04](AGT-04.md) | Agent guardrails audit: MCP flash guard, secret-scan hooks, PA_ACTOR inference, restored AGENTS.md rules, Claude Bash guard | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (29)
 
