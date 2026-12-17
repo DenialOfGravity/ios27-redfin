@@ -3,17 +3,12 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [AGT-07](AGT-07.md) | Retire iOS 16 debt in state/redfin.toml, tools/agent/, and phone/ (daemons, tb24 clocks, DSC symbolication, boot-slot fallback) | AGT-07/gemini | tier 3 of 4 | 4/5 (fixes broken `RedwoodAudio` restarts, `tb24` timing skew in trace/replay scripts, unsymbolicated `tsample`/crash stacks, empty `[sysctl_expect]` checks, and unknown boot-slot fallback) / 2/5 | light (`pa27 state diff`, symbolicated `tsample`/`pstack` check, optional owner-approved `flash-boot` + cold-boot DWC3 check) | yes (only for the final `OWNER ACTION` if recording/flashing a known `[flashed]` boot-slot fallback) | AGT-05, DSP-02 |
-
-## paused (1)
+## paused (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [DSP-03](DSP-03.md) | Investigate severe display/graphics slowdown (p95 89 ms, touch->latch 180-192 ms, 30-70 ms GPU submits) during interactive cellular/app use | unassigned | tier 2 of 4 | 5/5 (restores smooth 90 Hz responsiveness during interactive app/cellular use by eliminating 89 ms frame stalls and 180-192 ms touch-to-latch latency) / 3/5 | heavy (live `pa27 trace` / `SWEET SCANOUT` / `SWEET GPU` / `SWEET UI` / `SWEET THERMAL` profiling during interactive use) | yes (hands-on confirmation that UI responsiveness no longer crawls under similar interactive use) | DSP-02 |
+| [AGT-07](AGT-07.md) | Retire iOS 16 debt in state/redfin.toml, tools/agent/, and phone/ (daemons, tb24 clocks, DSC symbolication, boot-slot fallback) | AGT-07/gemini | tier 3 of 4 | 4/5 (fixes broken `RedwoodAudio` restarts, `tb24` timing skew in trace/replay scripts, unsymbolicated `tsample`/crash stacks, empty `[sysctl_expect]` checks, and unknown boot-slot fallback) / 2/5 | light (`pa27 state diff`, symbolicated `tsample`/`pstack` check, optional owner-approved `flash-boot` + cold-boot DWC3 check) | yes (only for the final `OWNER ACTION` if recording/flashing a known `[flashed]` boot-slot fallback) | AGT-05, DSP-02 |
 
 ## todo (4)
 
