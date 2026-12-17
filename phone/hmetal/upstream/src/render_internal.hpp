@@ -34,6 +34,7 @@ void tableStart(uint8_t* tableCpu);
 bool sysmemFetchFlush(bool sysmemFetch, const RenderPass& pass);
 bool zeroUnboundOn();
 void fetchGranuleOut(int32_t* gx, int32_t* gy);
+int gmemUbwcMode();
 void reloadFetchEnv();
 
 }  // namespace hakios::metal::rende

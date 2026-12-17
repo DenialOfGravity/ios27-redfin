@@ -10211,3 +10211,373 @@ TEST(gpu35_fetch_barrier_and_c0_clear_dce) {
         CHECK_EQ(r.fake->stats().fills - fillsBefore2, 1u);
     }
 }
+
+// (GPU-12) iOS 27.3 CA::OGL::Metal Vfx* vertex shaders (attribute 0 in buffer(1), float4x4 mvp_matrix in buffer(2))
+// restore HM_CULL=3 and HM_FETCH_ORDER=3 on UBWC targets while excluding ldib-based VfxXgh.
+TEST(gpu12_ios27_vfx_ca_geometry_cull_and_ubwc_fetch_order) {
+    struct EnvGuard {
+        const char* keys[4] = {"HM_CULL", "HM_DEADFILL", "HM_FETCH_ORDER", "HM_FETCH_LIGHT"};
+        std::string prev[4];
+        bool had[4] = {};
+        EnvGuard() {
+            for (int i = 0; i < 4; i++) {
+                if (const char* e = getenv(keys[i]); e != nullptr) { had[i] = true; prev[i] = e; }
+            }
+        }
+        ~EnvGuard() {
+            for (int i = 0; i < 4; i++) {
+                if (had[i]) setenv(keys[i], prev[i].c_str(), 1);
+                else unsetenv(keys[i]);
+            }
+            render::reloadDrawEnvForTesting();
+        }
+    } guard;
+
+    setenv("HM_CULL", "3", 1);
+    setenv("HM_DEADFILL", "0", 1);
+    setenv("HM_FETCH_ORDER", "3", 1);
+    setenv("HM_FETCH_LIGHT", "1", 1);
+    render::reloadDrawEnvForTesting();
+
+    // Helper: build iOS 27.3 Vfx* bindings with decoy buffer(0), Float4 vertices in buffer(1), mvp_matrix in buffer(2).
+    auto makeVfxRect = [](Gpu& gpu, std::vector<std::shared_ptr<Buffer>>& keep,
+                          float x0, float y0, float x1, float y1, float w, float h) {
+        std::string why;
+        auto decoy = newBuffer(gpu, 64, &why);
+        auto vb = newBuffer(gpu, 6 * 16, &why);
+        auto mb = newBuffer(gpu, 64, &why);
+        CHECK(decoy != nullptr && vb != nullptr && mb != nullptr);
+        // Decoy buffer(0) holds a non-axis-aligned matrix so reading buffer(0) instead of buffer(2) would fail caGeometry.
+        const float badMat[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0};
+        memcpy(decoy->contents(), badMat, 64);
+        const float xy[6][4] = {
+            {x0, y0, 0, 1}, {x1, y0, 0, 1}, {x0, y1, 0, 1},
+            {x1, y0, 0, 1}, {x1, y1, 0, 1}, {x0, y1, 0, 1},
+        };
+        memcpy(vb->contents(), xy, sizeof(xy));
+        const float mvp[16] = {
+            2.0f / w, 0, 0, 0,
+            0, -2.0f / h, 0, 0,
+            0, 0, 1, 0,
+            -1.0f, 1.0f, 0, 1.0f,
+        };
+        memcpy(mb->contents(), mvp, 64);
+        keep.push_back(decoy);
+        keep.push_back(vb);
+        keep.push_back(mb);
+        Bindings b;
+        b.buffers = {Binding{decoy.get(), 0}, Binding{vb.get(), 0}, Binding{mb.get(), 0}};
+        return b;
+    };
+
+    auto makeVfxProg = [](const char* vsName, bool fbRead) {
+        Program p = fbRead ? Program{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, vsName} : flatProgram();
+        p.vs.k.name = vsName;
+        p.name = vsName;
+        p.vertexDescriptor.attributes[0] = VertexAttribute{VertexFormat::kFloat4, 0, 1};
+        p.vertexDescriptor.layouts[1] = VertexLayout{16, VertexStep::kPerVertex, 1};
+        return p;
+    };
+
+    // 1. Full-screen opaque VfxU10Xh cover culls 4 earlier full-screen VfxXh draws (mirrors iOS 27.3 CC CB10 P0 draws 1..5).
+    {
+        Rig r;
+        auto c0 = target(r, 256, 256, kTextureUsageRenderTarget | kTextureUsageRead);
+        CHECK(c0 != nullptr);
+        RenderPass rp{};
+        rp.color0 = c0.get();
+        rp.load = LoadAction::kLoad;
+        rp.store = StoreAction::kStore;
+
+        Program vfxFill = makeVfxProg("VfxXh", false);
+        Program vfxImg = makeVfxProg("VfxU10Xh", false);
+        std::vector<std::shared_ptr<Buffer>> keep;
+        Bindings fullB = makeVfxRect(*r.gpu, keep, 0, 0, 256, 256, 256, 256);
+
+        uint64_t cs0[8] = {}, cs1[8] = {};
+        cullStats(cs0);
+        const uint32_t draws0 = r.fake->stats().draws;
+        render::Options o;
+        o.gmem = false;
+        auto cb = r.queue->commandBuffer();
+        for (int i = 0; i < 4; i++) CHECK(cb->draw(vfxFill, rp, wholeDraw(6, 256, 256), fullB, Bindings{}, o));
+        CHECK(cb->draw(vfxImg, rp, wholeDraw(6, 256, 256), fullB, Bindings{}, o));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        cullStats(cs1);
+
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cs1[0] - cs0[0], 4u);                     // all 4 dead fills culled
+        CHECK_EQ(r.fake->stats().draws - draws0, 1u);      // only the VfxU10Xh cover executed
+    }
+
+    // 2. Negative: VfxXgh (no vertex attributes; ldib-driven) must NEVER be accepted as a cover.
+    {
+        Rig r;
+        auto c0 = target(r, 256, 256, kTextureUsageRenderTarget | kTextureUsageRead);
+        RenderPass rp{};
+        rp.color0 = c0.get();
+        rp.load = LoadAction::kLoad;
+        rp.store = StoreAction::kStore;
+
+        Program vfxFill = makeVfxProg("VfxXh", false);
+        Program vfxXgh = makeVfxProg("VfxXgh", false);
+        std::vector<std::shared_ptr<Buffer>> keep;
+        Bindings fullB = makeVfxRect(*r.gpu, keep, 0, 0, 256, 256, 256, 256);
+
+        uint64_t cs0[8] = {}, cs1[8] = {};
+        cullStats(cs0);
+        const uint32_t draws0 = r.fake->stats().draws;
+        render::Options o;
+        o.gmem = false;
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->draw(vfxFill, rp, wholeDraw(6, 256, 256), fullB, Bindings{}, o));
+        CHECK(cb->draw(vfxXgh, rp, wholeDraw(6, 256, 256), fullB, Bindings{}, o));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        cullStats(cs1);
+
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(cs1[0] - cs0[0], 0u);
+        CHECK_EQ(r.fake->stats().draws - draws0, 2u);
+    }
+
+    // 3. HM_FETCH_ORDER=3 on a real UBWC target: disjoint VfxU10Xh rects elide fbRead barrier, overlapping rect emits it,
+    //    and a scissored non-caGeometry VfxXgh draw does not poison fetchDirtyFull.
+    {
+        Rig r;
+        auto u = ubwcTarget(r, 256, 256);
+        if (u == nullptr) return;
+        RenderPass rp{};
+        rp.color0 = u.get();
+        rp.load = LoadAction::kClear;
+        rp.store = StoreAction::kStore;
+        RenderPass rpLoad = rp;
+        rpLoad.load = LoadAction::kLoad;
+
+        Program wrVfx = makeVfxProg("VfxU10Xh", false);
+        Program fbVfx = makeVfxProg("VfxU10Xh", true);
+        Program wrXgh = makeVfxProg("VfxXgh", false);
+        wrVfx.fs.k.constlen = fbVfx.fs.k.constlen;
+        wrXgh.fs.k.constlen = fbVfx.fs.k.constlen;
+
+        std::vector<std::shared_ptr<Buffer>> keep;
+        Bindings bLeft = makeVfxRect(*r.gpu, keep, 0, 0, 48, 48, 256, 256);
+        Bindings bRight = makeVfxRect(*r.gpu, keep, 192, 192, 240, 240, 256, 256);
+        Draw full = wholeDraw(6, 256, 256);
+        Draw scMid = wholeDraw(6, 256, 256);
+        scMid.scissor = Scissor{64, 64, 32, 32};
+
+        uint64_t fc0[3] = {}, fc1[3] = {};
+        render::fetchCounts(fc0);
+        render::Options o;
+        o.gmem = false;
+        auto cb = r.queue->commandBuffer();
+        // 1st fbRead (after clear): barrier emitted (clears dirty set)
+        CHECK(cb->draw(fbVfx, rp, full, bRight, Bindings{}, o));
+        // Non-fbRead write at [0..48, 0..48] via VfxU10Xh (unscissored!) + scissored VfxXgh at [64..96, 64..96]
+        CHECK(cb->draw(wrVfx, rpLoad, full, bLeft, Bindings{}, o));
+        CHECK(cb->draw(wrXgh, rpLoad, scMid, bLeft, Bindings{}, o));
+        // 2nd fbRead at [192..240, 192..240] (disjoint from both dirty rects): barrier ELIDED on UBWC!
+        CHECK(cb->draw(fbVfx, rpLoad, full, bRight, Bindings{}, o));
+        // 3rd fbRead at [0..48, 0..48] (overlaps bLeft dirty rect): barrier EMITTED!
+        CHECK(cb->draw(fbVfx, rpLoad, full, bLeft, Bindings{}, o));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        render::fetchCounts(fc1);
+
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(fc1[0] - fc0[0], 2u);   // 1st + 3rd emitted
+        CHECK_EQ(fc1[1] - fc0[1], 1u);   // 2nd elided despite UBWC target + unscissored VfxU10Xh + scissored VfxXgh
+    }
+}
+
+// (GPU-12) HM_GMEM_UBWC=0|1|2: UBWC targets stay in sysmem by default (0), run binned UBWC GMEM for BGRA8/RGBA16F
+// including fbRead and subsequent UBWC sampling (1), and selectively gate auto-tuned UBWC GMEM to weighted draws >= 32 (2).
+TEST(gpu12_hm_gmem_ubwc_modes_and_binning) {
+    struct EnvGuard {
+        const char* key = "HM_GMEM_UBWC";
+        std::string prev;
+        bool had = false;
+        EnvGuard() {
+            if (const char* e = getenv(key); e != nullptr) { had = true; prev = e; }
+        }
+        ~EnvGuard() {
+            if (had) setenv(key, prev.c_str(), 1);
+            else unsetenv(key);
+            render::reloadDrawEnvForTesting();
+        }
+    } guard;
+
+    auto setMode = [](const char* v) {
+        if (v != nullptr) setenv("HM_GMEM_UBWC", v, 1);
+        else unsetenv("HM_GMEM_UBWC");
+        render::reloadDrawEnvForTesting();
+    };
+
+    // 1. Mode 0 (default): compressed target refused by gmemPlan and stays in sysmem.
+    {
+        setMode("0");
+        Rig r;
+        auto u = ubwcTarget(r, 128, 128);
+        if (u == nullptr) return;
+        RenderPass rp{};
+        rp.color0 = u.get();
+        rp.load = LoadAction::kClear;
+        rp.store = StoreAction::kStore;
+        Program p = flatProgram();
+        auto cb = r.queue->commandBuffer();
+        cb->setGmemBinning(true);
+        CHECK(cb->draw(p, rp, wholeDraw(3, 128, 128), Bindings{}, Bindings{}));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, 0u);
+        CHECK_EQ(cb->counts().ubwcGmemPasses, 0u);
+        CHECK_EQ(r.fake->stats().ubwcTileStores, 0u);
+    }
+
+    // 2. Mode 1: BGRA8Unorm and RGBA16Float UBWC targets run binned GMEM with clear, load, fbRead, and later UBWC sample.
+    for (PixelFormat fmt : {PixelFormat::kBGRA8Unorm, PixelFormat::kRGBA16Float}) {
+        setMode("1");
+        Rig r;
+        auto u = ubwcTarget(r, 256, 256, fmt);
+        auto dst = target(r, 64, 64);
+        CHECK(u != nullptr && dst != nullptr);
+        if (u == nullptr) continue;
+
+        Program wr = flatProgram();
+        Program fb{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "ubwc_gmem_fb"};
+        wr.fs.k.constlen = fb.fs.k.constlen;
+        Program sample = texProgram();
+        Sampler smp = nearestClamp();
+
+        // Pass 1: first use (Clear -> UBWC store); Pass 2: Load + fbRead -> UBWC load & store; Pass 3: sample UBWC target.
+        RenderPass pClear{};
+        pClear.color0 = u.get();
+        pClear.load = LoadAction::kClear;
+        pClear.store = StoreAction::kStore;
+
+        RenderPass pLoad = pClear;
+        pLoad.load = LoadAction::kLoad;
+
+        RenderPass pSample{};
+        pSample.color0 = dst.get();
+        pSample.load = LoadAction::kClear;
+        pSample.store = StoreAction::kStore;
+
+        auto cb1 = r.queue->commandBuffer();
+        cb1->setGmemBinning(true);
+        CHECK(cb1->draw(wr, pClear, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+        CHECK(cb1->draw(fb, pLoad, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+        cb1->encoderEnd();
+        cb1->commit();
+        cb1->waitUntilCompleted();
+        if (r.fake->stats().faults != 0u) std::printf("       gpu12 ubwc gmem cb1 fault: %s\n", r.fake->stats().lastFault.c_str());
+        CHECK(cb1->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb1->counts().gmemPasses, 1u);
+        CHECK_EQ(cb1->counts().ubwcGmemPasses, 1u);
+        CHECK_EQ(cb1->counts().binnedPasses, 1u);
+        CHECK(r.fake->stats().ubwcTileStores >= 1u);
+
+        const uint32_t loads0 = r.fake->stats().ubwcTileLoads;
+        const uint32_t samples0 = r.fake->stats().ubwcSamples;
+        auto cb2 = r.queue->commandBuffer();
+        cb2->setGmemBinning(true);
+        CHECK(cb2->draw(wr, pLoad, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+        CHECK(cb2->draw(fb, pLoad, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+        cb2->encoderEnd();
+        Bindings fsb;
+        fsb.textures = {u.get()};
+        fsb.samplers = {&smp};
+        render::Options sysO;
+        sysO.gmem = false;
+        CHECK(cb2->draw(sample, pSample, wholeDraw(6, 64, 64), Bindings{}, fsb, sysO));
+        cb2->encoderEnd();
+        cb2->commit();
+        cb2->waitUntilCompleted();
+        if (r.fake->stats().faults != 0u) std::printf("       gpu12 ubwc gmem cb2 fault: %s\n", r.fake->stats().lastFault.c_str());
+        CHECK(cb2->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb2->counts().ubwcGmemPasses, 1u);
+        CHECK_EQ(cb2->counts().binnedPasses, 1u);
+        CHECK(r.fake->stats().ubwcTileLoads > loads0);
+        CHECK(r.fake->stats().ubwcSamples > samples0);
+    }
+
+    // 3. Mode 2: selective auto-tuned UBWC GMEM keeps light (weight 10 < 32) UBWC passes in sysmem,
+    //    while promoting heavy multi-fbRead (weight 40 >= 32) full-screen 24-tile UBWC passes (> maxTiles=8) to binned GMEM.
+    {
+        setMode("2");
+        Rig r;
+        auto lightU = ubwcTarget(r, 256, 256, PixelFormat::kRGBA16Float);
+        auto heavyU = ubwcTarget(r, 1125, 2436, PixelFormat::kBGRA8Unorm);
+        if (lightU == nullptr || heavyU == nullptr) return;
+
+        Program wr = flatProgram();
+        Program fb{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "ubwc_gmem2_fb"};
+        wr.fs.k.constlen = fb.fs.k.constlen;
+        wr.blend.enabled = true;
+        wr.blend.dstRgb = wr.blend.dstAlpha = 5;
+
+        RenderPass pLight{};
+        pLight.color0 = lightU.get();
+        pLight.load = LoadAction::kLoad;
+        pLight.store = StoreAction::kStore;
+
+        RenderPass pHeavy{};
+        pHeavy.color0 = heavyU.get();
+        pHeavy.load = LoadAction::kLoad;
+        pHeavy.store = StoreAction::kStore;
+
+        // Light: 2 draws (1 wr + 1 fbRead -> weight = 2 + 8 = 10 < 32) -> always sysmem across 4 rounds.
+        uint32_t lightGmem = 0;
+        for (int round = 0; round < 4; round++) {
+            auto cb = r.queue->commandBuffer();
+            cb->setGmemTuned(true);
+            cb->setGmemAuto(true);
+            cb->setGmemMaxTiles(8);
+            cb->setGmemBinning(true);
+            CHECK(cb->draw(wr, pLight, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+            CHECK(cb->draw(fb, pLight, wholeDraw(3, 256, 256), Bindings{}, Bindings{}));
+            cb->encoderEnd();
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            lightGmem += cb->counts().ubwcGmemPasses;
+        }
+        CHECK_EQ(lightGmem, 0u);
+
+        // Heavy: 8 draws (4 wr + 4 fbRead -> weight = 8 + 32 = 40 >= 32) on 1125x2436 (24 tiles > maxTiles=8):
+        // round 0: last=0 -> sysmem (notes 40); round 1: runs[0]==0 -> sysmem probe; round 2: runs[1]==0 -> binned UBWC GMEM!
+        uint32_t heavyGmem = 0, heavyBinned = 0;
+        for (int round = 0; round < 3; round++) {
+            auto cb = r.queue->commandBuffer();
+            cb->setGmemTuned(true);
+            cb->setGmemAuto(true);
+            cb->setGmemMaxTiles(8);
+            cb->setGmemBinning(true);
+            for (int i = 0; i < 4; i++) {
+                CHECK(cb->draw(wr, pHeavy, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}));
+                CHECK(cb->draw(fb, pHeavy, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}));
+            }
+            cb->encoderEnd();
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            heavyGmem += cb->counts().ubwcGmemPasses;
+            heavyBinned += cb->counts().binnedPasses;
+        }
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(heavyGmem, 1u);
+        CHECK_EQ(heavyBinned, 1u);
+    }
+}

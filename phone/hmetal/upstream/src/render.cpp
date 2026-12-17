@@ -1003,8 +1003,18 @@ bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[
         return true;
     }
     const bool isFixed = p.vs.k.name != nullptr && p.vs.k.name[0] == 'f' && strcmp(p.vs.k.name, "fixed_vert_lph_spc") == 0;
-    const bool isBlurVert = !isFixed && p.vs.k.name != nullptr && p.vs.k.name[0] == 'd' && strcmp(p.vs.k.name, "downsample_blur_vert_lph") == 0;
-    if (!isFixed && !isBlurVert) return nope("vs_name");
+    // (GPU-12) iOS 27.3 CA::OGL::Metal attribute-based vertex shaders: all compute position = mvp_matrix * float4(attr0)
+    // with mvp_matrix in [[buffer(2)]] (explicitly excluding VfxXgh, which has no vertex attributes and reads via ldib/vertex_id).
+    const bool isBuf2Vert = !isFixed && p.vs.k.name != nullptr &&
+                            ((p.vs.k.name[0] == 'V' &&
+                              (strcmp(p.vs.k.name, "VfxXh") == 0 || strcmp(p.vs.k.name, "VfxU10Xh") == 0 ||
+                               strcmp(p.vs.k.name, "VfxU10Xhv") == 0 || strcmp(p.vs.k.name, "VfxU11Xh") == 0 ||
+                               strcmp(p.vs.k.name, "VfxLlnXh") == 0)) ||
+                             (p.vs.k.name[0] == 'd' && strcmp(p.vs.k.name, "downsample_blur_vert_lph") == 0) ||
+                             (p.vs.k.name[0] == 'v' && strcmp(p.vs.k.name, "variable_blur_vert_lph") == 0) ||
+                             (p.vs.k.name[0] == 's' &&
+                              (strcmp(p.vs.k.name, "std_vert1_lph") == 0 || strcmp(p.vs.k.name, "sdf_filter_vert_lph") == 0)));
+    if (!isFixed && !isBuf2Vert) return nope("vs_name");
     if (d.indirect != nullptr || d.instanceCount != 1) return nope("inst_or_indirect");
     const bool tri = d.primitive == Primitive::kTriangle, strip = d.primitive == Primitive::kTriangleStrip;
     const bool line = boundsOnly && (d.primitive == Primitive::kLine || d.primitive == Primitive::kLineStrip);
@@ -1021,10 +1031,10 @@ bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[
     GeoSrc src;   // (ws-hm-int12) HM_NOUC: was the mapped bytes, loaded in place
     if (!src.open(vs.buffers[a.bufferIndex])) return nope("src_open");
     const uint64_t len = src.len;
-    // the transform: 16 floats (fixed_vert_lph_spc: first binding != position; downsample_blur_vert_lph: buffer(2))
+    // the transform: 16 floats (fixed_vert_lph_spc: first binding != position; iOS 27 CA Vfx* / *_vert*_lph: buffer(2))
     const float* m = nullptr;
     float mat[16];
-    const uint32_t kStart = isBlurVert ? 2u : 0u, kEnd = isBlurVert ? 3u : 8u;
+    const uint32_t kStart = isBuf2Vert ? 2u : 0u, kEnd = isBuf2Vert ? 3u : 8u;
     for (uint32_t k = kStart; k < kEnd && k < vs.buffers.size(); k++) {
         if (k == a.bufferIndex || vs.buffers[k].buffer == nullptr) continue;
         const Binding& kb = vs.buffers[k];
@@ -1758,9 +1768,16 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             std::string unused;
             if ((attached & ~likely) != 0 && render::gmemPlan(pass, &narrow, &unused, likely, skip)) plan = narrow;
         }
+        bool hasUbwc = false;
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const Texture* t = i == 0 ? pass.color0 : pass.more[i - 1].texture;
+            if (t != nullptr && !((skip >> i) & 1) && t->compressed()) hasUbwc = true;
+        }
+        const int ubwcGmem = render::gmemUbwcMode();
         const bool memlessDepth = pass.depth != nullptr && pass.depth->memoryless() && pass.depth->samples() == 1;
         const bool memlessLift = (memless != 0 && (render::memlessMode() >= 2 || (memless & ~plan.skip) != 0)) || memlessDepth;
-        if (gmem && gmemMaxTiles_ != 0 && plan.tiles() > gmemMaxTiles_ && !memlessLift) {
+        const bool ubwcLift = hasUbwc && ubwcGmem >= 1 && plan.tiles() <= 64;
+        if (gmem && gmemMaxTiles_ != 0 && plan.tiles() > gmemMaxTiles_ && !memlessLift && !ubwcLift) {
             // (redfin hmv3, HM_GMEM=N,T) too many bins: each loads and stores its share and replays the draws
             gmem = false;
             gmemWhy_ = std::to_string(plan.tiles()) + " tiles, more than HM_GMEM's limit of " + std::to_string(gmemMaxTiles_);
@@ -1770,17 +1787,18 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             ordinal = ordinals_[kind]++;
         }
         if (gmem && gmemMinDraws_ != 0) {
+            const uint32_t minBar = (hasUbwc && ubwcGmem >= 2) ? std::max(gmemMinDraws_, 32u) : gmemMinDraws_;
             const uint32_t peak = queue_.peakDraws(kind, ordinal), last = queue_.lastDraws(kind, ordinal);
             uint32_t steady = 0;
-            if (peak != 0 && peak < gmemMinDraws_ / 2) {
+            if (peak != 0 && peak < minBar / 2) {
                 gmem = false;
                 gmemWhy_ = "its like weighed " + std::to_string(peak) + " at most lately (draws, fetching ones weighted)";
             } else if (queue_.stableDraws(kind, ordinal, &steady)) {
-                if (steady < gmemMinDraws_) {
+                if (steady < minBar) {
                     gmem = false;
                     gmemWhy_ = "its like had " + std::to_string(steady) + " draws the last 4 times";
                 }
-            } else if (last >= gmemMinDraws_ && !(gmemOff_ & kGmemAlwaysDual)) {
+            } else if (last >= minBar && !(gmemOff_ & kGmemAlwaysDual)) {
                 // (upstream 2c451a20a) last pass cleared bar: record for tiles alone
             } else {
                 dual = true;
@@ -1795,7 +1813,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             }
             const bool intFbSmall = program.fs.fbRead != 0 && hasIntColor && pass.color0 != nullptr && !pass.color0->compressed() &&
                                     (plan.tiles() <= 8 || memlessLift) && last >= 2;
-            if (gmemAuto_ && last <= 5 && !intFbSmall) {
+            if (hasUbwc && ubwcGmem >= 2 && last < 32u) {
+                gmem = false;
+                gmemWhy_ = "ubwc-gmem2: its like weighed " + std::to_string(last) + " last time (<32: sysmem)";
+            } else if (gmemAuto_ && last <= 5 && !intFbSmall) {
                 gmem = false;
                 gmemWhy_ = "auto: its like had " + std::to_string(last) + " draws last time (5 or fewer: sysmem)";
             } else {
@@ -2101,6 +2122,17 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
                 fr[2] = std::min<int32_t>(sx1, int32_t(std::ceil(fbox[2] - 0.5 + kRasterSlack)));
                 fr[3] = std::min<int32_t>(sy1, int32_t(std::ceil(fbox[3] - 0.5 + kRasterSlack)));
                 fHave = true;
+            } else {
+                // Conservative scissor/viewport bound for draws whose VS geometry isn't parsed (e.g., VfxXgh):
+                // hardware scissor clips all reads/writes to drawArea, avoiding false fetchDirtyFull poisoning.
+                uint32_t da[4];
+                if (render::drawArea(pass, d, da) && da[0] <= da[2] && da[1] <= da[3]) {
+                    fr[0] = int32_t(da[0]);
+                    fr[1] = int32_t(da[1]);
+                    fr[2] = int32_t(da[2]) + 1;
+                    fr[3] = int32_t(da[3]) + 1;
+                    fHave = true;
+                }
             }
         }
         if (fHave && fr[0] < fr[2] && fr[1] < fr[3]) {
@@ -4055,7 +4087,10 @@ void CommandBuffer::closePass(bool lazy) {
     }
     if (open_->dual) {
         // recorded both ways: tiles for a pass of enough draws (gmemWeight), else the sysmem words, head and all
-        if (weight >= gmemMinDraws_) {
+        bool dualUbwc = open_->pass.color0 != nullptr && open_->pass.color0->compressed();
+        for (const ColorAttachment& a : open_->pass.more) dualUbwc = dualUbwc || (a.texture != nullptr && a.texture->compressed());
+        const uint32_t minBar = (dualUbwc && render::gmemUbwcMode() >= 2) ? std::max(gmemMinDraws_, 32u) : gmemMinDraws_;
+        if (weight >= minBar) {
             appendStream(stream_, open_->headGmem);
         } else {
             appendStream(stream_, open_->sysStream);
@@ -4063,7 +4098,7 @@ void CommandBuffer::closePass(bool lazy) {
             if ((profile_ || tuning_) && !profiled_.empty()) {
                 profiled_.back().sysmemWhy = std::to_string(open_->draws) + " draws" +
                                              (open_->fetches ? " (" + std::to_string(open_->fetches) + " fetching, weighing " + std::to_string(weight) + ")" : "") +
-                                             ", fewer than metal_gmem_draws=" + std::to_string(gmemMinDraws_);
+                                             ", fewer than metal_gmem_draws=" + std::to_string(minBar);
             }
         }
         open_->dual = false;
