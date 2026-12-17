@@ -5,32 +5,47 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/AGT-07` (worktree `~/wt27/AGT-07`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task AGT-07` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/AGT-07` in `xnu/src` |
+| Priority | tier 3 of 4 |
+| Value / complexity | 4/5 (fixes broken `RedwoodAudio` restarts, `tb24` timing skew in trace/replay scripts, unsymbolicated `tsample`/crash stacks, empty `[sysctl_expect]` checks, and unknown boot-slot fallback) / 2/5 |
+| Phone use | light (`pa27 state diff`, symbolicated `tsample`/`pstack` check, optional owner-approved `flash-boot` + cold-boot DWC3 check) |
+| Owner needed | yes (only for the final `OWNER ACTION` if recording/flashing a known `[flashed]` boot-slot fallback) |
+| Depends on | AGT-05, DSP-02 |
+| Related | GPU-10, DSP-03, SYS-03 |
+| Learnings | `tooling`, `state`, `perf`, `usb` |
+| Visual check | no |
+| Kernel changes | optional (`bsd/dev/sweet_usb.c` cold-boot DWC3 check only if cold boot is tested) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Multiple host tools, manifest entries, and phone scripts carried over from `ios-redfin` still encode iOS 16 assumptions that silently fail or mislead agents on iOS 27.3:
+
+1. **`mediaserverd` & dead daemons:** `state/redfin.toml` and `tools/agent/state.py` restart `mediaserverd` for `RedwoodAudio.driver` instead of `audiomxd`; `tools/agent/prof/smoke.sh`, `session-analyse.py`, `sweetstate.sh`, `preflight.req.txt`, and `sweetmon/fakephone.py` still check `mediaserverd` / `wland` / `sensd` / `fastrpcd`; `state/redfin.toml` does not watch `audiomxd` or `PosterBoard`.
+2. **Unchecked sysctls & missing `sweet-early.sh`:** `[sysctl_expect]` in `state/redfin.toml` is empty, and `org.iosonpixel.sweetearly` / `phone/boot/sweet-early.sh` does not exist even though `state.py` still writes `/var/local/sweet-sysctl.conf`.
+3. **Hardcoded `19.2 MHz` timebase under `tb24=1`:** `replay-bench.py` (`KLOG_HZ = 19.2e6`), `sweet-prof.py`, `sweet-trace.py`, `sweet-trace-rs.py`, `session-analyse.py`, and `swtr_perfetto.py` mix 19.2 MHz AON ticks with 24 MHz `mach_absolute_time` / klog timestamps (`perf L11`).
+4. **iOS 16 DSC & repo paths:** `pstk.py`, `spindump-sym.py`, `sym-setup.sh`, and `bt-spike.sh` point at `~/redfin-work/dsc` (iOS 16.7) and `D22`; `hmv7-sweep.sh` clones `DenialOfGravity/ios-redfin.git`; `phone-agent.sh` writes recon dumps to `$P/ios-redfin-tree/...` and references missing `tools/flame-files.py`; `SweetMetal2` / `m2shim` / `knowngood-r5au1s` / `hfsgrow-backup.sh` leftovers remain across `state.py`, `pa`, and `phone/hmetal/bench/`.
+5. **Unknown boot-slot fallback:** `pf:state/flashed-boot.json` and `[flashed]` in `state/redfin.toml` are unrecorded (`state L5`), and `ios16/usb L2–L4` cold-boot DWC3 init has not been verified on iOS 27.
 
 ## Goal
 
+Align `state/redfin.toml`, `tools/agent/`, and `phone/` cleanly with iOS 27.3 (`audiomxd`, `tb24=1`, `24C69` DSC symbolication, `HakiosMetal`-only state, populated `[sysctl_expect]`), prune dead iOS 16 tooling/shims, and record a verified `[flashed]` boot-slot baseline (with owner approval).
+
 ## Steps
 
-1. 
+1. Update `state/redfin.toml`, `state.py`, `sweetstate.sh`, `smoke.sh`, `session-analyse.py`, `preflight.req.txt`, and `fakephone.py` to replace `mediaserverd` with `audiomxd` (plus `PosterBoard` / `mediaplaybackd` where appropriate), populate `[sysctl_expect]` with core baseline invariants (`kern.sweet_ui_bigcore`, `kern.sweet_ui_rebal`, `kern.sweet_fb_hz`, `kern.sweet_ubwc_disp`, `kern.sweet_bt_ready`, `kern.sweet_nfc_id`), and either wire `sweet-early.sh` or remove dead `/var/local/sweet-sysctl.conf` expectations.
+2. Audit `19.2e6` vs `24e6` (`tb24=1`) in `replay-bench.py`, `sweet-prof.py`, `sweet-trace.py`, `sweet-trace-rs.py`, `session-analyse.py`, and `swtr_perfetto.py`; separate GPU `CP_ALWAYS_ON` (19.2 MHz) from `mach_absolute_time` / klog (24 MHz) cleanly with unit tests.
+3. Point `pstk.py`, `spindump-sym.py`, and `sym-setup.sh` at the iOS 27.3 `24C69` DSC, fix `phone-agent.sh` recon paths / dead `files` action and `hmv7-sweep.sh` repo URL, and prune dead `SweetMetal2`/`m2shim`/`hfsgrow-backup.sh`/unused `ios27-shims` (`sweet_cb_barrier`, `sweet_poster_shim`, `DYLD_INSERT_LIBRARIES` in `gen-launchd-plist.py`) once confirmed unneeded.
+4. Clean up stale `.t3/worktrees/` duplicates once active `GPU-10`/`GPU-11` sessions confirm they are unused.
+5. (`OWNER ACTION`) After explicit owner approval (`pa27 approve flash-boot <NAME>`), record `[flashed]` via `pa27 flashed` and verify cold non-fastboot DWC3 USB bring-up (`ios16/usb L2–L4`).
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- `pa27 state diff` passes with zero drift, `RedwoodAudio.driver` restarts `audiomxd`, and `[sysctl_expect]` enforces baseline kernel defaults (`verified (userland)`).
+- `tsample` / `pstack` symbolication resolves iOS 27.3 `24C69` DSC symbols, and `tb24` timebase tests pass (`verified (userland)` / host tests).
+- `tools/agent/test_agt03.py`, `test_hk05.py`, `tools/validate-repo.py`, and `tools/agent/secret-scan.py --staged` all pass; `[flashed]` status is explicitly recorded or tracked as `OWNER ACTION`.
 
 ## Stop and report if
 
-## Result log
+- Removing `sweet_cb_barrier.dylib` or `sweet_poster_shim.dylib` reintroduces UI hangs on app backgrounding or first-boot wallpaper black screens.
+- Cold non-fastboot testing reveals missing SM7250 QMP USB3 PHY / `QSCRATCH_GENERAL_CFG` init in `sweet_usb.c` (split into a dedicated kernel fix before flashing).
 
+## Result log
