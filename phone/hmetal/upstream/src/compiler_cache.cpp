@@ -458,22 +458,27 @@ void stageManifestSave(const std::string& name, const void* bitcode, size_t size
 // 421 stages the compositor read from disk in a warm trace had one: a key change would have compiled the other 380 on the
 // phone, in the draw. One access() per disk hit (a disk hit happens once per stage and process: the memo answers after).
 bool manifestBackfillOn() { return envOn("HM_CACHE_MANIFEST_BACKFILL", true); }
-bool stageManifestPresent(const std::string& name, const KnownBuffer* known, size_t linkedCount) {
+static size_t wideConstantCount(const FunctionConstants& constants) {
+    size_t n = 0;
+    for (const FunctionConstant& c : constants) n += (c.more[0] | c.more[1] | c.more[2]) != 0;
+    return n;
+}
+bool stageManifestPresent(const std::string& name, const KnownBuffer* known, size_t linkedCount, size_t wideCount) {
     const char* dir = getenv("HAKIOS_METAL_CACHE");
     if (dir == nullptr || dir[0] == 0 || name.size() < 7) return true;   // (nowhere to write one: as if present)
     const std::string path = std::string(dir) + "/src" + name.substr(0, name.size() - 6) + ".src";
-    if ((known == nullptr || known->fold.empty()) && linkedCount == 0) return access(path.c_str(), F_OK) == 0;
-    // a fold mask or linked functions: present only with them in it (manifests before GPU-09 lack both)
+    if ((known == nullptr || known->fold.empty()) && linkedCount == 0 && wideCount == 0) return access(path.c_str(), F_OK) == 0;
+    // a fold mask, linked functions or wide constants: present only with them in it (manifests before GPU-09 lack all three)
     std::string data;
     if (!readFile(path, &data)) return false;
     StageManifest m;
     return stageManifestParse(data, &m) && (known == nullptr || m.known.fold == known->fold) &&
-           m.linkedBitcodeNames.size() == linkedCount;
+           m.linkedBitcodeNames.size() == linkedCount && wideConstantCount(m.constants) == wideCount;
 }
 void stageManifestBackfill(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants,
                            uint32_t iboBase, const KnownBuffer* known) {
     const std::vector<LinkedFunction>& lk = currentLinkedFunctions();
-    if (!manifestOn() || !manifestBackfillOn() || stageManifestPresent(name, known, lk.size())) return;
+    if (!manifestOn() || !manifestBackfillOn() || stageManifestPresent(name, known, lk.size(), wideConstantCount(constants))) return;
     totalsAdd(12, 1);
     if (!cacheWriteAsyncOn()) {
         stageManifestSave(name, bitcode, size, constants, iboBase, known, &lk);
@@ -483,7 +488,7 @@ void stageManifestBackfill(const std::string& name, const void* bitcode, size_t 
     std::shared_ptr<KnownBuffer> kb = known != nullptr ? std::make_shared<KnownBuffer>(*known) : nullptr;
     auto lkc = std::make_shared<const std::vector<LinkedFunction>>(lk);   // (the writer thread has no LinkedScope)
     cacheWriteLater([name, bc, constants, iboBase, kb, lkc] {
-        if (!stageManifestPresent(name, kb.get(), lkc->size())) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get(), lkc.get());
+        if (!stageManifestPresent(name, kb.get(), lkc->size(), wideConstantCount(constants))) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get(), lkc.get());
     });
 }
 
