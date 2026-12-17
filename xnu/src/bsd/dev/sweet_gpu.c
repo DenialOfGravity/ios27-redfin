@@ -3616,7 +3616,7 @@ static struct { int pid; uint32_t fence, prev; } pid_fence[8];
  * one per kern.sweet_bg_gpu_pace_ms (default 33: <= 30 Hz); each wait is capped at 50 ms. When backboardd is idle the
  * poster runs unpaced (its own animation on a still Lock Screen). 0 = off. Counters: kern.sweet_bg_gpu_pace_stats.
  */
-static int sweet_bg_gpu_pace_ms = 33;
+static int sweet_bg_gpu_pace_ms = 66;
 SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_pace_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_pace_ms, 0,
     "SWEET GPU: GPU-07 min ms between background-renderer (poster/widget) submits while backboardd is drawing (0 off)");
 static volatile uint64_t bb_last_submit_abs;
@@ -3772,7 +3772,7 @@ sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, ui
 			uint64_t now = mach_absolute_time(), active, pace, cap;
 			nanoseconds_to_absolutetime(150 * NSEC_PER_MSEC, &active);
 			nanoseconds_to_absolutetime((uint64_t)sweet_bg_gpu_pace_ms * NSEC_PER_MSEC, &pace);
-			nanoseconds_to_absolutetime(50 * NSEC_PER_MSEC, &cap);
+			nanoseconds_to_absolutetime(100 * NSEC_PER_MSEC, &cap);
 			if (bb_last_submit_abs != 0 && now - bb_last_submit_abs < active) {
 				uint32_t own = sweet_gpu_fence_of(pid);
 				if (own != 0 && !a6_fence_done(&gpu, own)) {
