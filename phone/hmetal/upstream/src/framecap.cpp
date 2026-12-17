@@ -308,6 +308,7 @@ struct Manager {
     std::condition_variable cv;
     Config cfg;
     bool initialized = false;
+    bool immediateArmed = false;
     uint32_t sessionSeq = 0;
     std::shared_ptr<Session> activeSession;
     std::string lastOut;
@@ -327,8 +328,7 @@ Manager& mgr() {
     return *m;
 }
 
-void ensureInitLocked(Manager& m) {
-    if (m.initialized) return;
+void refreshConfigLocked(Manager& m) {
     m.initialized = true;
     m.cfg = loadConfig();
     if (!m.cfg.procFilter.empty() && processName() != m.cfg.procFilter) {
@@ -336,7 +336,12 @@ void ensureInitLocked(Manager& m) {
     }
 }
 
-void startSessionLocked(Manager& m, uint32_t frames, const std::string& explicitOut) {
+void ensureInitLocked(Manager& m) {
+    if (m.initialized) return;
+    refreshConfigLocked(m);
+}
+
+void startSessionLocked(Manager& m, uint32_t frames, const std::string& explicitOut, bool forceFrameOnCommit = false) {
     const uint32_t seq = ++m.sessionSeq;
     std::string outPath = explicitOut.empty() ? m.cfg.outExplicit : explicitOut;
     if (outPath.empty()) {
@@ -346,15 +351,18 @@ void startSessionLocked(Manager& m, uint32_t frames, const std::string& explicit
         snprintf(nameBuf, sizeof(nameBuf), "%s/hmcap-%s-%u-%u.hmcap", dir.c_str(), processName().c_str(), unsigned(getpid()), seq);
         outPath = nameBuf;
     }
-    m.activeSession = std::make_shared<Session>(seq, frames, std::move(outPath), m.cfg);
+    Config cfg = m.cfg;
+    if (forceFrameOnCommit) cfg.frameOnCommit = true;
+    m.activeSession = std::make_shared<Session>(seq, frames, std::move(outPath), std::move(cfg));
     gActive.store(true, std::memory_order_release);
 }
 
 void initOnceAtStartup() {
     Manager& m = mgr();
     std::lock_guard<std::mutex> g(m.mu);
-    ensureInitLocked(m);
-    if (!m.cfg.disabled && m.cfg.immediate) {
+    refreshConfigLocked(m);
+    if (!m.cfg.disabled && m.cfg.immediate && !m.immediateArmed) {
+        m.immediateArmed = true;
         startSessionLocked(m, m.cfg.defaultFrames, "");
     }
 }
@@ -363,7 +371,8 @@ struct BootHook {
     BootHook() { initOnceAtStartup(); }
 } gBootHook;
 
-bool parseTriggerContent(const std::string& content, const std::string& proc, uint32_t defaultFrames, uint32_t* outFrames) {
+bool parseTriggerContent(const std::string& content, const std::string& proc, uint32_t defaultFrames, uint32_t* outFrames,
+                         bool* outFrameOnCommit) {
     std::string s = content;
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
     size_t start = 0;
@@ -371,26 +380,49 @@ bool parseTriggerContent(const std::string& content, const std::string& proc, ui
     s = s.substr(start);
 
     *outFrames = defaultFrames;
+    if (outFrameOnCommit != nullptr) *outFrameOnCommit = false;
     if (s.empty()) return true;
 
-    const size_t colon1 = s.find(':');
-    if (colon1 == std::string::npos) {
+    std::vector<std::string> parts;
+    size_t pos = 0;
+    for (;;) {
+        const size_t colon = s.find(':', pos);
+        if (colon == std::string::npos) {
+            parts.push_back(s.substr(pos));
+            break;
+        }
+        parts.push_back(s.substr(pos, colon - pos));
+        pos = colon + 1;
+    }
+
+    if (parts.size() == 1) {
+        const std::string& tok = parts[0];
+        if (tok == "commit") {
+            if (outFrameOnCommit != nullptr) *outFrameOnCommit = true;
+            return true;
+        }
         char* stop = nullptr;
-        const long v = strtol(s.c_str(), &stop, 10);
-        if (stop != s.c_str() && *stop == '\0') {
+        const long v = strtol(tok.c_str(), &stop, 10);
+        if (stop != tok.c_str() && *stop == '\0') {
             if (v > 0 && v <= 128) *outFrames = uint32_t(v);
             return v > 0;
         }
-        return s == "*" || s == "all" || s == proc;
+        return tok == "*" || tok == "all" || tok == proc;
     }
 
-    const std::string target = s.substr(0, colon1);
+    const std::string& target = parts[0];
     if (!target.empty() && target != "*" && target != "all" && target != proc) return false;
-    const size_t colon2 = s.find(':', colon1 + 1);
-    const std::string framesStr = colon2 == std::string::npos ? s.substr(colon1 + 1) : s.substr(colon1 + 1, colon2 - colon1 - 1);
-    if (!framesStr.empty()) {
+    const std::string& framesStr = parts[1];
+    if (framesStr == "commit") {
+        if (outFrameOnCommit != nullptr) *outFrameOnCommit = true;
+    } else if (!framesStr.empty()) {
         const long v = strtol(framesStr.c_str(), nullptr, 10);
         if (v > 0 && v <= 128) *outFrames = uint32_t(v);
+    }
+    for (size_t i = 2; i < parts.size(); i++) {
+        if (parts[i] == "commit") {
+            if (outFrameOnCommit != nullptr) *outFrameOnCommit = true;
+        }
     }
     return true;
 }
@@ -719,8 +751,14 @@ void pollTriggerOnCommit() {
     m.nextPollNs.store(now + 200000000ll, std::memory_order_relaxed);
 
     std::lock_guard<std::mutex> g(m.mu);
-    ensureInitLocked(m);
+    // Re-read HM_FRAMECAP* env vars so settings applied by HMPluginEnv after C++ static init take effect.
+    refreshConfigLocked(m);
     if (m.cfg.disabled || active()) return;
+    if (m.cfg.immediate && !m.immediateArmed) {
+        m.immediateArmed = true;
+        startSessionLocked(m, m.cfg.defaultFrames, "");
+        return;
+    }
 
     struct stat st {};
     if (stat(m.cfg.triggerPath.c_str(), &st) != 0) return;
@@ -748,11 +786,12 @@ void pollTriggerOnCommit() {
     }
 
     uint32_t frames = m.cfg.defaultFrames;
-    if (!parseTriggerContent(content, processName(), m.cfg.defaultFrames, &frames)) {
+    bool trigFrameOnCommit = false;
+    if (!parseTriggerContent(content, processName(), m.cfg.defaultFrames, &frames, &trigFrameOnCommit)) {
         return;
     }
     m.lastTrigger = Manager::TriggerSig{true, mSec, mNsec, uint64_t(st.st_size), ch};
-    startSessionLocked(m, frames, "");
+    startSessionLocked(m, frames, "", trigFrameOnCommit);
 }
 
 std::shared_ptr<CbCollector> attachCb(const char* label) {
@@ -791,10 +830,12 @@ void reloadEnvForTesting() {
     m.activeSession.reset();
     gActive.store(false, std::memory_order_release);
     m.initialized = false;
+    m.immediateArmed = false;
     m.lastTrigger = Manager::TriggerSig{};
     m.nextPollNs.store(0, std::memory_order_relaxed);
-    ensureInitLocked(m);
+    refreshConfigLocked(m);
     if (!m.cfg.disabled && m.cfg.immediate) {
+        m.immediateArmed = true;
         startSessionLocked(m, m.cfg.defaultFrames, "");
     }
 }
