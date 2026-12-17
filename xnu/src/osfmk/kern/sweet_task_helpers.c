@@ -23,7 +23,7 @@
 #include <arm/thread.h>
 #include <vm/vm_map_xnu.h>
 #include <vm/vm_shared_region_xnu.h>
-#include <libkern/libkern.h>
+#include <string.h>
 
 uint64_t sweet_current_task_main_macho(void);
 void sweet_surf_ledger_adjust(task_t task, int ledger_tag, int no_footprint, int64_t delta_bytes);
