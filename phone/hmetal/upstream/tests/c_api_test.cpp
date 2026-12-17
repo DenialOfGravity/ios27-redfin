@@ -1152,6 +1152,34 @@ TEST(c_api_memless_lazy_validates_msaa_stencil) {
     hakios_metal_close(d);
 }
 
+// (GPU-14) Lazy memoryless RGBA16Float (fmt=115) with compressed=1 (UBWC) is accepted and materializes cleanly.
+TEST(c_api_memless_lazy_accepts_compressed_rgba16float) {
+    hakios_metal_device* d = hakios_metal_open_fake();
+    hakios_metal_texture* f16 = hakios_metal_texture_new_memoryless(
+        d, 2 /* 2D */, 115 /* RGBA16Float */, 64, 64, 1, 1,
+        HAKIOS_METAL_TEXTURE_USAGE_RENDER_TARGET | 1 /* ShaderRead */, 1);
+    CHECK(f16 != nullptr);
+    if (f16 != nullptr) {
+        CHECK_EQ(hakios_metal_texture_origin(f16), 3u);
+        CHECK_EQ(hakios_metal_texture_allocated_bytes(f16), 0ull);
+        if (hakios_metal_has_compiler()) {
+            hakios_metal_queue* q = hakios_metal_queue_new(d);
+            hakios_metal_cb* cb = hakios_metal_cb_new(q);
+            struct hakios_metal_render_pass pass = {f16, 2 /* Clear */, 1 /* Store */, {0.5f, 0.25f, 0.0f, 1.0f}, {0, 0, 0, 0},
+                nullptr, 0, 0, 1.0, 0, 7, 0, {}, 0, nullptr, 0, 0, 0, 0, {}, {}, 0, 0, nullptr, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+            CHECK(hakios_metal_cb_clear(cb, &pass) == 0);
+            CHECK(hakios_metal_texture_allocated_bytes(f16) > 0);
+            hakios_metal_cb_commit(cb, nullptr, nullptr);
+            hakios_metal_cb_wait(cb);
+            CHECK(hakios_metal_cb_status(cb) == HAKIOS_METAL_COMPLETED);
+            hakios_metal_cb_free(cb);
+            hakios_metal_queue_free(q);
+        }
+        hakios_metal_texture_free(f16);
+    }
+    hakios_metal_close(d);
+}
+
 TEST(c_api_known_mask_fast_path) {
     if (!hakios_metal_has_compiler()) {
         std::printf("       (no compiler in this build: known mask fast-path test skipped)\n");

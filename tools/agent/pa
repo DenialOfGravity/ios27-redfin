@@ -960,9 +960,9 @@ pa_trace() {	# NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]
 	echo "-> ${dir#$P/}/ (report.txt, summary.json, perfetto.json for ui.perfetto.dev)"
 }
 
-pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC]
-	local name=${1:-} proc=backboardd frames=1 ir3= swipe=pages ctr=overview
-	[ -n "$name" ] || { echo "pa27 framecap NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC]"; return 2; }
+pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC] [--commit] [--wait SECS]
+	local name=${1:-} proc=backboardd frames=1 ir3= swipe=pages ctr=overview commit=0 wait_s=10
+	[ -n "$name" ] || { echo "pa27 framecap NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC] [--commit] [--wait SECS]"; return 2; }
 	shift
 	while [ $# -gt 0 ]; do
 		case $1 in
@@ -971,12 +971,15 @@ pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pag
 		--ir3) ir3=$2; shift 2;;
 		--swipe) swipe=$2; shift 2;;
 		--ctr) ctr=$2; shift 2;;
+		--commit) commit=1; shift;;
+		--wait) wait_s=$2; shift 2;;
 		*) echo "unknown option: $1"; return 2;;
 		esac
 	done
 	[[ $name =~ ^[A-Za-z0-9._-]+$ ]] || { echo "NAME: [A-Za-z0-9._-]+"; return 2; }
 	[[ $proc =~ ^[A-Za-z0-9._-]+$ ]] || { echo "proc: [A-Za-z0-9._-]+"; return 2; }
 	[[ $frames =~ ^[0-9]+$ && $frames -ge 1 && $frames -le 32 ]] || { echo "frames: 1..32"; return 2; }
+	[[ $wait_s =~ ^[0-9]+$ && $wait_s -ge 1 && $wait_s -le 120 ]] || { echo "wait: 1..120"; return 2; }
 	if [ -n "$ir3" ] && [ ! -f "$ir3" ]; then echo "missing ir3 TSV: $ir3"; return 2; fi
 
 	local h; h=$(pick_host)
@@ -1013,10 +1016,12 @@ pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pag
 		pa_wake >/dev/null || echo "warning: display not confirmed on"
 	fi
 
-	local mark_epoch nonce
+	local mark_epoch nonce trig_line
 	mark_epoch=$(ssh_to "$h" "date +%s" </dev/null 2>/dev/null || echo 0)
 	nonce="$$-$(date +%s%N)"
-	ssh_to "$h" "rm -f /var/tmp/hmcap-${proc}-*.hmcap /var/tmp/hmcap-${proc}-*.hmcap.tmp /var/tmp/hmcap-${proc}-*.hmcap.lz4 && printf '%s:%s:%s\n' '${proc}' '${frames}' '${nonce}' > /var/tmp/hm-framecap-go && chmod 644 /var/tmp/hm-framecap-go" </dev/null || {
+	trig_line="${proc}:${frames}:${nonce}"
+	[ "$commit" = 1 ] && trig_line="${trig_line}:commit"
+	ssh_to "$h" "rm -f /var/tmp/hmcap-${proc}-*.hmcap /var/tmp/hmcap-${proc}-*.hmcap.tmp /var/tmp/hmcap-${proc}-*.hmcap.lz4 && printf '%s\n' '${trig_line}' > /var/tmp/hm-framecap-go && chmod 644 /var/tmp/hm-framecap-go" </dev/null || {
 		echo "framecap: failed to arm /var/tmp/hm-framecap-go"; return 1;
 	}
 
@@ -1028,8 +1033,8 @@ pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pag
 		esac
 	fi
 
-	local remote_cap="" w=0
-	while [ $w -lt 40 ]; do
+	local remote_cap="" w=0 max_w=$((wait_s * 4))
+	while [ $w -lt $max_w ]; do
 		remote_cap=$(ssh_to "$h" "ls -t /var/tmp/hmcap-${proc}-*.hmcap 2>/dev/null | head -n 1" </dev/null 2>/dev/null || true)
 		if [ -n "$remote_cap" ]; then
 			# ensure atomic rename finished (no .tmp matching prefix)

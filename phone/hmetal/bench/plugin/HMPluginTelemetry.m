@@ -737,8 +737,30 @@ hm_prof_note(hakios_metal_cb *cb, double gpu, BOOL present)
 	pthread_mutex_unlock(&hm_prof.lock);
 }
 
+/* (GPU-14) HM_UBWC_F16=1 (default): allow RGBA16Float (fmt=115) in HM_UBWC_RT / HM_UBWC_MEMLESS
+ * (CoreAnimation's 576x1280 backdrop blur chain). Set HM_UBWC_F16=0 to A/B against linear RGBA16Float. */
+static BOOL
+hm_ubwc_f16_ok(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("HM_UBWC_F16");
+		on = e == NULL || e[0] == '\0' || e[0] != '0';
+	}
+	return on != 0;
+}
+
+static BOOL
+hm_ubwc_format_ok(MTLPixelFormat pf)
+{
+	return pf == MTLPixelFormatRGBA8Unorm || pf == MTLPixelFormatBGRA8Unorm ||
+	       pf == MTLPixelFormatRGBA8Unorm_sRGB || pf == MTLPixelFormatBGRA8Unorm_sRGB ||
+	       (pf == MTLPixelFormatRGBA16Float && hm_ubwc_f16_ok());
+}
+
 /* (redfin hmv2) HM_UBWC_RT=1: CoreAnimation's own render targets compressed too -- a private 2D, one-level, single-sampled
- * RGBA8 or BGRA8 (or sRGB) texture drawn into and sampled, never written by a kernel. 0 (default) linear, as before */
+ * RGBA8, BGRA8 (or sRGB), or RGBA16Float texture drawn into and sampled, never written by a kernel. 0 linear, as before */
 BOOL
 hm_ubwc_rt(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 {
@@ -747,15 +769,15 @@ hm_ubwc_rt(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 	if (on < 0) {
 		const char *e = getenv("HM_UBWC_RT");
 		on = e == NULL || e[0] != '0';
-		hm_print("HM_UBWC_RT=%s: render targets %s (ws-hm-ubwc2: HM_UBWC_MIN=%s HM_UBWC_ALIGN=%s HM_UBWC_FETCH=%s HM_UBWC_ZERO=%s HM_UBWC_LOG=%s)\n",
+		hm_print("HM_UBWC_RT=%s: render targets %s (ws-hm-ubwc2: HM_UBWC_MIN=%s HM_UBWC_ALIGN=%s HM_UBWC_FETCH=%s HM_UBWC_ZERO=%s HM_UBWC_F16=%d HM_UBWC_LOG=%s)\n",
 			 e != NULL ? e : "unset", on ? "compressed (UBWC) where served" : "linear",
 			 getenv("HM_UBWC_MIN") ? getenv("HM_UBWC_MIN") : "unset(512x512)", getenv("HM_UBWC_ALIGN") ? getenv("HM_UBWC_ALIGN") : "unset(0)",
 			 getenv("HM_UBWC_FETCH") ? getenv("HM_UBWC_FETCH") : "unset(1)", getenv("HM_UBWC_ZERO") ? getenv("HM_UBWC_ZERO") : "unset(2048)",
+			 hm_ubwc_f16_ok() ? 1 : 0,
 			 getenv("HM_UBWC_LOG") ? getenv("HM_UBWC_LOG") : "unset(0)");
 	}
 	return on && [descriptor textureType] == MTLTextureType2D && [descriptor mipmapLevelCount] == 1 && [descriptor sampleCount] == 1 &&
-	       ([descriptor pixelFormat] == MTLPixelFormatRGBA8Unorm || [descriptor pixelFormat] == MTLPixelFormatBGRA8Unorm ||
-		[descriptor pixelFormat] == MTLPixelFormatRGBA8Unorm_sRGB || [descriptor pixelFormat] == MTLPixelFormatBGRA8Unorm_sRGB) &&
+	       hm_ubwc_format_ok([descriptor pixelFormat]) &&
 	       (usage & MTLTextureUsageRenderTarget) != 0 && (usage & MTLTextureUsageShaderWrite) == 0 &&
 	       (usage & ~(MTLTextureUsage)(MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead)) == 0 &&
 	       [descriptor storageMode] == MTLStorageModePrivate &&
@@ -769,7 +791,7 @@ hm_ubwc_rt(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
  * framebuffer fetch within one pass (its home-screen pass: 1125x2436 BGRA8, cleared, drawn into, fetched) -- is a full-size
  * buffer the pass writes and reads. Compressed, it moves fewer bytes, as HM_UBWC_RT's targets do; nothing reads it past
  * its pass (memoryless), so no linear reader meets its layout. The same rules as HM_UBWC_RT's otherwise (2D, one level,
- * one sample, RGBA8/BGRA8 or sRGB, drawn into and at most sampled, the core's size rules). 0 (default): linear, as before */
+ * one sample, RGBA8/BGRA8/sRGB or RGBA16Float, drawn into and at most sampled, the core's size rules). 0: linear */
 BOOL
 hm_ubwc_memless(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 {
@@ -782,8 +804,7 @@ hm_ubwc_memless(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 	}
 	return on && [descriptor storageMode] == MTLStorageModeMemoryless && [descriptor textureType] == MTLTextureType2D &&
 	       [descriptor mipmapLevelCount] == 1 && [descriptor sampleCount] == 1 &&
-	       ([descriptor pixelFormat] == MTLPixelFormatRGBA8Unorm || [descriptor pixelFormat] == MTLPixelFormatBGRA8Unorm ||
-		[descriptor pixelFormat] == MTLPixelFormatRGBA8Unorm_sRGB || [descriptor pixelFormat] == MTLPixelFormatBGRA8Unorm_sRGB) &&
+	       hm_ubwc_format_ok([descriptor pixelFormat]) &&
 	       (usage & MTLTextureUsageRenderTarget) != 0 && (usage & MTLTextureUsageShaderWrite) == 0 &&
 	       (usage & ~(MTLTextureUsage)(MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead)) == 0 &&
 	       hakios_metal_ubwc_rt_ok((unsigned)[descriptor width], (unsigned)[descriptor height], (unsigned)usage);

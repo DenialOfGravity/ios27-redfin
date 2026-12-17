@@ -635,12 +635,13 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
         // UBWC as Mesa lays it out for this chip (fdl6_layout with the tile mode and UBWC asked for, as turnip asks when
         // an image is optimal): the flag buffer first, then the tiled data, at offsets fdl gives
 #ifdef HAKIOS_METAL_MESA
-        // (redfin hmv2: and their sRGB twins, the same storage, for CoreAnimation's render targets under HM_UBWC_RT; never
-        // one a kernel stores to, whose image descriptor names no flag buffer)
+        // (redfin hmv2: and their sRGB twins, the same storage, for CoreAnimation's render targets under HM_UBWC_RT;
+        // GPU-14: RGBA16Float for CoreAnimation's 576x1280 backdrop blur chain; never one a kernel stores to, whose
+        // image descriptor names no flag buffer)
         if (desc.type != TextureType::k2D || desc.mipLevels != 1 || desc.samples != 1 || (desc.usage & kTextureUsageWrite) != 0 ||
             (desc.format != PixelFormat::kRGBA8Unorm && desc.format != PixelFormat::kBGRA8Unorm && desc.format != PixelFormat::kRGBA8UnormSrgb &&
-             desc.format != PixelFormat::kBGRA8UnormSrgb)) {
-            refuse(why, std::string("a compressed ") + info->name + " texture: one level of 2D, single-sampled RGBA8Unorm or BGRA8Unorm (or sRGB), not shader-written, is what is served");
+             desc.format != PixelFormat::kBGRA8UnormSrgb && desc.format != PixelFormat::kRGBA16Float)) {
+            refuse(why, std::string("a compressed ") + info->name + " texture: one level of 2D, single-sampled RGBA8Unorm, BGRA8Unorm (or sRGB), or RGBA16Float, not shader-written, is what is served");
             return nullptr;
         }
         // (ws-hm-ubwc2) Mesa's floor: fdl6_layout makes nothing under 16 wide UBWC unless forced (turnip and freedreno
@@ -664,7 +665,9 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
         fdl_layout l{};
         l.ubwc = true;
         l.tile_mode = a6xx::TILE6_3;
-        if (dev == nullptr || !fdl6_layout(&l, dev, PIPE_FORMAT_R8G8B8A8_UNORM, 1, desc.width, desc.height, 1, 1, 1, false, false, true, nullptr) || !l.ubwc) {
+        const enum pipe_format pipeFmt =
+            desc.format == PixelFormat::kRGBA16Float ? PIPE_FORMAT_R16G16B16A16_FLOAT : PIPE_FORMAT_R8G8B8A8_UNORM;
+        if (dev == nullptr || !fdl6_layout(&l, dev, pipeFmt, 1, desc.width, desc.height, 1, 1, 1, false, false, true, nullptr) || !l.ubwc) {
             refuse(why, "no UBWC layout for a " + n(desc.width) + " x " + n(desc.height) + " texture on this chip");
             return nullptr;
         }

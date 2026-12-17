@@ -362,3 +362,106 @@ TEST(framecap_trigger_counters_constants_and_binary) {
     unlink(trigPath.c_str());
     if (getenv("HM_FRAMECAP_TEST_KEEP") == nullptr) unlink(outPath.c_str());
 }
+
+TEST(framecap_late_env_and_commit_trigger) {
+    const std::string pidStr = std::to_string(unsigned(getpid()));
+    const std::string trigPath = "/tmp/hm-fc-commit-trig-" + pidStr;
+    const std::string out1 = "/tmp/hm-fc-commit-out1-" + pidStr + ".hmcap";
+    const std::string out2 = "/tmp/hm-fc-commit-out2-" + pidStr + ".hmcap";
+    unlink(trigPath.c_str());
+    unlink(out1.c_str());
+    unlink(out2.c_str());
+
+    // 1) Simulate HMPluginEnv setting HM_FRAMECAP_FRAME_ON_COMMIT=1 *after* static BootHook init:
+    //    do NOT call reloadEnvForTesting() after setting the late env vars.
+    {
+        EnvGuard e1("HM_FRAMECAP", "1");
+        EnvGuard e2("HM_FRAMECAP_TRIGGER", trigPath.c_str());
+        EnvGuard e3("HM_FRAMECAP_OUT", out1.c_str());
+        EnvGuard e4("HM_FRAMECAP_FRAME_ON_COMMIT", nullptr);
+        framecap::reloadEnvForTesting();
+
+        EnvGuard eLate("HM_FRAMECAP_FRAME_ON_COMMIT", "1");
+        FILE* tf = fopen(trigPath.c_str(), "w");
+        CHECK(tf != nullptr);
+        fprintf(tf, "*:2:late-env\n");
+        fclose(tf);
+
+        CapRig rig;
+        std::string why;
+        auto buf = newBuffer(*rig.gpu, 1024, &why);
+        CHECK(buf != nullptr);
+
+        // CB 1: pollTriggerOnCommit refreshes config and picks up late HM_FRAMECAP_FRAME_ON_COMMIT=1.
+        framecap::pollTriggerOnCommit();
+        CHECK(framecap::active());
+        auto cb1 = rig.queue->commandBuffer();
+        CHECK(cb1->capEnsureAttached("late_cb1"));
+        CHECK(cb1->fill(*buf, 0, 128, 0x11));
+        cb1->commit();
+        cb1->waitUntilCompleted();
+        CHECK(framecap::active());  // 1 of 2 frames captured
+
+        auto cb2 = rig.queue->commandBuffer();
+        CHECK(cb2->capEnsureAttached("late_cb2"));
+        CHECK(cb2->fill(*buf, 128, 128, 0x22));
+        cb2->commit();
+        cb2->waitUntilCompleted();
+        // Sealed & flushed on 2nd commit without presentDrawable
+        CHECK(!framecap::active());
+        CHECK(framecap::flushWaitForTesting(5000));
+        CHECK(framecap::lastOutputPath() == out1);
+
+        FILE* cf = fopen(out1.c_str(), "rb");
+        CHECK(cf != nullptr);
+        uint8_t hdr[60] = {};
+        CHECK_EQ(fread(hdr, 1, sizeof(hdr), cf), sizeof(hdr));
+        fclose(cf);
+        CHECK(memcmp(hdr, "HMC1", 4) == 0);
+        CHECK_EQ(readU32(&hdr[32]), 2u);  // framesCaptured == 2
+    }
+
+    // 2) Trigger-file ":commit" token works even when HM_FRAMECAP_FRAME_ON_COMMIT is unset.
+    {
+        EnvGuard e1("HM_FRAMECAP", "1");
+        EnvGuard e2("HM_FRAMECAP_TRIGGER", trigPath.c_str());
+        EnvGuard e3("HM_FRAMECAP_OUT", out2.c_str());
+        EnvGuard e4("HM_FRAMECAP_FRAME_ON_COMMIT", nullptr);
+        framecap::reloadEnvForTesting();
+
+        FILE* tf = fopen(trigPath.c_str(), "w");
+        CHECK(tf != nullptr);
+        fprintf(tf, "*:2:nonce-commit:commit\n");
+        fclose(tf);
+
+        CapRig rig;
+        std::string why;
+        auto buf = newBuffer(*rig.gpu, 1024, &why);
+        CHECK(buf != nullptr);
+
+        framecap::pollTriggerOnCommit();
+        CHECK(framecap::active());
+        for (int i = 0; i < 2; i++) {
+            auto cb = rig.queue->commandBuffer();
+            CHECK(cb->capEnsureAttached("tok_cb"));
+            CHECK(cb->fill(*buf, uint32_t(i * 128), 128, uint8_t(0x30 + i)));
+            cb->commit();
+            cb->waitUntilCompleted();
+        }
+        CHECK(!framecap::active());
+        CHECK(framecap::flushWaitForTesting(5000));
+        CHECK(framecap::lastOutputPath() == out2);
+
+        FILE* cf = fopen(out2.c_str(), "rb");
+        CHECK(cf != nullptr);
+        uint8_t hdr[60] = {};
+        CHECK_EQ(fread(hdr, 1, sizeof(hdr), cf), sizeof(hdr));
+        fclose(cf);
+        CHECK(memcmp(hdr, "HMC1", 4) == 0);
+        CHECK_EQ(readU32(&hdr[32]), 2u);
+    }
+
+    unlink(trigPath.c_str());
+    unlink(out1.c_str());
+    unlink(out2.c_str());
+}

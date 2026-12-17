@@ -1052,9 +1052,10 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
     const uint32_t tile = fieldOf(info, A6XX_RB_2D_DST_INFO_TILE_MODE__MASK, A6XX_RB_2D_DST_INFO_TILE_MODE__SHIFT);
     // (redfin hm-int5) or a Depth16Unorm's (FMT6_16_UNORM, TILE6_3), filled as tu_clear_blit.cc clears Z16: R2D_FLOAT32
     const bool tiled = tile == TILE6_3 && (fmt == FMT6_32_FLOAT || fmt == FMT6_8_UINT || (fmt == FMT6_16_UNORM && !copy));
-    // ...or a UBWC one (TILE6_3 with FLAGS, RGBA8-sized, WZYX): what a copy fills a compressed texture through, and
-    // (redfin ws-hm-ubwc) what a Clear of a compressed render target fills
-    const bool ubwc = tile == TILE6_3 && (info & A6XX_RB_2D_DST_INFO_FLAGS) != 0 && fmt == FMT6_8_8_8_8_UNORM &&
+    // ...or a UBWC one (TILE6_3 with FLAGS, RGBA8/RGBA16Float, WZYX): what a copy fills a compressed texture through, and
+    // (redfin ws-hm-ubwc / GPU-14) what a Clear of a compressed render target fills
+    const bool ubwc = tile == TILE6_3 && (info & A6XX_RB_2D_DST_INFO_FLAGS) != 0 &&
+                      (fmt == FMT6_8_8_8_8_UNORM || fmt == FMT6_16_16_16_16_FLOAT) &&
                       fieldOf(info, A6XX_RB_2D_DST_INFO_COLOR_SWAP__MASK, A6XX_RB_2D_DST_INFO_COLOR_SWAP__SHIFT) == WZYX;
     if (bpp == 0 || (tile != TILE6_LINEAR && !tiled && !ubwc)) {
         fault(text("a fill into format %llu, tile mode %llu: a linear image of a known format (or a TILE6_3 depth texture) is what this GPU model fills", fmt, tile));
@@ -1689,10 +1690,11 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
         // (ui90 ubwc-gmem) the same target in a GMEM tile: its MRT state as in sysmem (turnip's tu6_emit_mrt and
         // FLAG_MRTS either way), the RB writing GMEM; the event blit's store is what writes the image through its flags
         const bool ubwcInTile = tile == TILE6_3 && flagged && inTile_;
-        if ((ubwcTarget || ubwcInTile) && (format != FMT6_8_8_8_8_UNORM || fieldOf(bufInfo, A6XX_RB_MRT_BUF_INFO_COLOR_SWAP__MASK, A6XX_RB_MRT_BUF_INFO_COLOR_SWAP__SHIFT) != WZYX ||
+        if ((ubwcTarget || ubwcInTile) && ((format != FMT6_8_8_8_8_UNORM && format != FMT6_16_16_16_16_FLOAT) ||
+                           fieldOf(bufInfo, A6XX_RB_MRT_BUF_INFO_COLOR_SWAP__MASK, A6XX_RB_MRT_BUF_INFO_COLOR_SWAP__SHIFT) != WZYX ||
                            mrtFlags == 0 || (mrtFlagPitch & 0x7ffu) == 0 || at(mrtFlags, 64) == nullptr)) {
             fault("RB_MRT[" + which + "]: " + text("a UBWC target of format %llu", format) + text(", swap %llu, flags at ", fieldOf(bufInfo, A6XX_RB_MRT_BUF_INFO_COLOR_SWAP__MASK, A6XX_RB_MRT_BUF_INFO_COLOR_SWAP__SHIFT)) +
-                  text("%#llx", mrtFlags) + text(" pitch word %#llx: RGBA8-sized, WZYX, a flag buffer and its pitch in reach", mrtFlagPitch));
+                  text("%#llx", mrtFlags) + text(" pitch word %#llx: RGBA8/RGBA16Float, WZYX, a flag buffer and its pitch in reach", mrtFlagPitch));
             return false;
         }
         if (tile != TILE6_LINEAR && !ubwcTarget && !ubwcInTile) {

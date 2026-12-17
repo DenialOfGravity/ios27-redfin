@@ -354,14 +354,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/main-068e498a09/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-14-30d3eda389/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "main"
-sha = "068e498a09"
+ref = "task/GPU-14"
+sha = "30d3eda389"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "fcd7cab1c6b861aeedbe69dddb02c72da2572eb897067ce104882a6fdfd16720", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "1ce02f104858e30da7cb8fe64e2c40f3e723e2d9e0960efd17db4661921c271d", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.
