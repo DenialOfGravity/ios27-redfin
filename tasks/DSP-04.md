@@ -5,32 +5,37 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/DSP-04` (worktree `~/wt27/DSP-04`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task DSP-04` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/DSP-04` in `xnu/src` |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (targets the CPU half of UI sluggishness: `SpringBoard` burning 49% of a core on little A55s during swipes, `app->bb msg -> bb wake` as the #1 per-frame gap 147×, and `touch -> app wake` p90 86.7 ms) / 3/5 |
+| Phone use | heavy (`pa27 trace`, `sweet-cpu.py`, `tsample` + `a2s`, `sweet-prof.py`, `transition-bench.py` A/B) |
+| Owner needed | yes (hands-on confirmation of snappier swipe/touch responsiveness) |
+| Depends on | DSP-03 |
+| Related | GPU-09, GPU-13 |
+| Learnings | `display`, `perf`, `userland` |
+| Visual check | no |
+| Kernel changes | possible (`xnu/src/osfmk/kern/sweet_ui_sched.c` or `SweetFramebuffer.cpp` / `SweetHID`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Even after `DSP-03` eliminated the 78k/s vtimer IRQ storm and thermal throttling, `DSP-03`'s live trace (`logs/traces/dsp03-r91-round-1217-172225/`) and `r27-93` 5-round benchmark show significant CPU-side UI latency:
+- **`SpringBoard[29]/321`** burned **5,935 ms of CPU in a 12.1 s round trace (49.0% of a core)**, with **93.6% (`5,553 ms`) running on little A55 cores (CPU0–5)** while CPU6/7 were >70% idle (`kern.sweet_ui_bigcore=63` leaves `SpringBoard` untagged).
+- **`app->bb msg -> bb wake`** was the #1 largest per-frame gap (`147×`, median `15.8 ms`, p90 `36.6 ms`), and **`touch -> app wake`** had p90 **`86.7 ms`** (median `5.7 ms`).
+- `backboardd`'s `display` thread still ran `12–21%` on little cores during transitions (`rs` `26–36%` on little cores).
 
 ## Goal
 
+Identify why `SpringBoard`'s main thread burns ~49% of a core during swipes and why `touch -> app wake` / `app->bb msg -> bb wake` add multi-vsync latency, then reduce CPU-side swipe/touch latency without hurting `backboardd` compositor placement.
+
 ## Steps
 
-1. 
+1. Capture a fresh `r27-93` trace (`pa27 trace dsp04-base 12 --swipe round`), `tsample SpringBoard 200 4000` (symbolicated via phone `a2s`), and `sweet_prof` on `SpringBoard` during active Home/NC/CC swipes to see what `SpringBoard[29]/321` is spending 49% CPU on.
+2. Inspect `sweet-trace.py --chain` on the trace to determine why `app->bb msg -> bb wake` takes median `15.8 ms` (commit-to-`CADisplayTimer` phase misalignment vs thread wakeup delay vs `SpringBoard` CPU starvation).
+3. Test targeted scheduling improvements in `sweet_ui_sched.c` (e.g., temporary big-core boost for `SpringBoard`/foreground app main thread during active touch windows while keeping CPU6 reserved for `backboardd` display, or tightening `rebal` pull latency) and/or fix any hot `SpringBoard` userland spin/IPC stall found in Step 1.
+4. A/B benchmark with `transition-bench.py --rounds 5` and `sweet-trace.py --pace` / `--chain` (`touch->app`, `app->bb`, `SWEET SCANOUT` `touch->latch p95`, 3+v %), and confirm hands-on with the owner.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
-
-## Stop and report if
+- **verified (userland):** Root cause of `SpringBoard`'s 49% swipe CPU and `app->bb` / `touch->app` latency recorded via `pa27 learn`; `touch->app` p90, `app->bb` median/p90, and `SWEET SCANOUT` `touch->latch` p95 measurably improved on `r27-93+` without regressing `backboardd` little-core %.
+- **human-verified:** Owner confirms interactive swipe/touch responsiveness feels noticeably snappier.
 
 ## Result log
-

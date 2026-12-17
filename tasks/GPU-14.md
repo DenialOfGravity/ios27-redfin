@@ -5,32 +5,35 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/GPU-14` (worktree `~/wt27/GPU-14`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (targets the #1 single GPU pipeline in Control Centre — `narrow_blur_15_frag_lph` at 3.74 ms / 21% of frame — and the 25–45 ms texture-bound Lock Screen clock pass `fa16dhipa4`) / 4/5 |
+| Phone use | medium (`pa27 framecap` with TP/UCHE/SP counters, `transition-bench.py` A/B, UBWC-off `pa27 shot`) |
 | Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task GPU-14` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/GPU-14` in `xnu/src` |
+| Depends on | GPU-10, GPU-11 |
+| Related | GPU-09, GPU-12 |
+| Learnings | `hmetal`, `perf` |
+| Visual check | yes (Lock/Home/NC/CC blur & Lock Screen clock visual verification via `pa27 shot` with `kern.sweet_ubwc_disp=0` during capture, restored to `1` after) |
+| Kernel changes | none expected (`phone/hmetal/` + Mesa `ir3` / texture layout) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Two specific shader/texture bottlenecks remain the largest individual GPU consumers after `GPU-11`:
+1. **`narrow_blur_15_frag_lph` (`backboardd`, Control Centre / Liquid Glass):** `GPU-10`'s `bb-cc` capture (`logs/framecap/bb-cc-1217-180351/report.txt`) showed `downsample_blur_vert_lph + narrow_blur_15_frag_lph` (`255i 4r 16w sp=0`) is the **#1 GPU pipeline** in Control Centre at **`3.74 ms` for 2 draws** (`1.87 ms/draw`, 21% of the entire 17.93 ms frame — 4.5× more expensive than `glass_background_sdf_cr_lph` at `0.83 ms`).
+2. **`uber_vertex + fa16dhipa4` (`SpringBoard`, Lock Screen clock):** `perf` L10 identified a 25–45 ms `fa16dhipa4` pass whose 64-word draw is severely texture-bound (**TP L1 miss 94%, 177 MB read for 200k pixels**).
 
 ## Goal
 
+Use `pa27 framecap` with targeted a6xx TP/UCHE/SP counters to diagnose why `narrow_blur_15_frag_lph` and `SpringBoard` `fa16dhipa4` are slow on Adreno 620 (linear vs tiled/UBWC texture layout, sampler addressing/filtering, `ir3` texture-fetch scheduling / `sy` batching, or mip/format mismatches) and cut their GPU execution time without visual regression.
+
 ## Steps
 
-1. 
+1. Capture `pa27 framecap` on both `backboardd` (Control Centre, `narrow_blur_15_frag_lph`) and `SpringBoard` (Lock Screen, `fa16dhipa4`) with `TP:6/7` (L1 req/miss), `UCHE:27/28/39`, and `SP:0/1/2` counters plus `--consts` / texture binding metadata (format, size, linear vs UBWC/tiled).
+2. Inspect `narrow_blur_15_frag_lph` and `fa16dhipa4` `ir3` disassembly (`stagedis` / `ir3sweep.sh`) and texture layouts: check whether intermediate blur targets or RenderBox atlases are linear instead of UBWC/macrotiled, whether `ir3-sched-pressure.patch`'s `sy` cap affected texture-bound 16-wave shaders (`narrow_blur_15_frag_lph` only uses 4 regs!), or whether sampler/UBO layout triggers TP thrashing.
+3. Implement targeted texture-layout / `ir3` scheduling / HakiosMetal fixes and verify on host (`ir3sweep-diff.py`, unit tests).
+4. Deploy `HakiosMetal.bundle`, run `pa27 framecap` A/B + 5-round `transition-bench.py` A/B + UBWC-off `pa27 shot` visual check.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
-
-## Stop and report if
+- **verified (userland):** `pa27 framecap` shows measurable GPU µs reduction on `narrow_blur_15_frag_lph` and/or `fa16dhipa4` with improved TP L1 hit rate / UCHE bandwidth, 5-round `transition-bench.py` improves or holds clean with 0 faults/resets, and Lock/Home/NC/CC screenshots are visually clean.
 
 ## Result log
-

@@ -5,32 +5,43 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/GPU-13` (worktree `~/wt27/GPU-13`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Priority | tier 2 of 4 |
+| Value / complexity | 5/5 (prevents 16 ms `MercuryPosterExt` and 40–55 ms `SpringBoard`/app IBs from blocking `backboardd` display flips on the single A6xx ring, directly cutting `swap->latch` spikes and 4+ vsync hitches) / 4/5 |
+| Phone use | heavy (kernel GPU ring/preemption bring-up via `pa27 cycle`, `transition-bench.py` A/B, stress tests) |
 | Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task GPU-13` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/GPU-13` in `xnu/src` |
+| Depends on | DSP-03, GPU-07 |
+| Related | GPU-09, GPU-12, GPU-14 |
+| Learnings | `perf`, `display`, `hmetal` |
+| Visual check | no |
+| Kernel changes | yes (`xnu/src/bsd/dev/sweet_gpu.c` — A620 multi-ring / `CP_SET_PREEMPT` / priority ring routing) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+On `r27-93` (`DSP-03` + `GPU-11`), all processes still share a single non-preemptible Adreno 620 ringbuffer (`ring 0`). Even with `kern.sweet_bg_gpu_pace_ms=66`:
+- `MercuryPosterExt` still consumes `~1,293 ms/round` (~16 ms per non-preemptible IB),
+- `SpringBoard` Lock Screen clock (`fa16dhipa4`) and app/WebKit submits still produce `40–55 ms` single IBs,
+- Whenever one of these lands ahead of `backboardd`, `backboardd`'s flip fence stalls behind it (`swap->latch max 78.8 ms`, `chain<=8`, `4+v 8.6%`).
+
+Adreno 620 (a6xx) supports hardware preemption across multiple ringbuffers (Ring 0 highest priority for compositor `backboardd`, Ring 1 lower priority for `MercuryPosterExt`, `SpringBoard`, `WidgetRenderer_Default`, and apps) via `CP_SET_PREEMPT` / preemption record buffers.
 
 ## Goal
 
+Enable A620 dual-ring priority scheduling (with hardware preemption where supported by the SQE firmware) in `sweet_gpu.c` so `backboardd` submits on Ring 0 preempt or bypass queued background/app IBs on Ring 1, keeping `backboardd` `swap->latch` and 4+v hitches bounded under concurrent GPU load.
+
 ## Steps
 
-1. 
+1. Inspect `xnu/src/bsd/dev/sweet_gpu.c` (and Linux `msm/adreno/a6xx_preempt.c` reference) for A620 multi-ring initialization, preemption record allocation (secure/non-secure/smmu/bv/br), and `CP_SET_PREEMPT` / `A6XX_CP_CONTEXT_SWITCH_*` register setup.
+2. Bring up Ring 0 (`backboardd` / `scangate_flag_pid`) + Ring 1 (all other processes) with independent fence tracking, clean GMU slumber/wake save/restore, and recovery/reset handling.
+3. Verify zero SMMU faults, zero GPU resets, and clean preemption under synthetic concurrent load (`hmbench` background + `backboardd` swipes) and 5-round `transition-bench.py` A/B.
+4. Re-evaluate whether `kern.sweet_bg_gpu_pace_ms` can be relaxed or kept as a secondary guard once Ring 0 preempts Ring 1.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- **verified (driver):** Ring 0 + Ring 1 submit/retire and preemption counters increment cleanly with 0 SMMU faults / 0 GPU hangs across GMU slumber/wake cycles.
+- **verified (userland):** 5-round `transition-bench.py` A/B shows lower `swap->latch` max/avg and fewer 3+/4+ vsync hitches while `MercuryPosterExt` / `SpringBoard` render concurrently, plus 10-min smoke test clean.
 
 ## Stop and report if
 
-## Result log
+- The Pixel 5 A620 SQE firmware rejects `CP_SET_PREEMPT` or requires TZ-only registers unavailable to EL1 (in which case document the exact fault/register block and evaluate IB-chunking in HakiosMetal instead).
 
+## Result log
