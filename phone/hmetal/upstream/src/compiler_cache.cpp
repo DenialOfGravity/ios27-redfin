@@ -384,7 +384,7 @@ std::string traceStageName(const std::string& name) { return name.size() > 1 ? n
 // (Apple's QuartzCore functions among it): it stays on the phone and in the PC's project folder, never in git.
 bool manifestOn() { return envOn("HM_CACHE_MANIFEST", true); }
 void stageManifestSave(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase,
-                       const KnownBuffer* known), const std::vector<LinkedFunction>* linked) {
+                       const KnownBuffer* known, const std::vector<LinkedFunction>* linked) {
     const char* dir = getenv("HAKIOS_METAL_CACHE");
     if (!manifestOn() || dir == nullptr || dir[0] == 0 || name.size() < 2) return;
     Hash128 bh;

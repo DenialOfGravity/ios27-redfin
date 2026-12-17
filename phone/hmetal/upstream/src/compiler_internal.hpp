@@ -103,7 +103,7 @@ constexpr uint32_t kManifestMoreTag = 0x31524f4d;   // (GPU-09) "MOR1": bits 64-
 bool stageManifestParse(const std::string& data, StageManifest* m);
 bool manifestOn();
 void stageManifestSave(const std::string& name, const void* bitcode, size_t size, const FunctionConstants& constants,
-                       uint32_t iboBase, const KnownBuffer* known), const std::vector<LinkedFunction>* linked = nullptr;
+                       uint32_t iboBase, const KnownBuffer* known, const std::vector<LinkedFunction>* linked = nullptr);
 // (GPU-09) a disk hit without its src/ manifest writes one (HM_CACHE_MANIFEST_BACKFILL, default 1; async with the cache writes)
 bool manifestBackfillOn();
 bool stageManifestPresent(const std::string& name, const KnownBuffer* known, size_t linkedCount);
