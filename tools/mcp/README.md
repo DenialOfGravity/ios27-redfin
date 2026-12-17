@@ -84,6 +84,8 @@ Run `redfin27-mcp` with `--public-url https://mcp27.yourdomain.com --allowed-hos
 - **Phone & Builds (`pa27`):** `pa_run(args, timeout_s=0, full=False, task='', actor='')`, `pa_start_job(...)`, `pa_shot(...)`
 - **Files (sandboxed to `pf`, `repo`, `scratch`, `redfin27-build` [ro], active git worktrees `~/wt27/*`, plus `REDFIN27_MCP_EXTRA_ROOTS`):** `fs_list`, `fs_read`, `fs_read_image`, `fs_write`, `fs_edit`, `fs_manage`, `fs_search`
 - **Shell & Restart-Safe Jobs:** `run_shell(...)`, `job(action='status'|'list'|'kill', ...)`, `batch_read(calls)`, `batch(calls)`
+- **Gemini skill:** [`gemini-skill.md`](gemini-skill.md) is the `redfin-mcp-workflow` skill to paste into Gemini. Update it
+  when the server's tools, caps or AGENTS.md workflow change.
 
 ## Localhost E2E Test
 
