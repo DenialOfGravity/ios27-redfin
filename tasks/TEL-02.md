@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | TEL-02/mcp |
 | Branch | `task/TEL-02` (worktree `~/wt27/TEL-02`) |
 | Priority | tier 2 of 4 |
@@ -55,3 +55,4 @@ Bring the Pixel 5 physical SIM slot (P1) and cellular radio fully online on iOS 
 ## Result log
 - 2026-12-17 14:37 TEL-02/mcp [r27-88 (F67B3C99)]: Started TEL-02 worktree (owner approved rmtfs *.pre-tel02 backup, 59 549_*.mbn RFC staging, and kernel P1 slot switch); read learnings cellular L1-L6, ios16/cellular L1-L5, ios16/sim-pin L1, userland L1-L6 / next: back up rmtfs/*.img, stage 59 549_*.mbn into /var/local/fw/modem/, implement sweet_qmux.c P1 UIM slot switch + pull-firmware.sh update
 - 2026-12-17 16:48 TEL-02/gemini [r27-91 (20A4DC9B)]: r27-91 (191eda2, kern.uuid 20A4DC9B) booted verified: patched CommCenter supportsGemini=0 + supportsDataSubscriptionController=0 (kern.sweet_abp_single_sim=1) -> 0 MsimBackoff, dms_mode=0 (online) holds, 7/10 NAS ports (0 sub1 binds, 83/83 QMI resp, 0 late/kicks), P1 SIM active & PIN1-locked (EF 6f07 0x52, NAS 0x0024/0x0051 live indications arriving); verified (driver) + verified (userland) CommCenter idle / next: owner hands-on SIM PIN unlock, then verify NAS registration, Settings -> Cellular, pdp_ip0 cellular data, and voice/SMS smoke
+- 2026-12-17 16:59 TEL-02/gemini [r27-91 (20A4DC9B)]: merged: task/TEL-02 (fa762e4) into main (5ce7d60) on r27-91 (191eda2, kern.uuid 20A4DC9B). Verified (driver): RFC 549_38_0.mbn served (radio_ifs=6, dms_mode=0 online), UIM P1 active, 7/10 NAS ports (0 sub1 binds), 255/255 QMI resp, 0 kicks, 0 crashes. Human-verified: owner confirmed SIM PIN unlock, carrier registration (slow due to post-PIN emulated bbreset), voice calls, and SMS working; mobile data (pdp_ip0 WDS StartNetworkInterface, starts ok 0) not yet loading (follow-up). Display/graphics slowdown observed during test filed as DSP-03.
