@@ -12,7 +12,7 @@ Protocol and design: docs/redfin/sweetmon.md (branch ws-z-mon). Python 3 stdlib 
       | gpuperf [overview | off | GROUP:COUNTABLE,...]   xnu 1158 Adreno counters (countable: number or Mesa
         name, e.g. SP:PERF_SP_BUSY_CYCLES or SP:BUSY_CYCLES); no argument: read back. now.json "gpuperf".
 
-Files (under --root, default $PF / ~/.config/ios-redfin/env):
+Files (under --root, default $PF / ~/.config/ios27-redfin/env):
   logs/mon/now.json             latest merged snapshot (rewritten atomically every sample)
   logs/mon/metrics-YYYYMMDD.jsonl  one compact line per sample
   logs/mon/klog-<boottime>.txt  the full kernel log of that boot (gap-filled after reconnects)

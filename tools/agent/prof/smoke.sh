@@ -24,4 +24,4 @@ $PA sleep >/dev/null 2>&1; sleep 20; $PA wake >/dev/null 2>&1; sleep 3; $PA key 
 echo "== smoke $L: $(( $(date +%s) - t0 )) s"
 $PA klog --tail 3 2>&1 | grep -v phonelog | head -6
 $PA fallback 2>&1 | grep -v phonelog | tail -4
-$PA sh "for p in backboardd SpringBoard CommCenter wifid mediaserverd; do /var/local/bin/psx 2>/dev/null | grep -q \" \$p\$\" && echo \"up \$p\" || echo \"DOWN \$p\"; done; /var/local/bin/nettest 2>&1 | tail -2" 2>&1 | grep -v phonelog
+$PA sh "for p in backboardd SpringBoard PosterBoard audiomxd CommCenter wifid; do /var/local/bin/psx 2>/dev/null | grep -q \" \$p\$\" && echo \"up \$p\" || echo \"DOWN \$p\"; done; /var/local/bin/nettest 2>&1 | tail -2" 2>&1 | grep -v phonelog

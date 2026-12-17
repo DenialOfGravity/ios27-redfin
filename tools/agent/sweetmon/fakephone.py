@@ -494,7 +494,7 @@ class Phone:
         n = 0
         last = time.time()
         procs = [(50, 'backboardd'), (60, 'SpringBoard'), (70, 'Preferences'), (81, 'wifid'), (90, 'configd'),
-                 (95, 'mediaserverd'), (101, 'locationd'), (110, 'sweetmon'), (120, 'launchd'), (130, 'logd'),
+                 (95, 'audiomxd'), (101, 'locationd'), (110, 'sweetmon'), (120, 'launchd'), (130, 'logd'),
                  (140, 'bluetoothd'), (150, 'thermalmonitord'), (160, 'symptomsd'), (170, 'runningboardd'),
                  (180, 'sharingd'), (190, 'nsurlsessiond'), (200, 'cfprefsd')]
         procs += [(300 + k, 'daemon%d' % k) for k in range(max(0, self.a.nproc - len(procs)))]
