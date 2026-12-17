@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-11` (worktree `~/wt27/GPU-11`) |
 | Priority | tier 2 of 4 |
@@ -51,3 +51,4 @@ Reduce `glass_background_sdf_*` `ir3` instruction count and register pressure on
 
 ## Result log
 - 2026-12-17 17:57 GPU-11/antigravity [r27-93 (F3F52735)]: integrated Hydrogen GPU-11 impl (b9699cf -> task/GPU-11): ir3-sched-pressure.patch + 8-bit scratch promote; read learnings hmetal L11-L18, perf L5-L11, display L4-L8; ir3sweep: 203/249 ok, 0 spills (-160), glass_background_sdf waves 2->6 / 4->8 / 8->10-12; next: rebuild hmetal-mesa + format-8 cache seed and A/B on device
+- 2026-12-17 18:16 GPU-11/antigravity [r27-93 (F3F52735)]: merged: task/GPU-11 (1a18629) into main; verified (host) ir3sweep 203/249 ok, 0 spills (-160), glass_background_sdf 2->6 / 4->8 / 8->10-12 waves; verified (userland) hm-seed 1972/1972 ok, 5-round transition-bench gpu11-r93-5r (hitch3+ 27.1%, 4+v 8.6%, longest IB 55.8ms, 0 SMMU/GPU faults) and clean UBWC-off Home+CC shots
