@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | GPU-14/gemini |
 | Branch | `task/GPU-14` (worktree `~/wt27/GPU-14`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (targets the #1 single GPU pipeline in Control Centre — `narrow_blur_15_frag_lph` at 3.74 ms / 21% of frame — and the 25–45 ms texture-bound Lock Screen clock pass `fa16dhipa4`) / 4/5 |
@@ -37,3 +37,4 @@ Use `pa27 framecap` with targeted a6xx TP/UCHE/SP counters to diagnose why `narr
 - **verified (userland):** `pa27 framecap` shows measurable GPU µs reduction on `narrow_blur_15_frag_lph` and/or `fa16dhipa4` with improved TP L1 hit rate / UCHE bandwidth, 5-round `transition-bench.py` improves or holds clean with 0 faults/resets, and Lock/Home/NC/CC screenshots are visually clean.
 
 ## Result log
+- 2026-12-17 19:12 GPU-14/gemini [r27-94 (3B92408D)]: starting: inspecting cached narrow_blur_15_frag_lph and fa16dhipa4 stage disassemblies and texture layouts; read learnings hmetal L1/L13/L14/L17/L19/L20, perf L10, ios16/gpu L28/L36, ios16/hmetal L2
