@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | KRN-05/gemini |
 | Branch | `task/KRN-05` (worktree `~/wt27/KRN-05`) |
 | Priority | tier 2 of 4 |
@@ -51,3 +51,4 @@ Remove all 101 overridden stubs and resolve the 13 non-power unoverridden stubs 
 ## Result log
 - 2026-12-17 18:21 KRN-05/gemini [r27-93 (F3F52735)]: starting: created ~/wt27/KRN-05 on task/KRN-05; read learnings build L1-L2, surface L1-L2, cellular L1-L8, apfs L1; next: audit AKS sel 142 in 24C69 DSC, retire 114 weak stubs in sweet_krn04_stubs.c, add sweet_task_helpers.c / sweet_emulate.c / sweet_vproxy.c, clean vfs_syscalls.c & pe_fiq.c, verify xnu-diff-audit and build kernel on host
 - 2026-12-17 18:40 KRN-05/gemini [r27-93 (F3F52735)]: host build & packaging PASS on task/KRN-05 (31bb8ca -> builds/xnu/task_KRN-05-31bb8ca54b/kernel.development.sweet.gz, 9 s, ISA check ok, sha e70ccc196821, klog PA 0x10209ec78): retired 114 weak stubs (llvm-nm confirms exactly 13 PWR-01 weak stubs remain and all 15 ported/extracted symbols are strong external), dropped sleh.c 394->65 and vfs_syscalls.c 122->83 (xnu-diff-audit PASS: 83/85 files, 2424/3000 churn), wired AKS sel 142 (_aks_get_internal_state) + logged[256], fixed xnu-clang-ccache -MJ stub .o.json; recorded userland L7 & build L3; next: RAM-boot smoke test when phone is free (IOSurface footprint, sweet_sample, stall SPI routing, 0 AKS sel 142 errors)
+- 2026-12-17 19:02 KRN-05/gemini [r27-94 (3B92408D)]: merged: task/KRN-05 (54b2f9b) into main (ff01528): retired 114 weak stubs in sweet_krn04_stubs.c (llvm-nm confirms only 13 PWR-01 weak stubs remain), ported sweet_task_helpers.c (IOSurface ledger/owner/sample/main_macho), sweet_vproxy.c, sweet_spi_route_any, extracted sweet_emulate.c (sleh.c 394->65, vfs_syscalls.c 122->83, xnu-diff-audit PASS 83/85 files 2424/3000 churn), wired AppleKeyStore sel 142 (_aks_get_internal_state) + logged[256], fixed xnu-clang-ccache -MJ stub .o.json, adopted r27-94 (3B92408D) in state/redfin.toml; verified (driver+userland) on r27-94 (14m uptime, panic 0 CRASH 0, wake 933->1033, Wi-Fi auto-join + nettest HTTP 200, SweetSurface owned=20 moves=26 + surfinuse PASS + 0 jetsam kills, AKS sel 142 -> 0x0, SPI 32 1-of-N, state diff: no drift, temp_overrides: none)
