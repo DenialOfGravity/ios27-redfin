@@ -5,34 +5,34 @@ The one place that says what is being worked on, what is done and what is next. 
 `KNOWN-GOOD.txt` are retired; their content moved here on 2026-11-30).
 
 - `INDEX.md`: every task in one table, grouped by state. Generated on every state change; do not edit it.
-- `pa tasks` (`--all` to include done ones): the live view, with last activity, uncommitted files and `STALE`.
+- `pa27 tasks` (`--all` to include done ones): the live view, with last activity, uncommitted files and `STALE`.
 
 ## A task file
 
 1. Header table: `State` (`todo`, `doing`, `blocked` = waiting for the owner, `paused`, `done`), `Owner` (the session
    working on it, `TASK/agent`), `Branch` (`task/<ID>`, worktree `~/wt27/<ID>`), priority, value/complexity, phone use,
-   owner needed, dependencies, related tasks, `Learnings` (the docs/learnings topics it touches: `pa learnings --task
-   <ID>` and `pa start` show them), `Visual check` (yes = screenshots needed: AGENTS.md "Visual checks"), kernel changes.
+   owner needed, dependencies, related tasks, `Learnings` (the docs/learnings topics it touches: `pa27 learnings --task
+   <ID>` and `pa27 start` show them), `Visual check` (yes = screenshots needed: AGENTS.md "Visual checks"), kernel changes.
 2. The brief: problem, goal, steps, "done when", "stop and report if".
-3. `## Result log`: dated lines, newest last, appended by `pa checkpoint`. Longer reports go under it as
+3. `## Result log`: dated lines, newest last, appended by `pa27 checkpoint`. Longer reports go under it as
    `### Report` sections.
 
 ## Working a task
 
-- New task: `pa newtask ID "title"` (template, state `todo`), then fill in the brief. IDs: area + number
+- New task: `pa27 newtask ID "title"` (template, state `todo`), then fill in the brief. IDs: area + number
   (`TEL-12`, `PWR-07`); see INDEX.md for the next free number in an area.
 - Take it: `git -C ~/ios27-redfin worktree add ~/wt27/<ID> -b task/<ID> main`, then
   `pa27 checkpoint <ID> "starting: plan" --state doing` (sets you as owner).
 - Kernel changes are commits in `xnu/src` on `task/<ID>`. No patch numbers or number ranges any more.
-- Checkpoint at every milestone (`pa checkpoint <ID> "what is done, what is next"`) and commit work in progress on
+- Checkpoint at every milestone (`pa27 checkpoint <ID> "what is done, what is next"`) and commit work in progress on
   the branch: a session can stop at any moment, and the next one continues from the log.
 - Waiting on the owner (test call, tag, unplugged run): finish everything else, then
-  `pa checkpoint <ID> "OWNER ACTION: exactly what to do, how long, what to watch" --state blocked`.
+  `pa27 checkpoint <ID> "OWNER ACTION: exactly what to do, how long, what to watch" --state blocked`.
 - Switches: a `kern.sweet_*` sysctl only for risky behaviour or an A/B test; it defaults on once verified.
 - Finish: the last checkpoint is the result. It says what changed (branch, commits, `kern.sweet_*` switches and
   defaults, phone files), how it was verified (commands and the numbers they gave), what is left on the phone (temp
   overrides, files, or "none") and what is still open. Then merge `task/<ID>` into main once the check in AGENTS.md
-  ("Merging into main") passed, and `pa checkpoint <ID> "merged: evidence" --state done`.
+  ("Merging into main") passed, and `pa27 checkpoint <ID> "merged: evidence" --state done`.
 
 ## Old briefs (migrated 2026-11-30)
 

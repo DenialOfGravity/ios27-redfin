@@ -1,6 +1,6 @@
 # Learnings: tooling
 
-Hints from working sessions, not verified documentation: each entry says what was seen, on which image, how (evidence) and how sure. Check before relying on one; add `confirmed` or `CONTRADICTED` under it (`pa learn tooling --confirm N` / `--contradict N WHY`) instead of editing it.
+Hints from working sessions, not verified documentation: each entry says what was seen, on which image, how (evidence) and how sure. Check before relying on one; add `confirmed` or `CONTRADICTED` under it (`pa27 learn tooling --confirm N` / `--contradict N WHY`) instead of editing it.
 
 ### L1 · 2026-12-16 14:51 · AGT-02/claude · r27-73 (002308F4) · observed
 ~/.bashrc and ~/.profile source ~/.config/ios-redfin/env, so every WSL shell exports iOS 16's PF/P (/mnt/d/ClaudeProjects/iOS_Pixel5). Any ios27 tool that reads PF/P straight from os.environ writes into the iOS 16 workspace: resolve it with tools/agent/pf_env.py get_pf()/env_pf() or source tools/agent/pf-env.sh, both of which drop iOS_Pixel5 values.

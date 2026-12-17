@@ -4,16 +4,16 @@
 Every agent, session and the owner share three files in the workspace (PF):
   logs/journal.jsonl       one JSON line per action that changes the phone, and per observed boot (append only)
   state/booted.json        the current boot: the image asked for, the kern.uuid/boottime seen, verified or not
-  state/phone-holder.json  the task + agent using the phone right now (`pa start` / `pa end`)
-  state/flashed-boot.json  the image flashed to the boot slot as the fallback (`pa flashed NAME`)
+  state/phone-holder.json  the task + agent using the phone right now (`pa27 start` / `pa27 end`)
+  state/flashed-boot.json  the image flashed to the boot slot as the fallback (`pa27 flashed NAME`)
 
-`pa` calls this; agents use the pa commands (pa log / note / start / end / flashed), not this file directly.
+`pa` calls this; agents use the pa27 commands (pa27 log / note / start / end / flashed), not this file directly.
 
   phonelog.py add ACTION [--args S] [--rc N] [--detail S]   journal one action
   phonelog.py log [N] [--task T] [--json]                   the newest N entries (default 20)
   phonelog.py start TASK [--agent NAME] [--force] | end | holder | touch
                                                             the holder's lease ends after PA_HOLD_LEASE_MIN (20) min
-                                                            without pa activity: then anyone may pa start (journaled)
+                                                            without pa27 activity: then anyone may pa27 start (journaled)
   phonelog.py approve ACTION NAME                           the owner, in a terminal: allow ACTION (flash-boot) for NAME
                                                             once, within 30 min. use-approval ACTION NAME consumes it
   phonelog.py note TEXT...                                  a manual action (by the owner when typed in a terminal)
@@ -21,7 +21,7 @@ Every agent, session and the owner share three files in the workspace (PF):
                                                             also writes the manifest's [flashed] section (HK-04; commit it)
                                                             (the baseline
                                                             new images build on); --name: just the name
-  phonelog.py boot-request IMAGE --rc N [--where W]         pa boot: what was asked, fastboot's exit code and, on a
+  phonelog.py boot-request IMAGE --rc N [--where W]         pa27 boot: what was asked, fastboot's exit code and, on a
                                                             failure, where the phone was (fastboot|ios|none)
   phonelog.py observe [--wait S] [--source S] [--uuid U --boottime HEX]
                                                             settle booted.json from the phone's kern.uuid + boottime
@@ -29,7 +29,7 @@ Every agent, session and the owner share three files in the workspace (PF):
   phonelog.py slot-check [--when S]                         (phone in fastboot) slot-unbootable on the current slot
                                                             -> fastboot --set-active=<slot>; journaled
   phonelog.py image                                         the image really running (klog PA, crash dumps, ctx)
-  phonelog.py status [--uuid U --boottime HEX]              one line for pa snap
+  phonelog.py status [--uuid U --boottime HEX]              one line for pa27 snap
 
 Actor: PA_ACTOR (e.g. TEL-11/claude), else PA_ACTOR_DEFAULT (the MCP server sets "mcp"), else "local".
 """
@@ -353,7 +353,7 @@ def cmd_start(a):
     journal('start', by=me, detail=detail)
     others = [f"{v['task']}/{v.get('agent', '?')}" for k, v in active_sessions().items() if k != a.task]
     co = f" (co-active sessions: {', '.join(others)})" if others else ''
-    print(f"session registered: {me} [{detail}]{co}. Set PA_ACTOR={me}; end with: pa end {a.task}")
+    print(f"session registered: {me} [{detail}]{co}. Set PA_ACTOR={me}; end with: pa27 end {a.task}")
 
 
 def cmd_end(a):
@@ -459,7 +459,7 @@ def write_flashed_section(path, sec):
     """Replace (or add after [boot]) the [flashed] section of the manifest file PATH, comments elsewhere kept."""
     text = open(path).read()
     q = lambda v: '"' + str(v).replace('\\', '\\\\').replace('"', '\\"') + '"'
-    block = ('[flashed]\n# The boot slot (what a power press or a reset boots): set with `pa flashed NAME --manifest FILE` after the\n'
+    block = ('[flashed]\n# The boot slot (what a power press or a reset boots): set with `pa27 flashed NAME --manifest FILE` after the\n'
              '# owner flashes an image; [boot] above is the baseline that should be running. state diff reports them apart.\n'
              + ''.join(f'{k} = {q(v)}\n' for k, v in sec.items()) + '\n')
     def section_end(start):
@@ -488,7 +488,7 @@ def cmd_flashed(a):
     if not a.name:
         f, mf = load(FLASHED), manifest_flashed()
         print(f"boot slot fallback: {f.get('image') or 'not recorded'}"
-              + (f" (kern.uuid {f.get('uuid')}, set {hm(f.get('set'))})" if f.get('image') else ' (pa flashed NAME)'))
+              + (f" (kern.uuid {f.get('uuid')}, set {hm(f.get('set'))})" if f.get('image') else ' (pa27 flashed NAME)'))
         if mf.get('image') and (mf.get('image') != f.get('image') or mf.get('kernel_uuid') != f.get('uuid')):
             print(f"  main's manifest [flashed] says {mf.get('image')} ({mf.get('kernel_uuid')}): they differ; record the real "
                   f"one with pa27 flashed NAME --manifest ~/wt27/ID/state/redfin.toml and merge")
@@ -569,7 +569,7 @@ def _apply_train_fields(b, img):
 
 BOOT_FAIL_WHERE = {
     'fastboot': 'fastboot boot FAILED: phone still in fastboot (a power press now boots the flashed fallback, not this image)',
-    'ios': 'fastboot boot FAILED: the phone was running iOS, not in fastboot (pa to-fastboot first); its boot is unchanged',
+    'ios': 'fastboot boot FAILED: the phone was running iOS, not in fastboot (pa27 to-fastboot first); its boot is unchanged',
     'none': 'fastboot boot FAILED: no answer from fastboot or iOS (unplugged, off or still resetting)',
 }
 
@@ -622,9 +622,9 @@ def settle(u, bt, source):
         elif req and b.get('fb_rc') not in (0, None) and bt and bt >= rq_at:
             state, msg = 'mismatch', f'MISMATCH: fastboot boot of {req} failed, then the phone booted {what}'
         else:
-            state, msg = 'unexpected', f'UNEXPECTED BOOT (no pa boot before it): the phone runs {what}'
+            state, msg = 'unexpected', f'UNEXPECTED BOOT (no pa27 boot before it): the phone runs {what}'
         if image == req and exp == u:   # same image, booted again without pa (reset, manual): still that kernel
-            state, msg = 'verified-rebooted', f'{req} again, but it rebooted without pa boot (reset or manual boot)'
+            state, msg = 'verified-rebooted', f'{req} again, but it rebooted without pa27 boot (reset or manual boot)'
     b.update({'uuid': u, 'boottime': bt, 'image': image, 'state': state, 'observed_at': now(), 'observed_by': source})
     _apply_train_fields(b, image)
     if state == 'mismatch':
@@ -684,7 +684,7 @@ def cmd_slot_check(a):
 
 def cmd_approve(a):
     if not sys.stdin.isatty():
-        sys.exit('pa approve: only the owner, typing in a terminal, can approve (no terminal here)')
+        sys.exit('pa27 approve: only the owner, typing in a terminal, can approve (no terminal here)')
     ans = input(f'Allow {a.action} {a.name} once within the next {APPROVAL_S // 60} min? Type the name to confirm: ').strip()
     if ans != a.name:
         sys.exit('not approved')
@@ -697,7 +697,7 @@ def cmd_use_approval(a):
     f = os.path.join(APPROVALS, f'{a.action}-{a.name}.json')
     ap_ = load(f)
     if not ap_ or ap_.get('used') or now() - ap_.get('at', 0) > APPROVAL_S:
-        print(f'{a.action} {a.name} needs the owner\'s approval: the owner runs  pa approve {a.action} {a.name}  in a terminal '
+        print(f'{a.action} {a.name} needs the owner\'s approval: the owner runs  pa27 approve {a.action} {a.name}  in a terminal '
               f'(valid {APPROVAL_S // 60} min, once). Ask them; never work around it.')
         sys.exit(1)
     ap_['used'] = now()
@@ -736,11 +736,11 @@ def status_line(b=None, live_uuid=None):
     cons = b.get('constituents') or []
     train_s = (' [' + '+'.join(f"{c['task']}@{c.get('sha', '')[:8]}" for c in cons) + ']') if cons else ''
     if live_uuid and b.get('uuid') and live_uuid != b.get('uuid'):
-        boot = f'booted: kernel changed since the last check (uuid {live_uuid[:8]}): run pa snap again'
+        boot = f'booted: kernel changed since the last check (uuid {live_uuid[:8]}): run pa27 snap again'
     elif st == 'verified':
         boot = f"booted: {img}{train_s} (verified, up since {hm(b.get('boottime'))})"
     elif st == 'verified-rebooted':
-        boot = f"booted: {img}{train_s} (verified; rebooted without pa at {hm(b.get('boottime'))})"
+        boot = f"booted: {img}{train_s} (verified; rebooted without pa27 at {hm(b.get('boottime'))})"
     elif st == 'requested':
         boot = f"booted: {img}{train_s} asked {ago(b.get('requested_at', now()))} ago, NOT VERIFIED yet"
     elif st == 'fastboot-failed':
@@ -795,7 +795,7 @@ def main():
     p = sp.add_parser('boot-request'); p.add_argument('image'); p.add_argument('--rc', type=int, required=True)
     p.add_argument('--via', default='fastboot boot')
     p.add_argument('--where', choices=('sent', 'fastboot', 'ios', 'none'), default='fastboot',
-                   help='on a failure: where the phone was (pa boot checks fastboot, then iOS)')
+                   help='on a failure: where the phone was (pa27 boot checks fastboot, then iOS)')
     p.set_defaults(f=cmd_boot_request)
     p = sp.add_parser('observe'); p.add_argument('--wait', type=int, default=0); p.add_argument('--source', default='check')
     p.add_argument('--uuid'); p.add_argument('--boottime'); p.add_argument('--quiet', action='store_true')

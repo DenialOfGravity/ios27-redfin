@@ -5,32 +5,59 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/AGT-03` (worktree `~/wt27/AGT-03`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (stops concurrent sessions contaminating each other's experiments; every phone action attributed; no copy-paste route to the iOS 16 tool) / 2/5 |
+| Phone use | none (host tooling and docs; tested in /tmp sandboxes) |
 | Owner needed | no |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa learnings` lists them, `pa learnings --task AGT-03` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/AGT-03` in `xnu/src` |
+| Related | AGT-02, GPU-09, TEL-01 |
+| Learnings | `tooling`, `state` |
+| Visual check | no |
+| Kernel changes | none |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+A self-audit of Claude vs Gemini/Antigravity sessions (2026-12-17) found:
+
+1. **Concurrent sessions collide on the phone.** GPU-09/claude set 14 `--temp` HakiosMetal trace overrides at 00:37
+   on rtr-0007; TEL-01/antigravity then rebooted into r27-83 (00:42) and r27-84 (00:54). GPU-09 went on to push a
+   Metal bundle and trace on TEL-01's kernel; TEL-01's boots ran with GPU-09's HM_TRACE flags (flag files persist).
+   palock only makes a reboot wait for held flocks and leases, and GPU-09 held neither. Temp overrides did not record
+   which session owned them (`by` was `''`, `pa` or `pa-perf`).
+2. **Forwarded actions are journaled as `local`.** `pa`'s `queue()` wrote only `"$*"` into the agent inbox, so
+   `cycle`/`exp`/... ran in phone-agent.sh's own environment without the caller's PA_ACTOR: cycles r27-71/72/74/75/76
+   (SYS-03/claude, GPU-09/claude, both with PA_ACTOR exported) were logged as `local`. `palock.infer_task`'s cwd
+   fallback looked for `/wt/ID`, but worktrees live in `~/wt27/ID`.
+3. **The tools teach a bare `pa`.** pa27's help (49 lines), track.py/phonelog.py messages and every learnings header
+   say `pa X`; Claude copies that into checkpoints and learnings (15 bare `pa` vs 12 `pa27`), Gemini follows AGENTS.md
+   (`pa27`). Claude never ran `~/bin/pa` against iOS 27 (iOS 16 journal: no agent actions since TEL-08 on 12-14), but
+   `~/bin/pa` has no OS guard, so a copied `pa sh ...` would use the iOS 16 tool on the iOS 27 phone.
 
 ## Goal
 
+- A forwarded action runs and is journaled as the session that asked.
+- A reboot under another active session's temp overrides is refused (override: `PA_REBOOT_OVER_TEMP='why'`;
+  `PA_ACTOR=owner` warns only); a train boot that hits it stops cleanly without evicting patches.
+- Tool text, learnings headers and AGENTS.md say `pa27`.
+
 ## Steps
 
-1. 
+1. `pa` queue(): line 2 `#actor $PA_ACTOR`, written atomically (.req.tmp then mv); phone-agent.sh runs the request
+   under it (inline and concurrent branches). palock.infer_task matches `/wt27/ID`.
+2. state.py: temp overrides record `actor` (PA_ACTOR).
+3. palock: `check_reboot_over_temp` after the reboot class holds train:EX; train.py checks first with every train task
+   as owner and returns a hardware_abort (no bisect).
+4. `pa X` -> `pa27 X` in tool text and learnings headers (entries untouched); help parsers follow; AGENTS.md rules.
+5. tests: tools/agent/test_agt03.py (8, sandboxed) + test_hk05.py (11).
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- test_agt03.py and test_hk05.py pass (host, sandboxed).
+- After merge + `pa27 reload`, the next forwarded action by a session is journaled under its PA_ACTOR (verified from
+  journal.jsonl), and a new `state set --temp` entry carries `actor`.
 
 ## Stop and report if
 
-## Result log
+- the reload would interrupt a running cycle (cycle-status) — wait for it.
 
+## Result log

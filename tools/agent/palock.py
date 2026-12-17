@@ -70,7 +70,7 @@ def infer_task(explicit: str | None = None) -> str:
         if t and t not in ('local', 'mcp', 'owner', 'phone-agent'):
             return t
     cwd = os.getcwd()
-    m = re.search(r'/wt/([A-Za-z0-9_-]+)(?:/|$)', cwd)
+    m = re.search(r'/wt(?:27)?/([A-Za-z0-9_-]+)(?:/|$)', cwd)  # ~/wt27/<ID> worktrees (AGT-03)
     if m:
         return m.group(1)
     return ''
@@ -215,9 +215,50 @@ def wait_for_leases(req_kind: str, req_task: str, deadline: float) -> None:
             rem = int(max(1, b['expires_at'] - time.time()))
             raise TimeoutError(
                 f"blocked by {b['class']} lease held by {b['task']} ({rem}s remaining; "
-                f"release with `pa lease release {b['task']}`)"
+                f"release with `pa27 lease release {b['task']}`)"
             )
         time.sleep(min(0.25, max(0.02, deadline - now_m)))
+
+
+# --------------------------------------------------------------------------- Reboot guard: other sessions' temp state
+def foreign_temp_blockers(req_task: str) -> list[str]:
+    """Temp overrides (state/temp-overrides.json, `pa27 state set|put --temp`) owned by another session that is still
+    active (state/sessions.json, touched within PA_HOLD_LEASE_MIN). A reboot under them mixes two experiments: the
+    owner's numbers come from someone else's kernel, and flag-file overrides persist into the new boot (AGT-03:
+    TEL-01 rebooted twice under GPU-09's HM_TRACE overrides). Entries with no recorded actor (before AGT-03) don't count."""
+    pf = pf_dir()
+    try:
+        temp = json.load(open(os.path.join(pf, 'state', 'temp-overrides.json')))
+        sess = json.load(open(os.path.join(pf, 'state', 'sessions.json')))
+    except (OSError, ValueError):
+        return []
+    own = {req_task} | {t.strip() for t in os.environ.get('PA_REBOOT_TASKS', '').split(',') if t.strip()}  # a train's tasks
+    lease_s = int(os.environ.get('PA_HOLD_LEASE_MIN') or 20) * 60
+    live = {k for k, v in sess.items() if time.time() - v.get('touched', v.get('since', 0)) <= lease_s}
+    out = []
+    for key, t in temp.items():
+        actor = (t.get('actor') or '').strip()
+        owner = actor.split('/', 1)[0] if '/' in actor else ''
+        if owner and owner not in own and owner in live:
+            out.append((actor, f"{key} = {str(t.get('value'))[:16]} (since {t.get('at', '?')})"))
+    return out
+
+
+def check_reboot_over_temp(req_task: str) -> None:
+    blockers = foreign_temp_blockers(req_task)
+    if not blockers:
+        return
+    owners = sorted({a for a, _ in blockers})
+    lines = [d for _, d in blockers]
+    head = (f"{', '.join(owners)} (active session) has {len(lines)} temp override(s) on the phone; "
+            f"a reboot would run your kernel under them and their experiment on your kernel:\n  "
+            + '\n  '.join(lines[:6]) + ('\n  ...' if len(lines) > 6 else ''))
+    why = os.environ.get('PA_REBOOT_OVER_TEMP', '').strip()
+    if why or os.environ.get('PA_ACTOR', '') == 'owner':
+        print(f"pa27 lock: WARNING rebooting anyway: {head}\n  reason: {why or 'PA_ACTOR=owner'}", file=sys.stderr)
+        return
+    raise RuntimeError("reboot refused: " + head + "\n  Ask them first (pa27 note, their thread), wait for their pa27 state revert / pa27 end, "
+                       "or rerun with PA_REBOOT_OVER_TEMP='why'.")
 
 
 # --------------------------------------------------------------------------- Resource Class Parser & Lock Acquisition
@@ -353,6 +394,8 @@ def acquire(
 
         # Re-check TTL leases after passing gates
         wait_for_leases(kind, task, deadline)
+        if kind == 'reboot':
+            check_reboot_over_temp(task)	# AGT-03: never reboot under another active session's temp state
 
         # Step 3: screen.lock (Classes 2 & 3)
         if kind in ('screen', 'perf') and 'screen:EX' not in already and os.environ.get('PA_HAVE_SCREEN_LOCK') != '1':
@@ -445,10 +488,10 @@ def cmd_exec(a) -> int:
             r = subprocess.run(cmd, env=child_env, close_fds=True)
             return r.returncode
     except TimeoutError as e:
-        print(f'pa lock: {e}', file=sys.stderr)
+        print(f'pa27 lock: {e}', file=sys.stderr)
         return 75
     except (ValueError, RuntimeError) as e:
-        print(f'pa lock: {e}', file=sys.stderr)
+        print(f'pa27 lock: {e}', file=sys.stderr)
         return 2
 
 
@@ -491,7 +534,7 @@ def cmd_lease(a) -> int:
                         'ttl': ttl,
                     }
                     atomic_save_json(leases_path(), leases)
-                    print(f"lease acquired: {task} class={a.cls} ttl={ttl}s (release with: pa lease release {task})")
+                    print(f"lease acquired: {task} class={a.cls} ttl={ttl}s (release with: pa27 lease release {task})")
                     return 0
             if time.monotonic() >= deadline:
                 b = blockers[0]
@@ -522,7 +565,7 @@ def cmd_lease(a) -> int:
                 return 0
             t = a.task or infer_task()
             if not t:
-                print('usage: pa lease release <TASK> | --all', file=sys.stderr)
+                print('usage: pa27 lease release <TASK> | --all', file=sys.stderr)
                 return 2
             existed = leases.pop(t, None)
             atomic_save_json(leases_path(), leases)
