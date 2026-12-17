@@ -3330,6 +3330,71 @@ TEST(a_blur_chain_runs_over_compressed_targets_with_copies_in_and_out_of_them) {
     CHECK(!cb->blit(*full, 0, render::BlitRect{0, 0, 256, 128}, *half, 0, render::BlitRect{0, 0, 128, 64}, true));
 }
 
+// (GPU-14) CoreAnimation's RGBA16Float (fmt=115) blur chain over UBWC targets: clear (R2D_FLOAT16 through flags),
+// draw, sample into a second compressed RGBA16Float target, framebuffer fetch in sysmem, UBWC->UBWC 2D copy, and
+// UBWC->linear resolve, all with zero faults and FMT6_16_16_16_16_FLOAT / TILE6_3 / WZYX / FLAG_MRTS.
+TEST(a_compressed_rgba16float_render_target_clears_draws_samples_and_copies_through_its_flags) {
+    using namespace a6xx;
+    Rig r;
+    auto u1 = ubwcTarget(r, 64, 64, PixelFormat::kRGBA16Float);
+    auto u2 = ubwcTarget(r, 64, 64, PixelFormat::kRGBA16Float);
+    auto u3 = ubwcTarget(r, 64, 64, PixelFormat::kRGBA16Float);
+    if (u1 == nullptr || u2 == nullptr || u3 == nullptr) return;
+    auto rows = target(r, 64, 64, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kRGBA16Float);
+
+    RenderPass p1;
+    p1.color0 = u1.get();
+    p1.load = LoadAction::kClear;
+    p1.clearColor[0] = 0.5;
+    p1.clearColor[3] = 1.0;
+
+    Encoded e(r, flatProgram(), p1, wholeDraw());
+    CHECK(e.ok);
+    const uint32_t info = e.reg(REG_A6XX_RB_MRT_BUF_INFO);
+    CHECK_EQ((info & A6XX_RB_MRT_BUF_INFO_COLOR_FORMAT__MASK) >> A6XX_RB_MRT_BUF_INFO_COLOR_FORMAT__SHIFT, uint32_t(FMT6_16_16_16_16_FLOAT));
+    CHECK_EQ((info & A6XX_RB_MRT_BUF_INFO_COLOR_TILE_MODE__MASK) >> A6XX_RB_MRT_BUF_INFO_COLOR_TILE_MODE__SHIFT, uint32_t(TILE6_3));
+    CHECK_EQ((info & A6XX_RB_MRT_BUF_INFO_COLOR_SWAP__MASK) >> A6XX_RB_MRT_BUF_INFO_COLOR_SWAP__SHIFT, uint32_t(WZYX));
+    CHECK_EQ(e.reg(REG_A6XX_RB_MRT_FLAG_BUFFER_ADDR), uint32_t(u1->flagAddress()));
+    CHECK_EQ((e.reg(REG_A6XX_RB_RENDER_CNTL) & A6XX_RB_RENDER_CNTL_FLAG_MRTS__MASK) >> A6XX_RB_RENDER_CNTL_FLAG_MRTS__SHIFT, 1u);
+
+    RenderPass p2;
+    p2.color0 = u2.get();
+    p2.load = LoadAction::kClear;
+    RenderPass p2Fetch = p2;
+    p2Fetch.load = LoadAction::kLoad;
+
+    const Program fb{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "tri_fb"};
+    Sampler smp = nearestClamp();
+    Bindings fromU1;
+    fromU1.textures = {u1.get()};
+    fromU1.samplers = {&smp};
+
+    render::Options sysmem;
+    sysmem.gmem = false;
+    sysmem.fbReadOrdered = false;
+
+    const auto before = r.fake->stats();
+    CHECK(runAll(r, [&](CommandBuffer& cb) {
+        CHECK(cb.draw(flatProgram(), p1, wholeDraw(), Bindings{}, Bindings{}, sysmem));
+        CHECK(cb.draw(texProgram(), p2, wholeDraw(6), Bindings{}, fromU1, sysmem));
+        CHECK(cb.draw(fb, p2Fetch, wholeDraw(6), Bindings{}, Bindings{}, sysmem));
+        CHECK(cb.blit(*u2, 0, render::BlitRect{0, 0, 64, 64}, *u3, 0, render::BlitRect{0, 0, 64, 64}, false));
+        CHECK(cb.blit(*u3, 0, render::BlitRect{0, 0, 64, 64}, *rows, 0, render::BlitRect{0, 0, 64, 64}, false));
+    }));
+    const auto after = r.fake->stats();
+    CHECK_EQ(after.faults, 0u);
+    CHECK_EQ(after.ubwcFills - before.ubwcFills, 2u);
+    CHECK_EQ(after.ubwcDraws - before.ubwcDraws, 3u);
+    CHECK(after.ubwcSamples - before.ubwcSamples >= 2u);
+    CHECK_EQ(after.ubwcToUbwcCopies - before.ubwcToUbwcCopies, 1u);
+    CHECK_EQ(after.ubwcResolves - before.ubwcResolves, 1u);
+
+    std::string why;
+    auto sameView = Texture::view(u1, PixelFormat::kRGBA16Float, TextureType::k2D, 0, 1, 0, 1, &why);
+    CHECK(sameView != nullptr && sameView->compressed());
+    CHECK(Texture::view(u1, PixelFormat::kRGBA8Unorm, TextureType::k2D, 0, 1, 0, 1, &why) == nullptr);
+}
+
 // (ws-hm-ubwc2) HM_UBWC_RT's rule set: Mesa's 16-wide floor always (fdl6 lays out narrower images linear), and
 // HM_UBWC_MIN (default 512x512) keeping CoreAnimation's low-resolution blur intermediates linear while the full-screen
 // 1125x2436-class and half-size targets stay compressed; HM_UBWC_ALIGN=1 whole 16x4 blocks only

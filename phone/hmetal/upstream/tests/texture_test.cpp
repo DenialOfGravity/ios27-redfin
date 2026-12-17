@@ -1351,6 +1351,50 @@ TEST(an_a620_compressed_texture_takes_the_kernels_ubwc_and_fdl6s_layout) {
     a6xx::selectChip(before);
 }
 
+// (GPU-14) A620 compressed RGBA16Float (fmt=115, 8 Bpp) render target for CoreAnimation's 576x1280 backdrop blur chain:
+// fdl6_layout with PIPE_FORMAT_R16G16B16A16_FLOAT uses 8x4 UBWC blocks, PITCHALIGN=3 (512 B), pitch align(4608,512)=4608,
+// rows align(1280,16)=1280 (5,898,240 B); flag buffer: pitch align(72,64)=128, height align(320,16)=320, 40,960 B (4 KiB).
+TEST(an_a620_compressed_rgba16float_texture_uses_8x4_ubwc_blocks) {
+    using namespace a6xx;
+    const a6xx::ChipInfo& before = a6xx::chip();
+    {
+        Gpu gpu(std::make_unique<FakeGpu>(a6xx::kChipA620));
+        TextureDesc d;
+        d.format = PixelFormat::kRGBA16Float;
+        d.width = 576;
+        d.height = 1280;
+        d.usage = kTextureUsageRead | kTextureUsageRenderTarget;
+        d.compressed = true;
+        std::string why;
+        auto t = Texture::make(gpu, d, &why);
+        if (t == nullptr && why.find("this build has none") != std::string::npos) {
+            std::printf("       (no Mesa in this build: %s; the A620 RGBA16Float UBWC layout was not computed)\n", why.c_str());
+        } else {
+            CHECK(t != nullptr);
+            if (t != nullptr) {
+                CHECK(t->compressed());
+                CHECK_EQ(t->bytesPerRow(), 4608ull);
+                CHECK_EQ(t->gpuAddress() - t->buffer()->gpuAddress(), 40960ull);
+                CHECK_EQ(t->flagAddress(), t->buffer()->gpuAddress());
+                CHECK_EQ(t->flagPitch(), 128u);
+                CHECK_EQ(t->flagLayerSize(), 40960u);
+                CHECK(t->buffer()->length() >= 40960ull + 5898240ull);
+                const TexConst desc = t->sampledDescriptor();
+                CHECK_EQ((desc.dword[0] & A6XX_TEX_CONST_0_FMT__MASK) >> A6XX_TEX_CONST_0_FMT__SHIFT, uint32_t(FMT6_16_16_16_16_FLOAT));
+                CHECK_EQ((desc.dword[0] & A6XX_TEX_CONST_0_TILE_MODE__MASK) >> A6XX_TEX_CONST_0_TILE_MODE__SHIFT, uint32_t(TILE6_3));
+                CHECK_EQ((desc.dword[0] & A6XX_TEX_CONST_0_SWAP__MASK) >> A6XX_TEX_CONST_0_SWAP__SHIFT, uint32_t(WZYX));
+                CHECK_EQ((desc.dword[2] & A6XX_TEX_CONST_2_PITCHALIGN__MASK) >> A6XX_TEX_CONST_2_PITCHALIGN__SHIFT, 3u);
+                CHECK((desc.dword[3] & A6XX_TEX_CONST_3_FLAG) != 0 && (desc.dword[3] & A6XX_TEX_CONST_3_TILE_ALL) != 0);
+                CHECK_EQ(desc.dword[10] & 0xff7fu,
+                         A6XX_TEX_CONST_10_FLAG_BUFFER_PITCH(128u) | A6XX_TEX_CONST_10_FLAG_BUFFER_LOGW(7u) | A6XX_TEX_CONST_10_FLAG_BUFFER_LOGH(9u));
+            } else {
+                std::printf("       %s\n", why.c_str());
+            }
+        }
+    }
+    a6xx::selectChip(before);
+}
+
 // (GPU-27) Narrow single-level non-RT 2DArray/3D textures (e.g. MPS/Espresso 1x14 RGBA32Float or 12x12 RGBA16Float)
 // use 64-byte pitch (PITCHALIGN=0) when it saves 4096-byte ARRAY_PITCH pages per slice, avoiding 2x-5x pool bloat.
 TEST(narrow_2d_array_uses_64_byte_pitch_to_avoid_slice_bloat) {

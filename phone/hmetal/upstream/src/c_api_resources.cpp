@@ -1014,8 +1014,9 @@ hakios_metal_texture* hakios_metal_texture_new_memoryless(hakios_metal_device* d
     if (desc.compressed &&
         (desc.type != TextureType::k2D || desc.mipLevels != 1 || desc.samples != 1 || (desc.usage & kTextureUsageWrite) != 0 ||
          (desc.format != PixelFormat::kRGBA8Unorm && desc.format != PixelFormat::kBGRA8Unorm &&
-          desc.format != PixelFormat::kRGBA8UnormSrgb && desc.format != PixelFormat::kBGRA8UnormSrgb))) {
-        failed(std::string("a compressed ") + fi->name + " texture: one level of 2D, single-sampled RGBA8Unorm or BGRA8Unorm (or sRGB), not shader-written, is what is served");
+          desc.format != PixelFormat::kRGBA8UnormSrgb && desc.format != PixelFormat::kBGRA8UnormSrgb &&
+          desc.format != PixelFormat::kRGBA16Float))) {
+        failed(std::string("a compressed ") + fi->name + " texture: one level of 2D, single-sampled RGBA8Unorm, BGRA8Unorm (or sRGB), or RGBA16Float, not shader-written, is what is served");
         return nullptr;
     }
     const bool ms = desc.type == TextureType::k2DMultisample;
