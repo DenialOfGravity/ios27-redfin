@@ -1,0 +1,262 @@
+ir3/ra: dry-run tight merged-regs allocations and retry with +1 vec4 on compress_regs_left()
+
+On merged-regs targets (e.g. Adreno 620, reg_size_vec4 = 64),
+calc_target_full_pressure() picks the tightest vec4 budget that preserves the
+maximum wave count. When max_pressure.full lands right at a vec4 boundary
+(slack < 8 half-regs), fragmentation can defeat try_evict_regs() and fall back
+to compress_regs_left(), emitting dozens of swz register shuffles, splitting
+texture (sam) batches across extra (sy) stalls, and breaking (rpt3) vector
+packing (e.g. QuartzCore narrow_blur_15_frag_lph: 42 swz, 7 (sy), 255 -> 163
+instrs and 384 -> 224 words with +1 vec4).
+
+When ctx->merged_regs is set and slack < 8 half-regs (with +1 vec4 still within
+limit_pressure.full and RA_FULL_SIZE), run a non-mutating dry run of
+handle_block() first. Restore merge-set preferred_reg and per-run RA state, and
+only if compress_regs_left() fired during the dry run, add 8 half-regs (+1 vec4)
+to ctx->full.size before the real allocation pass. Across 203 QuartzCore and 44
+RenderBox shaders on A620, only narrow_blur_15_frag_lph triggers the retry
+(zero regressions on glass_background_*; byte-identical ISA on all other stages).
+
+--- a/src/freedreno/ir3/ir3_ra.c
++++ b/src/freedreno/ir3/ir3_ra.c
+@@ -359,6 +359,13 @@
+    struct ra_block_state *blocks;
+ 
+    bool merged_regs;
++
++   /* Dry-run probe state used to detect compress_regs_left() shuffle storms
++    * before mutating IR so RA can retry with +1 vec4 of slack.
++    */
++   bool dry_run;
++   physreg_t *dry_def_physreg;
++   unsigned compress_calls;
+ };
+ 
+ #define foreach_interval(interval, file)                                       \
+@@ -1038,6 +1045,7 @@
+ compress_regs_left(struct ra_ctx *ctx, struct ra_file *file,
+                    struct ir3_register *reg)
+ {
++   ctx->compress_calls++;
+    unsigned reg_align = reg_elem_size(reg);
+    DECLARE_ARRAY(struct ra_removed_interval, intervals);
+    intervals_count = intervals_sz = 0;
+@@ -1495,9 +1503,11 @@
+ }
+ 
+ static void
+-assign_reg(struct ir3_instruction *instr, struct ir3_register *reg,
++assign_reg(struct ra_ctx *ctx, struct ir3_instruction *instr, struct ir3_register *reg,
+            unsigned num)
+ {
++   if (ctx && ctx->dry_run)
++      return;
+    if (reg->flags & IR3_REG_ARRAY) {
+       reg->array.base = num;
+       if (reg->flags & IR3_REG_RELATIV)
+@@ -1533,7 +1543,9 @@
+    if (!(dst->flags & IR3_REG_UNUSED))
+       ra_file_insert(file, interval);
+ 
+-   assign_reg(dst->instr, dst, ra_interval_get_num(interval));
++   if (ctx->dry_run)
++      ctx->dry_def_physreg[dst->name] = ra_interval_get_physreg(interval);
++   assign_reg(ctx, dst->instr, dst, ra_interval_get_num(interval));
+ }
+ 
+ static void
+@@ -1620,7 +1632,7 @@
+       physreg = ra_interval_get_physreg(interval);
+    }
+ 
+-   assign_reg(instr, src, ra_physreg_to_num(physreg, src->flags));
++   assign_reg(ctx, instr, src, ra_physreg_to_num(physreg, src->flags));
+ 
+    if (src->flags & IR3_REG_FIRST_KILL)
+       ra_file_remove(file, interval);
+@@ -1635,6 +1647,11 @@
+    if (ctx->parallel_copies_count == 0)
+       return;
+ 
++   if (ctx->dry_run) {
++      ctx->parallel_copies_count = 0;
++      return;
++   }
++
+    struct ir3_instruction *pcopy = ir3_instr_create_at(
+       ir3_before_instr(instr), OPC_META_PARALLEL_COPY,
+       ctx->parallel_copies_count, ctx->parallel_copies_count);
+@@ -1647,7 +1664,7 @@
+                         (IR3_REG_HALF | IR3_REG_ARRAY | IR3_REG_SHARED));
+       reg->size = entry->interval->interval.reg->size;
+       reg->wrmask = entry->interval->interval.reg->wrmask;
+-      assign_reg(pcopy, reg, ra_interval_get_num(entry->interval));
++      assign_reg(ctx, pcopy, reg, ra_interval_get_num(entry->interval));
+    }
+ 
+    for (unsigned i = 0; i < ctx->parallel_copies_count; i++) {
+@@ -1658,7 +1675,7 @@
+                         (IR3_REG_HALF | IR3_REG_ARRAY | IR3_REG_SHARED));
+       reg->size = entry->interval->interval.reg->size;
+       reg->wrmask = entry->interval->interval.reg->wrmask;
+-      assign_reg(pcopy, reg, ra_physreg_to_num(entry->src, reg->flags));
++      assign_reg(ctx, pcopy, reg, ra_physreg_to_num(entry->src, reg->flags));
+    }
+ 
+    ctx->parallel_copies_count = 0;
+@@ -1861,6 +1878,8 @@
+    d("insert precolored dst %u physreg %u", instr->dsts[0]->name,
+      ra_interval_get_physreg(interval));
+ 
++   if (ctx->dry_run)
++      ctx->dry_def_physreg[instr->dsts[0]->name] = physreg;
+    ra_file_insert(file, interval);
+    interval->frozen = true;
+ }
+@@ -1888,7 +1907,9 @@
+    struct ra_file *file = ra_get_file(ctx, instr->dsts[0]);
+ 
+    if (instr->dsts[0]->num == INVALID_REG) {
+-      assign_reg(instr, instr->dsts[0], ra_interval_get_num(interval));
++      if (ctx->dry_run)
++         ctx->dry_def_physreg[instr->dsts[0]->name] = ra_interval_get_physreg(interval);
++      assign_reg(ctx, instr, instr->dsts[0], ra_interval_get_num(interval));
+    } else {
+       interval->frozen = false;
+    }
+@@ -1977,6 +1998,8 @@
+       }
+    }
+ 
++   if (ctx->dry_run)
++      return ctx->dry_def_physreg[def->name];
+    return ra_reg_get_physreg(def);
+ }
+ 
+@@ -2018,7 +2041,9 @@
+    struct ra_block_state *state = &ctx->blocks[ctx->block->index];
+    struct ra_interval *interval = &ctx->intervals[def->name];
+    physreg_t physreg = ra_interval_get_physreg(interval);
+-   if (physreg != ra_reg_get_physreg(def)) {
++   physreg_t def_physreg =
++      ctx->dry_run ? ctx->dry_def_physreg[def->name] : ra_reg_get_physreg(def);
++   if (physreg != def_physreg) {
+       if (!state->renames)
+          state->renames = _mesa_pointer_hash_table_create(ctx);
+       _mesa_hash_table_insert(state->renames, def, (void *)(uintptr_t)physreg);
+@@ -2064,13 +2089,15 @@
+    struct ra_interval *interval = &ctx->intervals[phi->dsts[0]->name];
+    assert(!interval->interval.parent);
+    unsigned num = ra_interval_get_num(interval);
+-   assign_reg(phi, phi->dsts[0], num);
++   if (ctx->dry_run)
++      ctx->dry_def_physreg[phi->dsts[0]->name] = ra_interval_get_physreg(interval);
++   assign_reg(ctx, phi, phi->dsts[0], num);
+ 
+    /* Assign the parallelcopy sources of this phi */
+    for (unsigned i = 0; i < phi->srcs_count; i++) {
+       if (phi->srcs[i]->def) {
+-         assign_reg(phi, phi->srcs[i], num);
+-         assign_reg(phi, phi->srcs[i]->def, num);
++         assign_reg(ctx, phi, phi->srcs[i], num);
++         assign_reg(ctx, phi, phi->srcs[i]->def, num);
+       }
+    }
+ 
+@@ -2125,7 +2152,7 @@
+    struct ir3_register *dst_reg = ir3_dst_create(pcopy, INVALID_REG, flags);
+    dst_reg->wrmask = reg->wrmask;
+    dst_reg->size = reg->size;
+-   assign_reg(pcopy, dst_reg, ra_physreg_to_num(dst, reg->flags));
++   assign_reg(NULL, pcopy, dst_reg, ra_physreg_to_num(dst, reg->flags));
+ 
+    for (unsigned i = 0; i < old_pcopy_srcs; i++) {
+       pcopy->srcs[pcopy->srcs_count++] = old_pcopy->srcs[i];
+@@ -2134,7 +2161,7 @@
+    struct ir3_register *src_reg = ir3_src_create(pcopy, INVALID_REG, flags);
+    src_reg->wrmask = reg->wrmask;
+    src_reg->size = reg->size;
+-   assign_reg(pcopy, src_reg, ra_physreg_to_num(src, reg->flags));
++   assign_reg(NULL, pcopy, src_reg, ra_physreg_to_num(src, reg->flags));
+ 
+    if (old_pcopy)
+       list_del(&old_pcopy->node);
+@@ -2155,7 +2182,8 @@
+       physreg_t pred_reg = read_register(ctx, pred, interval->interval.reg);
+       if (pred_reg != physreg) {
+          assert(!(interval->interval.reg->flags & IR3_REG_SHARED));
+-         insert_liveout_copy(pred, physreg, pred_reg, interval->interval.reg);
++         if (!ctx->dry_run)
++            insert_liveout_copy(pred, physreg, pred_reg, interval->interval.reg);
+       }
+    }
+ }
+@@ -2233,8 +2261,9 @@
+ 
+       physreg_t new_reg = (physreg_t)(uintptr_t)entry->data;
+       if (new_reg != interval->physreg_start) {
+-         insert_liveout_copy(ctx->block, new_reg, interval->physreg_start,
+-                             interval->interval.reg);
++         if (!ctx->dry_run)
++            insert_liveout_copy(ctx->block, new_reg, interval->physreg_start,
++                                interval->interval.reg);
+       }
+    }
+ }
+@@ -2702,6 +2731,56 @@
+ 
+    ctx->full.start = ctx->half.start = ctx->shared.start = 0;
+ 
++   /* On merged-regs targets, calc_target_full_pressure() can pick a tight
++    * full.size (slack < 1 vec4) that forces compress_regs_left() to shuffle
++    * the entire register file into dozens of swz instructions (e.g.
++    * narrow_blur_15_frag_lph: 42 swz, 255 -> 163 instrs with +1 vec4).
++    * Dry-run tight allocations without mutating IR; if compress_regs_left()
++    * fires, retry with +1 vec4 (8 half-regs) of slack.
++    */
++   if (ctx->merged_regs &&
++       ctx->full.size >= max_pressure.full &&
++       ctx->full.size - max_pressure.full < 8 &&
++       ctx->full.size + 8 <= limit_pressure.full &&
++       ctx->full.size + 8 <= RA_FULL_SIZE) {
++      uint16_t *saved_pref =
++         ralloc_array(ctx, uint16_t, live->definitions_count);
++      for (unsigned i = 0; i < live->definitions_count; i++) {
++         struct ir3_register *def = live->definitions[i];
++         saved_pref[i] = (def && def->merge_set) ? def->merge_set->preferred_reg : (uint16_t)~0u;
++      }
++
++      ctx->dry_run = true;
++      ctx->dry_def_physreg =
++         rzalloc_array(ctx, physreg_t, live->definitions_count);
++      ctx->compress_calls = 0;
++
++      foreach_block (block, &v->ir->block_list)
++         handle_block(ctx, block);
++
++      unsigned dry_compress = ctx->compress_calls;
++
++      /* Restore merge-set preferred_reg and reset per-run RA state. */
++      for (unsigned i = 0; i < live->definitions_count; i++) {
++         struct ir3_register *def = live->definitions[i];
++         if (def && def->merge_set)
++            def->merge_set->preferred_reg = saved_pref[i];
++      }
++      memset(ctx->intervals, 0,
++             sizeof(*ctx->intervals) * live->definitions_count);
++      memset(ctx->blocks, 0, sizeof(*ctx->blocks) * live->block_count);
++      ctx->parallel_copies_count = 0;
++      ctx->full.start = ctx->half.start = ctx->shared.start = 0;
++      ctx->dry_run = false;
++      ctx->compress_calls = 0;
++
++      if (dry_compress > 0) {
++         ctx->full.size += 8;
++         d("retrying RA with full.size=%u after %u compress_regs_left() calls",
++           ctx->full.size, dry_compress);
++      }
++   }
++
+    foreach_block (block, &v->ir->block_list)
+       handle_block(ctx, block);
+ 
