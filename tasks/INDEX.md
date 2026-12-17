@@ -3,7 +3,7 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## todo (8)
+## todo (9)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -15,6 +15,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [PWR-01](PWR-01.md) | Port SM7250 CPU idle (PSCI), AOSS system sleep, and normal display auto-lock to iOS 27.3 | unassigned | tier 2 of 4 | 5/5 (replaces 13 silent weak power/sleep stubs with working PSCI CPU idle, AOSS suspend, and normal auto-lock; cuts idle heat and enables real unplugged battery life) / 4/5 | heavy (iterative RAM-boot sleep/wake cycles, `SWEET THERMAL` / `SWEET BATTERY` unplugged drain checks, rotation-after-sleep visual check via `pa27`) | yes (hands-on unplugged battery soak and sleep/wake check) | KRN-04, DSP-02 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-03](TEL-03.md) | Enable live cellular mobile data (pdp_ip0 WDS StartNetworkInterface) and fix slow post-PIN registration | unassigned | tier 2 of 4 | 5/5 (completes live iOS 27.3 cellular bring-up by enabling `pdp_ip0` mobile data with Wi-Fi off and eliminating the ~15 s post-PIN emulated `bbreset` registration delay) / 3/5 | heavy (live `CommCenter` oslog, `WDS`/`DSD`/`WDA` QMI traces, `pdp_ip0` `nettest` with Wi-Fi off, and `sweet_qmux.c` / `sweet_pdp` testing via `pa27`) | yes (hands-on SIM PIN unlock and confirmation of mobile data loading with Wi-Fi off + faster registration) | TEL-02 |
+| [DSP-05](DSP-05.md) | Cut idle background load before DSP-04: locationd spin regression, dasd/kernel_task churn, and APFS 'no free run of blocks' write failures on a full rootfs | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (41)
 
