@@ -150,9 +150,13 @@ static unsigned pinhold_cid;
  */
 #define SBB_UIM_SLOT_PORT       (SBB_QMUX_PORT0 + SBB_QMUX_NPORTS - 4u)
 static int sweet_uim_p1_slot = 1;
+static int sweet_nas_sub1_stub = 1;     /* TEL-02: virtualize secondary-sub (sub!=0) NAS clients to stay under MPSS 11-client QMI_NAS cap */
+static int sweet_nas_max_ports = 10;    /* TEL-02: hard ceiling on concurrent MPSS QMI_NAS QRTR client ports (MPSS wedges on #12) */
+static unsigned nas_sub1_binds, nas_sub1_local, nas_cap_hits;
 static int p1slot_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n);
 static void p1slot_poll(uint64_t now);
 static void p1slot_reset(void);
+static void p1slot_note_dms_mode(int mode, const char *src);
 
 /* ---- the modem's QMI servers ---- */
 
@@ -222,6 +226,7 @@ struct pend {
 struct sess_st {
 	uint32_t pipe, sess;
 	uint8_t cids[256][32];
+	uint8_t nas_sub1[32];           /* TEL-02: NAS cids bound via 0x0045 to non-primary subscription (sub != 0) */
 };
 
 #define NHOLD   64
@@ -1912,6 +1917,18 @@ cl_destroy(struct cl *c, const char *why)
 	bzero(c, sizeof(*c));
 }
 
+static int
+nas_open_ports(void)
+{
+	int n = 0;
+	for (int i = 0; i < NCL; i++) {
+		if (cl[i].used && cl[i].svc == 0x03) {
+			n++;
+		}
+	}
+	return n;
+}
+
 static void
 cl_free(struct cl *c, const char *why)
 {
@@ -1921,7 +1938,7 @@ cl_free(struct cl *c, const char *why)
 	if (d_release(c, why)) {        /* 1080: CommCenter's WDS/QOS data clients: calls stopped, never pooled */
 		return;
 	}
-	if (!reuse) {
+	if (!reuse || (c->svc == 0x03 && sweet_nas_max_ports > 0 && nas_open_ports() > sweet_nas_max_ports)) {
 		LOG("%s/%u %s(0x%02x) cid %u port %#x released (%s; %u fwd, %u resp, %u ind)\n", pipe_name[c->pipe], c->sess,
 		    svc_name(c->svc), c->svc, c->cid, c->port, why, c->fwd, c->resp, c->ind);
 		cl_destroy(c, why);
@@ -1961,6 +1978,13 @@ cl_get(uint32_t pipe, uint32_t sess, unsigned svc, unsigned cid, int create)
 		idle->cid = (uint8_t)cid;
 		idle->fwd = idle->resp = idle->ind = 0;
 		return idle;
+	}
+	if (svc == 0x03 && sweet_nas_max_ports > 0 && nas_open_ports() >= sweet_nas_max_ports) {
+		if (++nas_cap_hits <= 8) {
+			LOG("NAS port cap %d reached (%s/%u cid %u): refusing new QRTR port (#%u)\n",
+			    sweet_nas_max_ports, pipe < NPIPES ? pipe_name[pipe] : "?", sess, cid, nas_cap_hits);
+		}
+		return NULL;
 	}
 	if (!fr && anyidle) {
 		cl_destroy(anyidle, "table full: oldest idle of another service");
@@ -2038,6 +2062,39 @@ static uint8_t(*sess_cids(uint32_t pipe, uint32_t sess))[32]
 	return B->st[best].cids;
 }
 
+static int
+nas_sub1_is(uint32_t pipe, uint32_t sess, unsigned cid)
+{
+	if (!sess || cid >= 256) {
+		return 0;
+	}
+	for (unsigned i = 0; i < NSESS; i++) {
+		if (B->st[i].sess == sess && B->st[i].pipe == pipe) {
+			return (B->st[i].nas_sub1[cid / 8] >> (cid % 8)) & 1;
+		}
+	}
+	return 0;
+}
+
+static void
+nas_sub1_set(uint32_t pipe, uint32_t sess, unsigned cid, int on)
+{
+	if (!sess || cid >= 256) {
+		return;
+	}
+	(void)sess_cids(pipe, sess);
+	for (unsigned i = 0; i < NSESS; i++) {
+		if (B->st[i].sess == sess && B->st[i].pipe == pipe) {
+			if (on) {
+				B->st[i].nas_sub1[cid / 8] |= (uint8_t)(1u << (cid % 8));
+			} else {
+				B->st[i].nas_sub1[cid / 8] &= (uint8_t) ~(1u << (cid % 8));
+			}
+			return;
+		}
+	}
+}
+
 static void
 sess_end(uint32_t pipe, uint32_t sess)
 {
@@ -2113,6 +2170,9 @@ ctl_answer(unsigned pipe, const uint8_t *s, uint32_t sn)
 		if (t == 0x01 && msg == 0x23 && l >= 2 && i + 3 + l <= tn) {
 			unsigned sv = tl[i + 3], c = tl[i + 4];
 			sess_cids(cur_pipe, cur_sess)[sv][c / 8] &= (uint8_t) ~(1u << (c % 8));
+			if (sv == 0x03) {
+				nas_sub1_set(cur_pipe, cur_sess, c, 0);
+			}
 			if (sv == 0x06) {
 				sweet_loc_pds_cid(0, cur_pipe, cur_sess, c);    /* 1307 */
 				pdsr_cid(0, c);                 /* 1122 */
@@ -2147,6 +2207,9 @@ ctl_answer(unsigned pipe, const uint8_t *s, uint32_t sn)
 			put_tlv(b, &o, 0x02, res, 4);
 			uint8_t v[2] = { (uint8_t)req_svc, (uint8_t)c };
 			put_tlv(b, &o, 0x01, v, 2);
+			if (req_svc == 0x03) {
+				nas_sub1_set(cur_pipe, cur_sess, (unsigned)c, 0);
+			}
 			if (req_svc == 0x06) {
 				sweet_loc_pds_cid(1, cur_pipe, cur_sess, (unsigned)c);  /* 1307 */
 				pdsr_cid(1, (unsigned)c);       /* 1122 */
@@ -2180,6 +2243,7 @@ ctl_answer(unsigned pipe, const uint8_t *s, uint32_t sn)
 		for (unsigned i = 0; i < NSESS; i++) {
 			if (B->st[i].sess == cur_sess && B->st[i].pipe == cur_pipe) {
 				bzero(B->st[i].cids, sizeof(B->st[i].cids));
+				bzero(B->st[i].nas_sub1, sizeof(B->st[i].nas_sub1));
 			}
 		}
 		cl_free_sess(cur_pipe, cur_sess, "CTL Sync");
@@ -2753,8 +2817,21 @@ static uint64_t rp_shot_act;            /* 1082: the activation time of the last
  * through cid_live), with its 0x18/0x19 values (-1 = not in the request).
  */
 static void
+nasreg_drop(uint32_t pipe, uint32_t sess, unsigned cid)
+{
+	for (int i = 0; i < NNASREG; i++) {
+		if (nasreg[i].used && nasreg[i].pipe == pipe && nasreg[i].sess == sess && nasreg[i].cid == cid) {
+			bzero(&nasreg[i], sizeof(nasreg[i]));
+		}
+	}
+}
+
+static void
 nasreg_note(uint32_t pipe, uint32_t sess, unsigned cid, const uint8_t *rq, uint32_t rqn)
 {
+	if (sweet_nas_sub1_stub && nas_sub1_is(pipe, sess, cid)) {
+		return;
+	}
 	int sys = tlv_byte(rq, rqn, 0x18), sig = tlv_byte(rq, rqn, 0x19), k = -1;
 	for (int i = 0; i < NNASREG && k < 0; i++) {
 		if (nasreg[i].used && nasreg[i].pipe == pipe && nasreg[i].sess == sess && nasreg[i].cid == cid) {
@@ -5021,6 +5098,48 @@ pdsr_poll(uint64_t now)
 	}
 }
 
+static void
+nas_sub1_reply(unsigned pipe, unsigned cid, unsigned msg, const uint8_t *s)
+{
+	nas_sub1_local++;
+	switch (msg) {
+	case 0x0003:
+	case 0x0045:
+	case 0x0099:
+		cnt.local_ok++;
+		svc_local(pipe, 0x03, cid, s, 0, 0);
+		break;
+	case 0x0034: {
+		static const uint8_t tl[] = { 0x10, 0x01, 0x00, 0x00 };
+		cnt.local_ok++;
+		svc_local_tlv(pipe, 0x03, cid, s, 0, 0, tl, sizeof(tl));
+		break;
+	}
+	case 0x0024: {
+		static const uint8_t tl[] = { 0x01, 0x05, 0x00, 0x00, 0x02, 0x02, 0x00, 0x00 };
+		cnt.local_ok++;
+		svc_local_tlv(pipe, 0x03, cid, s, 0, 0, tl, sizeof(tl));
+		break;
+	}
+	case 0x004d: {
+		static const uint8_t tl[] = { 0x14, 0x03, 0x00, 0x00, 0x00, 0x00 };
+		cnt.local_ok++;
+		svc_local_tlv(pipe, 0x03, cid, s, 0, 0, tl, sizeof(tl));
+		break;
+	}
+	case 0x0025:
+	case 0x0043:
+	case 0x004f:
+		cnt.local_err++;
+		svc_local(pipe, 0x03, cid, s, 1, 0x4a);
+		break;
+	default:
+		cnt.local_err++;
+		svc_local(pipe, 0x03, cid, s, 1, 0x03);
+		break;
+	}
+}
+
 /* one record from SweetABP (CommCenter wrote a frame / opened, closed, started, aborted a pipe) */
 static void
 handle(unsigned pipe, uint32_t sess, unsigned type, const uint8_t *d, uint32_t n)
@@ -5063,6 +5182,27 @@ handle(unsigned pipe, uint32_t sess, unsigned type, const uint8_t *d, uint32_t n
 	uint32_t rl = sn - 7 < (uint32_t)(s[5] | (s[6] << 8)) ? sn - 7 : (uint32_t)(s[5] | (s[6] << 8));
 	int code;
 	char wb[160];
+	if (svc == 0x03 && msg == 0x0045) {
+		uint32_t bl = 0;
+		const uint8_t *bv = tlv_find(s + 7, rl, 0x01, &bl);
+		if (bv && bl >= 1) {
+			unsigned sub = bv[0];
+			if (sweet_nas_sub1_stub && sub != 0) {
+				nas_sub1_set(pipe, sess, cid, 1);
+				nasreg_drop(pipe, sess, cid);
+				struct cl *oldc = cl_get(pipe, sess, 0x03, cid, 0);
+				if (oldc) {
+					cl_destroy(oldc, "NAS sub!=0 virtualized");
+				}
+				if (++nas_sub1_binds <= 16) {
+					LOG("NAS %s/%u cid %u bound to secondary sub %u -> virtualized locally (#%u)\n",
+					    pipe_name[pipe], sess, cid, sub, nas_sub1_binds);
+				}
+			} else {
+				nas_sub1_set(pipe, sess, cid, 0);
+			}
+		}
+	}
 	if (svc == 0x03 && msg == 0x0003) {
 		nasreg_note(pipe, sess, cid, s + 7, rl);        /* 1073 */
 	}
@@ -5184,8 +5324,19 @@ handle(unsigned pipe, uint32_t sess, unsigned type, const uint8_t *d, uint32_t n
 		}
 		LOG("AUDIO(apple) req 0x%04x cid %u, TLVs %s -> %s\n", msg, cid, ids[0] ? ids : "none", an);
 	}
+	if (svc == 0x02 && msg == 0x002e) {
+		uint32_t mlen = 0;
+		const uint8_t *mv = tlv_find(s + 7, rl, 0x01, &mlen);
+		int mreq = (mv && mlen >= 1) ? mv[0] : -1;
+		LOG("DMS SetOperatingMode from %s/%u cid %u: mode=%d (%s) -> %s\n",
+		    pipe_name[pipe], sess, cid, mreq, mreq >= 0 ? "requested" : "no-tlv01", an);
+	}
 	switch (a) {
 	case ACT_FWD:
+		if (svc == 0x03 && sweet_nas_sub1_stub && nas_sub1_is(pipe, sess, cid)) {
+			nas_sub1_reply(pipe, cid, msg, s);
+			break;
+		}
 		if (DSVC(svc) && data_active()) {
 			d_request(pipe, svc, cid, s, sn, rl);   /* 1080: translations, holds, the profile gate */
 		} else {
@@ -5750,6 +5901,27 @@ sweet_qmux_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 	} else if (c->svc == 0x03 && rmsg == 0x0024 && (d[0] == 0x04 || res == 0)) {
 		nas_ss_note(d + 7, ml);
 	}
+	if (c->svc == 0x02) {
+		if (d[0] == 0x02 && rmsg == 0x002d && res == 0) {
+			uint32_t dl = 0;
+			const uint8_t *dv = tlv_find(d + 7, ml, 0x01, &dl);
+			if (dv && dl >= 1) {
+				p1slot_note_dms_mode(dv[0], "CommCenter GetOperatingMode");
+			}
+		} else if (d[0] == 0x02 && rmsg == 0x002e && res == 0 && rqn > 0) {
+			uint32_t dl = 0;
+			const uint8_t *dv = tlv_find(rq, rqn, 0x01, &dl);
+			if (dv && dl >= 1) {
+				p1slot_note_dms_mode(dv[0], "CommCenter SetOperatingMode");
+			}
+		} else if (d[0] == 0x04 && rmsg == 0x0002) {
+			uint32_t dl = 0;
+			const uint8_t *dv = tlv_find(d + 7, ml, 0x14, &dl);
+			if (dv && dl >= 1) {
+				p1slot_note_dms_mode(dv[0], "DMS EventReport");
+			}
+		}
+	}
 	if (dtmflog && c->svc == 0x09 && rmsg >= 0x0028 && rmsg <= 0x002a) {        /* 1086 */
 		uint32_t tl = 0;
 		const uint8_t *t = tlv_find(d + 7, ml, d[0] == 0x04 ? 0x01 : 0x10, &tl);
@@ -5978,6 +6150,7 @@ static struct {
 	int inflight;
 	unsigned tries;
 	unsigned card_polls;
+	unsigned dms_polls;
 	int switched;
 	unsigned switches;
 	uint16_t txn;
@@ -6012,6 +6185,16 @@ p1_dms_mode_name(int m)
 }
 
 static void
+p1slot_note_dms_mode(int mode, const char *src)
+{
+	if (p1s.dms_mode != mode) {
+		LOG("DMS operating mode: %d (%s) -> %d (%s) [%s]\n",
+		    p1s.dms_mode, p1_dms_mode_name(p1s.dms_mode), mode, p1_dms_mode_name(mode), src);
+		p1s.dms_mode = mode;
+	}
+}
+
+static void
 p1slot_reset(void)
 {
 	if (p1s.st != P1_IDLE || p1s.done) {
@@ -6021,6 +6204,7 @@ p1slot_reset(void)
 		p1s.inflight = 0;
 		p1s.tries = 0;
 		p1s.card_polls = 0;
+		p1s.dms_polls = 0;
 		p1s.switched = 0;
 		p1s.start_ms = 0;
 		p1s.sent_ms = 0;
@@ -6162,19 +6346,26 @@ p1slot_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 		uint32_t l = 0, ol = 0;
 		const uint8_t *v = (res == 0) ? tlv_find(tl, ml, 0x01, &l) : NULL;
 		const uint8_t *ov = (res == 0) ? tlv_find(tl, ml, 0x10, &ol) : NULL;
+		p1s.dms_polls++;
 		if (v && l >= 1u) {
 			p1s.dms_mode = v[0];
 			p1s.offline_reason = (ov && ol >= 2u) ? (unsigned)(ov[0] | (ov[1] << 8)) :
 			    ((ov && ol >= 1u) ? ov[0] : 0u);
-			LOG("P1 boot check: DMS GetOperatingMode = %d (%s), offline_reason=0x%x\n",
-			    p1s.dms_mode, p1_dms_mode_name(p1s.dms_mode), p1s.offline_reason);
+			LOG("P1 boot check: DMS GetOperatingMode = %d (%s), offline_reason=0x%x (poll %u)\n",
+			    p1s.dms_mode, p1_dms_mode_name(p1s.dms_mode), p1s.offline_reason, p1s.dms_polls);
+		} else if (er == 0x4a && p1s.dms_polls < 5u) {
+			p1s.wait_until = sbb_ms() + P1_CARD_POLL_MS;
+			p1s.st = P1_DMS_CAP;
+			break;
 		} else {
-			LOG("P1 boot check: DMS GetOperatingMode res=%u err=0x%x\n", res, er);
+			LOG("P1 boot check: DMS GetOperatingMode res=%u err=0x%x (poll %u)\n", res, er, p1s.dms_polls);
 		}
 		if ((sweet_uim_p1_slot & 2) && res == 0 && p1s.dms_mode == 1) {
 			p1s.st = P1_DMS_ONLINE;
 		} else {
-			p1s.st = P1_GET_SLOTS;
+			p1s.st = P1_DONE;
+			p1s.done = 1;
+			p1s.recheck = 0;
 		}
 		break;
 	}
@@ -6183,15 +6374,15 @@ p1slot_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 		if (res == 0) {
 			p1s.dms_mode = 0;
 		}
-		p1s.st = P1_GET_SLOTS;
+		p1s.st = P1_DONE;
+		p1s.done = 1;
+		p1s.recheck = 0;
 		break;
 
 	case P1_GET_SLOTS: {
 		if (res != 0) {
 			LOG("P1 SIM slot: UIM GetSlotsStatus (0x0047) failed: res=%u err=0x%x\n", res, er);
-			p1s.st = P1_DONE;
-			p1s.done = 1;
-			p1s.recheck = 0;
+			p1s.st = P1_DMS_CAP;
 			break;
 		}
 		uint32_t p1_card = 0, p1_act = 0;
@@ -6209,9 +6400,7 @@ p1slot_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 		} else {
 			LOG("P1 SIM slot: no physical SIM in P1 (card=%u act=%u L%u euicc=%d): unchanged\n",
 			    p1_card, p1_act, p1_log, p1_euicc);
-			p1s.st = P1_DONE;
-			p1s.done = 1;
-			p1s.recheck = 0;
+			p1s.st = P1_DMS_CAP;
 		}
 		break;
 	}
@@ -6220,9 +6409,7 @@ p1slot_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 		p1s.switch_err = er;
 		if (res != 0) {
 			LOG("P1 SIM slot: UIM SwitchSlot (0x0046) L1 -> P1 FAILED: res=%u err=0x%x\n", res, er);
-			p1s.st = P1_DONE;
-			p1s.done = 1;
-			p1s.recheck = 0;
+			p1s.st = P1_DMS_CAP;
 		} else {
 			p1s.switched = 1;
 			p1s.switches++;
@@ -6271,14 +6458,10 @@ p1slot_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 		unsigned max_polls = p1s.switched ? P1_CARD_MAX_POLLS : 2u;
 		if (res == 0 && ncards >= 1u && cs == 1u && napps >= 1u && astate >= 2u) {
 			LOG("P1 SIM slot: card L1 ready (poll %u): %s\n", p1s.card_polls, p1s.card_desc);
-			p1s.st = P1_DONE;
-			p1s.done = 1;
-			p1s.recheck = 0;
+			p1s.st = P1_DMS_CAP;
 		} else if (p1s.card_polls >= max_polls) {
 			LOG("P1 SIM slot: card L1 after %u poll(s): res=%u %s\n", p1s.card_polls, res, p1s.card_desc);
-			p1s.st = P1_DONE;
-			p1s.done = 1;
-			p1s.recheck = 0;
+			p1s.st = P1_DMS_CAP;
 		} else {
 			p1s.wait_until = sbb_ms() + P1_CARD_POLL_MS;
 		}
@@ -6300,10 +6483,11 @@ p1slot_poll(uint64_t now)
 		p1s.start_ms = now ? now : 1u;
 		p1s.tries = 0;
 		p1s.card_polls = 0;
+		p1s.dms_polls = 0;
 		p1s.switched = 0;
 		p1s.inflight = 0;
 		p1s.wait_until = 0;
-		p1s.st = P1_DMS_CAP;
+		p1s.st = P1_GET_SLOTS;
 	}
 	if (p1s.st == P1_DONE) {
 		p1s.done = 1;
@@ -6326,8 +6510,6 @@ p1slot_poll(uint64_t now)
 				p1s.tries = 0;
 				if (p1s.st == P1_DMS_CAP) {
 					p1s.st = P1_DMS_MODE;
-				} else if (p1s.st == P1_DMS_MODE || p1s.st == P1_DMS_ONLINE) {
-					p1s.st = P1_GET_SLOTS;
 				} else {
 					p1s.st = P1_DONE;
 					p1s.done = 1;
@@ -6523,6 +6705,8 @@ sweet_qmux_start(void)
 	PE_parse_boot_argn("sweetqmifilter", &qmi_filter, sizeof(qmi_filter));
 	PE_parse_boot_argn("sweetqmirules", &qmi_rules, sizeof(qmi_rules));
 	PE_parse_boot_argn("sweetuimp1", &sweet_uim_p1_slot, sizeof(sweet_uim_p1_slot));
+	PE_parse_boot_argn("sweetnassub1", &sweet_nas_sub1_stub, sizeof(sweet_nas_sub1_stub));
+	PE_parse_boot_argn("sweetnasmax", &sweet_nas_max_ports, sizeof(sweet_nas_max_ports));
 	on = true;
 	policy_poll(true);      /* (the built-in default: the root is not mounted yet) */
 	LOG("router on (%lu bytes of state), filter %d, rules %d (%s), err 0x%x, reuse %d, kick %d, holdnas %d/%d ms\n",
@@ -6947,16 +7131,19 @@ static int
 sysctl_uim_p1_status SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-	char buf[384];
+	char buf[448];
 	snprintf(buf, sizeof(buf),
-	    "cfg=%d st=%d done=%d switches=%u sw_res=0x%x/0x%x dms_mode=%d(%s) offline_reason=0x%x radio_ifs=%u slots=[%s] card=[%s]",
+	    "cfg=%d st=%d done=%d switches=%u sw_res=0x%x/0x%x dms_mode=%d(%s) offline_reason=0x%x radio_ifs=%u nas_ports=%d/%d sub1=%d(binds=%u,local=%u,cap=%u) slots=[%s] card=[%s]",
 	    sweet_uim_p1_slot, p1s.st, p1s.done, p1s.switches, p1s.switch_res, p1s.switch_err,
 	    p1s.dms_mode, p1_dms_mode_name(p1s.dms_mode), p1s.offline_reason, p1s.radio_ifs,
+	    nas_open_ports(), sweet_nas_max_ports, sweet_nas_sub1_stub, nas_sub1_binds, nas_sub1_local, nas_cap_hits,
 	    p1s.slots_desc[0] ? p1s.slots_desc : "-", p1s.card_desc[0] ? p1s.card_desc : "-");
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_uim_p1_status, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_p1_status, "A",
-    "TEL-02: kernel P1 SIM slot selection and boot DMS operating mode status");
+    "TEL-02: kernel P1 SIM slot selection, DMS operating mode, and NAS secondary-sub virtualization status");
+QINT(sweet_nas_sub1_stub, sweet_nas_sub1_stub, "TEL-02: 1 (default) = virtualize secondary-subscription (0x0045 sub!=0) NAS clients in-kernel so Dual-SIM D421AP CommCenter stays under MPSS QMI_NAS 11-port cap; 0 = forward all");
+QINT(sweet_nas_max_ports, sweet_nas_max_ports, "TEL-02: maximum concurrent MPSS QMI_NAS QRTR client ports (default 10; MPSS wedges on #12; 0 = unlimited)");
 
 
 static int
