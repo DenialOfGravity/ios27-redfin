@@ -1,8 +1,12 @@
 # Learnings: build
 
-Hints from working sessions, not verified documentation: each entry says what was seen, on which image, how (evidence) and how sure. Check before relying on one; add `confirmed` or `CONTRADICTED` under it (`pa learn build --confirm N` / `--contradict N WHY`) instead of editing it.
+Hints from working sessions, not verified documentation: each entry says what was seen, on which image, how (evidence) and how sure. Check before relying on one; add `confirmed` or `CONTRADICTED` under it (`pa27 learn build --confirm N` / `--contradict N WHY`) instead of editing it.
 
 ### L1 · 2026-12-15 18:42 · AGT-01/antigravity · r27-55 (B371D859) · observed
 xnu-12377 makedefs/MakeInc.rule unconditionally passes -MJ $(@:o=o.json), causing ccache to reject 99.96% of compiles as uncacheable unless xnu-clang-ccache strips -MJ <arg>. Also interactive shells source ~/.config/ios-redfin/env (exporting PF=/mnt/d/ClaudeProjects/iOS_Pixel5), so ios27-redfin tools must isolate PF27/~/ios27-redfin-data from inherited iOS 16 PF.
 Evidence: ccache -sv ~/redfin27-build/ccache (0/17454 hits); /proc/13429/environ (2026-12-15)
 - confirmed 2026-12-16 14:51 by AGT-02/claude on r27-73 (002308F4)
+
+### L2 · 2026-12-17 01:40 · GPU-09/claude · r27-84 (FFA23322) · observed
+A weak stub in xnu/src/bsd/dev/sweet_krn04_stubs.c must keep the kind (function or variable) and the ABI of the real symbol. The linker resolves a name with no strong definition to the stub, whatever its type, and does not warn. On main-f0d1755 the stubs defined sweet_pace_sched and sweet_pace_tick_abs as void functions in __TEXT_EXEC, while sweet_fb_sysctl.c and SweetFramebuffer.cpp declare them as extern uint32_t/uint64_t and write them (adr x10,_sweet_pace_sched; str w9,[x10] in sysctl_sweet_pace_trace). Any write of kern.sweet_pace_trace, even 0, therefore stores into read-only kernel text and panics; that is why fpsbench v4 (perf L4) panicked. The pace stubs also had wrong parameters (sweet_pace_wake_read(out[8]) memset 64 bytes over the caller's 3 locals). The real definitions had never been ported from ios-redfin sched_prim.c 5183-5285. To check a stub, run 'llvm-nm -m' on the kernel: a name declared as a variable must show (__DATA,...), not (__TEXT_EXEC,__text) weak external. A regex pass over the 108 function stubs found no other name declared extern as a variable elsewhere.
+Evidence: llvm-nm -m / llvm-objdump of builds/xnu/main-f0d1755bc6 kernel (_sweet_pace_sched fffffe0007702480 __TEXT_EXEC weak; str w9,[x10] at sysctl_sweet_pace_trace+0xe0); task/GPU-09 8d42d1c build task_GPU-09-8d42d1c357: _sweet_pace_sched/_sweet_pace_tick_abs now __DATA,__common

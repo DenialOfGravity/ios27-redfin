@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/TEL-01` (worktree `~/wt27/TEL-01`) |
 | Priority | tier 2 of 4 |
@@ -55,3 +55,6 @@ After `SYS-02` (`r27-80`), MobileGestalt resolves `HasBaseband=true`, `BasebandC
 
 ## Result log
 - 2026-12-17 00:11 TEL-01/antigravity [rtr-0007 (10A42217)]: Started TEL-01 worktree; read learnings cellular L1-L2, ios16/cellular L1-L5, userland L1-L6, display L1-L4 / next: inspect sweet_qmux.c/sweet_abp.c and disassemble libmav_ipc_router_dynamic.dylib
+- 2026-12-17 01:04 TEL-01/antigravity [r27-84 (FFA23322)]: r27-84 (d9d00a7) verified (userland): patching QMuxPendingRequestLimitCount=50 on Mav17 unlocked live QMI on iOS 27.3 CommCenter (142 fr in / 147 out, 62 fwd / 62 modem resp / 5 ind, 17 router clients, 0 malformed/sendfail/bbresets, locationd 0% CPU); SIM detected and PIN-locked (UIM EF_IMSI 0x25) / next: verify status bar / SIM PIN prompt and evaluate D53gAP with 39pt display
+- 2026-12-17 01:48 TEL-01/antigravity [r27-85 (BEF18867)]: r27-85 (09334d0) verified: dropped GetProduct=0x40 patch (keep native D421AP); CommCenter now runs in full cellular mode (44 QMI clients incl. VOICE) and Settings -> Cellular opens cleanly (verified userland). Diagnosed missing SIM unlock: live /dev/qrtr shows UIM Logical Slot 1 mapped to Physical Slot 2 (blank eSIM, 0 apps) with Physical Slot 1 (real SIM) INACTIVE, and DMS_GetOperatingMode=3 (OFFLINE, radio_if_list_len=0) with modem RFC 549_38_0.mbn missing. Next: owner approval to back up /var/local/fw/rmtfs, switch UIM logical 1 -> physical 1, and stage 549_38_0.mbn.
+- 2026-12-17 01:59 TEL-01/antigravity [r27-85 (BEF18867)]: merged: live CommCenter QMI on qmux1/qmux2 (QMuxPendingRequestLimitCount=50, native D421AP TelephonyProduct, 44 QMI clients, Settings -> Cellular opens cleanly, verified userland on r27-85); owner confirmed keeping D421AP device ID; split kernel P1 SIM slot switch + modem RFC 549_38_0.mbn + live SIM unlock/registration into TEL-02

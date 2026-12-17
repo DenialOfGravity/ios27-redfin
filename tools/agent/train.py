@@ -416,6 +416,14 @@ def build_and_boot_subset(
         subprocess.run([sys.executable, '-I', os.path.join(HERE, 'state.py'), 'overlay', 'suspend', '--except', isolated_task],
                        env={**os.environ, 'PF': PF, 'REPO': repo, 'PHONE_AGENT_INSIDE': '1'})
 
+    # AGT-03: every task in the train owns this boot; another active session's temp state stops the train cleanly
+    # (no bisect, nothing evicted) instead of booting under it
+    os.environ['PA_REBOOT_TASKS'] = ','.join(it['task'] for it in subset)
+    blockers = palock.foreign_temp_blockers(subset[0]['task'])
+    if blockers and not os.environ.get('PA_REBOOT_OVER_TEMP'):
+        owners = ', '.join(sorted({a for a, _ in blockers}))
+        return False, {'reason': f'reboot-refused: {owners} (active) has {len(blockers)} temp override(s) on the phone',
+                       'panic_text': '', 'deterministic_panic': False, 'hardware_abort': True}
     with palock.acquire('reboot', task=subset[0]['task'], label=f'train boot {train_name}') as cenv:
         # Enter fastboot if currently in iOS
         subprocess.run(['bash', '-c', f'PA_LIB=1 source {shlex.quote(HERE)}/phone-agent.sh && (fb_here || to_fastboot_any)'],

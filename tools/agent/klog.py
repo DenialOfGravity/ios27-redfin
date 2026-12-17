@@ -38,7 +38,7 @@ def check_boot_verified(allow_unverified: bool) -> None:
     if st and st not in ('verified', 'verified-rebooted'):
         raise SystemExit(
             f"klog: refusing /dev/pmem read while boot state is {st!r} (probing wrong PA can reset the phone; "
-            f"run `pa snap` first or pass --allow-unverified)"
+            f"run `pa27 snap` first or pass --allow-unverified)"
         )
 
 

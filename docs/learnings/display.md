@@ -1,6 +1,6 @@
 # Learnings: display
 
-Hints from working sessions, not verified documentation: each entry says what was seen, on which image, how (evidence) and how sure. Check before relying on one; add `confirmed` or `CONTRADICTED` under it (`pa learn display --confirm N` / `--contradict N WHY`) instead of editing it.
+Hints from working sessions, not verified documentation: each entry says what was seen, on which image, how (evidence) and how sure. Check before relying on one; add `confirmed` or `CONTRADICTED` under it (`pa27 learn display --confirm N` / `--contradict N WHY`) instead of editing it.
 
 ### L1 · 2026-12-15 18:20 · USR-04/gemini · r27-55 (B371D859) · observed
 On ios27-redfin, pa27 shot/wake fail because /var/local/bin/pmem is absent (only /var/local/bin/pmem-dump exists) and 1-layer Source Split scans out on MDP DMA0 (0x0ae25000), not VIG0 (0x0ae05000); pa27 klog fails due to missing flame-files.py. Dump DMA0 via pmem-dump + tools/agent/fb-shot.py with kern.sweet_ubwc_disp=0 (restore to 1 after), and read live klog from /mnt/d/ClaudeProjects/iOS_Pixel5/logs/netlog-*.txt.
@@ -18,3 +18,7 @@ Evidence: GPU-04 r27-55 netlog-20261215-223245.txt L21859-22075, L30924-31124; g
 ### L4 · 2026-12-16 04:33 · GPU-07/claude · r27-70 (376FC232) · observed
 gpu_display_opp_sync() must not take sweet_gpu_lock when the DCVS thread owns OPP (dcvs_on&1): the display-on ioctl otherwise blocks behind a6_wake (~285 ms), delaying panel-on.
 Evidence: task/GPU-07 1cc1e81 sweet_gpu.c gpu_display_opp_sync
+
+### L5 · 2026-12-17 01:37 · GPU-09/claude · r27-84 (FFA23322) · inferred
+SWEET SCANOUT 'chain A-B' (SweetFramebuffer.cpp ~7777, sweet_scan.depth) is not a queue length: it is how many swaps ago this swap's IOSurface was last swapped (8-entry ring). CA rotates 3 surfaces (depth 3 for 480 of 529 swaps in a steady trace), and with tribuf=1 it reuses one only after SwapWait says the swap after it is on screen. When a fence lands late (a long IB from another process ahead on the single A6xx ring), that surface sits out while CA rotates the others or a newly allocated 4th, so it comes back at depth 5-8. The direct path still queues at most one frame behind the pending flip (queued 323, replaced 0, overflow 1 over 98 busy windows). Deeper chains go with late fences: the 5 s max swap->latch median is 17 ms at chain max 2, 33 ms at 3, 64 ms at 4 and 156 ms at 8. In those windows the swap->fence average reached 40 ms, while swap->latch stayed about fence + 14 ms. Capping the depth (making CA wait in SwapWait) would not shorten swap->latch; it would only block CA's next frame. Fix the long IBs instead. 'held 0' in the same windows rules out CA drawing into a held surface.
+Evidence: netlog-20261217-001116.txt SCANOUT 5s lines bucketed by chain max (98 windows >=40 frames); sweet-trace.py --dump SCAN_SWAP depth arg on logs/traces/gpu09-s4-1217-003905 (depth 2:45 3:480 4:4); SweetFramebuffer.cpp 7777-7810, 7905-7935

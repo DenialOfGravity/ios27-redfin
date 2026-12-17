@@ -14,7 +14,7 @@
 #   netifs                     phone-MAC interfaces, counters, routes; net-use IFC: 192.168.7.1 only on IFC
 #   net                        USB network up (192.168.7.1) and the live kernel log -> logs/live-*.txt
 #   boot NAME                  fastboot boot NAME/redfin-NAME.img (checked against its .sha256); the phone must be in
-#                              fastboot (from iOS: pa to-fastboot first), else it says where the phone is and boots nothing
+#                              fastboot (from iOS: pa27 to-fastboot first), else it says where the phone is and boots nothing
 #   boot-twrp                  fastboot boot twrp-3.7.0_11-0-redfin.img
 #   to-fastboot                the running iOS kernel resets into fastboot (flame-cmd.py reboot)
 #   adb-to-fastboot            TWRP: adb reboot bootloader
@@ -27,7 +27,7 @@
 #   klog [PA]                  the kernel log ring -> logs/klog.txt (tools/agent/klog.py)
 #   flash-boot NAME            flash NAME to the current boot slot (the fallback a power press boots and the base new
 #                              images build on), then reboot into it and verify. Needs the owner's approval first:
-#                              the owner types  pa approve flash-boot NAME  in a terminal (once, 30 min)
+#                              the owner types  pa27 approve flash-boot NAME  in a terminal (once, 30 min)
 #   twrp-pull                  TWRP: /vendor mounted read-only, ADSP + amplifier firmware and the audio
 #                              configuration copied to ios-redfin-tree/ios-redfin/recon/fw-adsp
 #   twrp-pull-sensors          TWRP: /vendor/etc/sensors, /vendor/dsp, /vendor/etc/acdbdata and /sys/devices/soc0 (read
@@ -481,7 +481,7 @@ cycle_job() {	# NAME SRC BASE CLFILE SETTLE CHECK   (runs in a background subshe
 	echo "phone answers $(( $(date +%s) - t_b )) s after boot"
 	cy_stage verify
 	vr=$(P="$P" python3 -I "$T/phonelog.py" observe --wait 120 --source "cycle $name" 2>&1); echo "$vr"
-	case $vr in *MISMATCH*|*UNEXPECTED*|*"NOT REBOOTED"*|*"did not answer"*) cy_fail "the phone does not run $name's kernel (pa log)";; esac
+	case $vr in *MISMATCH*|*UNEXPECTED*|*"NOT REBOOTED"*|*"did not answer"*) cy_fail "the phone does not run $name's kernel (pa27 log)";; esac
 	pa=$(grep -o -m1 '0x[0-9a-fA-F]*' "$P/$kdir/KLOG_PA.txt" 2>/dev/null | head -1)
 	[ -n "$pa" ] && mon_running && timeout 15 python3 -I "$MON" ctl klog-pa "$pa" >/dev/null 2>&1 || true
 
@@ -571,8 +571,8 @@ run_action() {	# one request line
 		(cd "$d" && sha256sum -c "redfin-$rest.sha256" 2>&1 | grep "redfin-$rest.img") || { echo "checksum failed"; return 1; }
 		# HK-08: boot needs the phone in fastboot. Running iOS: say so, boot nothing, leave booted.json alone.
 		if ! fb_here && phone_up; then
-			echo "pa boot $rest: the phone is running iOS (it answers on 192.168.7.2), not in fastboot: nothing was booted."
-			echo "To reboot into $rest: pa to-fastboot, then pa boot $rest."
+			echo "pa27 boot $rest: the phone is running iOS (it answers on 192.168.7.2), not in fastboot: nothing was booted."
+			echo "To reboot into $rest: pa27 to-fastboot, then pa27 boot $rest."
 			return 2
 		fi
 		# (2026-11-30) checked boots: slot-unbootable before/after, the request journaled, kern.uuid verified
@@ -588,19 +588,19 @@ run_action() {	# one request line
 			fastboot)
 				echo "fastboot boot of $rest FAILED (rc $brc): the phone is still in fastboot (journaled)."
 				FB="$FB" P="$P" python3 -I "$T/phonelog.py" slot-check --when "after failed boot $rest" --verbose
-				echo "A power press now boots the flashed fallback, not $rest: retry pa boot $rest.";;
+				echo "A power press now boots the flashed fallback, not $rest: retry pa27 boot $rest.";;
 			ios)
 				echo "fastboot boot of $rest FAILED (rc $brc): the phone is running iOS, it never showed up in fastboot (journaled)."
-				echo "To reboot into $rest: pa to-fastboot, then pa boot $rest.";;
+				echo "To reboot into $rest: pa27 to-fastboot, then pa27 boot $rest.";;
 			*)
 				echo "fastboot boot of $rest FAILED (rc $brc): no answer from fastboot or iOS in 120 s (journaled):"
-				echo "unplugged, off, or still resetting. pa status shows what USB sees.";;
+				echo "unplugged, off, or still resetting. pa27 status shows what USB sees.";;
 			esac
 			return $brc
 		fi
 		[ -n "${IN_CYCLE:-}" ] || { P="$P" setsid nohup python3 -I "$T/phonelog.py" observe --wait 300 --source "boot $rest" --quiet \
 			>>"$P/logs/phonelog-observe.log" 2>&1 </dev/null 8>&- 9>&- & }	# 8/9: the state/phone lock fds, not inherited
-		echo "fastboot boot of $rest sent; its kernel is verified when iOS answers (pa snap, pa log)";;
+		echo "fastboot boot of $rest sent; its kernel is verified when iOS answers (pa27 snap, pa27 log)";;
 	flash-boot)	# NAME: owner-approved flash of the boot slot, then a reboot into it, verified
 		ok_name "$rest" || { echo "bad name"; return 1; }
 		local fimg=$P/$rest/redfin-$rest.img fslot frc i
@@ -615,7 +615,7 @@ run_action() {	# one request line
 		fslot=$(timeout 10 "$FB" getvar current-slot 2>&1 | sed -n 's/^current-slot: *\([ab]\).*/\1/p'); fslot=${fslot:-a}
 		timeout 180 "$FB" flash "boot_$fslot" "$(winpath "$FB" "$fimg")"; frc=$?
 		P="$P" python3 -I "$T/phonelog.py" add flash-boot --args "boot_$fslot $rest" --rc $frc --detail "owner-approved; image sha256 $(cut -c1-16 "$P/$rest/redfin-$rest.sha256")"
-		[ $frc = 0 ] || { echo "flash FAILED (rc $frc): boot_$fslot may hold a partial image; RAM boots work as before (pa boot NAME)"; return $frc; }
+		[ $frc = 0 ] || { echo "flash FAILED (rc $frc): boot_$fslot may hold a partial image; RAM boots work as before (pa27 boot NAME)"; return $frc; }
 		P="$P" python3 -I "$T/phonelog.py" flashed "$rest"
 		FB="$FB" P="$P" python3 -I "$T/phonelog.py" slot-check --when "after flash-boot $rest" --verbose
 		P="$P" python3 -I "$T/phonelog.py" boot-request "$rest" --rc 0 --via "reboot into the flashed boot_$fslot"
@@ -623,7 +623,7 @@ run_action() {	# one request line
 		timeout 30 "$FB" reboot 2>&1 | tail -1
 		P="$P" setsid nohup python3 -I "$T/phonelog.py" observe --wait 300 --source "flash-boot $rest" --quiet \
 			>>"$P/logs/phonelog-observe.log" 2>&1 </dev/null 8>&- 9>&- &
-		echo "boot_$fslot now holds $rest; rebooting into it, verified when iOS answers (pa snap, pa log)";;
+		echo "boot_$fslot now holds $rest; rebooting into it, verified when iOS answers (pa27 snap, pa27 log)";;
 	boot-twrp) timeout 120 "$FB" boot "$(winpath "$FB" "$P/twrp-3.7.0_11-0-redfin.img")";;
 	to-fastboot) to_fastboot_any;;
 	adb-to-fastboot) timeout 20 "$ADB" -d reboot bootloader;;
@@ -787,7 +787,7 @@ run_action() {	# one request line
 		[[ ${pos[1]} =~ ^(tree:)?[A-Za-z0-9._/-]+$ && ${pos[1]} != *..* ]] || { echo "bad SRC"; return 1; }
 		if [ -d "$P/${pos[1]}" ] && [[ ${pos[1]} != builds/xnu/* && ${pos[1]} != builds/xnu-tree/* ]]; then echo "SRC folder: builds/xnu/... or builds/xnu-tree/..."; return 1; fi
 		local base=${pos[2]:-} cl=${pos[3]:-}
-		[ -z "$base" ] && base=$(P="$P" python3 -I "$T/phonelog.py" flashed --name 2>/dev/null)	# the flashed baseline (pa flashed)
+		[ -z "$base" ] && base=$(P="$P" python3 -I "$T/phonelog.py" flashed --name 2>/dev/null)	# the flashed baseline (pa27 flashed)
 		[ -z "$base" ] && [ -f "$P/agent/cycle-base.txt" ] && base=$(head -1 "$P/agent/cycle-base.txt" | tr -d '\r ')
 		[ "$cl" = - ] && cl=""
 		rm -f $CYCSTOP
@@ -866,10 +866,10 @@ run_action() {	# one request line
 		read -r verb args <<<"$rest"
 		if [ "$verb" = install ]; then
 			# SYS-03 (iOS 27.3): the binary is a [[file]] of state/redfin.toml (built by ios27-userland), deployed by
-			# `state apply` / `pa put`; tools/flame-files.py of the iOS 16 tree does not exist here. This installs the key
+			# `state apply` / `pa27 put`; tools/flame-files.py of the iOS 16 tree does not exist here. This installs the key
 			# and starts the daemon.
 			[ -f "$P/agent/sweetmon.key" ] || python3 -I "$MON" --root "$P" --make-key
-			timeout 30 "${PSSH[@]}" '[ -x /var/local/bin/sweetmon ]' || { echo "no /var/local/bin/sweetmon on the phone: pa state apply (or pa put builds/ios27-userland/*/var/local/bin/sweetmon)"; return 1; }
+			timeout 30 "${PSSH[@]}" '[ -x /var/local/bin/sweetmon ]' || { echo "no /var/local/bin/sweetmon on the phone: pa27 state apply (or pa27 put builds/ios27-userland/*/var/local/bin/sweetmon)"; return 1; }
 			timeout 30 "${PSSH[@]}" 'umask 077; cat > /var/local/sweetmon.key; chmod 600 /var/local/sweetmon.key' < "$P/agent/sweetmon.key" || return 1
 			timeout 30 "${PSSH[@]}" '/var/local/bin/psx -k sweetmon >/dev/null 2>&1; /var/local/bin/sweetmon -D </dev/null >/dev/null 2>&1; sleep 1; ls -l /var/local/sweetmon.key'
 			echo "key installed, sweetmon -D started"
@@ -915,25 +915,31 @@ while true; do
 		[ -e "$r" ] || continue
 		n=$(basename "$r" .req)
 		line=$(head -1 "$r" | tr -d '\r')
+		# line 2 "#actor TASK/agent" (pa27 queue(), AGT-03): run the request as that session, not as "local"
+		ract=$(sed -n '2s/^#actor \([A-Za-z0-9._\/() -]\{1,80\}\)$/\1/p' "$r" | tr -d '\r')
 		rm -f "$r"
-		echo "$(date +%T) $n: $line"
+		echo "$(date +%T) $n: $line${ract:+ (as $ract)}"
 		# Only `reload`, `mon-*`, `netlog-*`, `cycle`, `exp` mutate agent-owned PIDs inline; everything else runs concurrently in a subshell
 		case $line in
 		reload|mon-start|mon-stop|netlog-start|netlog-stop|cycle*|exp*)
 			{
 				echo "\$ $line"
-				run "$line" 2>&1
+				if [ -n "$ract" ]; then PA_ACTOR=$ract run "$line" 2>&1; else run "$line" 2>&1; fi
 				echo "== exit $? at $(date +%T)"
 			} > "$OUT/$n.tmp"
 			mv "$OUT/$n.tmp" "$OUT/$n.out"
 			tail -1 "$OUT/$n.out"
 			if [ "${RELOAD:-0}" = 1 ]; then
-				wait
+				# AGT-03: a bare `wait` also waited for the sweetmon collector and netlog-rx (children that never
+				# exit), so reload hung the inbox for good. Stop only the keepalive/watch loops; the collector and
+				# netlog-rx survive the exec and are reused; in-flight request subshells still write their .out.
 				kill $KEEP $AUTO 2>/dev/null
+				wait $KEEP $AUTO 2>/dev/null
 				exec bash "$T/phone-agent.sh"
 			fi;;
 		*)
 			(
+				[ -n "$ract" ] && export PA_ACTOR=$ract
 				{
 					echo "\$ $line"
 					run "$line" 2>&1

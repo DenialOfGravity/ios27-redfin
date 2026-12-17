@@ -592,7 +592,7 @@ def cmd_running(pos, opts, o):
         key = (m.group(1), m.group(2) or '', m.group(3)) if m else ('other', '', '')
         by.setdefault(key, []).append(dst.split('/')[-1] or dst)
     k = run_ref()
-    o.p(f'kernel: {k} (image {booted_image()}, the one running: pa snap)   manifest: {spec}')
+    o.p(f'kernel: {k} (image {booted_image()}, the one running: pa27 snap)   manifest: {spec}')
     try:
         bd = json.load(open(os.path.join(PF, 'state', 'booted.json')))
         if bd.get('constituents'):
