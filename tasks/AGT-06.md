@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | AGT-06/claude |
 | Branch | `task/AGT-06` (worktree `~/wt27/AGT-06`) |
 | Priority | tier 3 of 4 |
@@ -38,3 +38,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 
 ## Result log
 - 2026-12-17 16:05 AGT-06/claude [r27-90 (B62F9F6F)]: starting: read tooling L16-L19 (AGT-05 actor/test/batch-cap entries, the basis of sections 2-3); committed f339387: tools/mcp/gemini-skill.md + README link
+- 2026-12-17 16:05 AGT-06/claude [r27-90 (B62F9F6F)]: merged: task/AGT-06 (f339387) into main (85b39fe): tools/mcp/gemini-skill.md for the owner to paste into Gemini [no new learnings: docs-only: the skill restates AGENTS.md, the server and the AGT-05 learnings (tooling L17-L19)]
