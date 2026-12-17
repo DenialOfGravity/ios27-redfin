@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [GPU-12](GPU-12.md) | A620 GMEM binning for UBWC targets and high-draw / fbRead passes | GPU-12/rorya | tier 2 of 4 | 5/5 (eliminates 119/119 sysmem fallbacks in Control Centre / CoreAnimation Liquid Glass frames, including 80-draw `fbRead` / icon compositing passes currently doing DDR read-modify-writes per draw) / 4/5 | medium (`pa27 framecap`, `transition-bench.py` A/B, and UBWC-off `pa27 shot` visual check) | no | GPU-10, GPU-11 |
-
 ## todo (6)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -20,7 +14,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-03](TEL-03.md) | Enable live cellular mobile data (pdp_ip0 WDS StartNetworkInterface) and fix slow post-PIN registration | unassigned | tier 2 of 4 | 5/5 (completes live iOS 27.3 cellular bring-up by enabling `pdp_ip0` mobile data with Wi-Fi off and eliminating the ~15 s post-PIN emulated `bbreset` registration delay) / 3/5 | heavy (live `CommCenter` oslog, `WDS`/`DSD`/`WDA` QMI traces, `pdp_ip0` `nettest` with Wi-Fi off, and `sweet_qmux.c` / `sweet_pdp` testing via `pa27`) | yes (hands-on SIM PIN unlock and confirmation of mobile data loading with Wi-Fi off + faster registration) | TEL-02 |
 
-## done (40)
+## done (41)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -47,6 +41,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-09](GPU-09.md) | Compositor frame pacing: backboardd little-core placement, long single IBs, swap-chain depth, and perf tooling gaps | GPU-09/claude | tier 2 of 4 | 4/5 (the remaining ~7-9% of transition frames at 3+ vsyncs and a ~24 ms median frame at only ~25% GPU busy) / 3/5 | heavy (transition-bench A/B runs, per-thread CPU-cluster telemetry, IB timing) | no | GPU-07 |
 | [GPU-10](GPU-10.md) | Per-call frame capture: every Metal call in one frame, with state, GPU time and counters | unassigned | tier 2 of 4 | 4/5 (shows, per call, where a frame's CPU and GPU time goes and which Apple-GPU assumptions cost most on Adreno 620, so each new iOS feature can be mapped instead of guessed) / 4/5 | medium (captures of backboardd and SpringBoard frames, checks against `HM_TRACE` / `HM_PERF` numbers) | no | GPU-09 (profiling guide, sweettrace 3) |
 | [GPU-11](GPU-11.md) | Optimize Liquid Glass (glass_background_sdf) ir3 codegen, FP16 register pressure, and A620 occupancy | unassigned | tier 2 of 4 | 4/5 (directly targets Liquid Glass's heaviest fragment shaders on Adreno 620 — 2.3–2.8k ir3 instructions at 2–8 waves — to cut GPU frame time and transition hitches) / 4/5 | medium (host `ir3sweep.sh` iteration first, then `HakiosMetal.bundle` deploy + `transition-bench.py` A/B and visual check via `pa27`) | no | GPU-09 |
+| [GPU-12](GPU-12.md) | A620 GMEM binning for UBWC targets and high-draw / fbRead passes | GPU-12/rorya | tier 2 of 4 | 5/5 (eliminates 119/119 sysmem fallbacks in Control Centre / CoreAnimation Liquid Glass frames, including 80-draw `fbRead` / icon compositing passes currently doing DDR read-modify-writes per draw) / 4/5 | medium (`pa27 framecap`, `transition-bench.py` A/B, and UBWC-off `pa27 shot` visual check) | no | GPU-10, GPU-11 |
 | [GPU-14](GPU-14.md) | Optimize Liquid Glass separable blur (narrow_blur_15_frag_lph) and texture-bound RenderBox fa16dhipa4 | GPU-14/gemini | tier 2 of 4 | 4/5 (targets the #1 single GPU pipeline in Control Centre — `narrow_blur_15_frag_lph` at 3.74 ms / 21% of frame — and the 25–45 ms texture-bound Lock Screen clock pass `fa16dhipa4`) / 4/5 | medium (`pa27 framecap` with TP/UCHE/SP counters, `transition-bench.py` A/B, UBWC-off `pa27 shot`) | no | GPU-10, GPU-11 |
 | [KRN-04](KRN-04.md) | Port remaining ios-redfin core platform, power/thermal, watchdog, and diagnostic kernel modules | unassigned | tier 2 of 4 | 4/5 (prevents `watchdogd` panics, restores SM7250 cpufreq/thermals, enables stall/perf diagnostics for Phase 3 & 4) / 3/5 | light (boot + sysctl/telemetry smoke checks via `pa27`) | no | KRN-02, KRN-03 |
 | [KRN-05](KRN-05.md) | Retire sweet_krn04_stubs.c weak no-ops, restore IOSurface ledger/voice-proxy/sampler hooks, and trim XNU diff headroom | KRN-05/gemini | tier 2 of 4 | 4/5 (eliminates silent weak-stub traps like GPU-09's `pace_trace` panic, restores IOSurface jetsam accounting and cellular voice-proxy/sampler hooks, and recovers XNU rebase headroom) / 3/5 | light (RAM-boot smoke test of IOSurface footprint, `sweet_sample`, stall SPI routing, AKS sel 142, and voice call path via `pa27`) | no (unless verifying voice call audio/DTMF hands-on after `sweet_vproxy.c` port) | KRN-03, KRN-04, FS-02 |
