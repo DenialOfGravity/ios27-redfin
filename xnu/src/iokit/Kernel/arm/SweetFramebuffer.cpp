@@ -619,6 +619,9 @@ static void sweet_pt_line(void);
 extern "C" uint32_t sweet_pace_trace;
 static void sweet_pt_tick(uint64_t now, bool on);       /* 1114 */
 static void sweet_pt_wait(IOReturn ret);
+static void sweet_virq_tick(uint64_t now, uint64_t period);  /* DSP-08 */
+static void sweet_virq_line(bool powerOff);
+extern "C" uint32_t sweet_vsync_irq;
 
 static AppleCLCD *sweet_fb_instance;    /* 0943: for the poke commands (p fc, p hz) */
 static volatile bool sweet_scan_auto_armed;     /* 1046: sweetscanout=2 (default): direct on at the first slot swap */
@@ -2368,6 +2371,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
 	}
 	IOLockUnlock(fb->fLock);
 	uint64_t count = ++fb->fVsyncCount;
+	sweet_virq_tick(now, fb->fVsyncAbs);   /* DSP-08 */
 	/*
 	 * Fixed-rate ticks: re-arm from the previous deadline before any work.
 	 * Re-arming 16.7 ms after the panel copy made "60 Hz" vsync run at
@@ -3224,6 +3228,12 @@ AppleCLCD::statLine(uint64_t now)
 		vsyncPhaseLine();       /* 1049 */
 		IOLockLock(fLock);
 	}
+	if (sweet_vsync_irq) {
+		bool off = fPowerOff;
+		IOLockUnlock(fLock);
+		sweet_virq_line(off);   /* DSP-08 */
+		IOLockLock(fLock);
+	}
 	fStBlitqAbs = 0;
 	bzero(fStBucket, sizeof(fStBucket));
 	bzero(fStHist, sizeof(fStHist));
@@ -3798,6 +3808,173 @@ sweet_fb_vsync_lock(int on)
 		return 19;      /* ENODEV (no errno.h in this file) */
 	}
 	return sweet_fb_instance->vsyncLock(on);
+}
+
+/*
+ * DSP-08: hardware vsync from the MDSS interrupt. The MDSS top-level line is GIC SPI 83 = INTID 115, level-high
+ * (stock redfin DTB, mdss_mdp interrupts = <0 83 4>; lito-sde.dtsi), straight on the GIC (not the PDC). It is the OR
+ * of MDSS_HW_INTR_STATUS (MDSS+0x10) bit 0 (MDP), which needs no ack of its own: clearing the MDP sub-interrupt drops
+ * it. SDE 6.1 (MDSS/MDP HW_VERSION 0x60010000) keeps the command-mode tear check in INTF1 (tear regs at
+ * INTF1+0x280), and its interrupts in the INTF1 tear block (Linux dpu_hw_interrupts.c MDP_INTF_TEAR_OFF(1)):
+ * MDSS+0x6E800 EN, +0x6E804 STATUS (raw, latches with EN off), +0x6E808 CLEAR (W1C). Bits 0 autorefresh done,
+ * 1 wr_ptr, 2 rd_ptr (the panel's TE: Linux's intr_tear_rd_ptr), 3 tear detected; with autorefresh all four latch
+ * once per panel frame. kern.sweet_vsync_irq (bsd/dev/sweet_fb_sysctl.c, default 0): 0 off, 2 count only (the probe:
+ * the timer still ticks, the 5 s line compares the count with INTF_FRAME_COUNT and times each timer tick against the
+ * last edge). sweet_spi_attach is one-way: off masks the GIC line and clears EN.
+ */
+#define MDP_INTF1_TEAR_INTR_EN          0x6e800u
+#define MDP_INTF1_TEAR_INTR_STATUS      0x6e804u
+#define MDP_INTF1_TEAR_INTR_CLEAR       0x6e808u
+#define MDP_TEAR_INTR_RD_PTR            (1u << 2)
+#define MDSS_HW_INTR_STATUS             0x10u
+#define SWEET_MDSS_INTID                115u
+extern "C" bool sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg);
+extern "C" bool sweet_spi_route_any(uint32_t intid);
+extern "C" void sweet_spi_mask(uint32_t intid, bool masked);
+extern "C" uint32_t sweet_vsync_irq;
+uint32_t sweet_vsync_irq;
+static bool sweet_virq_attached, sweet_virq_any;
+static volatile uint64_t sweet_virq_n, sweet_virq_empty, sweet_virq_stuck, sweet_virq_last;
+static volatile uint32_t sweet_virq_empty_run;
+static volatile uint64_t sweet_virq_iv_sum, sweet_virq_iv_min = ~0ULL, sweet_virq_iv_max, sweet_virq_iv_n;
+static uint64_t sweet_virq_base_n, sweet_virq_win_n;   /* at enable, at the last 5 s line */
+static uint32_t sweet_virq_base_fc, sweet_virq_win_fc, sweet_virq_reen;
+static uint64_t sweet_virq_tk_sum, sweet_virq_tk_max, sweet_virq_tk_n, sweet_virq_tk_far;
+
+/* Interrupt context (sleh_irq -> sweet_spi_dispatch): W1C the INTF1 rd_ptr status (level line), note the edge time. */
+static void
+sweet_virq_handler(__unused void *arg)
+{
+	uint64_t now = mach_absolute_time();
+	uint32_t st = sweet_mdp_rd(MDP_INTF1_TEAR_INTR_STATUS) & sweet_mdp_rd(MDP_INTF1_TEAR_INTR_EN);
+	if (st == 0) {
+		sweet_virq_empty++;
+		if (++sweet_virq_empty_run > 1000) {
+			/* the line stays up with nothing of ours to clear: not our source, give up */
+			sweet_mdp_wr(MDP_INTF1_TEAR_INTR_EN, 0);
+			sweet_spi_mask(SWEET_MDSS_INTID, true);
+			sweet_vsync_irq = 0;
+		}
+		return;
+	}
+	sweet_virq_empty_run = 0;
+	sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, st);
+	if (sweet_mdp_rd(MDSS_HW_INTR_STATUS) & 1) {   /* the read also posts the clear before the EOI */
+		sweet_virq_stuck++;
+	}
+	uint64_t last = sweet_virq_last;
+	if (last != 0 && now > last) {
+		uint64_t iv = now - last;
+		sweet_virq_iv_sum += iv;
+		sweet_virq_iv_n++;
+		if (iv < sweet_virq_iv_min) {
+			sweet_virq_iv_min = iv;
+		}
+		if (iv > sweet_virq_iv_max) {
+			sweet_virq_iv_max = iv;
+		}
+	}
+	sweet_virq_last = now;
+	sweet_virq_n++;
+}
+
+extern "C" int sweet_fb_vsync_irq(int mode);
+int
+sweet_fb_vsync_irq(int mode)
+{
+	if (mode < 0 || mode > 2 || mode == 1) {
+		return 22;      /* EINVAL: 1 (the IRQ tick) is not in this build yet */
+	}
+	if (sweet_fb_instance == NULL) {
+		return 19;      /* ENODEV */
+	}
+	if (mode != 0 && !sweet_virq_attached) {
+		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_EN, 0);
+		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, 0xf);
+		sweet_virq_attached = sweet_spi_attach(SWEET_MDSS_INTID, false, sweet_virq_handler, NULL);
+		if (!sweet_virq_attached) {
+			IOLog("SWEET VIRQ: INTID %u not attached\n", SWEET_MDSS_INTID);
+			return 5;       /* EIO */
+		}
+		sweet_virq_any = sweet_spi_route_any(SWEET_MDSS_INTID);
+	}
+	if (mode != 0) {
+		sweet_virq_empty_run = 0;
+		sweet_virq_last = 0;
+		sweet_virq_iv_sum = sweet_virq_iv_max = sweet_virq_iv_n = 0;
+		sweet_virq_iv_min = ~0ULL;
+		sweet_virq_tk_sum = sweet_virq_tk_max = sweet_virq_tk_n = sweet_virq_tk_far = 0;
+		sweet_virq_base_n = sweet_virq_win_n = sweet_virq_n;
+		sweet_virq_base_fc = sweet_virq_win_fc = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
+		sweet_vsync_irq = (uint32_t)mode;
+		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, 0xf);
+		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_EN, MDP_TEAR_INTR_RD_PTR);
+		sweet_spi_mask(SWEET_MDSS_INTID, false);
+	} else {
+		sweet_vsync_irq = 0;
+		if (sweet_virq_attached) {
+			sweet_spi_mask(SWEET_MDSS_INTID, true);
+		}
+		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_EN, 0);
+		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, 0xf);
+	}
+	IOLog("SWEET VIRQ: mode %d (DSP-08: 0 off, 2 count only), INTID %u %s, irqs %llu so far, INTF1 frame count %u\n",
+	    mode, SWEET_MDSS_INTID, sweet_virq_attached ? (sweet_virq_any ? "attached (1-of-N)" : "attached") : "not attached",
+	    sweet_virq_n, sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT));
+	return 0;
+}
+
+/* From vsyncFired (workloop): how long after the last panel edge this timer tick ran. */
+static void
+sweet_virq_tick(uint64_t now, uint64_t period)
+{
+	uint64_t last = sweet_virq_last;
+	if (sweet_vsync_irq == 0 || last == 0 || now < last) {
+		return;
+	}
+	uint64_t d = now - last;
+	if (period != 0 && d > 2 * period) {
+		sweet_virq_tk_far++;    /* no edge for 2 frames (panel off, autorefresh off, or the IRQ stopped) */
+		return;
+	}
+	sweet_virq_tk_sum += d;
+	sweet_virq_tk_n++;
+	if (d > sweet_virq_tk_max) {
+		sweet_virq_tk_max = d;
+	}
+}
+
+/* From statLine, every 5 s while sweet_vsync_irq != 0 (fLock not held). */
+static void
+sweet_virq_line(bool powerOff)
+{
+	if (sweet_vsync_irq == 0) {
+		return;
+	}
+	if (!powerOff && sweet_mdp_rd(MDP_INTF1_TEAR_INTR_EN) != MDP_TEAR_INTR_RD_PTR) {
+		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, 0xf);   /* something reset the MDP: enable again */
+		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_EN, MDP_TEAR_INTR_RD_PTR);
+		sweet_virq_reen++;
+	}
+	uint64_t n = sweet_virq_n, ivn = sweet_virq_iv_n;
+	uint32_t fc = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
+	uint64_t avg = 0, mn = 0, mx = 0, tka = 0, tkm = 0;
+	absolutetime_to_nanoseconds(ivn ? sweet_virq_iv_sum / ivn : 0, &avg);
+	absolutetime_to_nanoseconds(ivn ? sweet_virq_iv_min : 0, &mn);
+	absolutetime_to_nanoseconds(sweet_virq_iv_max, &mx);
+	absolutetime_to_nanoseconds(sweet_virq_tk_n ? sweet_virq_tk_sum / sweet_virq_tk_n : 0, &tka);
+	absolutetime_to_nanoseconds(sweet_virq_tk_max, &tkm);
+	IOLog("SWEET VIRQ 5s: mode %u | irq +%llu fc +%u | since on: irq %llu fc %u diff %lld | interval avg %llu.%03llu "
+	    "min %llu.%03llu max %llu.%03llu ms | timer tick after edge avg %llu max %llu us (%llu ticks, %llu far) | empty %llu "
+	    "stuck %llu reenabled %u\n", sweet_vsync_irq, n - sweet_virq_win_n, fc - sweet_virq_win_fc, n - sweet_virq_base_n,
+	    fc - sweet_virq_base_fc, (long long)(n - sweet_virq_base_n) - (long long)(uint32_t)(fc - sweet_virq_base_fc),
+	    avg / 1000000, avg / 1000 % 1000, mn / 1000000, mn / 1000 % 1000, mx / 1000000, mx / 1000 % 1000, tka / 1000,
+	    tkm / 1000, sweet_virq_tk_n, sweet_virq_tk_far, sweet_virq_empty, sweet_virq_stuck, sweet_virq_reen);
+	sweet_virq_win_n = n;
+	sweet_virq_win_fc = fc;
+	sweet_virq_iv_sum = sweet_virq_iv_max = sweet_virq_iv_n = 0;
+	sweet_virq_iv_min = ~0ULL;
+	sweet_virq_tk_sum = sweet_virq_tk_max = sweet_virq_tk_n = sweet_virq_tk_far = 0;
 }
 
 /*
