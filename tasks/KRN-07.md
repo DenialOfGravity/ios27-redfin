@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/KRN-07` (worktree `~/wt27/KRN-07`) |
 | Priority | tier 1 of 4 (owner: top priority, 2026-12-18) |
@@ -81,4 +81,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-18 21:05 KRN-07/claude [r27-131 (3D47B348)]: prototype pass 1 (task/KRN-07 442ca3b, r27-134 928BF012): AMP two psets boot verified (driver), 0 panic/CRASH/8badf00d over two boots (~7+11 min; full 10-min single-boot soak not run). Same-session A/B vs main r27-131: parity within noise (hitch3+ 23.8/24.8% vs 22.9%, 4+ 7.0/9.1% vs 7.9%), not better (verified userland, transition-bench). render-server 45-58% on A55 vs 14% main: needs CLPC-style preferred pset per TG (SweetCLPC 1181/1182), sweet_ui rules can't cross psets. Vsync answer in result log: no MDSS IRQ used, SPI 83 unconfirmed on lito, recommend separate DSP task. Learnings read: perf L7/L24/L25, display L6/L7/L9/L10; wrote perf L30/L31, tooling L24, display (vsync). Phone back on main r27-131, lease released. next: owner decision on SweetCLPC port
