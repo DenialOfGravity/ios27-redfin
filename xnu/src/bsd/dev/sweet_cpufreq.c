@@ -268,7 +268,7 @@ sysctl_sweet_ui_bigcore SYSCTL_HANDLER_ARGS
 	if (error || !changed) {
 		return error;
 	}
-	if (value < 0 || value > 255) {
+	if (value < 0 || value > 511) {
 		return EINVAL;
 	}
 	int old = sweet_ui_bigcore;
@@ -277,7 +277,8 @@ sysctl_sweet_ui_bigcore SYSCTL_HANDLER_ARGS
 	    "1106: 4 display gold / render-server prime first, 8 no preempting the other class, 16 preempt equal priority; "
 	    "1121: 32 hakios.metal.defer* threads named from now on are display class; "
 	    "1164: 64 main thread of SpringBoard / the foreground app, after display, before render-server; "
-	    "GPU-09: 128 app main = SpringBoard only, not every darwin-role-foreground task)\n",
+	    "GPU-09: 128 app main = SpringBoard only, not every darwin-role-foreground task; "
+	    "DSP-04: 256 idle-only app main: idle CPU6/7 only, no preempt/pull, render-server may preempt)\n",
 	    value);
 	if ((old ^ value) & (64 | 128)) {
 		sweet_ui_appmain_sync("sysctl");      /* 1164: after the store */
@@ -285,7 +286,7 @@ sysctl_sweet_ui_bigcore SYSCTL_HANDLER_ARGS
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_ui_bigcore, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
-    0, 0, sysctl_sweet_ui_bigcore, "I", "SWEET UI: CA threads on the big cores (1 display, 2 render-server; 0 off; 1106: 4 split, 8 no cross, 16 equal pri; 1121: 32 hakios.metal.defer* as display; 1164: 64 SpringBoard / foreground app main thread; GPU-09: 128 with 64: SpringBoard only)");
+    0, 0, sysctl_sweet_ui_bigcore, "I", "SWEET UI: CA threads on the big cores (1 display, 2 render-server; 0 off; 1106: 4 split, 8 no cross, 16 equal pri; 1121: 32 hakios.metal.defer* as display; 1164: 64 SpringBoard / foreground app main thread; GPU-09: 128 with 64: SpringBoard only; DSP-04: 256 idle-only app main, no rs contention)");
 
 /*
  * 1163, interim until native AMP/Edge scheduling; remove with the AMP topology work: kern.sweet_ui_rebal MASK
@@ -307,7 +308,7 @@ sysctl_sweet_ui_rebal SYSCTL_HANDLER_ARGS
 	return sweet_ui_rebal_set(value, "sysctl") == 0 ? 0 : EINVAL;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_ui_rebal, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
-    0, 0, sysctl_sweet_ui_rebal, "I", "SWEET UI 1163: 1 hold tagged CA threads on the chosen idle big core, 2 pull them off an A55 when CPU6/7 idles (0 off)");
+    0, 0, sysctl_sweet_ui_rebal, "I", "SWEET UI 1163/DSP-04: 1 hold on idle big core, 2 pull off A55 when CPU6/7 idles, 4 hold on preempt-target running big core (default 7, 0 off)");
 
 extern volatile int sweet_display_off;
 extern uint32_t sweet_pm_idle_flags;
@@ -1096,7 +1097,7 @@ sweet_cpufreq_init(void)
 	{
 		int rb = 0;      /* 1163: sweetuirebal=N sets kern.sweet_ui_rebal at boot */
 		if (PE_parse_boot_argn("sweetuirebal", &rb, sizeof(rb)) && sweet_ui_rebal_set(rb, "boot-arg sweetuirebal") != 0) {
-			printf("SWEET UI: sweetuirebal=%d ignored (0..3)\n", rb);
+			printf("SWEET UI: sweetuirebal=%d ignored (0..7)\n", rb);
 		}
 	}
 	(void)PE_parse_boot_argn("flamecpufreq", &want, sizeof(want));
