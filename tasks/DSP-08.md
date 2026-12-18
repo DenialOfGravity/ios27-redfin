@@ -104,5 +104,4 @@ Compare step 4's A/B on these numbers, and on transition-bench's percentages.
 - The IRQ tick is worse than the timer at the same boot: report the numbers and the latency source.
 
 ## Result log
-
-
+- 2026-12-18 23:12 DSP-08/claude [r27-140 (1B48F22D)]: Read: display L6/L7/L9/L10/L11, perf L34, tooling L24-26 (none contradicted). Step 1 done: MDSS line = GIC SPI 83/INTID 115 level (stock DTB), INTF1 tear rd_ptr bit 2 per frame, RD_PTR_IRQ line programmable (new display learning). Step 2 probe (kern.sweet_vsync_irq=2, r27-137): 1 IRQ per frame, count == INTF_FRAME_COUNT, 11.14 ms, no empty/stuck - verified (driver). Step 3 IRQ tick (=1): RD_PTR_IRQ set 500 us before TE, IRQ wakes a prio-93 thread that runs vsyncFired under the gate, timer = 2-frame watchdog, GIC line masked while the timer owns (display off). r27-140 same-boot A/B transition-bench 2x3 rounds: hitch3+ irq1 23.0/23.9% vs irq0 26.1/21.9%, 4+v equal (verified userland, equal within noise); pace trace: tick-to-tick p10-p90 11.11-11.18 vs 10.31-11.97 ms, but 28 lost ticks: phaseTick's 1/32 calibration IODelay-polled ~9.6 ms inside IRQ ticks. Fixed in 3e? (IRQ ticks skip phaseTick, refresh period from IRQ edge chords). Next: boot r27-141, re-trace (no_tick ~0), 10-min soak with screen off/on.
