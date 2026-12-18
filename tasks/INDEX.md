@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [FS-04](FS-04.md) | UFS async read-ahead served by driver worker threads, not the issuing thread | unassigned | tier 3 of 4 | 3/5 (read-ahead and other B_ASYNC I/O stop blocking the thread that issued them, so app and SpringBoard threads do not pay for prefetch) / 3/5 | medium (`pa27 cycle`, `pa27 trace` A/B, app launch / scroll timing, a 10-min watch for I/O errors) | no | FS-03 (range mapping: concurrent requests of one UPL must not use `buf_map`) |
-
 ## todo (5)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -19,7 +13,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [USR-08](USR-08.md) | Deep analysis of SpringBoard stalls, hangs, CPU/GPU/I/O overhead, and IPC blockers | unassigned | tier 2 of 4 | 5/5 (SpringBoard is now the dominant remaining source of freezes, 60 s Control Center hangs, `app_rate` hitches, background I/O/CPU churn, and 50 ms GPU spikes across multiple subsystems) / 4/5 | heavy (`tsample` + `ipsw dyld a2s`, `/var/local/bin/oslog`, `pa27 trace --pace`, `sweet-cpu.py`, `hm-passes.py --proc SpringBoard`, Control Center / NC / Home / App-switcher repros) | yes (repro confirmation for Control Center 60 s freeze & hands-on smoothness/responsiveness check) | DSP-06, DSP-07 |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (54)
+## done (55)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -72,6 +66,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [AGT-06](AGT-06.md) | Gemini skill for redfin27-mcp (tools/mcp/gemini-skill.md) | AGT-06/claude | tier 3 of 4 | 3/5 (cheaper, safer Gemini MCP sessions) / 1/5 | none | no | nothing |
 | [AGT-07](AGT-07.md) | Retire iOS 16 debt in state/redfin.toml, tools/agent/, and phone/ (daemons, tb24 clocks, DSC symbolication, boot-slot fallback) | AGT-07/gemini | tier 3 of 4 | 4/5 (fixes broken `RedwoodAudio` restarts, `tb24` timing skew in trace/replay scripts, unsymbolicated `tsample`/crash stacks, empty `[sysctl_expect]` checks, and unknown boot-slot fallback) / 2/5 | light (`pa27 state diff`, symbolicated `tsample`/`pstack` check, optional owner-approved `flash-boot` + cold-boot DWC3 check) | yes (only for the final `OWNER ACTION` if recording/flashing a known `[flashed]` boot-slot fallback) | AGT-05, DSP-02 |
 | [FS-03](FS-03.md) | UFS read path maps only each request's range (buf_map_range), not the whole UPL | unassigned | tier 3 of 4 | 3/5 (less kernel_task time per read: no whole-UPL kernel_map enter/remove per 256 KB request; removes the whole-UPL double-map EIO path before FS-04 adds concurrency) / 1/5 | light (one `pa27 cycle`, `pa27 trace` + `sweet-cpu.py` A/B, cold-read timing) | no | nothing |
+| [FS-04](FS-04.md) | UFS async read-ahead served by driver worker threads, not the issuing thread | unassigned | tier 3 of 4 | 3/5 (read-ahead and other B_ASYNC I/O stop blocking the thread that issued them, so app and SpringBoard threads do not pay for prefetch) / 3/5 | medium (`pa27 cycle`, `pa27 trace` A/B, app launch / scroll timing, a 10-min watch for I/O errors) | no | FS-03 (range mapping: concurrent requests of one UPL must not use `buf_map`) |
 | [GPU-08](GPU-08.md) | Rebuild format-8 cache-seed and provision /var/local/hmetal/cache in rootfs builder | unassigned | tier 3 of 4 | 3/5 (eliminates 600+ cold first-boot shader compiles on fresh rootfs images and fixes stale pre-format-8 `/var/local/hmetal/cache-seed`) / 2/5 | light (harvest/verify format-8 stage seed against `r27-55` and confirm `from a seed` hits when `/var/local/hmetal/cache` is empty) | no | GPU-03, GPU-04 |
 | [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
 | [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |
