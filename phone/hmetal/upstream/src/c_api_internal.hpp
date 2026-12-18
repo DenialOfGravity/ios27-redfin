@@ -214,6 +214,8 @@ struct ProgramRotCache {
     std::vector<LinkedFunction> linked;
     bool hasKnown = false;
     KnownBuffer known;
+    bool hasVsKnown = false;
+    KnownBuffer vsKnown;
     uint32_t fsIboBase = 0;
     struct YcVariant {
         uint8_t rot = 0;

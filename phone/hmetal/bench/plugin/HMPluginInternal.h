@@ -495,11 +495,18 @@ hm_dump_cfg_on(void)
 	NSData *_fsAir;
 	hakios_metal_constant _fsConstants[64];
 	unsigned _fsConstantCount;
+	NSData *_vsAir;                  /* (GPU-15) uber vertex bitcode/constants for paired VS+FS specialization (HM_VS_SPEC) */
+	hakios_metal_constant _vsConstants[64];
+	unsigned _vsConstantCount;
+	BOOL _vsSpecEligible;
 	int _specBinding;
 	unsigned _specLength;
 	NSMutableDictionary *_specialised;
-	unsigned char _specMask[256];   /* (redfin hm-int4) HM_SPEC_MASK: 1 for a byte of the buffer the fragment reads */
+	NSMutableDictionary *_specialisedVs;
+	unsigned char _specMask[256];    /* (redfin hm-int4) HM_SPEC_MASK: 1 for a byte of the buffer the fragment reads */
 	int _specMaskRead;               /* how many it reads; -1: no mask (the whole buffer is the key) */
+	unsigned char _vsSpecMask[256];  /* (GPU-15) HM_VS_SPEC: control mask for vertex stage at _specBinding */
+	int _vsSpecMaskRead;
 	unsigned _specSeen;              /* configurations specialised so far (the waited-for ones) */
 	/* (ws-hm-plugcpu) HM_PLUG_FAST: the last configuration answered with a finished specialisation */
 	os_unfair_lock _hmFastLock;
@@ -509,8 +516,10 @@ hm_dump_cfg_on(void)
 - (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device program:(hakios_metal_program *)program
 			  descriptor:(MTLRenderPipelineDescriptor *)descriptor;
 - (hakios_metal_program *)hakiosProgram;
-- (void)hakiosKeepFragment:(NSData *)air constants:(const hakios_metal_constant *)constants count:(unsigned)count;
-- (hakios_metal_program *)hakiosProgramFor:(hakios_metal_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count;
+- (void)hakiosKeepFragment:(NSData *)air constants:(const hakios_metal_constant *)constants count:(unsigned)count
+		    vertex:(NSData *)vsAir vsConstants:(const hakios_metal_constant *)vsConstants vsCount:(unsigned)vsCount;
+- (hakios_metal_program *)hakiosProgramFor:(hakios_metal_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
+				 vsBuffers:(hakios_metal_buffer *const *)vsBuffers vsOffsets:(const uint64_t *)vsOffsets vsCount:(unsigned)vsCount;
 @end
 
 @interface HakiosMetalCommandQueue : _MTLCommandQueue {

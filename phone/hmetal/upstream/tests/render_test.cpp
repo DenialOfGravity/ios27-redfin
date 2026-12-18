@@ -10581,3 +10581,106 @@ TEST(gpu12_hm_gmem_ubwc_modes_and_binning) {
         CHECK_EQ(heavyBinned, 1u);
     }
 }
+
+// (GPU-15) Cold RGBA16Float fbRead GMEM entry (HM_GMEM_FBREAD) and 2-byte linear R16Float GMEM support (HM_GMEM_R16F).
+TEST(gpu15_cold_rgba16f_fbread_and_r16float_gmem_toggles) {
+    struct EnvGuard {
+        std::string prevFb, prevR16;
+        bool hadFb = false, hadR16 = false;
+        EnvGuard() {
+            if (const char* e = getenv("HM_GMEM_FBREAD"); e != nullptr) { hadFb = true; prevFb = e; }
+            if (const char* e = getenv("HM_GMEM_R16F"); e != nullptr) { hadR16 = true; prevR16 = e; }
+        }
+        ~EnvGuard() {
+            if (hadFb) setenv("HM_GMEM_FBREAD", prevFb.c_str(), 1);
+            else unsetenv("HM_GMEM_FBREAD");
+            if (hadR16) setenv("HM_GMEM_R16F", prevR16.c_str(), 1);
+            else unsetenv("HM_GMEM_R16F");
+            render::reloadDrawEnvForTesting();
+        }
+    } guard;
+
+    auto setEnv = [](const char* fb, const char* r16) {
+        setenv("HM_GMEM_FBREAD", fb, 1);
+        setenv("HM_GMEM_R16F", r16, 1);
+        render::reloadDrawEnvForTesting();
+    };
+
+    Program fb{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "gpu15_fb"};
+
+    // 1. Cold RGBA16Float fbRead pass under HM_GMEM_FBREAD=0 vs 1 (auto-tuned, last==0).
+    for (int on : {0, 1}) {
+        setEnv(on ? "1" : "0", "0");
+        Rig r;
+        TextureDesc d;
+        d.format = PixelFormat::kRGBA16Float;
+        d.width = 128;
+        d.height = 268;
+        d.usage = kTextureUsageRenderTarget | kTextureUsageRead;
+        std::string why;
+        auto rt = Texture::make(*r.gpu, d, &why);
+        CHECK(rt != nullptr);
+        RenderPass pass{};
+        pass.color0 = rt.get();
+        pass.load = LoadAction::kLoad;
+        pass.store = StoreAction::kStore;
+
+        auto cb = r.queue->commandBuffer();
+        cb->setGmemTuned(true);
+        cb->setGmemAuto(true);
+        cb->setGmemMaxTiles(8);
+        cb->setGmemBinning(true);
+        CHECK(cb->draw(fb, pass, wholeDraw(3, 128, 268), Bindings{}, Bindings{}));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, on ? 1u : 0u);
+    }
+
+    // 2. 2-byte linear R16Float (FMT6_16_FLOAT) GMEM plan, clear words, and cold fbRead GMEM under HM_GMEM_R16F=0 vs 1.
+    {
+        setEnv("0", "0");
+        Rig r;
+        TextureDesc d;
+        d.format = PixelFormat::kR16Float;
+        d.width = 128;
+        d.height = 268;
+        d.usage = kTextureUsageRenderTarget | kTextureUsageRead;
+        std::string why;
+        auto rt = Texture::make(*r.gpu, d, &why);
+        CHECK(rt != nullptr);
+        RenderPass pass{};
+        pass.color0 = rt.get();
+        pass.load = LoadAction::kClear;
+        pass.store = StoreAction::kStore;
+        pass.clearColor[0] = 0.5;
+
+        render::GmemPlan plan{};
+        CHECK(!render::gmemPlan(pass, &plan, &why));
+
+        setEnv("0", "1");
+        CHECK(render::gmemPlan(pass, &plan, &why));
+        CHECK_EQ(plan.bpp[0], 2u);
+        uint32_t cw[4] = {};
+        CHECK(render::gmemClearWords(rt->info(), pass.clearColor, cw));
+        CHECK_EQ(cw[0], render::halfBitsOf(0.5f));
+
+        // Cold R16Float fbRead pass enters GMEM on first round even with HM_GMEM_FBREAD=0.
+        auto cb = r.queue->commandBuffer();
+        cb->setGmemTuned(true);
+        cb->setGmemAuto(true);
+        cb->setGmemMaxTiles(8);
+        cb->setGmemBinning(true);
+        CHECK(cb->draw(fb, pass, wholeDraw(3, 128, 268), Bindings{}, Bindings{}));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, 1u);
+        CHECK(r.fake->stats().tileClears >= 1u);
+        CHECK(r.fake->stats().tileStores >= 1u);
+    }
+}

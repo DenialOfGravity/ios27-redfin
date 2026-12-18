@@ -2002,7 +2002,12 @@ HM_REFUSES_OUT_LOUD
 	for (id v in [_specialised objectEnumerator]) {
 		if ([v isKindOfClass:[NSValue class]]) hakios_metal_program_free((hakios_metal_program *)[v pointerValue]);
 	}
+	for (id v in [_specialisedVs objectEnumerator]) {
+		if ([v isKindOfClass:[NSValue class]]) hakios_metal_program_free((hakios_metal_program *)[v pointerValue]);
+	}
+	[_specialisedVs release];
 	[_specialised release];
+	[_vsAir release];
 	[_fsAir release];
 	if (_program != NULL) {
 		hakios_metal_program_free(_program);   /* a draw in flight keeps its own reference */
@@ -2049,14 +2054,33 @@ hm_spec_off(void)
 	return off != 0;
 }
 
+/* (GPU-15) HM_VS_SPEC=1 (default): specialize large uber vertex stages (e.g. RenderBox uber_vertex, >= 1024 words)
+ * alongside FS specialization when VS[binding] carries the same inline control buffer bytes as FS[binding]. */
+static BOOL
+hm_vs_spec_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("HM_VS_SPEC");
+
+		on = (e == NULL || e[0] == '\0' || atoi(e) != 0) ? 1 : 0;
+	}
+	return on != 0;
+}
+
 /* An uber shader -- a fragment stage of thousands of instructions that reads a small constant buffer -- takes its path
  * through them by that buffer's bytes in every fragment: CoreAnimation's fixed_frag_lph_cpf is 15 000 instructions and
  * one of its draws took 9.6 ms over 1.2 million pixels with its textures' reads gone or not, when the path its
- * configuration takes is 16 to 48 instructions. Such a pipeline keeps its fragment function so that a program can be
- * compiled for each content of the buffer (hakios_metal_program_specialize). */
+ * configuration takes is 16 to 48 instructions. Such a pipeline keeps its fragment function (and, under HM_VS_SPEC,
+ * any large uber vertex function sharing the same control buffer) so that a program can be compiled for each content
+ * of the buffer (hakios_metal_program_specialize_vs). */
 - (void)hakiosKeepFragment:(NSData *)air constants:(const hakios_metal_constant *)constants count:(unsigned)count
+		    vertex:(NSData *)vsAir vsConstants:(const hakios_metal_constant *)vsConstants vsCount:(unsigned)vsCount
 {
 	_specBinding = -1;
+	_vsSpecEligible = NO;
+	_vsSpecMaskRead = -1;
 	if (hakios_metal_program_stage_words(_program, 1) < 4096) return;   /* (redfin hmv7) kept with HM_SPEC=0 too */
 	for (unsigned i = 0; i < hakios_metal_program_resource_count(_program, 1); i++) {
 		unsigned kind, index, size;
@@ -2072,10 +2096,27 @@ hm_spec_off(void)
 	_fsConstantCount = count < 64 ? count : 64;
 	memcpy(_fsConstants, constants, _fsConstantCount * sizeof(*constants));
 	_specialised = [[NSMutableDictionary alloc] init];
+	_specialisedVs = [[NSMutableDictionary alloc] init];
 	_specMaskRead = -1;
 	_specSeen = 0;
-	int hmMaskDone = 0;
 
+	/* (GPU-15) Check whether the vertex stage is also a large uber shader reading the same control buffer. */
+	if (vsAir != nil && hakios_metal_program_stage_words(_program, 0) >= 1024) {
+		for (unsigned i = 0; i < hakios_metal_program_resource_count(_program, 0); i++) {
+			unsigned kind, index, size;
+
+			if (hakios_metal_program_resource(_program, 0, i, &kind, &index, &size) == 0 &&
+			    kind == HAKIOS_METAL_RESOURCE_CONSTANT_BUFFER && index == (unsigned)_specBinding && size == _specLength) {
+				_vsSpecEligible = YES;
+				_vsAir = [vsAir retain];
+				_vsConstantCount = vsCount < 64 ? vsCount : 64;
+				memcpy(_vsConstants, vsConstants, _vsConstantCount * sizeof(*vsConstants));
+				break;
+			}
+		}
+	}
+
+	int hmMaskDone = 0;
 	if (hm_spec_mask_on() && _specLength <= sizeof(_specMask)) {   /* (redfin hm-trace) HM_SPEC_MASK_DISK=1: filed by an earlier process */
 		unsigned char mask[256];
 		const int64_t t0 = hmt_now();
@@ -2111,6 +2152,32 @@ hm_spec_off(void)
 				 _specBinding, r >= 0 ? m : "no mask: ", r >= 0 ? "" : hakios_metal_error());
 			[self release];
 		});
+	}
+	if (_vsSpecEligible && hm_vs_spec_on() && hm_spec_mask_on() && _specLength <= sizeof(_vsSpecMask)) {
+		unsigned char vmask[256];
+		const int vr = hakios_metal_known_control_mask_cached([_vsAir bytes], [_vsAir length], _vsConstants, _vsConstantCount,
+								      (unsigned)_specBinding, vmask, _specLength);
+		if (vr >= 0) {
+			if ((unsigned)vr < _specLength) {
+				memcpy(_vsSpecMask, vmask, _specLength);
+				__atomic_store_n(&_vsSpecMaskRead, vr, __ATOMIC_RELEASE);
+			}
+		} else {
+			[self retain];
+			dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+				unsigned char qmask[256];
+
+				hakios_metal_compile_background(1);
+				const int r = hakios_metal_known_control_mask([_vsAir bytes], [_vsAir length], _vsConstants, _vsConstantCount,
+									      (unsigned)_specBinding, qmask, _specLength);
+				hakios_metal_compile_background(0);
+				if (r >= 0 && (unsigned)r < _specLength) {
+					memcpy(_vsSpecMask, qmask, _specLength);
+					__atomic_store_n(&_vsSpecMaskRead, r, __ATOMIC_RELEASE);
+				}
+				[self release];
+			});
+		}
 	}
 }
 
@@ -2148,6 +2215,7 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
  * must not wait for it). 64 contents at most a pipeline; past them the pipeline's own. */
 #define HM_SPEC_QUEUES 3
 - (hakios_metal_program *)hakiosProgramFor:(hakios_metal_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
+				 vsBuffers:(hakios_metal_buffer *const *)vsBuffers vsOffsets:(const uint64_t *)vsOffsets vsCount:(unsigned)vsCount
 {
 	static dispatch_queue_t compiling[HM_SPEC_QUEUES];
 	static unsigned turn;
@@ -2187,11 +2255,33 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 
 		if (k != NULL) bytes = (const uint8_t *)((uintptr_t)k - (uintptr_t)at);   /* (bytes[at + i] below: K[i]) */
 	}
-	const int hmMasked = __atomic_load_n(&_specMaskRead, __ATOMIC_ACQUIRE) >= 0;   /* (ws-hm-plugcpu) read once for both */
+	const unsigned char *fsRaw = bytes + at;
+	BOOL useVs = NO;
+	if (_vsSpecEligible && hm_vs_spec_on() && vsBuffers != NULL && vsOffsets != NULL &&
+	    (unsigned)_specBinding < vsCount && vsBuffers[_specBinding] != NULL) {
+		const uint8_t *vbytes = (const uint8_t *)hakios_metal_buffer_contents(vsBuffers[_specBinding]);
+		const uint64_t vlen = hakios_metal_buffer_length(vsBuffers[_specBinding]), vat = vsOffsets[_specBinding];
+		if (vbytes != NULL && vat <= vlen && vlen - vat >= _specLength) {
+			unsigned char hmNoucVsKey[256];
+			const unsigned char *vsRaw = vbytes + vat;
+			if (hakios_metal_nouc() && _specLength <= sizeof(hmNoucVsKey)) {
+				const uint8_t *vk = (const uint8_t *)hakios_metal_buffer_read(vsBuffers[_specBinding], vat, _specLength, hmNoucVsKey);
+				if (vk != NULL) vsRaw = vk;
+			}
+			if (memcmp(vsRaw, fsRaw, _specLength) == 0) useVs = YES;
+		}
+	}
+	const int fsMaskOk = __atomic_load_n(&_specMaskRead, __ATOMIC_ACQUIRE) >= 0;   /* (ws-hm-plugcpu) read once for both */
+	const int vsMaskOk = !useVs || __atomic_load_n(&_vsSpecMaskRead, __ATOMIC_ACQUIRE) >= 0;
+	const int useMask = fsMaskOk && vsMaskOk;
+	const int hmMasked = (useVs ? 2 : 0) | (useMask ? 1 : 0);
 	unsigned char hmMaskBuf[256];
-	const unsigned char *hmKeyPtr = bytes + at;
-	if (hmMasked) {
-		for (unsigned i = 0; i < _specLength; i++) hmMaskBuf[i] = _specMask[i] ? bytes[at + i] : 0;
+	const unsigned char *hmKeyPtr = fsRaw;
+	if (useMask) {
+		for (unsigned i = 0; i < _specLength; i++) {
+			const unsigned char m = useVs ? (_specMask[i] | _vsSpecMask[i]) : _specMask[i];
+			hmMaskBuf[i] = m ? fsRaw[i] : 0;
+		}
 		hmKeyPtr = hmMaskBuf;
 	}
 	const uint32_t hmFastSlot = hm_plug_fast() ? hm_fast_prog_slot(hmKeyPtr, _specLength, hmMasked) : 0;
@@ -2204,11 +2294,12 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 		if (hit != NULL) return hit;
 	}
 	NSData *key = [NSData dataWithBytes:hmKeyPtr length:_specLength];
+	NSMutableDictionary *dict = useVs ? _specialisedVs : _specialised;
 	hakios_metal_program *found = wait ? NULL : _program;
 	BOOL start = NO, mine = NO;
 
 	@synchronized(self) {
-		id have = [_specialised objectForKey:key];
+		id have = [dict objectForKey:key];
 
 		if ([have isKindOfClass:[NSValue class]]) {   /* (a failed one is a string, never an NSValue) */
 			found = (hakios_metal_program *)[have pointerValue];
@@ -2223,13 +2314,13 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 				os_unfair_lock_unlock(&_hmFastLock);
 			}
 		} else if (have == nil && wait) {
-			[_specialised setObject:[NSNull null] forKey:key];   /* (no limit: each one is a configuration CA draws) */
+			[dict setObject:[NSNull null] forKey:key];   /* (no limit: each one is a configuration CA draws) */
 			mine = YES;
-		} else if (have == nil && [_specialised count] < 64) {
-			[_specialised setObject:(hm_spec_steal_on() ? hm_spec_queued() : [NSNull null]) forKey:key];
+		} else if (have == nil && [dict count] < 64) {
+			[dict setObject:(hm_spec_steal_on() ? hm_spec_queued() : [NSNull null]) forKey:key];
 			start = YES;
 		} else if (wait && have == hm_spec_queued()) {   /* (redfin hm-int5) HM_SPEC_STEAL: queued, not started: this thread compiles it */
-			[_specialised setObject:[NSNull null] forKey:key];
+			[dict setObject:[NSNull null] forKey:key];
 			mine = YES;
 		} else if (wait && [have isKindOfClass:[NSString class]]) {
 			found = NULL;   /* its specialisation failed before */
@@ -2238,12 +2329,13 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 	if (mine && hm_spec_async()) {   /* (redfin hm-cache / GPU-34) HM_SPEC_ASYNC=1: warm cache sync, cold miss async */
 		struct timespec t0, t1;
 		clock_gettime(CLOCK_MONOTONIC, &t0);
-		hakios_metal_program *cp = hakios_metal_program_specialize_cached(_program, [_fsAir bytes], [_fsAir length], _fsConstants, _fsConstantCount,
-		                                                                  (unsigned)_specBinding, [key bytes], [key length]);
+		hakios_metal_program *cp = hakios_metal_program_specialize_vs_cached(_program, [_fsAir bytes], [_fsAir length], _fsConstants, _fsConstantCount,
+										     (unsigned)_specBinding, [key bytes], [key length],
+										     useVs ? 1 : 0, useVs ? [key bytes] : NULL, useVs ? [key length] : 0);
 		if (cp != NULL) {
 			clock_gettime(CLOCK_MONOTONIC, &t1);
 			@synchronized(self) {
-				[_specialised setObject:[NSValue valueWithPointer:cp] forKey:key];
+				[dict setObject:[NSValue valueWithPointer:cp] forKey:key];
 			}
 			if (hm_plug_fast() && _specLength <= sizeof(_hmFastTbl[0].key)) {
 				os_unfair_lock_lock(&_hmFastLock);
@@ -2255,9 +2347,11 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 				e->valid = 1;
 				os_unfair_lock_unlock(&_hmFastLock);
 			}
-			hm_print("specialise (cached, HM_SPEC_ASYNC): %s for %u bytes of its buffer %d: %u instruction words, not %u, in %.2f ms\n",
-			         hakios_metal_program_name(_program), _specLength, _specBinding, hakios_metal_program_stage_words(cp, 1),
-			         hakios_metal_program_stage_words(_program, 1), (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
+			hm_print("specialise (cached, HM_SPEC_ASYNC): %s for %u bytes of its buffer %d: %u/%u instruction words, not %u/%u, in %.2f ms\n",
+			         hakios_metal_program_name(_program), _specLength, _specBinding,
+			         hakios_metal_program_stage_words(cp, 0), hakios_metal_program_stage_words(cp, 1),
+			         hakios_metal_program_stage_words(_program, 0), hakios_metal_program_stage_words(_program, 1),
+			         (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
 			return cp;
 		}
 		mine = NO;
@@ -2273,7 +2367,7 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 			id have;
 
 			@synchronized(self) {
-				have = [_specialised objectForKey:key];
+				have = [dict objectForKey:key];
 			}
 			if ([have isKindOfClass:[NSValue class]]) found = (hakios_metal_program *)[have pointerValue];
 			else if (![have isKindOfClass:[NSNull class]]) break;
@@ -2288,8 +2382,9 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 
 		hm_compile_snap(ca);
 		clock_gettime(CLOCK_MONOTONIC, &t0);
-		hakios_metal_program *p = hakios_metal_program_specialize(_program, [_fsAir bytes], [_fsAir length], _fsConstants, _fsConstantCount,
-									 (unsigned)_specBinding, [key bytes], [key length]);
+		hakios_metal_program *p = hakios_metal_program_specialize_vs(_program, [_fsAir bytes], [_fsAir length], _fsConstants, _fsConstantCount,
+									     (unsigned)_specBinding, [key bytes], [key length],
+									     useVs ? 1 : 0, useVs ? [key bytes] : NULL, useVs ? [key length] : 0);
 		clock_gettime(CLOCK_MONOTONIC, &t1);
 		hm_compile_snap(cb);
 		hm_tr_event("specialise (waited for) %s: %.0f ms", hakios_metal_program_name(_program),
@@ -2303,18 +2398,19 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 			for (NSUInteger i = 0; i < [key length] && i < 256; i++) snprintf(hex + 2 * i, 3, "%02x", kb[i]);
 			@synchronized(self) {   /* (redfin hm-int4) which configuration this is, and how it differs */
 				_specSeen++;
-				hm_spec_nearest(_specialised, key, near, sizeof(near));
+				hm_spec_nearest(dict, key, near, sizeof(near));
 			}
-			hm_print("specialise (waited for, hmv7): %s for %u bytes of its buffer %d: %s%u instruction words, not %u, in %.0f ms "
+			hm_print("specialise (waited for, hmv7): %s for %u bytes of its buffer %d: %s%u/%u instruction words, not %u/%u, in %.0f ms "
 				 "(%s; CPU %.0f ms, front end %.0f, folding %.0f); configuration %s (#%u, %s%s)\n",
 				 hakios_metal_program_name(_program), _specLength, _specBinding, p != NULL ? "" : "FAILED: ",
-				 p != NULL ? hakios_metal_program_stage_words(p, 1) : 0, hakios_metal_program_stage_words(_program, 1),
+				 p != NULL ? hakios_metal_program_stage_words(p, 0) : 0, p != NULL ? hakios_metal_program_stage_words(p, 1) : 0,
+				 hakios_metal_program_stage_words(_program, 0), hakios_metal_program_stage_words(_program, 1),
 				 (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6, hm_compile_source(ca, cb), cb[4] - ca[4],
-				 cb[5] - ca[5], cb[6] - ca[6], hex, _specSeen, near, _specMaskRead >= 0 ? "; never-read bytes masked" : "");
+				 cb[5] - ca[5], cb[6] - ca[6], hex, _specSeen, near, useMask ? "; never-read bytes masked" : "");
 		}
 		if (p == NULL) hm_print("specialise: %s\n", hakios_metal_error());
 		@synchronized(self) {
-			[_specialised setObject:p != NULL ? (id)[NSValue valueWithPointer:p] : (id)@"failed" forKey:key];
+			[dict setObject:p != NULL ? (id)[NSValue valueWithPointer:p] : (id)@"failed" forKey:key];
 		}
 		if (p == NULL) hm_v7_left_out(_program, "its specialisation for this configuration failed");
 		return p;
@@ -2333,8 +2429,8 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 				BOOL taken;
 
 				@synchronized(self) {
-					taken = [_specialised objectForKey:key] != hm_spec_queued();
-					if (!taken) [_specialised setObject:[NSNull null] forKey:key];
+					taken = [dict objectForKey:key] != hm_spec_queued();
+					if (!taken) [dict setObject:[NSNull null] forKey:key];
 				}
 				if (taken) {
 					if (hm_fps_on()) hm_print("specialise: %s: a waiting draw compiled it first (HM_SPEC_STEAL)\n", hakios_metal_program_name(_program));
@@ -2344,20 +2440,22 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 			}
 			clock_gettime(CLOCK_MONOTONIC, &t0);
 			if (hm_spec_qos_on()) hakios_metal_compile_background(1);   /* (redfin hm-cache) the background compiler */
-			hakios_metal_program *p = hakios_metal_program_specialize(_program, [_fsAir bytes], [_fsAir length], _fsConstants, _fsConstantCount,
-										 (unsigned)_specBinding, [key bytes], [key length]);
+			hakios_metal_program *p = hakios_metal_program_specialize_vs(_program, [_fsAir bytes], [_fsAir length], _fsConstants, _fsConstantCount,
+										     (unsigned)_specBinding, [key bytes], [key length],
+										     useVs ? 1 : 0, useVs ? [key bytes] : NULL, useVs ? [key length] : 0);
 			hakios_metal_compile_background(0);   /* (a GCD worker: nothing kept for its next block) */
 			clock_gettime(CLOCK_MONOTONIC, &t1);
 			if (p == NULL) {
 				hm_print("specialise: %s for its buffer %d: %s; its own program goes on\n", hakios_metal_program_name(_program), _specBinding,
 					 hakios_metal_error());
 			} else if (hm_fps_on() || hm_spec_async()) {
-				hm_print("specialise: %s for %u bytes of its buffer %d: %u instruction words, not %u, in %.0f ms\n", hakios_metal_program_name(_program),
-					 _specLength, _specBinding, hakios_metal_program_stage_words(p, 1), hakios_metal_program_stage_words(_program, 1),
+				hm_print("specialise: %s for %u bytes of its buffer %d: %u/%u instruction words, not %u/%u, in %.0f ms\n", hakios_metal_program_name(_program),
+					 _specLength, _specBinding, hakios_metal_program_stage_words(p, 0), hakios_metal_program_stage_words(p, 1),
+					 hakios_metal_program_stage_words(_program, 0), hakios_metal_program_stage_words(_program, 1),
 					 (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
 			}
 			@synchronized(self) {
-				[_specialised setObject:p != NULL ? (id)[NSValue valueWithPointer:p] : (id)@"failed" forKey:key];
+				[dict setObject:p != NULL ? (id)[NSValue valueWithPointer:p] : (id)@"failed" forKey:key];
 			}
 			[self release];
 		});

@@ -1093,7 +1093,8 @@ std::atomic<uint64_t> gBlendsMadeWrites{0};   // ...how many draws' targets it t
 //     tu_pipeline.cc); the first fetching draw after a non-fetching one keeps the barrier (GMEM's afterFetch rule)
 //   2 as 1, and the barrier only for the first fetching draw of a pass (every later one: the hardware's overlap flush alone)
 // Counted for HM_PROF (hakios_metal_fetch_counts): barriers encoded, fetching draws ordered without one.
-std::atomic<int> gEnvFetchOrder{-999}, gEnvFetchLight{-999}, gEnvBarrierLight{-999}, gEnvFetchGranX{-999}, gEnvFetchGranY{-999}, gEnvGmemUbwc{-999};
+std::atomic<int> gEnvFetchOrder{-999}, gEnvFetchLight{-999}, gEnvBarrierLight{-999}, gEnvFetchGranX{-999}, gEnvFetchGranY{-999}, gEnvGmemUbwc{-999},
+    gEnvGmemFbRead{-999}, gEnvGmemR16f{-999};
 // (GPU-12) HM_GMEM_UBWC=0|1|2:
 //   0 (default): compressed (UBWC) targets stay in sysmem
 //   1: allow eligible UBWC targets in GMEM (subject to normal HM_GMEM / auto tuning)
@@ -1108,6 +1109,28 @@ int gmemUbwcModeEnv() {
         gEnvGmemUbwc.store(v, std::memory_order_relaxed);
     }
     return v;
+}
+// (GPU-15) HM_GMEM_FBREAD=1 (default): allow cold small/medium non-UBWC RGBA16Float fbRead passes to trial GMEM first
+// instead of taking a cold-shape sysmem penalty (RenderBox Lock Screen Pass 0). 0: legacy last<=5 sysmem rule.
+bool gmemFbReadOnEnv() {
+    int v = gEnvGmemFbRead.load(std::memory_order_relaxed);
+    if (v == -999) {
+        const char* e = getenv("HM_GMEM_FBREAD");
+        v = (e == nullptr || e[0] == 0 || atoi(e) != 0) ? 1 : 0;
+        gEnvGmemFbRead.store(v, std::memory_order_relaxed);
+    }
+    return v != 0;
+}
+// (GPU-15) HM_GMEM_R16F=1 (default): allow 2-byte linear R16Float (FMT6_16_FLOAT) colour targets in GMEM and trial
+// small R16Float fbRead passes in GMEM first (RenderBox Pass 1+2). 0: refuse 2-byte targets in gmemPlan.
+bool gmemR16fOnEnv() {
+    int v = gEnvGmemR16f.load(std::memory_order_relaxed);
+    if (v == -999) {
+        const char* e = getenv("HM_GMEM_R16F");
+        v = (e == nullptr || e[0] == 0 || atoi(e) != 0) ? 1 : 0;
+        gEnvGmemR16f.store(v, std::memory_order_relaxed);
+    }
+    return v != 0;
 }
 int fetchOrderModeEnv() {
     int v = gEnvFetchOrder.load(std::memory_order_relaxed);
@@ -3157,9 +3180,10 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
         const Texture& t = *a.texture;
         const FormatInfo& f = t.info();
         const std::string which = "colour attachment " + n(i) + " (" + f.name + " " + n(t.width()) + "x" + n(t.height()) + ")";
-        // (the formats the phone's GMEM test draws; another size is left in sysmem until one does)
+        // (the formats the phone's GMEM test draws; GPU-15 adds linear 2-byte FMT6_16_FLOAT under HM_GMEM_R16F=1)
+        const bool r16fOk = gmemR16fOn() && f.fmt6 == FMT6_16_FLOAT && f.bytesPerPixel == 2 && !t.compressed();
         if (t.samples() != 1 || f.depth || f.twoPlane || f.blockW != 1 || f.blockH != 1 || f.pvrtcBpp != 0 ||
-            (f.bytesPerPixel != 4 && f.bytesPerPixel != 8) ||
+            (!r16fOk && f.bytesPerPixel != 4 && f.bytesPerPixel != 8) ||
             (f.element != kElemFloat && f.element != kElemUint && f.element != kElemInt)) {
             return refuse(why, which + ": GMEM takes single-sampled 4- and 8-byte float or integer formats");
         }
@@ -3329,6 +3353,10 @@ bool gmemClearWords(const FormatInfo& f, const double rgba[4], uint32_t out[4]) 
             const double v = f.srgb && c < 3 ? linearToSrgb(float(rgba[c])) : rgba[c];
             out[0] |= unorm8Of(float(v)) << (8 * c);
         }
+        return true;
+    }
+    if (f.fmt6 == FMT6_16_FLOAT && f.bytesPerPixel == 2) {
+        out[0] = halfOf(float(rgba[0]));
         return true;
     }
     if (f.fmt6 == FMT6_16_16_16_16_FLOAT && f.bytesPerPixel == 8) {
@@ -3770,8 +3798,12 @@ void fetchCounts(uint64_t out[3]) {   // (ws-hm-sbar)
 int fetchOrderMode() { return fetchOrderModeEnv(); }
 void fetchGranuleOut(int32_t* gx, int32_t* gy) { fetchGranule(gx, gy); }
 int gmemUbwcMode() { return gmemUbwcModeEnv(); }
+bool gmemFbReadOn() { return gmemFbReadOnEnv(); }
+bool gmemR16fOn() { return gmemR16fOnEnv(); }
 void reloadFetchEnv() {
-    for (std::atomic<int>* s : {&gEnvFetchOrder, &gEnvFetchLight, &gEnvBarrierLight, &gEnvFetchGranX, &gEnvFetchGranY, &gEnvGmemUbwc}) s->store(-999);
+    for (std::atomic<int>* s : {&gEnvFetchOrder, &gEnvFetchLight, &gEnvBarrierLight, &gEnvFetchGranX, &gEnvFetchGranY, &gEnvGmemUbwc,
+                                &gEnvGmemFbRead, &gEnvGmemR16f})
+        s->store(-999);
 }
 
 bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, BlitRect s, const Texture& dst, uint32_t dstLevel, BlitRect d, bool linear,

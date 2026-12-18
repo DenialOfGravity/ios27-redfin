@@ -35,6 +35,8 @@ bool sysmemFetchFlush(bool sysmemFetch, const RenderPass& pass);
 bool zeroUnboundOn();
 void fetchGranuleOut(int32_t* gx, int32_t* gy);
 int gmemUbwcMode();
+bool gmemFbReadOn();
+bool gmemR16fOn();
 void reloadFetchEnv();
 
 }  // namespace hakios::metal::rende

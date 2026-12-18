@@ -1902,7 +1902,8 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 		hakios_metal_cb_set_vertex_textures(cb, vsTex, _vsHighestTexture, vsSamp, _vsHighestSampler);
 	}
 	const double specT0 = __builtin_expect(hakios_metal_framecap_active(), 0) ? hm_now() : 0.0;
-	hakios_metal_program *program = [_pipeline hakiosProgramFor:fs offsets:_fsOffsets count:_fsHighest];
+	hakios_metal_program *program = [_pipeline hakiosProgramFor:fs offsets:_fsOffsets count:_fsHighest
+							  vsBuffers:vs vsOffsets:_vsOffsets vsCount:_vsHighest];
 	if (__builtin_expect(specT0 != 0.0 && program != NULL, 0)) {
 		const double dtNs = (hm_now() - specT0) * 1e9;
 		if (program != [_pipeline hakiosProgram]) {
