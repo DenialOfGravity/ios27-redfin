@@ -493,7 +493,7 @@ apfs_fs_stat(struct apfs_wvol *v, uint64_t id, struct apfs_fs_inode *o)
 	o->internal_flags = IV(&i)->internal_flags;
 	o->size = i.has_ds ? i.ds.size : 0;
 	o->alloced = i.has_ds ? i.ds.alloced_size : 0;
-	o->sparse = i.sparse;
+	o->sparse = i.sparse <= o->alloced ? i.sparse : o->alloced;
 	if (i.has_name) {
 		memcpy(o->name, i.name, sizeof(o->name));
 	}

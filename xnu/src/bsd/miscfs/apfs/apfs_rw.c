@@ -419,8 +419,11 @@ static int rw_push_cb(vnode_t vp, void *arg);
  * the lock is let go of meanwhile.
  */
 static int
-rw_may_change(struct apfs_rwmount *rm, uint64_t blocks)
+rw_may_change_ex(struct apfs_rwmount *rm, uint64_t blocks, bool *committed)
 {
+	if (committed != NULL) {
+		*committed = false;
+	}
 	if (rm->rm_broken) {
 		return EROFS;
 	}
@@ -429,6 +432,9 @@ rw_may_change(struct apfs_rwmount *rm, uint64_t blocks)
 		const char *site = rm->rm_hold_site;
 		int error;
 
+		if (committed != NULL) {
+			*committed = true;
+		}
 		rw_unlock(rm);
 		error = rw_commit(rm, false);
 		rw_lock_at(rm, site);
@@ -443,6 +449,12 @@ rw_may_change(struct apfs_rwmount *rm, uint64_t blocks)
 		}
 	}
 	return 0;
+}
+
+static int
+rw_may_change(struct apfs_rwmount *rm, uint64_t blocks)
+{
+	return rw_may_change_ex(rm, blocks, NULL);
 }
 
 /*
@@ -1137,14 +1149,32 @@ rw_clone_node(vnode_t svp, vnode_t dvp, struct componentname *cnp, struct vnode_
 		(void)ubc_msync(svp, 0, ubc_getsize(svp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
 	}
 	if (src->n_type == VLNK) {
-		target = kalloc_data(MAXPATHLEN, Z_WAITOK | Z_NOFAIL);
+		target = kalloc_data(MAXPATHLEN, Z_WAITOK);
+		if (target == NULL) {
+			return ENOMEM;
+		}
 	}
 	rw_lock(rm);
 	if ((error = rw_may_change(rm, 0)) != 0 || (error = apfs_fs_stat(&rm->rm_v, src->n_id, &st)) != 0) {
 		goto out;
 	}
-	if (src->n_type == VREG && (error = rw_may_change(rm, (st.alloced - st.sparse) / 4096)) != 0) {
-		goto out;
+	if (src->n_type == VREG) {
+		uint64_t need = st.alloced > st.sparse ? (st.alloced - st.sparse) / 4096 : 0;
+		bool committed = false;
+
+		if ((error = rw_may_change_ex(rm, need, &committed)) != 0) {
+			goto out;
+		}
+		if (committed) {
+			if ((error = apfs_fs_stat(&rm->rm_v, src->n_id, &st)) != 0) {
+				goto out;
+			}
+			uint64_t need2 = st.alloced > st.sparse ? (st.alloced - st.sparse) / 4096 : 0;
+			if (need2 > need && apfs_w_space(&rm->rm_w) < APFS_RW_RESERVE + need2) {
+				error = ENOSPC;
+				goto out;
+			}
+		}
 	}
 	if (target != NULL && (error = apfs_fs_readlink(&rm->rm_v, src->n_id, target, MAXPATHLEN - 1, &tlen)) != 0) {
 		goto out;
