@@ -3,12 +3,17 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## todo (11)
+## paused (1)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
+| [GPU-13](GPU-13.md) | Dual-ring A620 GPU preemption / priority ring for backboardd vs background/app IBs | unassigned | tier 2 of 4 | 5/5 (prevents 16 ms `MercuryPosterExt` and 40–55 ms `SpringBoard`/app IBs from blocking `backboardd` display flips on the single A6xx ring, directly cutting `swap->latch` spikes and 4+ vsync hitches) / 4/5 | heavy (kernel GPU ring/preemption bring-up via `pa27 cycle`, `transition-bench.py` A/B, stress tests) | no | DSP-03, GPU-07 |
+
+## todo (10)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [DSP-04](DSP-04.md) | Profile and cut SpringBoard CPU frame budget and app->backboardd wake latency during interactive swipes | unassigned | tier 2 of 4 | 4/5 (targets the CPU half of UI sluggishness: `SpringBoard` burning 49% of a core on little A55s during swipes, `app->bb msg -> bb wake` as the #1 per-frame gap 147×, and `touch -> app wake` p90 86.7 ms) / 3/5 | heavy (`pa27 trace`, `sweet-cpu.py`, `tsample` + `a2s`, `sweet-prof.py`, `transition-bench.py` A/B) | yes (hands-on confirmation of snappier swipe/touch responsiveness) | DSP-03, DSP-05 (idle baseline: telemetry panic, locationd spin, dasd/kernel_task, APFS) |
-| [GPU-13](GPU-13.md) | Dual-ring A620 GPU preemption / priority ring for backboardd vs background/app IBs | unassigned | tier 2 of 4 | 5/5 (prevents 16 ms `MercuryPosterExt` and 40–55 ms `SpringBoard`/app IBs from blocking `backboardd` display flips on the single A6xx ring, directly cutting `swap->latch` spikes and 4+ vsync hitches) / 4/5 | heavy (kernel GPU ring/preemption bring-up via `pa27 cycle`, `transition-bench.py` A/B, stress tests) | no | DSP-03, GPU-07 |
 | [GPU-15](GPU-15.md) | Optimize SpringBoard Lock Screen RenderBox passes: cold RGBA16Float fbRead GMEM, 2-byte R16Float GMEM, and uber_vertex specialization | unassigned | tier 2 of 4 | 3/5 (cuts the remaining 16.02 ms / 8.09 ms-worst-CB `SpringBoard` Lock Screen RenderBox clock update and eliminates cold-digit `sysmem` `fbRead` overdraw stalls) / 3/5 | medium (`pa27 framecap --proc SpringBoard --commit --wait 65`, `transition-bench.py` A/B, UBWC-off `pa27 shot`) | no | GPU-14 |
 | [GPU-16](GPU-16.md) | UBWC GMEM ceiling test: GMEM-compatible cull/DCE and memoryless color1 isolation | unassigned | tier 2 of 4 | 3/5 (definitive ceiling test for whether 24-tile binned UBWC GMEM can beat the 7.2 ms post-cull sysmem Control Centre 80-draw / 27-fbRead pass once culling and color1 inflation are removed) / 3/5 | medium (`pa27 framecap` A/B on Control Centre, UBWC-off `pa27 shot`, and 5-round `transition-bench.py` if GMEM wins) | no | GPU-12 |
 | [GPU-17](GPU-17.md) | Optimize ALU-bound Vfx* CoreAnimation fragment shaders (TimgBvcmA3Xhfs_Ialp and TdkfBvcmA3Xhfs_*) | unassigned | tier 2 of 4 | 4/5 (targets the largest remaining ALU-bound fragment shaders in Control Centre's 80-draw pass — 59–72% ALU-bound overall, with `TimgBvcmA3Xhfs_Ialp` at 85% ALU and `TdkfBvcmA3Xhfs_*` vibrancy shaders at 86–176% ALU) / 4/5 | medium (host `ir3sweep` + `stagedis` iteration first, then `hmesa`/`hmetal-mesa` deploy, `pa27 framecap` A/B, 5-round `transition-bench.py` A/B, and UBWC-off `pa27 shot`) | no | GPU-14, GPU-11, GPU-12 |

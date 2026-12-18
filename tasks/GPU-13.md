@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/GPU-13` (worktree `~/wt27/GPU-13`) |
 | Priority | tier 2 of 4 |
@@ -46,3 +46,4 @@ Enable A620 dual-ring priority scheduling (with hardware preemption where suppor
 
 ## Result log
 - 2026-12-18 04:06 GPU-13/gemini [r27-104 (C84512B8)]: Starting GPU-13 (A620 dual-ring preemption). Read learnings: perf L1-L17 (L2, L5, L6, L10, L11, L13, L17), display L2-L8, hmetal L1-L24, ios16/gpu L1-L18. Next: verify A620 preemption register map & SQE support, implement dual-ring + kill-switch sysctl in sweet_a6xx/sweet_gpu, RAM-boot verify.
+- 2026-12-18 05:17 GPU-13/gemini [r27-110 (6BD0DF42)]: READY FOR OWNER TEST (verified driver + userland on r27-110 6BD0DF42, task/GPU-13 6d1fa29ac3; polish bcbf41f8d0 built at builds/xnu/task_GPU-13-bcbf41f8d0 filtering SQE 0xfadebac* save markers out of preempt_errs, unbooted—first GPU-17 image will boot it). 3,869 CP_SW switches (1,567 busy R1->R0, avg 457-495us), 13,192 R0 / 1,133 R1 submits, 16/16 GMU slumber/wakes, 0 SMMU faults, 0 hangs/resets, 0 crashes. Same-boot 5-round transition-bench.py A/B on r27-110: preempt=0 pace=66 (hitch3+ 21.0%, 4+ 216, worst 98.1ms, p95max 77.8ms, swap->latch avg 14.8 / max 62.1ms, 4385 frames) vs preempt=2 pace=66 (hitch3+ 18.9% -2.1pp, 4+ 213, worst 98.5ms, p95max 89.0ms, swap->latch avg 14.3 / max 65.6ms, 4597 frames) vs preempt=2 pace=0 (hitch3+ 19.3% -1.7pp, 4+ 195 -9.7%, worst 89.2ms, p95max 55.7ms -22.1ms, swap->latch avg 14.3 / max 50.5ms -11.6ms, 4575 frames, MercuryPosterExt +84% submits). OWNER TEST RECOMMENDATION: test kern.sweet_gpu_preempt=2 with default kern.sweet_bg_gpu_pace_ms=66 and with pace=0 across Lock/Home/NC/CC + Maps/Safari for any GMEM save/restore visual artifacts. DEFAULT: keep kern.sweet_gpu_preempt=0 by default until owner visual sign-off (then flip default to 2 and revisit pace=0).
