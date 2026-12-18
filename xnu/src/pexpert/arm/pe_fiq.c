@@ -82,11 +82,38 @@ find_gicr_pe_base()
 #define SWEET_SPI_MAX           1020
 
 static struct { void (*fn)(void *arg); void *arg; } sweet_spi[SWEET_SPI_MAX];
+static uint32_t _Atomic sweet_spi_lock;
+
+static bool
+sweet_spi_lock_irqsave(void)
+{
+	bool ie = ml_set_interrupts_enabled(FALSE);
+	while (!os_atomic_cmpxchg(&sweet_spi_lock, 0u, 1u, acquire)) {
+		__builtin_arm_yield();
+	}
+	return ie;
+}
+
+static void
+sweet_spi_unlock_irqrestore(bool ie)
+{
+	os_atomic_store(&sweet_spi_lock, 0u, release);
+	ml_set_interrupts_enabled(ie);
+}
 
 static void
 sweet_gicd_rwp(void)
 {
-	while (gicd_read32(GICD_CTLR) & GICD_CTLR_RWP) {}
+	for (uint32_t i = 0; i < 1000000u; i++) {
+		if (!(gicd_read32(GICD_CTLR) & GICD_CTLR_RWP)) {
+			return;
+		}
+		__builtin_arm_yield();
+	}
+	static uint32_t _Atomic rwp_logged;
+	if (!os_atomic_cmpxchg(&rwp_logged, 0u, 1u, relaxed)) {
+		kprintf("SWEET GIC: GICD_CTLR_RWP timeout\n");
+	}
 }
 
 bool sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg);
@@ -101,6 +128,7 @@ sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg)
 	if (intid < 32 || intid >= SWEET_SPI_MAX || fn == NULL || gicd_base == 0)
 		return false;
 	uint64_t mpidr = __builtin_arm_rsr64("MPIDR_EL1") & 0xFF00FFFFFFULL;
+	bool ie = sweet_spi_lock_irqsave();
 	gicd_write32(GICD_ICENABLER(intid / 32), 1u << (intid % 32));
 	sweet_gicd_rwp();
 	sweet_spi[intid].arg = arg;
@@ -112,6 +140,7 @@ sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg)
 	*(volatile uint64_t *)(gicd_base + GICD_IROUTER(intid)) = mpidr;
 	gicd_write32(GICD_ISENABLER(intid / 32), 1u << (intid % 32));
 	sweet_gicd_rwp();
+	sweet_spi_unlock_irqrestore(ie);
 	kprintf("SWEET GIC: SPI intid %u (%s) attached, routed to MPIDR 0x%llx\n", intid, edge ? "edge" : "level", mpidr);
 	return true;
 }

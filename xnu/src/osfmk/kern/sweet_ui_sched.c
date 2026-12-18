@@ -145,11 +145,17 @@ sweet_ui_choose_processor(processor_set_t pset, processor_t *hint, thread_t thre
 	int other = c == 0 ? 1 : 2;
 	bool tagged_busy = false;
 	int pri = thread->sched_pri;
-	if (pri < sweet_ui_pri_lo[c]) {
-		sweet_ui_pri_lo[c] = pri;
+	for (int old = os_atomic_load(&sweet_ui_pri_lo[c], relaxed); pri < old; ) {
+		if (os_atomic_cmpxchg(&sweet_ui_pri_lo[c], old, pri, relaxed)) {
+			break;
+		}
+		old = os_atomic_load(&sweet_ui_pri_lo[c], relaxed);
 	}
-	if (pri > sweet_ui_pri_hi[c]) {
-		sweet_ui_pri_hi[c] = pri;
+	for (int old = os_atomic_load(&sweet_ui_pri_hi[c], relaxed); pri > old; ) {
+		if (os_atomic_cmpxchg(&sweet_ui_pri_hi[c], old, pri, relaxed)) {
+			break;
+		}
+		old = os_atomic_load(&sweet_ui_pri_hi[c], relaxed);
 	}
 	for (int k = 0; k < 2; k++) {
 		int i = (mode & 4) ? (c == 0 ? 6 + k : 7 - k) : (7 - k);
@@ -191,17 +197,17 @@ sweet_ui_choose_processor(processor_set_t pset, processor_t *hint, thread_t thre
 	}
 	if (idle != PROCESSOR_NULL) {
 		*hint = idle;
-		sweet_ui_st_idle++;
-		sweet_ui_st_cls[c][idle->cpu_id == 6 ? 0 : 1]++;
+		os_atomic_inc(&sweet_ui_st_idle, relaxed);
+		os_atomic_inc(&sweet_ui_st_cls[c][idle->cpu_id == 6 ? 0 : 1], relaxed);
 		return PROCESSOR_NULL;
 	}
 	if (low != PROCESSOR_NULL) {
-		sweet_ui_st_preempt++;
-		sweet_ui_st_cls[c][low->cpu_id == 6 ? 2 : 3]++;
+		os_atomic_inc(&sweet_ui_st_preempt, relaxed);
+		os_atomic_inc(&sweet_ui_st_cls[c][low->cpu_id == 6 ? 2 : 3], relaxed);
 		return low;
 	}
-	sweet_ui_st_fallback++;
-	sweet_ui_st_cls[c][tagged_busy ? 4 : 5]++;
+	os_atomic_inc(&sweet_ui_st_fallback, relaxed);
+	os_atomic_inc(&sweet_ui_st_cls[c][tagged_busy ? 4 : 5], relaxed);
 	return PROCESSOR_NULL;
 }
 
@@ -506,12 +512,18 @@ sweet_rebal_idle_pull(processor_t processor)
 	if (b < 0 || b > 1) {
 		return;
 	}
-	if (sweet_rebal_abs_2ms == 0) {
-		nanoseconds_to_absolutetime(200 * NSEC_PER_USEC, &sweet_rebal_abs_200us);
-		nanoseconds_to_absolutetime(2 * NSEC_PER_MSEC, &sweet_rebal_abs_2ms);
+	uint64_t abs_2ms = os_atomic_load(&sweet_rebal_abs_2ms, acquire);
+	if (abs_2ms == 0) {
+		uint64_t t200, t2m;
+		nanoseconds_to_absolutetime(200 * NSEC_PER_USEC, &t200);
+		nanoseconds_to_absolutetime(2 * NSEC_PER_MSEC, &t2m);
+		os_atomic_store(&sweet_rebal_abs_200us, t200, relaxed);
+		os_atomic_store(&sweet_rebal_abs_2ms, t2m, release);
+		abs_2ms = t2m;
 	}
+	uint64_t abs_200us = os_atomic_load(&sweet_rebal_abs_200us, relaxed);
 	uint64_t now = mach_absolute_time();
-	if (sweet_rebal_pull_tgt[b] != 0 && now - sweet_rebal_pull_at[b] < sweet_rebal_abs_2ms) {
+	if (sweet_rebal_pull_tgt[b] != 0 && now - sweet_rebal_pull_at[b] < abs_2ms) {
 		return;                                 /* one pull in flight per big core (unlocked peek) */
 	}
 	int mode = os_atomic_load(&sweet_ui_bigcore, relaxed);
@@ -528,7 +540,7 @@ sweet_rebal_idle_pull(processor_t processor)
 	processor_set_t pset = processor->processor_set;
 	processor_t q = PROCESSOR_NULL, q_ui = PROCESSOR_NULL, q_app = PROCESSOR_NULL;
 	sched_ipi_type_t ipi = SCHED_IPI_NONE;
-	uint64_t app_thresh = sweet_rebal_abs_200us;
+	uint64_t app_thresh = abs_200us;
 	if (mode & 512) {
 		int app_us = os_atomic_load(&sweet_ui_app_pull_us, relaxed);
 		if (app_us > 0) {
@@ -538,7 +550,7 @@ sweet_rebal_idle_pull(processor_t processor)
 	pset_lock(pset);
 	if (processor->state == PROCESSOR_IDLE && processor->is_recommended) {
 		if (sweet_rebal_pull_tgt[b] != 0) {
-			if (now - sweet_rebal_pull_at[b] < sweet_rebal_abs_2ms) {
+			if (now - sweet_rebal_pull_at[b] < abs_2ms) {
 				goto out;
 			}
 			bit_clear(sweet_rebal_pull_mask, sweet_rebal_pull_tgt[b] - 1);  /* expired: never taken */
@@ -553,7 +565,7 @@ sweet_rebal_idle_pull(processor_t processor)
 			    bit_test(sweet_rebal_pull_mask, i) || p->last_dispatch > now) {
 				continue;
 			}
-			uint64_t thresh = (cls == 3) ? app_thresh : sweet_rebal_abs_200us;
+			uint64_t thresh = (cls == 3) ? app_thresh : abs_200us;
 			if (now - p->last_dispatch < thresh) {
 				continue;
 			}
@@ -609,7 +621,7 @@ uint64_t sweet_cpu_idle_abs(int cpu);
 uint64_t
 sweet_cpu_idle_abs(int cpu)
 {
-	if (cpu < 0 || cpu >= MAX_SCHED_CPUS || processor_array[cpu] == PROCESSOR_NULL) {
+	if (cpu < 0 || cpu >= MAX_CPUS || processor_array[cpu] == PROCESSOR_NULL) {
 		return 0;
 	}
 	struct recount_usage usage = { 0 };
@@ -631,8 +643,9 @@ sweet_ui_bigcore_log(void)
 			ms[c][b] /= NSEC_PER_MSEC;
 		}
 	}
-	uint32_t pi = sweet_ui_st_idle, pp = sweet_ui_st_preempt, pf = sweet_ui_st_fallback;
-	sweet_ui_st_idle = sweet_ui_st_preempt = sweet_ui_st_fallback = 0;
+	uint32_t pi = os_atomic_xchg(&sweet_ui_st_idle, 0, relaxed);
+	uint32_t pp = os_atomic_xchg(&sweet_ui_st_preempt, 0, relaxed);
+	uint32_t pf = os_atomic_xchg(&sweet_ui_st_fallback, 0, relaxed);
 	{
 		uint64_t am[3], amt = 0;
 		uint32_t ast[6];
@@ -644,9 +657,8 @@ sweet_ui_bigcore_log(void)
 		for (int k = 0; k < 6; k++) {
 			ast[k] = os_atomic_xchg(&sweet_ui_st_cls[2][k], 0, relaxed);
 		}
-		int alo = sweet_ui_pri_lo[2], ahi = sweet_ui_pri_hi[2];
-		sweet_ui_pri_lo[2] = 255;
-		sweet_ui_pri_hi[2] = 0;
+		int alo = os_atomic_xchg(&sweet_ui_pri_lo[2], 255, relaxed);
+		int ahi = os_atomic_xchg(&sweet_ui_pri_hi[2], 0, relaxed);
 		uint32_t tg = os_atomic_xchg(&sweet_ui_am_tag, 0, relaxed), ut = os_atomic_xchg(&sweet_ui_am_untag, 0, relaxed);
 		os_atomic_store(&sweet_ui_am_printed, 0, relaxed);
 		if (((sweet_ui_bigcore & 64) && amt + ast[0] + ast[1] + ast[2] + ast[3] + ast[4] + ast[5] != 0) || tg + ut != 0) {
@@ -672,10 +684,8 @@ sweet_ui_bigcore_log(void)
 		for (int k = 0; k < 6; k++) {
 			st[c][k] = os_atomic_xchg(&sweet_ui_st_cls[c][k], 0, relaxed);
 		}
-		lo[c] = sweet_ui_pri_lo[c];
-		hi[c] = sweet_ui_pri_hi[c];
-		sweet_ui_pri_lo[c] = 255;
-		sweet_ui_pri_hi[c] = 0;
+		lo[c] = os_atomic_xchg(&sweet_ui_pri_lo[c], 255, relaxed);
+		hi[c] = os_atomic_xchg(&sweet_ui_pri_hi[c], 0, relaxed);
 	}
 	printf("SWEET UI: bigcore2 5s: ms gold/prime/little: display %llu/%llu/%llu render-server %llu/%llu/%llu | display: idle "
 	    "6:%u 7:%u preempt 6:%u 7:%u fallback tagged %u busy %u pri %d-%d | render-server: idle 6:%u 7:%u preempt 6:%u 7:%u "
@@ -703,6 +713,7 @@ volatile uint64_t sweet_pace_tick_abs;
 static uint64_t sweet_pace_acc[3][5];           /* run big, run little, wait big, wait little, runs */
 static volatile uint64_t sweet_pace_wake_tick, sweet_pace_wake_on;
 static volatile uint32_t sweet_pace_wake_cpu;
+static uint32_t _Atomic sweet_pace_wake_seq;
 
 void sweet_pace_account(thread_t thread, processor_t processor);
 void
@@ -726,11 +737,17 @@ sweet_pace_account(thread_t thread, processor_t processor)
 	}
 	os_atomic_inc(&sweet_pace_acc[c][4], relaxed);
 	if (c == 0) {
-		uint64_t tk = sweet_pace_tick_abs;
-		if (tk != 0 && ep >= tk && sweet_pace_wake_tick != tk) {
-			sweet_pace_wake_on = ep;
-			sweet_pace_wake_cpu = processor->cpu_id;
-			sweet_pace_wake_tick = tk;
+		uint64_t tk = os_atomic_load(&sweet_pace_tick_abs, relaxed);
+		if (tk != 0 && ep >= tk && os_atomic_load(&sweet_pace_wake_tick, relaxed) != tk) {
+			uint32_t seq = os_atomic_load(&sweet_pace_wake_seq, relaxed);
+			if ((seq & 1u) == 0 && os_atomic_cmpxchg(&sweet_pace_wake_seq, seq, seq + 1u, acquire)) {
+				if (os_atomic_load(&sweet_pace_wake_tick, relaxed) != tk) {
+					sweet_pace_wake_on = ep;
+					sweet_pace_wake_cpu = processor->cpu_id;
+					sweet_pace_wake_tick = tk;
+				}
+				os_atomic_store(&sweet_pace_wake_seq, seq + 2u, release);
+			}
 		}
 	}
 }
@@ -762,9 +779,25 @@ void sweet_pace_wake_read(uint64_t *tick, uint64_t *on, uint32_t *cpu);
 void
 sweet_pace_wake_read(uint64_t *tick, uint64_t *on, uint32_t *cpu)
 {
-	*on = sweet_pace_wake_on;
-	*cpu = sweet_pace_wake_cpu;
-	*tick = sweet_pace_wake_tick;
+	uint64_t tk = 0, w_on = 0;
+	uint32_t w_cpu = 0;
+	for (int tries = 0; tries < 16; tries++) {
+		uint32_t s1 = os_atomic_load(&sweet_pace_wake_seq, acquire);
+		if (s1 & 1u) {
+			__builtin_arm_yield();
+			continue;
+		}
+		w_on = sweet_pace_wake_on;
+		w_cpu = sweet_pace_wake_cpu;
+		tk = sweet_pace_wake_tick;
+		os_atomic_thread_fence(acquire);
+		if (os_atomic_load(&sweet_pace_wake_seq, relaxed) == s1) {
+			break;
+		}
+	}
+	*on = w_on;
+	*cpu = w_cpu;
+	*tick = tk;
 }
 
 /* SpringBoard's main thread (the task's first thread); consumes the task reference; returns its tid (0 = none) */

@@ -301,6 +301,7 @@ static uint8_t ufs_lun_ovr;             /* nonzero: UPIU LUN of the next command
 static bool ufs_quiet;                  /* no "failed" line (RPMB: CHECK CONDITION is an answer, not an error) */
 static uint8_t ufs_last_status;         /* SCSI status of the last command, 0xff = none (OCS error, timeout) */
 static uint8_t ufs_last_sense[18];
+static uint32_t _Atomic ufs_dma_inflight;
 
 static int
 ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
@@ -308,8 +309,10 @@ ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 	struct utrd *utrd = (struct utrd *)(su.dma + DMA_UTRL);
 	struct ucd *ucd = (struct ucd *)(su.dma + DMA_UCD);
 	uint64_t ucd_pa = su.dma_pa + DMA_UCD, bounce_pa = su.dma_pa + DMA_BOUNCE;
+	int ret = 0;
 
 	assert(len <= BOUNCE_SIZE);
+	os_atomic_inc(&ufs_dma_inflight, acq_rel);
 	bzero(utrd, sizeof(*utrd));
 	bzero(ucd, sizeof(*ucd));
 
@@ -365,7 +368,8 @@ ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 	if (ufs_sim_fail && sweet_ufs_recover >= 1) {
 		ufs_sim_fail--;
 		printf("SWEET UFS: command 0x%02x: simulated timeout (kern.sweet_ufs_recover_test), not sent\n", cdb[0]);
-		return ETIMEDOUT;
+		ret = ETIMEDOUT;
+		goto out;
 	}
 	ufs_wr(REG_UTRLDBR, 1);
 	uint64_t deadline;
@@ -401,7 +405,8 @@ ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 				}
 				ufs_wr(REG_IS, ufs_rd(REG_IS));
 			}
-			return ETIMEDOUT;
+			ret = ETIMEDOUT;
+			goto out;
 		}
 		if (sleepable && now >= spin_until) {
 			uint64_t wake = now + MIN(sleep_interval, deadline - now);
@@ -444,17 +449,21 @@ ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 			}
 		}
 		if (ufs_quiet) {
-			return EIO;
+			ret = EIO;
+			goto out;
 		}
 		printf("SWEET UFS: command 0x%02x failed: ocs 0x%x upiu 0x%x response 0x%x status 0x%x\n",
 		    cdb[0], ocs, ucd->resp[0], ucd->resp[6], ucd->resp[7]);
 		if (sweet_ufs_recover >= 1) {
 			ufs_diag("failed", cdb[0]);
 		}
-		return EIO;
+		ret = EIO;
+		goto out;
 	}
 	ufs_last_status = 0;
-	return 0;
+out:
+	os_atomic_dec(&ufs_dma_inflight, acq_rel);
+	return ret;
 }
 
 /*
@@ -628,6 +637,8 @@ ufs_nop(void)
 	struct ucd *ucd = (struct ucd *)(su.dma + DMA_UCD);
 	uint64_t ucd_pa = su.dma_pa + DMA_UCD;
 
+	int ret = EIO;
+	os_atomic_inc(&ufs_dma_inflight, acq_rel);
 	for (int t = 0; t < 10; t++) {
 		bzero(utrd, sizeof(*utrd));
 		bzero(ucd, offsetof(struct ucd, prdt));
@@ -657,10 +668,12 @@ ufs_nop(void)
 		dma_sync(DMA_UTRL, sizeof(*utrd));
 		dma_sync(DMA_UCD + offsetof(struct ucd, resp), 32);
 		if ((utrd->dw2 & 0xff) == 0 && ucd->resp[0] == 0x20 && ucd->resp[6] == 0) {
-			return 0;
+			ret = 0;
+			break;
 		}
 	}
-	return EIO;
+	os_atomic_dec(&ufs_dma_inflight, acq_rel);
+	return ret;
 }
 
 /* sweet_ufs_lock held: Linux ufshcd_reset_and_restore without the device reset */
@@ -851,7 +864,9 @@ ufs_query_read_desc(uint8_t idn, uint8_t index, uint8_t *out, unsigned outlen)
 	struct utrd *utrd = (struct utrd *)(su.dma + DMA_UTRL);
 	struct ucd *ucd = (struct ucd *)(su.dma + DMA_UCD);
 	uint64_t ucd_pa = su.dma_pa + DMA_UCD;
+	int ret;
 
+	os_atomic_inc(&ufs_dma_inflight, acq_rel);
 	bzero(utrd, sizeof(*utrd));
 	bzero(ucd, offsetof(struct ucd, prdt));
 	ucd->cmd[0] = 0x16;                     /* QUERY REQUEST UPIU */
@@ -882,7 +897,8 @@ ufs_query_read_desc(uint8_t idn, uint8_t index, uint8_t *out, unsigned outlen)
 			}
 			ufs_wr(REG_IS, ufs_rd(REG_IS));
 			printf("SWEET RPMB: query idn %u index 0x%x timed out\n", idn, index);
-			return -ETIMEDOUT;
+			ret = -ETIMEDOUT;
+			goto out;
 		}
 		delay(1);
 	}
@@ -894,12 +910,16 @@ ufs_query_read_desc(uint8_t idn, uint8_t index, uint8_t *out, unsigned outlen)
 	if (ocs || ucd->resp[0] != 0x36 || ucd->resp[6]) {
 		printf("SWEET RPMB: query idn %u index 0x%x failed: ocs 0x%x upiu 0x%x response 0x%x\n",
 		    idn, index, ocs, ucd->resp[0], ucd->resp[6]);
-		return -EIO;
+		ret = -EIO;
+		goto out;
 	}
 	unsigned dsl = (unsigned)ucd->resp[10] << 8 | ucd->resp[11];
 	dsl = MIN(dsl, 512u - 32u);
 	memcpy(out, &ucd->resp[32], MIN(dsl, outlen));
-	return (int)dsl;
+	ret = (int)dsl;
+out:
+	os_atomic_dec(&ufs_dma_inflight, acq_rel);
+	return ret;
 }
 
 static void
@@ -2336,7 +2356,23 @@ ufs_async_start(void)
 	    ufs_q_running ? "on" : "off", sweet_ufs_async, pri);
 }
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_ufs_async, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ufs_async, 0,
+static int
+sysctl_sweet_ufs_async SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = os_atomic_load(&sweet_ufs_async, relaxed);
+	int err = sysctl_handle_int(oidp, &val, 0, req);
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		if (val < 0 || val > 3) {
+			return EINVAL;
+		}
+		os_atomic_store(&sweet_ufs_async, val, relaxed);
+	}
+	return err;
+}
+
+SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_async, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_ufs_async, "I",
     "FS-04: B_ASYNC requests served by the driver worker: 1 reads, 2 writes, 0 none");
 
 static int
@@ -3163,11 +3199,21 @@ sweet_ufs_crash_flush(const char *reason)
 	if (!os_atomic_cmpxchg(&sweet_crash_busy, 0u, 1u, acquire)) {
 		return;
 	}
-	/* Wait up to 200 ms for any in-flight UFS transfer without sleeping or locking */
-	for (int i = 0; i < 2000 && (ufs_rd(REG_UTRLDBR) != 0); i++) {
+	bool locked = lck_mtx_try_lock(&sweet_ufs_lock);
+	/* Wait up to 200 ms to acquire sweet_ufs_lock and let in-flight UFS DMA settle. */
+	for (int i = 0; i < 2000; i++) {
+		if (!locked) {
+			locked = lck_mtx_try_lock(&sweet_ufs_lock);
+		}
+		if (locked && os_atomic_load(&ufs_dma_inflight, acquire) == 0 && ufs_rd(REG_UTRLDBR) == 0) {
+			break;
+		}
 		delay(100);
 	}
-	if (ufs_rd(REG_UTRLDBR) != 0) {
+	if (os_atomic_load(&ufs_dma_inflight, acquire) != 0 || ufs_rd(REG_UTRLDBR) != 0) {
+		if (locked) {
+			lck_mtx_unlock(&sweet_ufs_lock);
+		}
 		os_atomic_store(&sweet_crash_busy, 0u, release);
 		return;
 	}
@@ -3197,6 +3243,9 @@ sweet_ufs_crash_flush(const char *reason)
 	uint64_t lba = sweet_crash_lba();
 	if (ufs_write_blocks(lba, SWEET_CRASH_BLOCKS, UFS_W_LOG) == 0) {
 		(void)ufs_sync_cache();
+	}
+	if (locked) {
+		lck_mtx_unlock(&sweet_ufs_lock);
 	}
 	os_atomic_store(&sweet_crash_busy, 0u, release);
 }

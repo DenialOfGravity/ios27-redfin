@@ -139,31 +139,45 @@ swp_ms(void)
 int
 sweet_wake_top_fmt(char *buf, size_t len)
 {
-	static uint8_t used[SWP_N];
+	uint8_t used[SWP_N];
 	uint32_t tot[3] = { 0, 0, 0 }, entries = 0;
-	int n;
+	int n, w;
 
+	if (len == 0) {
+		return 0;
+	}
 	bzero(used, sizeof(used));
 	for (unsigned i = 0; i < SWP_N; i++) {
-		if (swp_tab[i].key && swp_tab[i].ready) {
+		struct swp_ent *e = &swp_tab[i];
+		if (os_atomic_load(&e->ready, acquire) && os_atomic_load(&e->key, relaxed)) {
 			entries++;
 			for (unsigned c = 0; c < 3; c++) {
-				tot[c] += swp_tab[i].n[c];
+				tot[c] += os_atomic_load(&e->n[c], relaxed);
 			}
 		}
 	}
-	n = snprintf(buf, len, "prof %d ms %llu slide 0x%lx entries %u overflow %u nokey %u total awakened %u timedout %u other %u\n"
+	w = snprintf(buf, len, "prof %d ms %llu slide 0x%lx entries %u overflow %u nokey %u total awakened %u timedout %u other %u\n"
 	    "# event cont awakened timedout other tid bt(5, caller-most last)\n",
 	    sweet_wake_prof, swp_ms(), (unsigned long)vm_kernel_slide, entries, swp_overflow, swp_nokey, tot[0], tot[1], tot[2]);
-	for (unsigned r = 0; r < 32 && n > 0 && (size_t)n < len - 200; r++) {
+	if (w < 0) {
+		return 0;
+	}
+	if ((size_t)w >= len) {
+		return (int)(len - 1);
+	}
+	n = w;
+	for (unsigned r = 0; r < 32 && (size_t)n < len - 1; r++) {
 		unsigned best = SWP_N;
 		uint64_t bestn = 0;
 		for (unsigned i = 0; i < SWP_N; i++) {
 			struct swp_ent *e = &swp_tab[i];
-			uint64_t t = (uint64_t)e->n[0] + e->n[1] + e->n[2];
-			if (!used[i] && e->key && e->ready && t > bestn) {
-				best = i;
-				bestn = t;
+			if (!used[i] && os_atomic_load(&e->ready, acquire) && os_atomic_load(&e->key, relaxed)) {
+				uint64_t t = (uint64_t)os_atomic_load(&e->n[0], relaxed) +
+				    os_atomic_load(&e->n[1], relaxed) + os_atomic_load(&e->n[2], relaxed);
+				if (t > bestn) {
+					best = i;
+					bestn = t;
+				}
 			}
 		}
 		if (best == SWP_N) {
@@ -171,9 +185,21 @@ sweet_wake_top_fmt(char *buf, size_t len)
 		}
 		used[best] = 1;
 		struct swp_ent *e = &swp_tab[best];
-		n += snprintf(buf + n, len - n, "0x%llx 0x%llx %u %u %u %llu 0x%lx,0x%lx,0x%lx,0x%lx,0x%lx\n", e->ev, e->cont,
-		    e->n[0], e->n[1], e->n[2], e->tid, (unsigned long)e->bt[0], (unsigned long)e->bt[1], (unsigned long)e->bt[2],
+		if (len - (size_t)n < 200) {
+			break;
+		}
+		w = snprintf(buf + n, len - (size_t)n, "0x%llx 0x%llx %u %u %u %llu 0x%lx,0x%lx,0x%lx,0x%lx,0x%lx\n", e->ev, e->cont,
+		    os_atomic_load(&e->n[0], relaxed), os_atomic_load(&e->n[1], relaxed), os_atomic_load(&e->n[2], relaxed),
+		    e->tid, (unsigned long)e->bt[0], (unsigned long)e->bt[1], (unsigned long)e->bt[2],
 		    (unsigned long)e->bt[3], (unsigned long)e->bt[4]);
+		if (w < 0) {
+			break;
+		}
+		if ((size_t)n + (size_t)w >= len) {
+			n = (int)(len - 1);
+			break;
+		}
+		n += w;
 	}
 	return n;
 }
@@ -181,30 +207,52 @@ sweet_wake_top_fmt(char *buf, size_t len)
 int
 sweet_irq_top_fmt(char *buf, size_t len)
 {
-	static uint8_t used[SWEET_IRQ_N];
+	uint8_t used[SWEET_IRQ_N];
 	uint64_t total = 0;
-	int n;
+	int n, w;
 
+	if (len == 0) {
+		return 0;
+	}
 	bzero(used, sizeof(used));
 	for (unsigned i = 0; i < SWEET_IRQ_N; i++) {
-		total += sweet_irq_cnt[i];
+		total += os_atomic_load(&sweet_irq_cnt[i], relaxed);
 	}
-	n = snprintf(buf, len, "prof %d ms %llu total %llu (vtimer %u, IPIs: INTID < 16)\n# intid count\n", sweet_wake_prof,
+	w = snprintf(buf, len, "prof %d ms %llu total %llu (vtimer %u, IPIs: INTID < 16)\n# intid count\n", sweet_wake_prof,
 	    swp_ms(), total, sweet_vtimer_intid);
-	for (unsigned r = 0; r < 24 && n > 0 && (size_t)n < len - 40; r++) {
+	if (w < 0) {
+		return 0;
+	}
+	if ((size_t)w >= len) {
+		return (int)(len - 1);
+	}
+	n = w;
+	for (unsigned r = 0; r < 24 && (size_t)n < len - 1; r++) {
 		unsigned best = SWEET_IRQ_N;
 		uint32_t bestn = 0;
 		for (unsigned i = 0; i < SWEET_IRQ_N; i++) {
-			if (!used[i] && sweet_irq_cnt[i] > bestn) {
+			uint32_t cnt = os_atomic_load(&sweet_irq_cnt[i], relaxed);
+			if (!used[i] && cnt > bestn) {
 				best = i;
-				bestn = sweet_irq_cnt[i];
+				bestn = cnt;
 			}
 		}
 		if (best == SWEET_IRQ_N) {
 			break;
 		}
 		used[best] = 1;
-		n += snprintf(buf + n, len - n, "%u %u\n", best, bestn);
+		if (len - (size_t)n < 40) {
+			break;
+		}
+		w = snprintf(buf + n, len - (size_t)n, "%u %u\n", best, bestn);
+		if (w < 0) {
+			break;
+		}
+		if ((size_t)n + (size_t)w >= len) {
+			n = (int)(len - 1);
+			break;
+		}
+		n += w;
 	}
 	return n;
 }
