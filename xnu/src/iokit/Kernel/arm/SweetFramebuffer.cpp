@@ -3886,7 +3886,7 @@ static uint32_t sweet_virq_te_reset;
 static bool sweet_virq_te_hold;
 
 /*
- * DSP-08 step 5: kern.sweet_frame_info (default 3): IOMobileFramebufferFrameInfo for CoreAnimation. 1 = sel 74 offers
+ * DSP-08 step 5: kern.sweet_frame_info (default 1): IOMobileFramebufferFrameInfo for CoreAnimation. 1 = sel 74 offers
  * the keys below (read once, when backboardd opens the framebuffer), 2 = each direct-scanout latch sends a type-3
  * notification [key mask, swap id, Presentation_time]: CA's frame_info_callback hands Presentation_time to
  * IOMFBDisplay::add_timing, whose shared timings phase-lock CADisplayTimer to the panel (display L10). The key names and
@@ -3894,7 +3894,7 @@ static bool sweet_virq_te_hold;
  * 4 = the frame's TE is the first TE after the flush (else the TE of frame counter flipFrame + 1).
  */
 extern "C" uint32_t sweet_frame_info;
-uint32_t sweet_frame_info = 3;
+uint32_t sweet_frame_info = 1;  /* sends (2) off: r27-142/143 transition-bench hitch3+ ~28 % with them vs ~23 % */
 extern "C" int32_t sweet_frame_info_shift_us;
 int32_t sweet_frame_info_shift_us;      /* Presentation_time this many us earlier (CA's timer phase follows it) */
 static const char *const sweet_fi_keys[] = {
