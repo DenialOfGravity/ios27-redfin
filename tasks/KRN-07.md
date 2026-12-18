@@ -19,8 +19,8 @@
 
 **Scheduler.** The SWEET kernel is built without `__AMP__` (`osfmk/arm/smp.h`: `#define __AMP__ __ARM_AMP__`;
 `__ARM_AMP__` comes with Apple's own SoC targets, and SWEET builds with `-mcpu=cortex-a55`). So XNU sees one homogeneous
-SMP pset with one shared Clutch run queue for all 8 cores (perf L7), although SM7250 has 4x Cortex-A55 (CPU0-3),
-3x A76 (CPU4-6) and 1x A76 prime (CPU7). iOS 27.3 userland expresses where work belongs through QoS, which Apple's
+SMP pset with one shared Clutch run queue for all 8 cores (perf L7), although SM7250 has 6x Cortex-A55 (CPU0-5, "silver"),
+1x A76 "gold" (CPU6) and 1x A76 "prime" (CPU7) (`tools/mkadt.py` cpu nodes). iOS 27.3 userland expresses where work belongs through QoS, which Apple's
 Edge scheduler maps onto E and P clusters. Without that, whichever core asks first takes the next thread, mostly an A55.
 
 Everything since has compensated by hand: `osfmk/kern/sweet_ui_sched.c` (796 lines) tags named UI threads and binds or
@@ -38,7 +38,7 @@ only for flip/latch timing. Whether an interrupt-driven vsync is worth it is an 
 ## Goal
 
 1. A minimal functional prototype: SWEET built with `__AMP__` and the scheduler that goes with it (Edge, or whatever
-   xnu-12377 uses for AMP), E = CPU0-3, P = CPU4-7 (prime folded into P for now), booting `verified`, stable, and
+   xnu-12377 uses for AMP), E = CPU0-5, P = CPU6-7 (gold and prime in one P cluster for now), booting `verified`, stable, and
    placing QoS user-interactive / UI work on P cores with `sweet_ui_sched.c`'s binding off. Then A/B it against main.
 2. A written answer on vsync: where the MDSS vsync / INTF interrupt is, whether XNU can take it
    (`sweet_spi_attach`), and what it would fix given display L7. Prototype only if the answer says it matters.
@@ -59,7 +59,7 @@ only for flip/latch timing. Whether an interrupt-driven vsync is worth it is an 
 
 ## Done when
 
-- **verified (driver):** an AMP kernel boots `verified` with two psets (E: 4 CPUs, P: 4 CPUs), no panic or CRASH lines
+- **verified (driver):** an AMP kernel boots `verified` with two psets (E: CPU0-5, P: CPU6-7), no panic or CRASH lines
   over a 10-min soak, `xnu-diff-audit.py --check` passes.
 - **verified (userland):** UI threads (display, render-server, SpringBoard appmain) land on P cores with the
   `sweet_ui_sched.c` binding rules off; `transition-bench.py` hitch3+ / 4+v equal or better than main.
