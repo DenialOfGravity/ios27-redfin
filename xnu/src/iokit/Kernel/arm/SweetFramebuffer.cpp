@@ -622,7 +622,7 @@ static void sweet_pt_line(void);
 extern "C" uint32_t sweet_pace_trace;
 static void sweet_pt_tick(uint64_t now, bool on);       /* 1114 */
 static void sweet_pt_wait(IOReturn ret);
-static void sweet_virq_tick(uint64_t now, uint64_t period);  /* DSP-08 */
+static void sweet_virq_tick(uint64_t now, uint64_t period, bool panelOn);  /* DSP-08 */
 static void sweet_virq_line(bool powerOff);
 extern "C" uint32_t sweet_vsync_irq;
 
@@ -2374,7 +2374,7 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
 	}
 	IOLockUnlock(fb->fLock);
 	uint64_t count = ++fb->fVsyncCount;
-	sweet_virq_tick(now, fb->fVsyncAbs);   /* DSP-08 */
+	sweet_virq_tick(now, fb->fVsyncAbs, !fb->fPowerOff);     /* DSP-08 */
 	/*
 	 * Fixed-rate ticks: re-arm from the previous deadline before any work.
 	 * Re-arming 16.7 ms after the panel copy made "60 Hz" vsync run at
@@ -3833,7 +3833,9 @@ sweet_fb_vsync_lock(int on)
  * programs RD_PTR_IRQ = INIT_VAL + lines per frame - kern.sweet_vsync_irq_lead us (default 500) of lines, so the panel
  * itself fires at that moment; the IRQ wakes sweet_virq_thread, which runs vsyncFired under the work loop gate and
  * arms the vsync timer 2 frames out as the watchdog (no IRQ for 2 frames: the timer ticks on its prediction until the
- * IRQs return). Panel off / fade / pause stay on the timer.
+ * IRQs return). Panel off / fade / pause stay on the timer; the panel keeps its TE (and the IRQ) going with the display
+ * off (r27-138: +1897 IRQs over a sleep), so the first IRQ tick that finds the timer owning masks the GIC line, and the
+ * first timer tick with the panel on again unmasks it.
  */
 #define MDP_INTF1_TEAR_INTR_EN          0x6e800u
 #define MDP_INTF1_TEAR_INTR_STATUS      0x6e804u
@@ -3858,8 +3860,9 @@ extern "C" uint32_t sweet_vsync_irq_lead;
 uint32_t sweet_vsync_irq_lead = 500;    /* us before TE (kern.sweet_vsync_irq_lead) */
 static uint32_t sweet_virq_thresh;      /* RD_PTR_IRQ mode 1 programmed, 0 = not ours */
 static volatile uint32_t sweet_virq_posted, sweet_virq_taken;
-static bool sweet_virq_thread_on, sweet_virq_in_irq;
-static uint64_t sweet_virq_last_tick, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip, sweet_virq_wd;
+static bool sweet_virq_thread_on, sweet_virq_in_irq, sweet_virq_masked;
+static uint32_t sweet_virq_masks;
+static uint64_t sweet_virq_last_tick, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip;
 static uint32_t sweet_virq_te_reset;
 extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
     thread_t *new_thread);
@@ -3962,7 +3965,11 @@ AppleCLCD::vsyncIrqAction(OSObject *target, void *arg0 __unused, void *arg1 __un
 	IOLockUnlock(fb->fLock);
 	uint64_t now = mach_absolute_time(), per = fb->fVsyncAbs;
 	if (timerOwns || per == 0) {
-		return kIOReturnSuccess;        /* off / fade / pause / idle: the timer's, as before */
+		/* off / fade / pause / idle: the timer's, as before; quiet the line until a timer tick sees the panel on */
+		sweet_spi_mask(SWEET_MDSS_INTID, true);
+		sweet_virq_masked = true;
+		sweet_virq_masks++;
+		return kIOReturnSuccess;
 	}
 	if (sweet_virq_last_tick != 0 && now - sweet_virq_last_tick < per / 2) {
 		sweet_virq_skip++;              /* a fallback timer tick already ran in this frame */
@@ -4020,8 +4027,10 @@ sweet_fb_vsync_irq(int mode)
 		sweet_virq_thresh = 0;
 		sweet_mdp_wr(SWEET_INTF1 + INTF_TEAR_RD_PTR_IRQ, init + 1);     /* as ABL / Linux set it */
 	}
-	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = sweet_virq_wd = 0;
+	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = 0;
 	sweet_virq_te_reset = 0;
+	sweet_virq_masked = false;
+	sweet_virq_masks = 0;
 	if (mode != 0) {
 		sweet_virq_empty_run = 0;
 		sweet_virq_last = 0;
@@ -4052,7 +4061,7 @@ sweet_fb_vsync_irq(int mode)
 
 /* From vsyncFired (workloop): how long after the last panel edge this timer tick ran. */
 static void
-sweet_virq_tick(uint64_t now, uint64_t period)
+sweet_virq_tick(uint64_t now, uint64_t period, bool panelOn)
 {
 	uint64_t last = sweet_virq_last;
 	sweet_virq_last_tick = now;
@@ -4061,6 +4070,11 @@ sweet_virq_tick(uint64_t now, uint64_t period)
 			sweet_virq_irq_ticks++;
 		} else {
 			sweet_virq_fb_ticks++;  /* the timer: the watchdog fired, or a resume / power path armed it */
+			if (sweet_virq_masked && panelOn) {
+				sweet_virq_masked = false;
+				sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, 0xf);   /* no stale edge from the off time */
+				sweet_spi_mask(SWEET_MDSS_INTID, false);
+			}
 		}
 	}
 	if (sweet_vsync_irq == 0 || last == 0 || now < last) {
@@ -4117,12 +4131,12 @@ sweet_virq_line(bool powerOff)
 	absolutetime_to_nanoseconds(sweet_virq_tk_max, &tkm);
 	IOLog("SWEET VIRQ 5s: mode %u | irq +%llu fc +%u | since on: irq %llu fc %u diff %lld | interval avg %llu.%03llu "
 	    "min %llu.%03llu max %llu.%03llu ms | tick after edge avg %llu max %llu us (%llu ticks, %llu far) | ticks irq %llu "
-	    "timer %llu skip %llu | line %u lead %u us te-reset %u | empty %llu stuck %llu reenabled %u\n", sweet_vsync_irq,
+	    "timer %llu skip %llu | line %u lead %u us te-reset %u masks %u | empty %llu stuck %llu reenabled %u\n", sweet_vsync_irq,
 	    n - sweet_virq_win_n, fc - sweet_virq_win_fc, n - sweet_virq_base_n,
 	    fc - sweet_virq_base_fc, (long long)(n - sweet_virq_base_n) - (long long)(uint32_t)(fc - sweet_virq_base_fc),
 	    avg / 1000000, avg / 1000 % 1000, mn / 1000000, mn / 1000 % 1000, mx / 1000000, mx / 1000 % 1000, tka / 1000,
 	    tkm / 1000, sweet_virq_tk_n, sweet_virq_tk_far, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip, rdl,
-	    sweet_vsync_irq_lead, sweet_virq_te_reset, sweet_virq_empty, sweet_virq_stuck, sweet_virq_reen);
+	    sweet_vsync_irq_lead, sweet_virq_te_reset, sweet_virq_masks, sweet_virq_empty, sweet_virq_stuck, sweet_virq_reen);
 	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = 0;
 	sweet_virq_win_n = n;
 	sweet_virq_win_fc = fc;
