@@ -9,7 +9,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [DSP-05](DSP-05.md) | Clean baseline before DSP-04: telemetry kext-summary panic, locationd spin, dasd/kernel_task churn, and APFS fragmented-allocation scans | DSP-05/claude | tier 2 of 4 | 5/5 (removes a reproducible kernel panic on main's r27-94, and frees the little core plus heat that `locationd` / `dasd` / `kernel_task` burn while idle, so DSP-04's SpringBoard CPU work is measured on a clean phone) / 3/5 | medium (one kernel RAM-boot via `pa27 cycle`, `ps` / `pstack` / `a2s` / `tsample` on `locationd` and `dasd`, `sweet-cpu.py` idle baselines, klog counts) | no (unless freeing rootfs space means deleting owner data: ask first) | nothing |
 
-## todo (9)
+## todo (10)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -22,6 +22,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-03](TEL-03.md) | Enable live cellular mobile data (pdp_ip0 WDS StartNetworkInterface) and fix slow post-PIN registration | unassigned | tier 2 of 4 | 5/5 (completes live iOS 27.3 cellular bring-up by enabling `pdp_ip0` mobile data with Wi-Fi off and eliminating the ~15 s post-PIN emulated `bbreset` registration delay) / 3/5 | heavy (live `CommCenter` oslog, `WDS`/`DSD`/`WDA` QMI traces, `pdp_ip0` `nettest` with Wi-Fi off, and `sweet_qmux.c` / `sweet_pdp` testing via `pa27`) | yes (hands-on SIM PIN unlock and confirmation of mobile data loading with Wi-Fi off + faster registration) | TEL-02 |
 | [FS-03](FS-03.md) | UFS read path maps only each request's range (buf_map_range), not the whole UPL | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [FS-04](FS-04.md) | UFS async read-ahead served by driver worker threads, not the issuing thread | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (42)
 
