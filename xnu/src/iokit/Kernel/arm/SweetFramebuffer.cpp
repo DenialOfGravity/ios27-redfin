@@ -452,6 +452,8 @@ public:
 	uint64_t      fVidleKickAbs;  /* 1310: last restart (an idle period counts from the later of it and the last swap) */
 	static IOReturn vidleResumeAction(OSObject *target, void *arg0, void *arg1, void *arg2, void *arg3);
 	static IOReturn vsyncIrqAction(OSObject *target, void *arg0, void *arg1, void *arg2, void *arg3);   /* DSP-08 */
+	uint64_t      vsyncPeriodAbs(void) const { return fVsyncAbs; }
+	IOWorkLoop    *vsyncWorkLoop(void) const { return fWorkLoop; }
 	void          vidleKick(void);        /* 1310: restart the ticks if fVsyncIdle (without the fLock held) */
 	bool          fWantGPU;       /* sweetgpu=1 boot-arg parsed at start */
 	bool          fGPU;           /* panel switched to the GPU's stride; frames scaled to fit */
@@ -3911,7 +3913,7 @@ sweet_virq_thresh_for(uint64_t per_abs)
 	uint32_t vc = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC) & 0x7ffff;
 	uint64_t per = 0;
 	if (per_abs == 0 && sweet_fb_instance != NULL) {
-		per_abs = sweet_fb_instance->fVsyncAbs;
+		per_abs = sweet_fb_instance->vsyncPeriodAbs();
 	}
 	absolutetime_to_nanoseconds(per_abs, &per);
 	if (vc == 0 || per < 4000000 || per > 40000000) {
@@ -3940,8 +3942,8 @@ sweet_virq_thread(__unused void *arg, __unused wait_result_t wr)
 		}
 		sweet_virq_taken = sweet_virq_posted;
 		AppleCLCD *fb = sweet_fb_instance;
-		if (sweet_vsync_irq == 1 && fb != NULL && fb->fWorkLoop != NULL) {
-			fb->fWorkLoop->runAction(&AppleCLCD::vsyncIrqAction, fb);
+		if (sweet_vsync_irq == 1 && fb != NULL && fb->vsyncWorkLoop() != NULL) {
+			fb->vsyncWorkLoop()->runAction(&AppleCLCD::vsyncIrqAction, fb);
 		}
 	}
 }
