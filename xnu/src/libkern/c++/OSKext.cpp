@@ -15715,7 +15715,17 @@ OSKext::foreachKextInBacktrace(
 		IOLockLock(sKextSummariesLock);
 	}
 
-	for (uint32_t i = 0; i < gLoadedKextSummaries->numSummaries; ++i) {
+	/* (SWEET DSP-05) no kext is ever loaded, so the summaries are never built: telemetry_backtrace_add_kexts panicked */
+	if (gLoadedKextSummaries == NULL && (kPrintKextsLock & flags)) {
+		static int sweetSeen;
+		if (sweetSeen < 8) {
+			void *bt[8] = {};
+			unsigned nbt = OSBacktrace(bt, 8);
+			printf("SWEET KEXT: no kext summaries (%d): bt %p %p %p %p %p %p %p\n", ++sweetSeen,
+			    nbt > 1 ? bt[1] : NULL, bt[2], bt[3], bt[4], bt[5], bt[6], bt[7]);
+		}
+	}
+	for (uint32_t i = 0; gLoadedKextSummaries != NULL && i < gLoadedKextSummaries->numSummaries; ++i) {
 		OSKextLoadedKextSummary * summary;
 
 		summary = gLoadedKextSummaries->summaries + i;
