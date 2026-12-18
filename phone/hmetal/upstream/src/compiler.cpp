@@ -649,14 +649,16 @@ bool fcOutputFoldOn() { return envOn("HM_FC_OUTPUT_FOLD", true); }
 // TP L1 texture-cached isam fetches (bit-exact across all 65536 16-bit patterns including denorms). Note bit 3 (8u)
 // avoids colliding with fePreOn()'s 4u in FrontEndMemo::flags.
 bool lutTexOn() { return envOn("HM_LUT_TEX", true); }
+// (GPU-17) HM_FBREAD_SINK=1 (default): sink read-only framebuffer fetch (lowerFbRead txf) and its pure
+// post-discard consumers (plus single-use frag_coord/f2i32 producers) past discard/demote/terminate CF
+// blocks so killed pixels skip sysmem isaml fetches and pre-kill SDF/lighting blocks avoid holding fbRead GPRs.
+bool fbReadSinkOn() { return envOn("HM_FBREAD_SINK", true); }
 }  // namespace
 namespace comp {
 uint32_t codegenFlags() { return (scratchFoldOn() ? 1u : 0u) | (fcOutputFoldOn() ? 0u : 2u) | (lutTexOn() ? 0u : 8u); }
-// (GPU-09/GPU-11) the stage cache's key: codegenFlags plus bit 6 (64u) for HM_SCRATCH_PROMOTE, so a stage made before it (one
-// stp/ldp per scratch dword) is not taken for it. (16u was 32-bit slots only; 32u added 16-bit slots; 64u adds 8-bit
-// slots so QuartzCore fixed_vert_* stages made under 32u keep not being reused.) Not in codegenFlags: the front-end memo
-// and the read/control masks (keyed by codegenFlags) come before the promotion and stay valid, seeded masks included.
-uint32_t stageCodegenFlags() { return codegenFlags() | (scratchPromoteOn() ? 64u : 0u); }
+// (GPU-09/GPU-11/GPU-17) the stage cache's key: codegenFlags plus bit 6 (64u) for HM_SCRATCH_PROMOTE and bit 7 (128u)
+// for HM_FBREAD_SINK. Not in codegenFlags: the front-end memo and read/control masks come before lowering and stay valid.
+uint32_t stageCodegenFlags() { return codegenFlags() | (scratchPromoteOn() ? 64u : 0u) | (fbReadSinkOn() ? 128u : 0u); }
 
 // (redfin hm-int4) HM_FE_MEMO=1 (default): the front end's NIR of a stage that is specialised (compileStage with a
 // KnownBuffer) is kept, and every later specialisation of the same bitcode + constants starts from a clone of it instead
@@ -1227,6 +1229,200 @@ bool lowerFbRead(nir_shader* nir, uint8_t fbTargets[kMaxTextureSlots], uint8_t f
     return true;
 }
 
+// (GPU-17) Sink read-only framebuffer-fetch txf (lowerFbRead) + its pure non-derivative ALU consumers in the same
+// block (and single-use frag_coord/f2i32 coord producers) down to the lowest common dominator of all external uses
+// whenever a discard/demote/terminate intervenes between the fetch block and that post-discard dominator.
+static bool isPureNonDerivAlu(const nir_instr* ins) {
+    return ins->type == nir_instr_type_alu;
+}
+
+static nir_cf_node* enclosingLoopOf(nir_block* b) {
+    for (nir_cf_node* n = b->cf_node.parent; n != nullptr; n = n->parent) {
+        if (n->type == nir_cf_node_loop) return n;
+    }
+    return nullptr;
+}
+
+static bool isDiscardIntrinsic(nir_intrinsic_op op) {
+    switch (op) {
+    case nir_intrinsic_demote:
+    case nir_intrinsic_demote_if:
+    case nir_intrinsic_terminate:
+    case nir_intrinsic_terminate_if: return true;
+    default: return false;
+    }
+}
+
+static bool sinkFbReadPastDiscard(nir_shader* nir, const uint8_t fbTargets[kMaxTextureSlots]) {
+    if (!fbReadSinkOn() || nir->info.stage != MESA_SHADER_FRAGMENT ||
+        !nir->info.fs.uses_fbfetch_output || !nir->info.fs.uses_discard) {
+        return false;
+    }
+    bool anyFb = false;
+    for (unsigned i = 0; i < kMaxTextureSlots; i++) {
+        if (fbTargets[i] != 0) {
+            anyFb = true;
+            break;
+        }
+    }
+    if (!anyFb) return false;
+
+    bool progress = false;
+    nir_foreach_function_impl(impl, nir) {
+        nir_metadata_require(impl, nir_metadata(nir_metadata_dominance | nir_metadata_block_index));
+        std::vector<nir_tex_instr*> fbFetches;
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr(instr, block) {
+                if (instr->type != nir_instr_type_tex) continue;
+                nir_tex_instr* tx = nir_instr_as_tex(instr);
+                if (tx->op == nir_texop_txf && tx->texture_index < kMaxTextureSlots && fbTargets[tx->texture_index] != 0) {
+                    fbFetches.push_back(tx);
+                }
+            }
+        }
+        bool implProgress = false;
+        for (nir_tex_instr* tx : fbFetches) {
+            nir_block* b0 = tx->instr.block;
+            std::set<nir_instr*> inSet;
+            std::vector<nir_instr*> fwd;
+            inSet.insert(&tx->instr);
+            fwd.push_back(&tx->instr);
+
+            struct UsesSetState {
+                const std::set<nir_instr*>* s;
+                bool hit;
+            };
+            auto usesAnyInSet = [&](nir_instr* ins) -> bool {
+                UsesSetState st{&inSet, false};
+                nir_foreach_src(
+                    ins,
+                    [](nir_src* src, void* data) -> bool {
+                        auto* u = static_cast<UsesSetState*>(data);
+                        if (src->ssa != nullptr && u->s->count(src->ssa->parent_instr) != 0) {
+                            u->hit = true;
+                            return false;
+                        }
+                        return true;
+                    },
+                    &st);
+                return st.hit;
+            };
+
+            bool abortSink = false;
+            for (nir_instr* cur = nir_instr_next(&tx->instr); cur != nullptr; cur = nir_instr_next(cur)) {
+                if (!usesAnyInSet(cur)) continue;
+                if (!isPureNonDerivAlu(cur)) {
+                    abortSink = true;
+                    break;
+                }
+                inSet.insert(cur);
+                fwd.push_back(cur);
+            }
+            if (abortSink) continue;
+
+            // Check if b0's immediately following `if` condition consumes anything in our chain
+            if (nir_cf_node* nextCf = nir_cf_node_next(&b0->cf_node); nextCf != nullptr && nextCf->type == nir_cf_node_if) {
+                nir_if* nif = nir_cf_node_as_if(nextCf);
+                if (nif->condition.ssa != nullptr && inSet.count(nif->condition.ssa->parent_instr) != 0) continue;
+            }
+
+            // Compute LCA of all external uses across the whole function
+            nir_block* lca = nullptr;
+            for (nir_instr* ins : fwd) {
+                nir_def* def = nir_instr_def(ins);
+                if (def == nullptr) continue;
+                nir_foreach_use_including_if(use, def) {
+                    nir_block* ub = nullptr;
+                    if (nir_src_is_if(use)) {
+                        ub = nir_cf_node_as_block(nir_cf_node_prev(&nir_src_parent_if(use)->cf_node));
+                    } else {
+                        nir_instr* ui = nir_src_parent_instr(use);
+                        if (inSet.count(ui) != 0) continue;
+                        if (ui->type == nir_instr_type_phi) {
+                            nir_phi_instr* phi = nir_instr_as_phi(ui);
+                            nir_foreach_phi_src(ps, phi) {
+                                if (&ps->src == use) {
+                                    ub = ps->pred;
+                                    break;
+                                }
+                            }
+                        } else {
+                            ub = ui->block;
+                        }
+                    }
+                    if (ub == nullptr) {
+                        abortSink = true;
+                        break;
+                    }
+                    lca = (lca != nullptr) ? nir_dominance_lca(lca, ub) : ub;
+                }
+                if (abortSink) break;
+            }
+            if (abortSink || lca == nullptr || lca == b0 || !nir_block_dominates(b0, lca)) continue;
+            if (enclosingLoopOf(b0) != enclosingLoopOf(lca)) continue;
+
+            // Only sink when a discard/demote/terminate intervenes between b0 and lca
+            bool crossesDiscard = false;
+            nir_foreach_block(b, impl) {
+                if (b->index < b0->index || b->index >= lca->index) continue;
+                if (!nir_block_dominates(b0, b)) continue;
+                nir_foreach_instr(ins, b) {
+                    if (ins->type == nir_instr_type_intrinsic &&
+                        isDiscardIntrinsic(nir_instr_as_intrinsic(ins)->intrinsic)) {
+                        crossesDiscard = true;
+                        break;
+                    }
+                }
+                if (crossesDiscard) break;
+            }
+            if (!crossesDiscard) continue;
+
+            // Pull single-use coordinate producers in b0 (f2i32, load_frag_coord) into the sunk chain
+            std::vector<nir_instr*> pre;
+            for (nir_instr* cur = nir_instr_prev(&tx->instr); cur != nullptr; cur = nir_instr_prev(cur)) {
+                const bool isFragCoord = cur->type == nir_instr_type_intrinsic &&
+                                         nir_instr_as_intrinsic(cur)->intrinsic == nir_intrinsic_load_frag_coord;
+                if (!isPureNonDerivAlu(cur) && !isFragCoord) continue;
+                nir_def* def = nir_instr_def(cur);
+                if (def == nullptr) continue;
+                bool usedInSet = false, usedOutside = false;
+                nir_foreach_use_including_if(use, def) {
+                    if (nir_src_is_if(use)) {
+                        usedOutside = true;
+                        break;
+                    }
+                    if (inSet.count(nir_src_parent_instr(use)) != 0)
+                        usedInSet = true;
+                    else {
+                        usedOutside = true;
+                        break;
+                    }
+                }
+                if (usedInSet && !usedOutside) {
+                    inSet.insert(cur);
+                    pre.push_back(cur);
+                }
+            }
+
+            nir_cursor dst = nir_before_block_after_phis(lca);
+            for (auto it = pre.rbegin(); it != pre.rend(); ++it) {
+                nir_instr_move(dst, *it);
+                dst = nir_after_instr(*it);
+            }
+            for (nir_instr* ins : fwd) {
+                nir_instr_move(dst, ins);
+                dst = nir_after_instr(ins);
+            }
+            implProgress = true;
+        }
+        if (implProgress) {
+            nir_metadata_preserve(impl, nir_metadata_control_flow);
+            progress = true;
+        }
+    }
+    return progress;
+}
+
 uint32_t recomputeFragmentNumSsbos(nir_shader* nir, uint32_t iboBase) {
     uint32_t maxPlus1 = 0;
     nir_foreach_function_impl(impl, nir) {
@@ -1782,6 +1978,9 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why, bool nonU
         ir3_optimize_loop(compiler, &t.shader->options.nir_options, nir);
     }
     compactUbos(t);
+    if (sinkFbReadPastDiscard(nir, t.fbTargets)) {
+        clock.mark("sinkFbReadPastDiscard", nir);
+    }
     if (nir->info.stage == MESA_SHADER_FRAGMENT && needsQuadHelpers(nir)) nir->info.fs.needs_quad_helper_invocations = true;
 
     // (GPU-39) Compile variant once from the finalized NIR; if it spills to private memory with preamble on,
