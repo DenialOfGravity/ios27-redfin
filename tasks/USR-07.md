@@ -1,0 +1,65 @@
+# USR-07: locationd: first instance SIGBUS each boot and the occasional ARI-wait spin
+
+| | |
+|---|---|
+| State | todo |
+| Owner | unassigned |
+| Branch | `task/USR-07` (worktree `~/wt27/USR-07`) |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 |
+| Phone use | medium (cold boots via `pa27 cycle`, `pstack` / `a2s` / `tsample` on locationd, klog EXIT lines) |
+| Owner needed | no |
+| Depends on | nothing |
+| Related | DSP-05, SYS-02, TEL-02, DSP-04 |
+| Learnings | `userland`, `cellular`, `hid`, `macho` |
+| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
+| Kernel changes | maybe `bsd/dev/sweet_abp.c` (per-process shared-cache patch) or `iokit/Kernel/arm/hid/SweetHID.cpp` |
+
+## Problem
+
+Split out of DSP-05 (closed with locationd under 5% CPU on 3 of 3 cold boots, r27-102..104), which left two faults:
+
+1. **The first locationd of every boot dies with SIGBUS** 10-120 s after launch (userland L9, L10): a write to
+   CoreFoundation `__AUTH_CONST` (inside the constant CFString `com.apple.deleted_helper`) from
+   `_dispatch_set_priority_and_voucher_slow+252` <- `_dispatch_lane_serial_drain`: libdispatch releases a "voucher"
+   pointer that points into read-only shared-cache data. The kernel logs `triggered unnest` of that 32 MB shared-region
+   range at the same instant. Respawns usually survive. No `.ips` is written on this port; the SWEET EXIT klog line has
+   pc/lr/fault address (DSP-05 b12d459).
+2. **Sometimes a respawn spins at ~99%** (userland L4, L6, L8; r27-101 after three crashes): one thread in
+   `_pthread_yield_to_enqueuer_4dispatch` with no enqueuer found, while other threads wait in libARI
+   (`ice::Client::start` -> `AriClientXpc::registerClient` semaphore). libARI's only XPC service is
+   `com.apple.commcenter.ari.rt.xpc`, declared by CommCenter, which runs the Mav17/QMI path and does not answer it.
+   `sweet_abp` patches `TelephonyRadiosGetRadio`=Mav17 into locationd too, but locationd still takes the ICE path.
+
+Both are consistent with corrupted dispatch state in locationd (a bogus voucher, an MPSC queue whose tail has no
+publisher). hid L2 tied an earlier immediate locationd crash to SweetHID motion services; the remaining sensor
+services (`sweetmotion` 0x77: accel, gyro, als, compass, pressure, orientation) are candidates too.
+
+## Goal
+
+locationd's first instance survives boot (no EXIT signal 10) and no instance spins, on 3 cold boots, with location
+services, Wi-Fi and cellular still working.
+
+## Steps
+
+1. Bisect the sensor services with the `sweetmotion` boot-arg (cmdline only, no kernel build): 0x00, then halves of
+   0x77. One cold boot each; count `EXIT locationd` in the klog. If a sensor triggers it, compare that service's
+   events and properties with what locationd expects (hid learnings) and fix the service.
+2. If not sensors: find where locationd picks ICE/ARI (stripped `/usr/libexec/locationd`, callers of
+   `ice::Client::start` at unslid 0x10174b634 / 0x1018215f4; check MobileGestalt `BasebandChipset`=ice19 and
+   libTelephonyUtil queries other than GetRadio/GetVendor). Either select the QMI path for locationd as `sweet_abp`
+   does for CommCenter, or make `AriHost::RegisterClient` fail fast in locationd only, and check what locationd does then.
+3. Catch the crashing instance in the act: `tsample`/`pstack -r` of pid 69 before ~60 s, the voucher TSD slot of the
+   crashing thread, and what wrote it.
+
+## Done when
+
+- **verified (userland):** 3 cold boots with no `EXIT locationd` signal lines and locationd under 5% CPU at 5 min;
+  Maps/Settings location (Wi-Fi based) still answers (`pa27 ui` or an app result).
+
+## Stop and report if
+
+- The fix needs CommCenter's launchd plist or its radio selection changed: cellular is owner-relied (cellular L4/L5).
+
+## Result log
+
