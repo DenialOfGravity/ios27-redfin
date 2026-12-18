@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/DSP-07` (worktree `~/wt27/DSP-07`) |
 | Priority | tier 2 of 4 |
@@ -68,3 +68,4 @@ Pinpoint and eliminate the primary causes of the intermittent crawls on `r27-126
 ## Result log
 - 2026-12-18 18:03 DSP-07/antigravity [r27-126 (CE66694B)]: Read learnings (display L2,L5-L9; perf L1-L26; hmetal L1-L27; userland L4-L15). Analyzed dsp07-r126-round perfetto.json: (1) CA 0x000 (CADisplayTimer) drifts -0.65 ms/s against panel VSYNC (published 11137041 ns vs panel 11142416-11145000 ns), sweeping a full 11.14 ms cycle every ~17s so identical 8.5 ms frames alternate between 90 fps and 45 fps; (2) kern.sweet_gpu_preempt is 0 (ready=1) so MercuryPosterExtension/WidgetRenderer 15-23 ms IBs block backboardd head-of-line for 11-20 ms; (3) backboardd itself has 19-24 ms GPU submits at t=10.5-11s and 14.3-14.9s. Next: inspect SweetFramebuffer vsync phase/publish + GPU-13 caveats + HM_PERF pass profile.
 - 2026-12-18 18:19 DSP-07/antigravity [r27-127 (D40DCD55)]: READY FOR OWNER HANDS-ON TEST on r27-127 (05919fd, merge-check ok, panic 0 CRASH 0, 8527 klog lines). Implemented: (1) default kern.sweet_gpu_preempt=2 (keeping sweet_bg_gpu_pace_ms=66 after A/B showed pace=0 regressed hitch3+ 20.7%->24.6%); (2) 16-frame boot INTF1 measure + 7/8 EWMA fFcSmoothNs + 0.025% (2.8 us) republish (published auto-updated 11136750->11143392 ns vs warm panel 11144416 ns); (3) touch-active (touch->latch n>0) summary in transition-bench.py. Verified (userland): 16s round preempt=0->2 active 1v 66.1%->80.0%, hitch3+ 14.6%->5.3%, p90 31.41->22.37 ms; r27-127 3-round default hitch3+ 19.0% (touch-active 18.8%), swap->latch avg 14.0 / max 49.7 ms, 1640 CP_SW switches (517 busy R1->R0, avg 345 us, 0 faults/hangs). HM_PERF confirmed remaining 16-24 ms gpu_long frames are R 1125x2436 sys c3 load/store at A620 LPDDR4X 15.5-21.2 GB/s ceiling (85.9% of backboardd GPU time). Next: owner hands-on check on r27-127, then merge task/DSP-07 to main.
+- 2026-12-18 18:44 DSP-07/antigravity [r27-127 (D40DCD55)]: merged: task/DSP-07 (05919fd) into main; human-verified on r27-127 ('it's absolutely much smoother'); 63s Control Center SpringBoard hang diagnosed as userland main-thread block (0 GPU/preempt/kernel faults) and split into USR-08. [no new learnings: All DSP-07 learnings (display L10, perf L27) were already recorded prior to the paused close-out; owner-approved merge only.]
