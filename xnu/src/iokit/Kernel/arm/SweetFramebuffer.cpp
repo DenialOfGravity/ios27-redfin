@@ -458,7 +458,7 @@ public:
 	uint64_t      vsyncPeriodAbs(void) const { return fVsyncAbs; }
 	void          refreshFromPeriod(uint64_t p, uint32_t frames, uint64_t t);   /* DSP-08 */
 	void          irqRefresh(void);
-	void          frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t now);    /* DSP-08 (fLock) */
+	void          frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint64_t now);  /* DSP-08 (fLock) */
 	uint64_t      fcPeriodNs(void) const { uint64_t ns = 0; absolutetime_to_nanoseconds(fFcPeriod, &ns); return ns; }
 	IOWorkLoop    *vsyncWorkLoop(void) const { return fWorkLoop; }
 	void          vidleKick(void);        /* 1310: restart the ticks if fVsyncIdle (without the fLock held) */
@@ -3890,9 +3890,12 @@ static bool sweet_virq_te_hold;
  * notification [key mask, swap id, Presentation_time]: CA's frame_info_callback hands Presentation_time to
  * IOMFBDisplay::add_timing, whose shared timings phase-lock CADisplayTimer to the panel (display L10). The key names and
  * order are CA's own enable_frame_info_tag_list (QuartzCore 24C69 0x1e05ae080); mask bit N = key N.
+ * 4 = the frame's TE is the first TE after the flush (else the TE of frame counter flipFrame + 1).
  */
 extern "C" uint32_t sweet_frame_info;
 uint32_t sweet_frame_info = 3;
+extern "C" int32_t sweet_frame_info_shift_us;
+int32_t sweet_frame_info_shift_us;      /* Presentation_time this many us earlier (CA's timer phase follows it) */
 static const char *const sweet_fi_keys[] = {
 	"Presentation_time", "Presentation_delta", "Requested_presentation", "Performance_headroom", "Thermal_throttle",
 	"Min_FrameTime", "Max_FrameTime", "Vbl_FrameTime", "Last_Fence_or_Event_Time",
@@ -9840,7 +9843,7 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		uint64_t l = now - sweet_scan.flipSwapAbs;
 		sweet_scan_frame_latched(fb, now, sweet_scan.flipSwapAbs);    /* 1044 */
 		sweet_tt_latch(sweet_scan.flipSwap, now);       /* 1107 */
-		fb->frameInfo(sweet_scan.flipSwap, sweet_scan.flipFrame, now);        /* DSP-08 */
+		fb->frameInfo(sweet_scan.flipSwap, sweet_scan.flipFrame, sweet_scan.flipAbs, now);    /* DSP-08 */
 		if (__improbable(sweet_pace_trace)) {
 			uint64_t per = fb->fFcPeriod;   /* 1113: as sweet_scan_frame_latched */
 			if (per == 0) {
@@ -11401,7 +11404,7 @@ AppleCLCD::irqRefresh(void)
  * (a constant offset before TE), else the latch time. Never in the future: add_timing drops a time past now.
  */
 void
-AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t now)
+AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint64_t now)
 {
 	if (!(sweet_frame_info & 2)) {
 		return;
@@ -11425,7 +11428,18 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t now)
 		uint64_t dns = (uint64_t)(th > init ? th - init : 0) * vc * 10000 / 192, d;      /* lines * vc / 19.2 MHz */
 		nanoseconds_to_absolutetime(dns, &d);
 		uint64_t te = d < per / 2 ? last - d : last + (per - (d < per ? d : per));     /* TE of sweet_virq_last_fc */
-		t = te + (int64_t)(int32_t)(frame - sweet_virq_last_fc) * (int64_t)per;
+		if ((sweet_frame_info & 4) && flipAbs != 0) {
+			int64_t k = ((int64_t)(flipAbs - te)) / (int64_t)per;  /* first TE after the flush */
+			t = te + k * (int64_t)per;
+			while (t <= flipAbs) {
+				t += per;
+			}
+			while (t > flipAbs + per) {
+				t -= per;
+			}
+		} else {
+			t = te + (int64_t)(int32_t)(frame - sweet_virq_last_fc) * (int64_t)per;
+		}
 		sweet_fi_irq++;
 	} else if (fFcCal && fFcEdge != 0 && per != 0 && now > fFcEdge && now - fFcEdge < 256 * per) {
 		t = fFcEdge + (int64_t)(int32_t)(frame - fFcFrame) * (int64_t)per;
@@ -11433,6 +11447,12 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t now)
 	} else {
 		t = now;
 		sweet_fi_now++;
+	}
+	if (sweet_frame_info_shift_us != 0) {
+		uint64_t sh;
+		int64_t us = sweet_frame_info_shift_us;
+		nanoseconds_to_absolutetime((uint64_t)(us < 0 ? -us : us) * 1000ULL, &sh);
+		t = us > 0 ? t - sh : t + sh;
 	}
 	if (t > now) {
 		sweet_fi_back++;
