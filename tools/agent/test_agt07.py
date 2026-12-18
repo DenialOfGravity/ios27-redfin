@@ -60,8 +60,9 @@ class StateManifestAndDaemonTests(unittest.TestCase):
             'kern.sweet_ioaudio2': 1,
             'kern.sweet_nfc_id': 4,
             'kern.sweet_ubwc_disp': 1,
-            'kern.sweet_ui_bigcore': 63,
-            'kern.sweet_ui_rebal': 3,
+            'kern.sweet_clpc': 3,             # KRN-07: SweetCLPC placement on the AMP kernel
+            'kern.sweet_ui_bigcore': 0,       # KRN-07: the sweet_ui big-core rules are on ice under SweetCLPC
+            'kern.sweet_ui_rebal': 0,
             'kern.sweet_usb_autoreattach': 1,
             'kern.sweet_venus_kernel': 1,
             'kern.sweet_vmmu': 1,
@@ -76,7 +77,7 @@ class StateManifestAndDaemonTests(unittest.TestCase):
             f"H\tkern.bootargs\t{self.manifest['boot']['bootargs']}",
         ]
         for k, v in exp.items():
-            val = 0 if k == 'kern.sweet_ui_rebal' else v
+            val = 0 if k == 'kern.sweet_clpc' else v   # a regressed value: SweetCLPC off
             lines.append(f'S\t{k}\t{val}')
         for i, p in enumerate(self.manifest['process'], 1):
             lines.append(f"P\t{i}\t1\t0\t-\t{p['name']}")
@@ -91,7 +92,7 @@ class StateManifestAndDaemonTests(unittest.TestCase):
             self.state.TEMP = old_temp
         sctl_drift = [x for x in dr.items if x['kind'] == 'sysctl']
         self.assertEqual(len(sctl_drift), 1)
-        self.assertEqual(sctl_drift[0]['path'], 'kern.sweet_ui_rebal')
+        self.assertEqual(sctl_drift[0]['path'], 'kern.sweet_clpc')
         proc_drift = [x for x in dr.items if x['kind'] == 'process']
         self.assertEqual(proc_drift, [])
 
