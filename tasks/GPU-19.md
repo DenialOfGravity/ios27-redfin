@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/GPU-19` (worktree `~/wt27/GPU-19`) |
 | Priority | tier 2 of 4 |
@@ -69,3 +69,4 @@ Make dual-ring GPU/surface coherency, preemption stats/submit/recovery, and Haki
 
 ## Result log
 - 2026-12-18 23:14 GPU-19/antigravity [r27-141 (4F444580)]: Read learnings: hmetal L24-L28, surface L1-L2, display L1/L3/L9-L11, perf L18-L27. Committed 3 commits on task/GPU-19 (4ab5bd0 cohWriteFence[2], c83ee71 sweet_gpu.c preempt/recovery races, 64bfe77 NativeAdrenoTransport + UBWC GMEM alignment + HM_GMEM_ISOLATE_ML gating + unit tests). Found Mesa 25.0.7 represents all 6 derivative ops as nir_intrinsic_ddx*/ddy* (not ALU), so isPureNonDerivAlu already excludes them. xnu-diff-audit --check PASS; host tests PASS (a620 463/0, transport 18/0, e2e 229/0/20skip). Next: build xnu + HakiosMetal.bundle and verify on phone.
+- 2026-12-18 23:16 GPU-19/antigravity [r27-141 (4F444580)]: All code, tests, and builds complete on task/GPU-19 (HEAD 64bfe77): commits 4ab5bd0 (cohWriteFence[2]), c83ee71 (sweet_gpu.c preempt_stats lock + submit ring lock/recheck + kick order + wait_fence trace ring), 64bfe77 (NativeAdrenoTransport per-ring fences + invalGen unlocked-flush guard + deadline clamp + IOSurfaceLock check; render.cpp 16-row UBWC c0GmemClear/inside + HM_GMEM_ISOLATE_ML gated on HM_MEMLESS; Mesa 25.0.7 deriv intrinsic note; unit tests). Verified: xnu-diff-audit --check PASS; host tests PASS (a620 463/0, transport 18/0, e2e 229/0/20skip); kernel built (builds/xnu/task_GPU-19-64bfe774e7/kernel.development.sweet.gz, SHA256 05c40d65c6291980...); hmetal-mesa built (builds/hmetal-mesa/task_GPU-19-64bfe774e7/bench/HakiosMetal.bundle). Next: wait for DSP-08/claude perf lease to clear (~8 min remaining, running pa trace dsp08-r141-irq1), then deploy HakiosMetal.bundle, pa27 cycle kernel, verify preempt_stats/surf_coh_stats/video/UBWC-off shots, >=5 min clean uptime, and merge.
