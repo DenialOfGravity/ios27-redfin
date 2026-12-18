@@ -28,6 +28,8 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <sys/sysctl.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -183,9 +185,10 @@ __attribute__((used)) static const struct {
 
 /* ---- flashlight (SpringBoard) ---- */
 #define ST_REARM_S 100
-static float st_level;                  /* what was asked, 0..1 */
-static dispatch_source_t st_timer;
-static __weak id st_last;               /* the AVFlashlight that last set a level (for KVO on a kernel-off) */
+static _Atomic float st_level;          /* what was asked, 0..1 */
+static _Atomic uint64_t st_gen;         /* drops stale async state updates */
+static dispatch_source_t st_timer;      /* main queue only */
+static __weak id st_last;               /* main queue only: AVFlashlight for KVO on a kernel-off */
 
 static int
 st_read(void)
@@ -210,11 +213,11 @@ st_write(float level)
 static void
 st_set_level(id fl, float level)
 {
-	if (level == st_level) {
+	if (level == atomic_load(&st_level)) {
 		return;
 	}
 	[fl willChangeValueForKey:@"flashlightLevel"];
-	st_level = level;
+	atomic_store(&st_level, level);
 	[fl didChangeValueForKey:@"flashlightLevel"];
 }
 
@@ -235,7 +238,8 @@ st_arm(bool lit)
 	dispatch_source_set_timer(st_timer, dispatch_time(DISPATCH_TIME_NOW, ST_REARM_S * NSEC_PER_SEC),
 	    ST_REARM_S * NSEC_PER_SEC, NSEC_PER_SEC);
 	dispatch_source_set_event_handler(st_timer, ^{
-		if (st_level <= 0.0f) {
+		float cur = atomic_load(&st_level);
+		if (cur <= 0.0f) {
 			st_arm(false);
 			return;
 		}
@@ -245,12 +249,12 @@ st_arm(bool lit)
 			if (fl) {
 				st_set_level(fl, 0.0f);
 			} else {
-				st_level = 0.0f;
+				atomic_store(&st_level, 0.0f);
 			}
 			st_arm(false);
 			return;
 		}
-		(void)st_write(st_level);
+		(void)st_write(cur);
 	});
 	dispatch_resume(st_timer);
 }
@@ -271,9 +275,20 @@ st_apply(id fl, float level, NSError **err)
 		}
 		return NO;
 	}
-	st_last = fl;
-	st_set_level(fl, level);
-	st_arm(level > 0.0f);
+	uint64_t gen = atomic_fetch_add(&st_gen, 1) + 1;
+	void (^update)(void) = ^{
+		if (atomic_load(&st_gen) != gen) {
+			return;
+		}
+		st_last = fl;
+		st_set_level(fl, level);
+		st_arm(level > 0.0f);
+	};
+	if (pthread_main_np()) {
+		update();
+	} else {
+		dispatch_async(dispatch_get_main_queue(), update);
+	}
 	NSLog(@"SweetTorch: level %.3f", level);
 	return YES;
 }
@@ -329,9 +344,11 @@ st_hook_init(Class fl)
 	st_internal_class = internal;
 	st_internal_ivar = iv;
 	SEL sd = sel_registerName("dealloc");
-	__block void (*orig_dealloc)(__unsafe_unretained id, SEL) = NULL;
-	st_orig_init = (void *(*)(void *, SEL))method_setImplementation(mi, (IMP)st_init_imp);
-	orig_dealloc = (void (*)(__unsafe_unretained id, SEL))method_setImplementation(md,
+	void (*orig_dealloc)(__unsafe_unretained id, SEL) =
+	    (void (*)(__unsafe_unretained id, SEL))method_getImplementation(md);
+	st_orig_init = (void *(*)(void *, SEL))method_getImplementation(mi);
+	(void)method_setImplementation(mi, (IMP)st_init_imp);
+	(void)method_setImplementation(md,
 	    imp_implementationWithBlock(^(__unsafe_unretained id self_) {
 		if (!objc_getAssociatedObject(self_, &st_standin_key)) {
 			orig_dealloc(self_, sd);
@@ -362,7 +379,7 @@ st_hook(void)
 	}
 	st_replace(fl, "isAvailable", ^BOOL(id self_) { return YES; });
 	st_replace(fl, "isOverheated", ^BOOL(id self_) { return NO; });
-	st_replace(fl, "flashlightLevel", ^float(id self_) { return st_level; });
+	st_replace(fl, "flashlightLevel", ^float(id self_) { return atomic_load(&st_level); });
 	st_replace(fl, "turnPowerOnWithError:", ^BOOL(id self_, NSError **err) { return YES; });
 	st_replace(fl, "turnPowerOff", ^(id self_) { (void)st_apply(self_, 0.0f, NULL); });
 	st_replace(fl, "setFlashlightLevel:withError:", ^BOOL(id self_, float level, NSError **err) {
@@ -371,9 +388,14 @@ st_hook(void)
 	/* the server connection: nothing to reconnect to */
 	st_replace(fl, "_reconnectToServer", ^(id self_) {});
 	st_hook_init(fl);
-	if (st_read() > 0) {    /* SpringBoard restarted with the light on: keep showing it */
-		st_level = st_read() / 1000.0f;
-		st_arm(true);
+	int cur = st_read();
+	if (cur > 0) {    /* SpringBoard restarted with the light on: keep showing it */
+		atomic_store(&st_level, cur / 1000.0f);
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (atomic_load(&st_level) > 0.0f) {
+				st_arm(true);
+			}
+		});
 	}
 	NSLog(@"SweetTorch: AVFlashlight answered by kern.sweet_torch");
 }

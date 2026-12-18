@@ -168,9 +168,13 @@ main(int argc, char **argv)
 	memcpy(&pa, regs + 0x14, 4);
 	memcpy(&stride, regs + 0x24, 4);
 	stride &= 0xffff;
-	if (pa == 0 || stride == 0) {
+	if (pa == 0 || stride < 4) {
 		fprintf(stderr, "pmemsnap: pipe %#llx scans nothing (SRC0 %#x, stride %u)\n",
 		    (unsigned long long)regs_pa, pa, stride);
+		return 1;
+	}
+	if (rows == 0 || (size_t)stride > (256u << 20) / rows) {
+		fprintf(stderr, "pmemsnap: invalid dimensions (stride %u, rows %u)\n", stride, rows);
 		return 1;
 	}
 	g_width = argc > 4 ? (uint32_t)strtoul(argv[4], NULL, 0) : 1125;
@@ -210,7 +214,10 @@ main(int argc, char **argv)
 		for (size_t r = 0; r < n; r++) {
 			size_t from = at(runs[r].i) & ~(size_t)63, to = at(runs[r].j - 1) + 4, got = 0;
 
-			if (pread(fd, b + from, to - from, (off_t)(pa2 + from)) != (ssize_t)(to - from)) {
+			if (from > to || to > len || (uint64_t)pa2 > UINT64_MAX - from) {
+				continue;
+			}
+			if (pread(fd, b + from, to - from, (off_t)((uint64_t)pa2 + from)) != (ssize_t)(to - from)) {
 				continue;
 			}
 			for (size_t k = runs[r].i; k < runs[r].j; k++) {

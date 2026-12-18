@@ -99,6 +99,7 @@
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -253,7 +254,7 @@ static int call_route;                  /* the flag: 0 none, 1 receiver, 2 recei
                                            4/5 = 3 with the call's PCM through /dev/redwood-voice (stage 4) */
 #define BB_PRESENT              (call_route >= 3)
 #define BB_LIVE                 (call_route >= 4)
-static UInt32 mutes[2] = { 1, 1 };      /* the receiver's and the codec speaker's mute, as VirtualAudio set them */
+static _Atomic UInt32 mutes[2] = { 1, 1 };      /* the receiver's and the codec speaker's mute, as VirtualAudio set them */
 static int route_told;                  /* what the kernel was told last: 0 nothing yet */
 static UInt64 receiver_frames;
 
@@ -343,7 +344,7 @@ static UInt32 bb_t0_call;
 static Float64 bb_tpf;                  /* the baseband clock's mach ticks per frame (flag 5), 0 = nominal */
 static UInt64 bb_period_host;           /* flag 5: host time of the device's current zero-timestamp period */
 /* the receiver to /dev/redwood-audio (flags 4, 5) */
-static volatile UInt64 rx_last;         /* mach time of the receiver's latest write that went to the sink */
+static _Atomic UInt64 rx_last;         /* mach time of the receiver's latest write that went to the sink */
 static UInt64 rx_played, rx_dropped, spk_yielded;
 
 #define TRANSPORT_BUILT_IN      'bltn'
@@ -474,7 +475,9 @@ release(__unused void *driver)
 static void
 route_to_kernel(const char *why)
 {
-	uint32_t route = !mutes[0] ? 1 : 2;
+	uint32_t m0 = atomic_load(&mutes[0]);
+	uint32_t m1 = atomic_load(&mutes[1]);
+	uint32_t route = !m0 ? 1 : 2;
 
 	if (call_route < 1 || (int)route == route_told) {
 		return;
@@ -486,7 +489,7 @@ route_to_kernel(const char *why)
 	}
 	route_told = (int)route;
 	say("redwood: audio: call route %s (%s: receiver %s, codec speaker %s)\n", route == 1 ? "Receiver" : "Speaker", why,
-	    mutes[0] ? "muted" : "on", mutes[1] ? "muted" : "on");
+	    m0 ? "muted" : "on", m1 ? "muted" : "on");
 }
 
 static void
@@ -709,7 +712,7 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
 			WORD(object == OBJECT_RECEIVER_MUTE ? RECEIVER_ELEMENT : SPEAKER_ELEMENT);
 			break;
 		case kAudioBooleanControlPropertyValue:
-			WORD(mutes[object == OBJECT_SPEAKER_MUTE]);
+			WORD(atomic_load(&mutes[object == OBJECT_SPEAKER_MUTE]));
 			break;
 		}
 		return v;
@@ -989,6 +992,7 @@ property(AudioObjectID object, const AudioObjectPropertyAddress *address, UInt32
  * the first times for each object, selector and scope: what a device it will not take may lack.
  */
 #define UNKNOWN_TOLD            192
+static pthread_mutex_t unknown_lock = PTHREAD_MUTEX_INITIALIZER;
 static UInt32 unknown_told[UNKNOWN_TOLD][3];
 static unsigned unknown_count;
 
@@ -996,19 +1000,26 @@ static void
 unknown(AudioObjectID object, const AudioObjectPropertyAddress *address)
 {
 	UInt32 s = address->mSelector, c = address->mScope;
+	Boolean tell = false;
 
+	pthread_mutex_lock(&unknown_lock);
 	for (unsigned i = 0; i < unknown_count; i++) {
 		if (unknown_told[i][0] == object && unknown_told[i][1] == s && unknown_told[i][2] == c) {
+			pthread_mutex_unlock(&unknown_lock);
 			return;
 		}
 	}
-	if (unknown_count >= UNKNOWN_TOLD) {
+	if (unknown_count < UNKNOWN_TOLD) {
+		unknown_told[unknown_count][0] = object;
+		unknown_told[unknown_count][1] = s;
+		unknown_told[unknown_count][2] = c;
+		unknown_count++;
+		tell = true;
+	}
+	pthread_mutex_unlock(&unknown_lock);
+	if (!tell) {
 		return;
 	}
-	unknown_told[unknown_count][0] = object;
-	unknown_told[unknown_count][1] = s;
-	unknown_told[unknown_count][2] = c;
-	unknown_count++;
 	say("redwood: audio: asked of object %u (%s) what it does not have: '%c%c%c%c' (%#x), scope '%c%c%c%c', element %u\n",
 	    (unsigned)object, device_of(object) ? CFStringGetCStringPtr(device_of(object)->uid, kCFStringEncodingUTF8) : "-",
 	    (int)(s >> 24 & 0xff), (int)(s >> 16 & 0xff), (int)(s >> 8 & 0xff), (int)(s & 0xff), (unsigned)s,
@@ -1157,7 +1168,7 @@ set_property_data(AudioServerPlugInDriverRef driver, AudioObjectID object, pid_t
 			    object == OBJECT_SPEAKER_MUTE ? "codec speaker" : "receiver",
 			    object == OBJECT_SPEAKER_MUTE ? SPEAKER_ELEMENT : RECEIVER_ELEMENT, (unsigned)*(const UInt32 *)data);
 		}
-		mutes[object == OBJECT_SPEAKER_MUTE] = *(const UInt32 *)data != 0;
+		atomic_store(&mutes[object == OBJECT_SPEAKER_MUTE], *(const UInt32 *)data != 0);
 		route_to_kernel(object == OBJECT_SPEAKER_MUTE ? "speaker mute" : "receiver mute");
 		pthread_mutex_unlock(&lock);
 		if (host != NULL) {
@@ -1639,16 +1650,24 @@ bb_uplink(const int16_t *in, UInt32 frames)
 
 static void actuator_start(void);
 static void actuator_stop(void);
-static void speaker_tune_start(void);
+static void speaker_tune_read(char *text, size_t size);
+static unsigned speaker_tune_prepare(const char *text);
+static void speaker_tune_prefill(int fd, unsigned prefill_ms);
 static void speaker_tune_stop(void);
 
 static OSStatus
 start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unused UInt32 client)
 {
 	struct device *d = device_of(object);
+	char tune_text[256] = "";
+	unsigned prefill_ms = 0;
+	int prefill_sink = -1;
 
 	if (d == NULL || object != d->object) {
 		return kAudioHardwareBadObjectError;
+	}
+	if (d->output != 0 && d->object == OBJECT_SPEAKER) {
+		speaker_tune_read(tune_text, sizeof(tune_text));
 	}
 	pthread_mutex_lock(&lock);
 	if (d->running++ == 0) {
@@ -1658,7 +1677,8 @@ start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unu
 			written = refused = 0;
 			say("redwood: audio: playing\n");
 			if (d->object == OBJECT_SPEAKER) {
-				speaker_tune_start();
+				prefill_ms = speaker_tune_prepare(tune_text);
+				prefill_sink = sink;
 			}
 		}
 		if (d->object == OBJECT_BB) {
@@ -1669,7 +1689,7 @@ start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unu
 			say("redwood: audio: baseband: I/O started (#%llu) at %.0f Hz: downlink %s, uplink %s; codec %s, speaker %s, "
 			    "receiver %s\n", bb_starts, d->rate, inactive[OBJECT_BB_INPUT] ? "inactive" : "active",
 			    inactive[OBJECT_BB_OUTPUT] ? "inactive" : "active", devices[3].running ? "running" : "idle",
-			    devices[0].running ? "running" : "idle", mutes[0] ? "muted" : "on");
+			    devices[0].running ? "running" : "idle", atomic_load(&mutes[0]) ? "muted" : "on");
 			if (BB_LIVE) {
 				bb_live_start(d);
 			}
@@ -1682,6 +1702,9 @@ start_io(__unused AudioServerPlugInDriverRef driver, AudioObjectID object, __unu
 		}
 	}
 	pthread_mutex_unlock(&lock);
+	if (prefill_ms != 0 && prefill_sink >= 0) {
+		speaker_tune_prefill(prefill_sink, prefill_ms);
+	}
 	return 0;
 }
 
@@ -2079,17 +2102,26 @@ tune_number(const char *text, const char *key, unsigned fallback, unsigned top)
 }
 
 static void
-speaker_tune_start(void)
+speaker_tune_read(char *text, size_t size)
 {
-	char text[256] = "";
 	int f = open(SPEAKER_TUNE_FILE, O_RDONLY);
 
-	if (f >= 0) {
-		ssize_t n = read(f, text, sizeof(text) - 1);
+	if (size > 0) {
+		text[0] = 0;
+	}
+	if (f >= 0 && size > 1) {
+		ssize_t n = read(f, text, size - 1);
 
 		text[n > 0 ? n : 0] = 0;
 		close(f);
+	} else if (f >= 0) {
+		close(f);
 	}
+}
+
+static unsigned
+speaker_tune_prepare(const char *text)
+{
 	memset(&tune, 0, sizeof(tune));
 	memset(&sr, 0, sizeof(sr));
 	tune.prefill_ms = tune_number(text, "prefill=", 0, 200);
@@ -2113,15 +2145,24 @@ speaker_tune_start(void)
 		tune.a2 = (1.0 - al) / a0;
 	}
 	tune.active = tune.atten_db != 0 || tune.hpf_hz != 0 || tune.swap != 0 || tune.mix != TUNE_MIX_STEREO;
-	if (tune.prefill_ms != 0 && sink >= 0) {
-		static int16_t zeros[2 * 9600];         /* 200 ms */
-		size_t bytes = (size_t)(REDWOOD_AUDIO_RATE / 1000 * tune.prefill_ms) * REDWOOD_AUDIO_FRAME;
-
-		(void)write(sink, zeros, bytes);
-	}
 	if (text[0] != 0) {
 		say("redwood: audio: speaker tune: prefill %u ms, atten %u dB, hpf %u Hz, swap %u, mix %u\n", tune.prefill_ms,
 		    tune.atten_db, tune.hpf_hz, tune.swap, tune.mix);
+	}
+	return tune.prefill_ms;
+}
+
+static void
+speaker_tune_prefill(int fd, unsigned prefill_ms)
+{
+	static const int16_t zeros[2 * 9600];   /* 200 ms */
+	size_t bytes = (size_t)(REDWOOD_AUDIO_RATE / 1000 * prefill_ms) * REDWOOD_AUDIO_FRAME;
+
+	if (bytes > sizeof(zeros)) {
+		bytes = sizeof(zeros);
+	}
+	if (bytes > 0) {
+		(void)write(fd, zeros, bytes);
 	}
 }
 
@@ -2259,19 +2300,20 @@ do_io_operation(__unused AudioServerPlugInDriverRef driver, __unused AudioObject
 		 * from the mutes). Muted = VirtualAudio's speaker route: not played.
 		 */
 		receiver_frames += frames;
-		if (!mutes[0]) {
+		if (!atomic_load(&mutes[0])) {
 			if (sink < 0 || write(sink, buffer, (size_t)frames * REDWOOD_AUDIO_FRAME) < 0) {
 				refused += frames;
 			}
-			rx_last = io_host_time(cycle);
+			atomic_store(&rx_last, io_host_time(cycle));
 			rx_played += frames;
 		} else {
 			rx_dropped += frames;
 		}
 	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == OBJECT_CODEC_OUTPUT) {
 		receiver_frames += frames;      /* the receiver: thrown away (a call's audio runs in the DSP, xnu 1065) */
-	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == OBJECT_SPEAKER_OUTPUT && BB_LIVE && !mutes[0] &&
-	    rx_last != 0 && io_host_time(cycle) < rx_last + ms_ticks(100)) {
+	} else if (operation == kAudioServerPlugInIOOperationWriteMix && stream == OBJECT_SPEAKER_OUTPUT && BB_LIVE &&
+	    !atomic_load(&mutes[0]) && atomic_load(&rx_last) != 0 &&
+	    io_host_time(cycle) < atomic_load(&rx_last) + ms_ticks(100)) {
 		/* stage 4: the receiver plays (one writer on the sink at a time): the speaker gives way */
 		spk_yielded += frames;
 		written += frames;
