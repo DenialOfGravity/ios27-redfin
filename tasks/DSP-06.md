@@ -56,3 +56,4 @@ After `DSP-04` (`r27-116`, merged at `df7a5382aa`) fixed the 60→90 Hz boot set
 - `SpringBoard` fast-flick CPU is purely inherent iOS 27 SwiftUI/Liquid Glass work on A55s and cannot be promoted safely without native AMP/Edge pset support (document exact threshold and link to AMP topology task).
 
 ## Result log
+- 2026-12-18 17:24 DSP-06/antigravity [r27-124 (1F11DC27)]: started DSP-06: read perf L1-L25 (esp L7, L8, L24, L25), display L7-L9, userland L12-L14; next: inspect DSP-04 SpringBoard tsample/a2s stacks, resolve private-framework selectors, trace 30 Hz idle Home ticks
