@@ -159,4 +159,20 @@ sweet_sample_task(const char *name, int pid, task_t task)
 	task_unlock(task);
 }
 
+/*
+ * (DSP-05) the user pc/lr of a thread, for the EXIT line in kern_exit.c (no crash reports are written on
+ * this port, so a crash-looping daemon's fault address is otherwise lost). 0 when there is no 64-bit user state.
+ */
+void
+sweet_thread_user_pc(thread_t th, uint64_t *pc, uint64_t *lr)
+{
+	arm_saved_state_t *ss = th != THREAD_NULL ? find_user_regs(th) : NULL;
+
+	*pc = *lr = 0;
+	if (ss != NULL && is_saved_state64(ss)) {
+		*pc = get_saved_state_pc(ss);
+		*lr = get_saved_state_lr(ss);
+	}
+}
+
 #endif /* ARM64_BOARD_CONFIG_SWEET */

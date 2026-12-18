@@ -1668,11 +1668,16 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate, 
 			sweet_exit_logged++;
 			if (WIFSIGNALED(rv)) {
 				char *desc = (exit_reason != OS_REASON_NULL) ? exit_reason_get_string_desc(exit_reason) : NULL;
-				printf("EXIT %s[%d] signal %d reason ns %u code 0x%llx%s%s\n",
+				extern void sweet_thread_user_pc(thread_t, uint64_t *, uint64_t *);
+				struct uthread *sut = get_bsdthread_info(self);
+				uint64_t upc, ulr;
+				sweet_thread_user_pc(self, &upc, &ulr);
+				printf("EXIT %s[%d] signal %d reason ns %u code 0x%llx%s%s | exc %d code 0x%llx sub 0x%llx pc 0x%llx lr 0x%llx\n",
 				    sweet_nm, proc_getpid(p), WTERMSIG(rv),
 				    exit_reason != OS_REASON_NULL ? exit_reason->osr_namespace : 0,
 				    exit_reason != OS_REASON_NULL ? exit_reason->osr_code : 0,
-				    desc ? ": " : "", desc ? desc : "");
+				    desc ? ": " : "", desc ? desc : "", sut ? sut->uu_exception : 0,
+				    sut ? (unsigned long long)sut->uu_code : 0ULL, sut ? (unsigned long long)sut->uu_subcode : 0ULL, upc, ulr);
 			} else {
 				printf("EXIT %s[%d] status %d\n", sweet_nm, proc_getpid(p), WEXITSTATUS(rv));
 			}
