@@ -9,12 +9,12 @@ note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-124"
-base = "r27-122"
-kernel_dir = "builds/xnu/task_FS-05-91be2d5681"
-kernel_branch = "task/FS-05"
-kernel_sha = "91be2d5681f133fc6e65884574ef8b5a107ec9a6"
-kernel_uuid = "1F11DC27-4B17-3909-83CC-BC66EB57EB1B"
+image = "r27-136"
+base = "r27-131"
+kernel_dir = "builds/xnu/task_KRN-07-31809a02fe"
+kernel_branch = "task/KRN-07"
+kernel_sha = "31809a02feea13f7ff52145b142356f2ff47a5ef"
+kernel_uuid = "DE49B736-68D6-3FD7-930D-33C860B9FD8C"
 cmdline_file = "cmdlines/r27-70.cmdline"
 bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 sweetblmin=512 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1"
 
