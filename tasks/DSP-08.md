@@ -10,7 +10,7 @@
 | Phone use | heavy (`pa27 cycle` RAM boots, `pa27 trace --pace`, `transition-bench.py`, 10-min soaks) |
 | Owner needed | no |
 | Depends on | nothing |
-| Related | DSP-02, DSP-04, DSP-07, KRN-07, FS-06 |
+| Related | DSP-02, DSP-04, DSP-07, KRN-07, FS-06, GPU-18 |
 | Learnings | `display`, `perf`, `surface`, `tooling` |
 | Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
 | Kernel changes | commits on `task/DSP-08` in `xnu/src` (`iokit/Kernel/arm/SweetFramebuffer.cpp`; `pexpert/arm/pe_fiq.c` only if `sweet_spi_attach` needs a change) |
@@ -59,6 +59,34 @@ the panel edge, and our latch tick slides against both.
    (DSP-07's perfetto phase method).
 6. Once the IRQ tick is default: list (and in a later commit retire) the calibration code it makes dead
    (`measureFcPeriod`, `phaseFrameCount` drift paths, `fFcSmoothNs` republish) - keep `TimingElements` publishing.
+
+## Measuring (GPU-18 tools and baseline, 2026-12-18)
+
+GPU-18 changed how the trace tool reads a backboardd frame and added two scripts. Use them for steps 4 and 5:
+
+- **`sweet-trace.py` stage table** (main b3c54fa): "bb wake" is now the start of CA's `render_for_time` (kdebug CA
+  0x003) on the display thread when the trace has CA events. It used to be the display thread's first wake after the
+  previous SwapEnd. That thread wakes ~4x per frame, so the old rule moved idle time into "bb wake -> GPU submit" and
+  out of "app->bb msg -> bb wake". Traces older than b3c54fa read differently: re-run `sweet-trace.py` on the old
+  `trace.swtr` (with `--app SpringBoard` for `--swipe round` traces) before comparing them.
+- **`tools/agent/prof/bb-frame.py logs/traces/NAME/perfetto.json`:** per displayed frame, the gap before CA starts
+  the frame, CA start -> submit, display / defer-thread CPU, GPU (submit -> fence), and for frames >= 3 vsyncs apart
+  which of these was longest, plus the touch-active CPU-vs-GPU split. Its "idle before frame start" is the part
+  DSP-08 owns.
+- **`tools/agent/prof/tsample-sym.py`:** symbolicated tsample profiles (extracted shared-cache dylibs, tooling learning),
+  e.g. to see `CA::WindowServer::IOMFBDisplay::can_update` / `swap_wait_timeout` time on the display thread.
+
+**Baseline** (r27-136, `pa27 trace gpu18-r136-base 30 --swipe round`; perf L34):
+- "app->bb msg -> bb wake" median 10.3 ms, p90 32.7. It is the largest gap in 341 of 1202 frames, now first.
+- "bb wake -> GPU submit" median 5.5 ms, p90 12.3. It is largest in 58 frames.
+- Of 161 frames >= 3 vsyncs apart, 132 are mostly "not started yet" time: CA had not begun the frame.
+- Many touch-active late frames are light content at a steady 33.4 ms, i.e. CA ticking at 30 Hz: about 2 ms CPU,
+  0.1 ms GPU each. Check whether a panel-locked tick (phase 2) changes that cadence, or whether CA chose 30 Hz for
+  other reasons (frame-rate range, adaptive pacing).
+- CA's display thread also spends ~6% of its busy samples in `IOMFBDisplay::swap_wait_timeout` usleep +
+  `kern_SwapWait` (hmetal L28).
+
+Compare step 4's A/B on these numbers, and on transition-bench's percentages.
 
 ## Done when
 
