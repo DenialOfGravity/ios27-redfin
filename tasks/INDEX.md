@@ -9,7 +9,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [USR-07](USR-07.md) | locationd: first instance SIGBUS each boot and the occasional ARI-wait spin | unassigned | tier 2 of 4 | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 | medium (cold boots via `pa27 cycle`, `pstack` / `a2s` / `tsample` on locationd, klog EXIT lines) | no | nothing |
 
-## todo (5)
+## todo (6)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -18,6 +18,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [TEL-03](TEL-03.md) | Enable live cellular mobile data (pdp_ip0 WDS StartNetworkInterface) and fix slow post-PIN registration | unassigned | tier 2 of 4 | 5/5 (completes live iOS 27.3 cellular bring-up by enabling `pdp_ip0` mobile data with Wi-Fi off and eliminating the ~15 s post-PIN emulated `bbreset` registration delay) / 3/5 | heavy (live `CommCenter` oslog, `WDS`/`DSD`/`WDA` QMI traces, `pdp_ip0` `nettest` with Wi-Fi off, and `sweet_qmux.c` / `sweet_pdp` testing via `pa27`) | yes (hands-on SIM PIN unlock and confirmation of mobile data loading with Wi-Fi off + faster registration) | TEL-02 |
 | [FS-03](FS-03.md) | UFS read path maps only each request's range (buf_map_range), not the whole UPL | unassigned | tier 3 of 4 | 3/5 (less kernel_task time per read: no whole-UPL kernel_map enter/remove per 256 KB request; removes the whole-UPL double-map EIO path before FS-04 adds concurrency) / 1/5 | light (one `pa27 cycle`, `pa27 trace` + `sweet-cpu.py` A/B, cold-read timing) | no | nothing |
 | [FS-04](FS-04.md) | UFS async read-ahead served by driver worker threads, not the issuing thread | unassigned | tier 3 of 4 | 3/5 (read-ahead and other B_ASYNC I/O stop blocking the thread that issued them, so app and SpringBoard threads do not pay for prefetch) / 3/5 | medium (`pa27 cycle`, `pa27 trace` A/B, app launch / scroll timing, a 10-min watch for I/O errors) | no | FS-03 (range mapping: concurrent requests of one UPL must not use `buf_map`) |
+| [DSP-06](DSP-06.md) | Reduce SpringBoard fast-flick app_rate hitches, 30 Hz idle Home ticks, and A55 CPU bursts | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (48)
 
