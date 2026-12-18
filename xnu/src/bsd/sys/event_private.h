@@ -269,7 +269,15 @@ typedef uint64_t kqueue_id_t;
 #define NOTE_WL_END_OWNERSHIP    0x00000020
 #define NOTE_WL_DISCOVER_OWNER   0x00000080
 #define NOTE_WL_IGNORE_ESTALE    0x00000100
-#define NOTE_WL_UPDATES_MASK     0x000001f0 /* Mask of all the [in] updates above */
+/*
+ * iOS 27 (xnu-13432): NOTE_WL_DISCOVER_HINT (0x200) is passed by libdispatch with
+ * NOTE_WL_SYNC_WAKE | NOTE_WL_DISCOVER_OWNER | NOTE_WL_IGNORE_ESTALE (0x388) to hint
+ * the owner of an inner serial lane targeting a workloop. It leaves no knote behind,
+ * is a no-op on FILT_WLTOUCH, and sets kqwl_owner + kqwl_owner_hint only when the
+ * workloop has neither an owner nor a bound servicer.
+ */
+#define NOTE_WL_DISCOVER_HINT    0x00000200
+#define NOTE_WL_UPDATES_MASK     0x000003f0 /* Mask of all the [in] updates above */
 
 #define NOTE_WL_UPDATE_OWNER     0 /* ... compatibility define ... */
 
