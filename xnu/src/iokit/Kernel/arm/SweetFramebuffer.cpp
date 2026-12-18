@@ -3823,6 +3823,7 @@ AppleCLCD::measureFcPeriod(uint32_t edges)
 	 * (16.67 + 3*11.14)/4 = 12.528 ms (79.818 Hz) on ~39% of boots.
 	 */
 	uint32_t f = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT), base = f, seen = 0, settled = 0;
+	uint32_t settleUs[8] = {}, nSettle = 0, skipped = 0;
 	uint64_t prevT = 0, t0 = 0, t1 = 0;
 	while (seen < edges && (t1 = mach_absolute_time()) < deadline) {
 		IODelay(20);
@@ -3835,11 +3836,16 @@ AppleCLCD::measureFcPeriod(uint32_t edges)
 		f = fn;
 		if (settled < 2) {
 			if (prevT != 0 && step == 1) {
-				uint64_t dt = t1 - prevT;
+				uint64_t dt = t1 - prevT, dtns = 0;
+				absolutetime_to_nanoseconds(dt, &dtns);
+				if (nSettle < 8) {
+					settleUs[nSettle++] = (uint32_t)(dtns / 1000ULL);
+				}
 				if (dt > loAbs && dt < hiAbs) {
 					settled++;
 				} else {
 					settled = 0;
+					skipped++;
 				}
 			} else {
 				settled = 0;
@@ -3854,11 +3860,27 @@ AppleCLCD::measureFcPeriod(uint32_t edges)
 			seen = f - base;
 		}
 	}
+	char sbuf[96];
+	size_t slen = 0;
+	sbuf[0] = '\0';
+	for (uint32_t i = 0; i < nSettle && slen + 12 < sizeof(sbuf); i++) {
+		int n = snprintf(sbuf + slen, sizeof(sbuf) - slen, "%s%u.%02u", i ? "," : "",
+		    settleUs[i] / 1000u, (settleUs[i] % 1000u) / 10u);
+		if (n > 0) {
+			slen += (size_t)n;
+		}
+	}
 	if (settled < 2 || seen < edges || t1 <= t0) {
+		IOLog("SWEET FB: measureFcPeriod failed (settled %u seen %u/%u, settle %u [%u oob]: %s ms)\n",
+		    settled, seen, edges, nSettle, skipped, slen ? sbuf : "-");
 		return false;
 	}
 	uint64_t p = (t1 - t0) / seen;
 	if (p <= loAbs || p >= hiAbs) {
+		uint64_t pns = 0;
+		absolutetime_to_nanoseconds(p, &pns);
+		IOLog("SWEET FB: measureFcPeriod out-of-band %llu ns (settle %u [%u oob]: %s ms)\n",
+		    pns, nSettle, skipped, slen ? sbuf : "-");
 		return false;
 	}
 	if (fLock != NULL) {
@@ -3876,8 +3898,9 @@ AppleCLCD::measureFcPeriod(uint32_t edges)
 	}
 	uint64_t pns = 0;
 	absolutetime_to_nanoseconds(p, &pns);
-	IOLog("SWEET FB: measured INTF1 period %llu ns (%llu.%03llu Hz over %u frames)\n",
-	    pns, pns ? 1000000000ULL / pns : 0, pns ? (1000000000000ULL / pns) % 1000 : 0, seen);
+	IOLog("SWEET FB: measured INTF1 period %llu ns (%llu.%03llu Hz over %u frames; settle %u [%u oob]: %s ms)\n",
+	    pns, pns ? 1000000000ULL / pns : 0, pns ? (1000000000000ULL / pns) % 1000 : 0, seen,
+	    nSettle, skipped, slen ? sbuf : "-");
 	return true;
 }
 
