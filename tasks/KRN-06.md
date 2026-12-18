@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-06` (worktree `~/wt27/KRN-06`) |
 | Priority | tier 2 of 4 |
@@ -45,3 +45,4 @@ Audit synchronization and pthread/workqueue ABIs between `xnu-12377.121.6` (`swe
 
 ## Result log
 - 2026-12-18 16:24 KRN-06/gemini [r27-120 (98544062)]: Read learnings: userland L1..L13. Surveyed HakiOS (hakios-xnu-kernel) & Relish (relish-xnu-sm8150): both also run xnu-12377.121.6 + libpthread-514.100.2. HakiOS already solved EVFILT_WORKLOOP 0x200 as NOTE_WL_DISCOVER_HINT + kqwl_owner_hint (0006-bsd-process.patch), plus work_interval_ctl ops 6/7/8 (0004-mach.patch); Relish has work_interval_ctl op 6, _posix_spawnattr sec_flags=0 remap, and 5 new syscalls (pipe2/fchflagsat/getumask/fsctlat/guarded_ftruncate_np) but not 0x200. Next: disassemble xnu-13432.62.1 kernelcache to verify exact semantics of 0x200, ulock, workq/pthread, work_interval, and syscalls.
+- 2026-12-18 16:45 KRN-06/gemini [r27-122 (4B1EB62C)]: merged: task/KRN-06 (ed6c48e13372ab783c6bed727795b1523f3618b7) locally to main (state/redfin.toml [boot]=r27-122, not pushed). Verified (driver): full xnu-12377.121.6 vs xnu-13432.62.1 ABI audit recorded in docs/learnings/userland.md + docs/ios27-bringup.md, live r27-121 0x200 counter measured (only locationd hit touch=1; 0 in SpringBoard/backboardd/CommCenter) and dropped, tools/xnu-diff-audit.py --check PASS. Verified (userland): r27-122 (4B1EB62C) >5 min uptime (326s klog), 0 panics, 0 CRASH, 0 signal EXITs, locationd[69] 0.0%, SpringBoard/backboardd/CommCenter/audiomxd/wifid (192.168.0.238)/display (3263 frames) all healthy.
