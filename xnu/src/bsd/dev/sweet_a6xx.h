@@ -126,6 +126,7 @@ struct a6_gpu {
 	volatile uint32_t next_ring;	/* target ring while preempt_state == A6_PREEMPT_TRIGGERED */
 	volatile uint32_t preempt_state; /* A6_PREEMPT_NONE | A6_PREEMPT_TRIGGERED */
 	bool preempt_ready;		/* CP_SET_PSEUDO_REG succeeded and records mapped */
+	bool rb1_inited;		/* GPU-13: Ring 1 post-cold-restore 64-bit/UBWC/GMEM regs emitted */
 	volatile uint64_t preempt_start_ts; /* CP_ALWAYS_ON ticks when switch was triggered */
 	volatile uint64_t preempt_to_r0;    /* switches Ring 1 -> Ring 0 (preemptions or idle switch) */
 	volatile uint64_t preempt_to_r0_busy; /* true preemptions while Ring 1 had work in flight */
@@ -288,6 +289,7 @@ uint32_t a6_blit_ib(const struct a6_gpu *g, const struct a6_blit *b, uint32_t *d
 #define A6_CP_EVENT_WRITE	0x46
 #define A6_CP_ME_INIT		0x48
 #define A6_CP_SET_PSEUDO_REG	0x56	/* GPU-13: preemption save/counter pseudo-registers */
+#define A6_CP_SET_PROTECTED_MODE 0x5f	/* GPU-13: toggle CP_PROTECT from ringbuffer */
 #define A6_CP_SET_MARKER	0x65	/* GPU-13: RM6_IB1LIST_START (0xd) / END (0xe) */
 #define A6_CP_SET_SECURE_MODE	0x66
 #define A6_CP_CONTEXT_SWITCH_YIELD 0x6b	/* GPU-13: yield point for preemption */

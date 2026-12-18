@@ -1543,6 +1543,10 @@ gpu_recover_locked(const char *why)
 	    a6_rd(A6_GREG(0x929)), a6_rd(A6_GREG(0x928)), a6_rd(A6_GREG(0x92a)),
 	    a6_rd(A6_GREG(0x92c)), a6_rd(A6_GREG(0x92b)), a6_rd(A6_GREG(0x92d)), a6_rd(A6_GREG(0x210)),
 	    a6_rd(A6_GREG(0x908)));
+	a6_log("%s: addr_mode cp=%x rb=%x hlsq=%x sp=%x uche=%x gras=%x tpl1=%x | nc rb=%x sp=%x tpl1=%x gmem=%x\n", why,
+	    a6_rd(A6_GREG(0x0842)), a6_rd(A6_GREG(0x8e05)), a6_rd(A6_GREG(0xbe05)), a6_rd(A6_GREG(0xae01)),
+	    a6_rd(A6_GREG(0x0e00)), a6_rd(A6_GREG(0x8601)), a6_rd(A6_GREG(0xb601)),
+	    a6_rd(A6_GREG(0x8e08)), a6_rd(A6_GREG(0xae02)), a6_rd(A6_GREG(0xb604)), a6_rd(A6_GREG(0x8e50)));
 	uint32_t slot_idx = (uint32_t)(recoveries % LOST_RING);
 	lost[slot_idx].lo[0] = done0;
 	lost[slot_idx].hi[0] = gpu.rb[0].fence;

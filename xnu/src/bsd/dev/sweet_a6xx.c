@@ -1334,11 +1334,41 @@ uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iov
 	uint64_t ts_base = ring ? A6_TS_OFF_R1 : A6_TS_OFF;
 	/* GPU time of this submit: CP_ALWAYS_ON_COUNTER before the IBs and once they are idle (a6_submit_time) */
 	uint64_t ts = a6_pool_va(A6_OFF_SCRATCH + ts_base) + 16ull * (seq % A6_TS_SLOTS);
-	/* 0988: + the longer end stamp; 0989: + the wait; 1038: up to A6_SUBMIT_MAX_HW IBs; GPU-13: +markers + yield */
-	static uint32_t dw[48 + 4 * A6_SUBMIT_MAX_HW];
+	/* 0988: + the longer end stamp; 0989: + the wait; 1038: up to A6_SUBMIT_MAX_HW IBs; GPU-13: +cold-init/markers/yield */
+	static uint32_t dw[128 + 4 * A6_SUBMIT_MAX_HW];
 	uint32_t n = 0;
 	if (nib == 0 || nib > a6_submit_max || nib > A6_SUBMIT_MAX_HW)
 		return 0;
+	if (ring == 1 && !g->rb1_inited) {
+		/*
+		 * GPU-13: a650_sqe.fw cold-restore (rec.info == 0, 0x10ea) resets the 3D/2D clusters
+		 * without calling 0x1b38 (warm-restore's *_ADDR_MODE_CNTL sync), leaving RB/HLSQ/SP in
+		 * 32-bit addressing mode. Re-program 64-bit addressing, UBWC NC mode, and GMEM save/restore
+		 * once on Ring 1's first submit after boot/wake/recovery.
+		 */
+		static const uint32_t rb1_regs[][2] = {
+			{ 0x0c01, 1 }, { 0x8601, 1 }, { 0x8e05, 1 }, { 0x9e01, 1 }, { 0xbe05, 1 },
+			{ 0xa601, 1 }, { 0x9601, 1 }, { 0x0e00, 1 }, { 0xae01, 1 }, { 0xb601, 1 },
+			{ 0xf810, 1 },
+			{ 0x8e08, (1u << 4) | (1u << 1) }, { 0xb604, 1u << 1 }, { 0xae02, (2u << 4) | (1u << 1) },
+			{ 0x0e01, 1u << 21 }, { 0x0e19, 4 },
+			{ 0x9e00, 0x00010000 | (1u << 9) },
+			{ 0xb608, 0 }, { 0xb609, 0x3fe05ff4 }, { 0xb60a, 0x3fa0ebee },
+			{ 0xb60b, 0x3f5193ed }, { 0xb60c, 0x3f0243f0 },
+			{ 0x8e50, 1 },
+		};
+		dw[n++] = a6_pkt7(A6_CP_SET_PROTECTED_MODE, 1);
+		dw[n++] = 0;
+		dw[n++] = a6_pkt7(A6_CP_WAIT_FOR_IDLE, 0);
+		for (unsigned i = 0; i < sizeof(rb1_regs) / sizeof(rb1_regs[0]); i++) {
+			dw[n++] = a6_pkt4(rb1_regs[i][0], 1);
+			dw[n++] = rb1_regs[i][1];
+		}
+		dw[n++] = a6_pkt7(A6_CP_WAIT_FOR_IDLE, 0);
+		dw[n++] = a6_pkt7(A6_CP_SET_PROTECTED_MODE, 1);
+		dw[n++] = a6_cp_protect ? 1u : 0u;
+		g->rb1_inited = true;
+	}
 	if (wait_va != 0) {
 		dw[n++] = a6_pkt7(0x3c, 6);		/* CP_WAIT_REG_MEM */
 		dw[n++] = 5u | 1u << 4;			/* FUNCTION WRITE_GE, POLL memory */
@@ -1445,7 +1475,7 @@ uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iov
 bool a6_rb_has_room_ring(struct a6_gpu *g, unsigned ring, uint32_t nibs)
 {
 	ring &= 1u;
-	uint32_t need = 4u * nibs + 112u;
+	uint32_t need = 4u * nibs + 192u;
 	uint32_t r = a6_ring_rptr(g, ring), used = (g->rb[ring].wptr + A6_RING_DW - r) % A6_RING_DW;
 	return used + need < A6_RING_DW;
 }
@@ -2005,6 +2035,7 @@ static int gpu_cp_init(struct a6_gpu *g, bool resume)
 	g->next_ring = 0;
 	g->preempt_state = A6_PREEMPT_NONE;
 	g->preempt_ready = false;
+	g->rb1_inited = false;
 	g->wptr = 0;
 	g->rb[0].wptr = 0;
 	g->rb[1].wptr = 0;
