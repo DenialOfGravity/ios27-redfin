@@ -19,6 +19,9 @@
  *      puts their main threads on CPU6/7 next to backboardd's display / render-server threads.
  * 256  (DSP-04, with 64) idle-only app main: place app main on an idle CPU6/7 only (no preempt, no A55 pull), and
  *      allow render-server (prio 55) to preempt app main (prio 47) on CPU6/7.
+ * 512  (DSP-06, with 64) subordinate app main: place on idle CPU6/7, may preempt untagged (running==0) threads on
+ *      CPU6/7, always yields to display/render-server (both may preempt app main), and eligible for Tier-2 A55->big
+ *      pull only when no display/render-server thread is on an A55 and runtime >= kern.sweet_ui_app_pull_us.
  */
 
 #include <pexpert/arm64/board_config.h>
@@ -47,11 +50,13 @@ extern lck_mtx_t tasks_threads_lock;
 extern queue_head_t tasks;
 
 /*
- * GPU-09 r27-74/75 transition-bench (rebal 3, 3 rounds each, share of active frames at 3+ vsyncs): mask 127 7.7/7.3/7.4 %,
- * 63 6.2/6.2/7.8/6.8 %, 255 (SpringBoard only) 9.5/7.8 %. With 64 the display threads still ran 21-26 % on A55s,
- * with 63 10-21 %. App launch / in-app scrolling was not measured: set 64 (or 64|128) to tag app main threads again.
+ * DSP-06: default 767 (63 | 64 | 128 | 512) with sweet_ui_rebal=7 and sweet_ui_app_pull_us=2000:
+ * SpringBoard main thread runs subordinate to backboardd display/render-server on CPU6/7 (idle + untagged
+ * preempt + Tier-2 A55->big pull after 2 ms, always yielding to display/render-server). On r27-125 A/B:
+ * fast Home flicks active 1v 61.6% -> 73.7%, 4+v 8.8% -> 3.4%, SpringBoard >11.1 ms bursts 88 -> 35 (-60%);
+ * touch-active 3-round transition-bench 4+v 167 (6.5%) -> 119 (4.4%, -29%), display 2% / rs 13% little.
  */
-int sweet_ui_bigcore = 63;
+int sweet_ui_bigcore = 767;
 int sweet_defer_pbind = 1;
 int sweet_ui_pbind = 0;
 
@@ -164,13 +169,16 @@ sweet_ui_choose_processor(processor_set_t pset, processor_t *hint, thread_t thre
 		if (c == 2 && (mode & 256)) {
 			continue;
 		}
+		if (c == 2 && (mode & 512) && running != 0) {
+			continue;
+		}
 		if ((mode & 8) && running == other) {
 			continue;
 		}
 		if (c == 2 && (running == 2 || ((mode & 8) && running == 1))) {
 			continue;
 		}
-		if (c == 1 && running == 3 && (mode & 64) && !(mode & 256)) {
+		if (c == 1 && running == 3 && (mode & 64) && !(mode & (256 | 512))) {
 			continue;
 		}
 		bool lower = bp->current_pri < pri || ((mode & 16) && running == 0 && bp->current_pri == pri);
@@ -302,12 +310,13 @@ extern uint32_t sched_clutch_thread_run_bucket_incr(thread_t, sched_bucket_t);
 extern uint32_t sched_clutch_thread_run_bucket_decr(thread_t, sched_bucket_t);
 
 int sweet_ui_rebal = 7;          /* DSP-04: default hold + pull + preempt-target hold (r27-114/115: display little 6% -> 2%) */
+int sweet_ui_app_pull_us = 2000; /* DSP-06: min A55 runtime (us) before Tier-2 pull of subordinate appmain (bit 512; 0 off) */
 uint64_t sweet_rebal_pull_mask;                 /* A55s with a pull pending (pset lock) */
 static uint8_t sweet_rebal_pull_tgt[2];         /* per big core (CPU6, CPU7): A55 cpu + 1 of its pull in flight */
 static uint64_t sweet_rebal_pull_at[2];
 static uint64_t sweet_rebal_abs_200us, sweet_rebal_abs_2ms;
-/* 0 hold set, 1 ran-on-target, 2 ran-elsewhere, 3 cleared-on-block, 4 requeued, 5 pull sent, 6 landed-big, 7 expired, 8 preempt-hold */
-static uint32_t sweet_rebal_st[9];
+/* 0 hold set, 1 ran-on-target, 2 ran-elsewhere, 3 cleared-on-block, 4 requeued, 5 pull sent, 6 landed-big, 7 expired, 8 preempt-hold, 9 app pull sent */
+static uint32_t sweet_rebal_st[10];
 
 /* sweet_ui_cpu_cls value -> its kern.sweet_ui_bigcore class bit (1 render-server 2, 2 display 1, 3 app main 64) */
 static inline int
@@ -328,16 +337,26 @@ static inline bool
 sweet_rebal_pull_cls_on(uint32_t sflags)
 {
 	int mode = os_atomic_load(&sweet_ui_bigcore, relaxed);
+	bool app_ok = (sflags & TH_SFLAG_SWEET_UI_APPMAIN) && !(mode & 256) &&
+	    (!(mode & 512) || os_atomic_load(&sweet_ui_app_pull_us, relaxed) > 0);
 	int ui = ((sflags & TH_SFLAG_SWEET_UI_DISPLAY) ? 1 : 0) | ((sflags & TH_SFLAG_SWEET_UI_RS) ? 2 : 0) |
-	    (((sflags & TH_SFLAG_SWEET_UI_APPMAIN) && !(mode & 256)) ? 64 : 0);
+	    (app_ok ? 64 : 0);
 	return (ui & mode) != 0;
 }
 
 static inline bool
 sweet_rebal_pull_bit_on(uint8_t cls, int mode)
 {
-	if (cls == 0 || (cls == 3 && (mode & 256))) {
+	if (cls == 0) {
 		return false;
+	}
+	if (cls == 3) {
+		if (mode & 256) {
+			return false;
+		}
+		if ((mode & 512) && os_atomic_load(&sweet_ui_app_pull_us, relaxed) <= 0) {
+			return false;
+		}
 	}
 	return (sweet_ui_cls_bit(cls) & mode) != 0;
 }
@@ -404,9 +423,10 @@ sweet_rebal_hold(thread_t thread, processor_t processor, sched_options_t *option
 		int c = (sf & TH_SFLAG_SWEET_UI_DISPLAY) ? 0 : ((sf & TH_SFLAG_SWEET_UI_RS) ? 1 : 2);
 		int other = c == 0 ? 1 : 2;
 		if ((c == 2 && (mode & 256)) ||
+		    (c == 2 && (mode & 512) && running != 0) ||
 		    ((mode & 8) && running == other) ||
 		    (c == 2 && (running == 2 || ((mode & 8) && running == 1))) ||
-		    (c == 1 && running == 3 && (mode & 64) && !(mode & 256))) {
+		    (c == 1 && running == 3 && (mode & 64) && !(mode & (256 | 512)))) {
 			return;
 		}
 		bool strictly_higher = processor->current_pri < thread->sched_pri;
@@ -505,8 +525,15 @@ sweet_rebal_idle_pull(processor_t processor)
 		return;
 	}
 	processor_set_t pset = processor->processor_set;
-	processor_t q = PROCESSOR_NULL;
+	processor_t q = PROCESSOR_NULL, q_ui = PROCESSOR_NULL, q_app = PROCESSOR_NULL;
 	sched_ipi_type_t ipi = SCHED_IPI_NONE;
+	uint64_t app_thresh = sweet_rebal_abs_200us;
+	if (mode & 512) {
+		int app_us = os_atomic_load(&sweet_ui_app_pull_us, relaxed);
+		if (app_us > 0) {
+			nanoseconds_to_absolutetime((uint64_t)app_us * NSEC_PER_USEC, &app_thresh);
+		}
+	}
 	pset_lock(pset);
 	if (processor->state == PROCESSOR_IDLE && processor->is_recommended) {
 		if (sweet_rebal_pull_tgt[b] != 0) {
@@ -522,20 +549,33 @@ sweet_rebal_idle_pull(processor_t processor)
 			uint8_t cls = sweet_ui_cpu_cls[i];
 			if (p == PROCESSOR_NULL || p->processor_set != pset || p->state != PROCESSOR_RUNNING ||
 			    !sweet_rebal_pull_bit_on(cls, mode) || p->current_pri >= BASEPRI_RTQUEUES ||
-			    bit_test(sweet_rebal_pull_mask, i) || p->last_dispatch > now ||
-			    now - p->last_dispatch < sweet_rebal_abs_200us) {
+			    bit_test(sweet_rebal_pull_mask, i) || p->last_dispatch > now) {
 				continue;
 			}
-			if (q == PROCESSOR_NULL || p->last_dispatch < q->last_dispatch) {
-				q = p;                          /* the longest-running one */
+			uint64_t thresh = (cls == 3) ? app_thresh : sweet_rebal_abs_200us;
+			if (now - p->last_dispatch < thresh) {
+				continue;
+			}
+			if (cls == 3 && (mode & 512)) {
+				if (q_app == PROCESSOR_NULL || p->last_dispatch < q_app->last_dispatch) {
+					q_app = p;      /* Tier-2: subordinate appmain */
+				}
+			} else {
+				if (q_ui == PROCESSOR_NULL || p->last_dispatch < q_ui->last_dispatch) {
+					q_ui = p;       /* Tier-1: compositor display / render-server */
+				}
 			}
 		}
+		q = (q_ui != PROCESSOR_NULL) ? q_ui : q_app;
 		if (q != PROCESSOR_NULL) {
 			bit_set(sweet_rebal_pull_mask, q->cpu_id);
 			sweet_rebal_pull_tgt[b] = (uint8_t)(q->cpu_id + 1);
 			sweet_rebal_pull_at[b] = now;
 			ipi = sched_ipi_action(q, THREAD_NULL, SCHED_IPI_EVENT_REBALANCE);
 			os_atomic_inc(&sweet_rebal_st[5], relaxed);
+			if (q == q_app) {
+				os_atomic_inc(&sweet_rebal_st[9], relaxed);
+			}
 		}
 	}
 out:
@@ -548,15 +588,15 @@ out:
 static void
 sweet_ui_rebal_log(void)
 {
-	uint32_t s[9];
-	for (int k = 0; k < 9; k++) {
+	uint32_t s[10];
+	for (int k = 0; k < 10; k++) {
 		s[k] = os_atomic_xchg(&sweet_rebal_st[k], 0, relaxed);
 	}
 	if (os_atomic_load(&sweet_ui_rebal, relaxed) == 0) {
 		return;
 	}
 	printf("SWEET UI: rebal 5s: hold set %u ran-on-target %u ran-elsewhere %u cleared-on-block %u | pull sent %u "
-	    "landed-big %u | mode %d | requeued %u expired %u phold %u\n", s[0], s[1], s[2], s[3], s[5], s[6], sweet_ui_rebal, s[4], s[7], s[8]);
+	    "(app %u) landed-big %u | mode %d | requeued %u expired %u phold %u\n", s[0], s[1], s[2], s[3], s[5], s[9], s[6], sweet_ui_rebal, s[4], s[7], s[8]);
 }
 
 /*
