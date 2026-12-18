@@ -402,8 +402,10 @@ rw_changed(struct apfs_rwmount *rm, int error, const char *what)
 		    "commit left it\n", what, error, rm->rm_w.why != NULL ? rm->rm_w.why : "");
 	}
 	if (error == 0 && (rm->rm_w.ndirty > APFS_RW_DIRTY_MAX || apfs_w_queues_full(&rm->rm_w))) {
+		lck_mtx_lock(&rm->rm_wake);
 		rm->rm_commit_now = true;
 		wakeup(&rm->rm_dirty);          /* (the committer: now, whatever the age) */
+		lck_mtx_unlock(&rm->rm_wake);
 	}
 	return error;
 }
@@ -476,7 +478,10 @@ rw_commit(struct apfs_rwmount *rm, bool push)
 		error = apfs_w_commit(&rm->rm_w);
 	}
 	if (error == 0) {
+		lck_mtx_lock(&rm->rm_wake);
 		rm->rm_dirty = false;
+		rm->rm_commit_now = false;
+		lck_mtx_unlock(&rm->rm_wake);
 		apfs_wvol_close(&rm->rm_v);
 		if ((error = apfs_wvol_open(&rm->rm_w, (uint32_t)rm->rm_volume, &rm->rm_v)) != 0) {
 			printf("apfs-rw: the volume does not open after a commit (%d)\n", error);
@@ -497,12 +502,18 @@ rw_commit(struct apfs_rwmount *rm, bool push)
 	/* the writes, without the lock */
 	error = l != NULL ? apfs_w_io_write(&rm->rm_dev, rm->rm_w.bs, l) : 0;
 	rw_lock_at(rm, "rw_commit (after the writes)");
-	apfs_w_io_done(&rm->rm_w, l, error);
+	int fq_err = apfs_w_io_done(&rm->rm_w, l, error);
 	if (error != 0) {
 		rm->rm_broken = true;
 		rm->rm_broken_why = "a commit's writes";
 		printf("apfs-rw: a commit's writes failed (%d): nothing more is written to this volume; it stays as the last "
 		    "commit whose writes went out\n", error);
+	} else if (fq_err != 0) {
+		error = fq_err;
+		rm->rm_broken = true;
+		rm->rm_broken_why = "flushing free queues after a commit";
+		printf("apfs-rw: flushing free queues after a commit failed (%d, %s): nothing more is written to this volume\n",
+		    fq_err, rm->rm_w.why != NULL ? rm->rm_w.why : "");
 	} else {
 		apfs_w_trim(&rm->rm_w, APFS_RW_KEEP_BLOCKS);
 		absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
@@ -1791,8 +1802,10 @@ apfs_rw_pageout(struct vnop_pageout_args *ap)
 		}
 		rw_hold_begin(rm, "apfs_rw_pageout");
 		if (!rm->rm_broken && apfs_w_queues_full(&rm->rm_w)) {
+			lck_mtx_lock(&rm->rm_wake);
 			rm->rm_commit_now = true;
 			wakeup(&rm->rm_dirty);
+			lck_mtx_unlock(&rm->rm_wake);
 			rw_unlock(rm);
 			if (!(ap->a_flags & UPL_NOCOMMIT)) {
 				ubc_upl_abort_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)ap->a_size, UPL_ABORT_FREE_ON_EMPTY);
