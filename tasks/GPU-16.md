@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/GPU-16` (worktree `~/wt27/GPU-16`) |
 | Priority | tier 2 of 4 |
@@ -53,3 +53,4 @@ Determine the true performance ceiling of 24-tile binned UBWC GMEM on Adreno 620
 - Even with `HM_CULL`/`HM_DEADFILL`/`HM_CLEAR_DCE` active under GMEM binning and `color1` isolated to keep the 80-draw `27`-`fbRead` pass at `24` tiles, binned UBWC GMEM is still slower than the `7.2 ms` sysmem baseline: record a negative learning in `docs/learnings/hmetal.md` and close the task.
 
 ## Result log
+- 2026-12-18 12:38 GPU-16/mcp [r27-111 (F2030801)]: Stop rule triggered — definitive A620 UBWC GMEM ceiling measured; paused / ready for owner review. Branch task/GPU-16 @ 50470bb420 (stacked on task/GPU-15 a200f238e6 -> task/GPU-17 669d31d4c6), build builds/hmetal-mesa/task_GPU-16-50470bb420 (461/18/228 a620 host tests, 0 failures); nothing promoted to state/redfin.toml on main, nothing pushed, and GPU-16 overlay dropped cleanly. Code defaults unchanged (HM_GMEM_UBWC=0, HM_GMEM_CULL=0, HM_GMEM_ISOLATE_ML=0 — all opt-in, so default behavior matches GPU-15 a200f238e6). Verified (userland) on r27-111 (F2030801) via 6-arm Control Centre framecap A/B (gpu16-cc-arm{0..5}, 0 GPU/SMMU faults, 0 VSC overruns, 0 crashes): (1) Arm0 sysmem baseline: 80d 27-fbRead 9.88M-px pass = 6.87-7.00 ms (med 6.92 ms, ~6.73 ms unstamped, UCHE:27 619.8k); 81d 4-active 8.56M-px pass = 4.66-4.78 ms (UCHE:27 352.1k); (2) Arm1 legacy UBWC GMEM (24,64 + UBWC=2): 11.59-11.78 ms (+68%, 78t, 21.31M px); (3) Arm2 +HM_GMEM_CULL=1: exact post-cull LRZ=9.88M px, 78t drops to 9.29 ms (-20.1%, still +34% vs sysmem), and single-pass 24t (auto-shrunk via post-cull gmemShare on 8.56M px) = 5.11-5.22 ms (+9.7-12.1% slower than sysmem); (4) Arm3/4/5 +HM_GMEM_ISOLATE_ML=1|2|3 hold opening color0 at 24t: iso2 = 7.49 ms (+8.2% slower), best arm iso3 = 6.62-7.00 ms (med 6.72 ms, UCHE:27 625.4k — dead tie with unstamped sysmem ~6.73 ms, higher DRAM traffic, and 2-6.8x regressions on smaller UBWC passes). Recorded definitive negative learning in docs/learnings/hmetal.md L27; keep HM_GMEM_UBWC=0 by default on A620.
