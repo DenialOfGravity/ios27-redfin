@@ -185,7 +185,8 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_vsync_lock, CTLTYPE_INT | CTLFLAG_RW | CTLFLA
     0, 0, sysctl_sweet_vsync_lock, "I", "SWEET FB: vsync ticks + IOMFBDisplayRefresh on the measured panel period (0995 mask 7)");
 
 /*
- * DSP-08: kern.sweet_vsync_irq 0|1|2 (default 0 = off, the timer ticks as before): the MDSS interrupt (INTID 115) on
+ * DSP-08: kern.sweet_vsync_irq 0|1|2 (default 1 since step 6, set at AppleCLCD start; boot-arg sweetvirq=0|2; 0 = the
+ * timer ticks): the MDSS interrupt (INTID 115) on
  * the INTF1 tear check's rd_ptr, one per panel frame (iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_vsync_irq).
  * 1 = the IRQ ticks: the panel fires kern.sweet_vsync_irq_lead us (default 500) before each TE and that runs the
  * vsync tick, the timer is the 2-frame watchdog. 2 = count only: the timer still ticks. SWEET VIRQ 5s lines either way.

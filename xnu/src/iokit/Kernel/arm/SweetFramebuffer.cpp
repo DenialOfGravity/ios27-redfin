@@ -638,6 +638,7 @@ static uint32_t sweet_virq_ch_fc;
 static bool sweet_virq_in_irq;
 extern "C" uint32_t sweet_vsync_irq;
 extern "C" uint32_t sweet_frame_info;      /* DSP-08 step 5 */
+extern "C" int sweet_fb_vsync_irq(int mode);
 
 static AppleCLCD *sweet_fb_instance;    /* 0943: for the poke commands (p fc, p hz) */
 static volatile bool sweet_scan_auto_armed;     /* 1046: sweetscanout=2 (default): direct on at the first slot swap */
@@ -2243,6 +2244,14 @@ AppleCLCD::start(IOService *provider)
 	registerService();
 	IOLog("SWEET FB: AppleCLCD %ux%u stride %u at 0x%llx, default surface %u, presented as %ux%u (%u ppi)\n",
 	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id, fLogicalW, fLogicalH, fDotPitch);
+	{
+		/* DSP-08 step 6: the MDSS vsync IRQ ticks by default (owner, 2026-12-19); boot-arg sweetvirq=0|2 overrides. */
+		uint32_t vm = 1;
+		PE_parse_boot_argn("sweetvirq", &vm, sizeof(vm));
+		if (vm != 0 && sweet_fb_vsync_irq((int)vm) != 0) {
+			IOLog("SWEET VIRQ: boot mode %u failed: timer ticks\n", vm);
+		}
+	}
 	return true;
 }
 
