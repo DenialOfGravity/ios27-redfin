@@ -3,15 +3,16 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (3)
+## paused (4)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-13](GPU-13.md) | Dual-ring A620 GPU preemption / priority ring for backboardd vs background/app IBs | unassigned | tier 2 of 4 | 5/5 (prevents 16 ms `MercuryPosterExt` and 40–55 ms `SpringBoard`/app IBs from blocking `backboardd` display flips on the single A6xx ring, directly cutting `swap->latch` spikes and 4+ vsync hitches) / 4/5 | heavy (kernel GPU ring/preemption bring-up via `pa27 cycle`, `transition-bench.py` A/B, stress tests) | no | DSP-03, GPU-07 |
 | [GPU-15](GPU-15.md) | Optimize SpringBoard Lock Screen RenderBox passes: cold RGBA16Float fbRead GMEM, 2-byte R16Float GMEM, and uber_vertex specialization | GPU-15/gemini | tier 2 of 4 | 3/5 (cuts the remaining 16.02 ms / 8.09 ms-worst-CB `SpringBoard` Lock Screen RenderBox clock update and eliminates cold-digit `sysmem` `fbRead` overdraw stalls) / 3/5 | medium (`pa27 framecap --proc SpringBoard --commit --wait 65`, `transition-bench.py` A/B, UBWC-off `pa27 shot`) | no | GPU-14 |
 | [GPU-17](GPU-17.md) | Optimize ALU-bound Vfx* CoreAnimation fragment shaders (TimgBvcmA3Xhfs_Ialp and TdkfBvcmA3Xhfs_*) | unassigned | tier 2 of 4 | 4/5 (targets the largest remaining ALU-bound fragment shaders in Control Centre's 80-draw pass — 59–72% ALU-bound overall, with `TimgBvcmA3Xhfs_Ialp` at 85% ALU and `TdkfBvcmA3Xhfs_*` vibrancy shaders at 86–176% ALU) / 4/5 | medium (host `ir3sweep` + `stagedis` iteration first, then `hmesa`/`hmetal-mesa` deploy, `pa27 framecap` A/B, 5-round `transition-bench.py` A/B, and UBWC-off `pa27 shot`) | no | GPU-14, GPU-11, GPU-12 |
+| [USR-07](USR-07.md) | locationd: first instance SIGBUS each boot and the occasional ARI-wait spin | unassigned | tier 2 of 4 | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 | medium (cold boots via `pa27 cycle`, `pstack` / `a2s` / `tsample` on locationd, klog EXIT lines) | no | nothing |
 
-## todo (8)
+## todo (7)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -20,7 +21,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [PWR-01](PWR-01.md) | Port SM7250 CPU idle (PSCI), AOSS system sleep, and normal display auto-lock to iOS 27.3 | unassigned | tier 2 of 4 | 5/5 (replaces 13 silent weak power/sleep stubs with working PSCI CPU idle, AOSS suspend, and normal auto-lock; cuts idle heat and enables real unplugged battery life) / 4/5 | heavy (iterative RAM-boot sleep/wake cycles, `SWEET THERMAL` / `SWEET BATTERY` unplugged drain checks, rotation-after-sleep visual check via `pa27`) | yes (hands-on unplugged battery soak and sleep/wake check) | KRN-04, DSP-02 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-03](TEL-03.md) | Enable live cellular mobile data (pdp_ip0 WDS StartNetworkInterface) and fix slow post-PIN registration | unassigned | tier 2 of 4 | 5/5 (completes live iOS 27.3 cellular bring-up by enabling `pdp_ip0` mobile data with Wi-Fi off and eliminating the ~15 s post-PIN emulated `bbreset` registration delay) / 3/5 | heavy (live `CommCenter` oslog, `WDS`/`DSD`/`WDA` QMI traces, `pdp_ip0` `nettest` with Wi-Fi off, and `sweet_qmux.c` / `sweet_pdp` testing via `pa27`) | yes (hands-on SIM PIN unlock and confirmation of mobile data loading with Wi-Fi off + faster registration) | TEL-02 |
-| [USR-07](USR-07.md) | locationd: first instance SIGBUS each boot and the occasional ARI-wait spin | unassigned | tier 2 of 4 | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 | medium (cold boots via `pa27 cycle`, `pstack` / `a2s` / `tsample` on locationd, klog EXIT lines) | no | nothing |
 | [FS-03](FS-03.md) | UFS read path maps only each request's range (buf_map_range), not the whole UPL | unassigned | tier 3 of 4 | 3/5 (less kernel_task time per read: no whole-UPL kernel_map enter/remove per 256 KB request; removes the whole-UPL double-map EIO path before FS-04 adds concurrency) / 1/5 | light (one `pa27 cycle`, `pa27 trace` + `sweet-cpu.py` A/B, cold-read timing) | no | nothing |
 | [FS-04](FS-04.md) | UFS async read-ahead served by driver worker threads, not the issuing thread | unassigned | tier 3 of 4 | 3/5 (read-ahead and other B_ASYNC I/O stop blocking the thread that issued them, so app and SpringBoard threads do not pay for prefetch) / 3/5 | medium (`pa27 cycle`, `pa27 trace` A/B, app launch / scroll timing, a 10-min watch for I/O errors) | no | FS-03 (range mapping: concurrent requests of one UPL must not use `buf_map`) |
 

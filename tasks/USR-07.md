@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/USR-07` (worktree `~/wt27/USR-07`) |
 | Priority | tier 2 of 4 |
@@ -62,4 +62,4 @@ services, Wi-Fi and cellular still working.
 - The fix needs CommCenter's launchd plist or its radio selection changed: cellular is owner-relied (cellular L4/L5).
 
 ## Result log
-
+- 2026-12-18 12:23 USR-07/antigravity [r27-111 (F2030801)]: Read learnings: userland L4/L6/L8/L9/L10, hid L1/L2, cellular L1..L8, macho L1, perf L14. Phone-free RE + patch implemented & host-built (9c967ef, builds/xnu/task_USR-07-9c967efc18, 13s, 9/9 host checks pass, 0 Apple files touched). Found locationd selects ICE/ARI via MGIsDeviceOfType()-backed sub_1001882e8 (isIceModem), not libTelephonyUtilDynamic; patching 0x1882e8 -> mov w0,#0; ret in sweet_abp.c (kern.sweet_locd_noice=1 default, boot-arg sweetlocdnoice=0 disables) routes locationd to CLGnssUnknownDevice cleanly. Also identified boot SIGBUS (userland L9) as ldadd retaining CFString 'com.apple.locationd' at 0x1e1fd4a50+0xc. Next: RAM-boot task_USR-07-9c967efc18 via pa27 cycle when phone is free, verify locationd no longer deadlocks/spins and Settings -> Date & Time opens, and check if first-boot SIGBUS still occurs (if so, bisect sweetmotion).
