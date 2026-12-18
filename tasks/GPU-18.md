@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/GPU-18` (worktree `~/wt27/GPU-18`) |
 | Priority | tier 1 of 4 |
@@ -77,4 +77,4 @@ baseline (r27-136: hitch3+ 21.8%, touch-active 4+v 5.7%).
 - A change makes rendering wrong anywhere, or needs a full hm cache rebuild that cannot be seeded on the host.
 
 ## Result log
-
+- 2026-12-18 22:15 GPU-18/claude [r27-136 (DE49B736)]: step 1 measured on r27-136 (verified userland, trace + tsample): bb CPU start->submit 5.5/12.3 ms (the 8.5 ms stage was a sweet-trace pairing artefact, fixed + merged main b3c54fa); touch frames: GPU-only over 17%, both 22%, CPU-only 3.7% -> backboardd CPU is not the hitch lever; GPU time and CA tick (DSP-08) are. Read: hmetal L1-27, perf L30-33, display L10-11, tooling L24-25, surface L1-2, ios16/gpu L27/29/33. Next: owner decides re-scope (GPU per-frame time or DSP-08 first)

@@ -3,11 +3,16 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## todo (8)
+## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-18](GPU-18.md) | Cut backboardd per-frame CPU cost (CA composition + HakiosMetal encode/PM4 recording) so frames reach the GPU inside the 11.1 ms budget | unassigned | tier 1 of 4 | 5/5 (the largest stage of a hitching frame on iOS 27.3 after KRN-07: what a smoother UI now waits on) / 4/5 | heavy (`pa27 trace`, `tsample` on backboardd, HakiosMetal `HM_TRACE` / `HM_PERF` runs, `transition-bench.py` A/B, hm cache recompiles) | no | nothing |
+
+## todo (7)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
 | [DSP-08](DSP-08.md) | Hardware vsync: MDSS INTF1 vsync/TE interrupt drives the frame tick, then feed CoreAnimation real frame timestamps | unassigned | tier 2 of 4 | 4/5 (frames latch on the panel's real edge instead of a predicted one; removes the drift-chasing code DSP-02/04/07 kept patching; step 2 lets CoreAnimation's frame clock phase-lock to the panel instead of free-running) / 4/5 | heavy (`pa27 cycle` RAM boots, `pa27 trace --pace`, `transition-bench.py`, 10-min soaks) | no | nothing |
 | [FS-06](FS-06.md) | UFS command completion by interrupt (UTRCS via GIC SPI) instead of busy-polling UTRLDBR | unassigned | tier 2 of 4 | 4/5 (removes the last busy-wait from every disk command: up to a whole core of spin during disk activity (perf L15), heat, and CPU that UI threads compete with, without the throughput loss of the timed-sleep path) / 3/5 | medium (several `pa27 cycle` RAM boots, same-boot A/B via a runtime sysctl, cold-read / dd timing, `sweet-cpu.py`, 10-min soak) | no | nothing |
 | [PWR-01](PWR-01.md) | Port SM7250 CPU idle (PSCI), AOSS system sleep, and normal display auto-lock to iOS 27.3 | unassigned | tier 2 of 4 | 5/5 (replaces 13 silent weak power/sleep stubs with working PSCI CPU idle, AOSS suspend, and normal auto-lock; cuts idle heat and enables real unplugged battery life) / 4/5 | heavy (iterative RAM-boot sleep/wake cycles, `SWEET THERMAL` / `SWEET BATTERY` unplugged drain checks, rotation-after-sleep visual check via `pa27`) | yes (hands-on unplugged battery soak and sleep/wake check) | KRN-04, DSP-02 |
