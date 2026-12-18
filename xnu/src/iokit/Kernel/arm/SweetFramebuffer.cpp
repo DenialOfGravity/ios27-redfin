@@ -250,6 +250,8 @@ static uint32_t sweet_swapdone = 1;
  *        after a good one, at least 300 us)
  *   0x4  notifications carry the measured panel period (INTF frame counter, 11.143 ms at "90 Hz") instead of 11.111
  *   LEAD (default 500 us): ticks this long after the predicted edge (the 0946 phase)
+ *   DSP-08 step 6: 0x2 and LEAD have no effect any more: the MDSS IRQ places the ticks (kern.sweet_vsync_irq) and the
+ *   polled-edge phasing / calibration (phaseTick, phaseFrameCount) is gone; timer ticks free-run on the period.
  * sweetfb_refresh=1|NS (0995), p vsync refresh [NS]: publish IOMFBDisplayRefresh { displayMinRefreshInterval =
  * the period in 2^-32 s }, which CA takes for its heartbeat (the app CADisplayLinks' clock) when CA_HEARTBEAT_RATE is
  * not set (redfin-90fps-sensors-plan, 2026-10-28 13:30): 1 = the measured period (republished when it moves by more
@@ -268,7 +270,6 @@ static uint32_t sweet_vsync, sweet_vsync_lead = 500, sweet_fb_refresh;
  * the property when it opens the display).
  */
 static uint32_t sweet_fb_vrr, sweet_fb_vrr_step_ns;
-static uint32_t sweet_vsync_cal_ok, sweet_vsync_cal_late, sweet_vsync_cal_lost;
 /*
  * 1042 (kern.sweet_vsync_lock, bsd/dev/sweet_gpu.c; default 0 = as before): a runtime switch over 0995 for a full cmdline.
  * 1 = sweetvsync 7 (ticks without timer slop, calibration keeps its tick, notifications carry the measured period) and
@@ -281,8 +282,7 @@ static uint32_t sweet_vsync_cal_ok, sweet_vsync_cal_late, sweet_vsync_cal_lost;
  */
 static uint32_t sweet_vlock, sweet_vlock_old_vsync, sweet_vlock_old_refresh;
 static bool sweet_vlock_published;
-static uint32_t sweet_vlock_ticks, sweet_vlock_ok, sweet_vlock_late, sweet_vlock_lost, sweet_vlock_driftN;
-static uint64_t sweet_vlock_drift_abs, sweet_vlock_drift_max;
+static uint32_t sweet_vlock_ticks;
 /*
  * redfin 1049 (Yofuness 0274/0275): kern.sweet_vsyncphase US / boot-arg sweetvsyncphase=US (default 0 = off, as before).
  * Apps' CADisplayLinks fire on a fixed grid of CA's heartbeat period from mach time 0 (no frame-info presentation time);
@@ -328,7 +328,7 @@ uint32_t sweet_fb_hz = 90;
 static uint32_t sweet_vphase_ticks;
 static uint64_t sweet_vphase_late_abs, sweet_vphase_late_max;
 #define SWEET_VSYNC_CRIT        0x1
-#define SWEET_VSYNC_CAL         0x2
+#define SWEET_VSYNC_CAL         0x2     /* unused since DSP-08 step 6 (the polled-edge calibration is gone) */
 #define SWEET_VSYNC_PERIOD      0x4
 #define SWEET_SWAPDONE_TICK     0x1
 #define SWEET_SWAPDONE_TRACE    0x2
@@ -501,12 +501,9 @@ public:
 	uint64_t      fCpuXKey;
 	uint64_t      fCpuPa[2];
 	IOMemoryMap  *fCpuMap[2];
-	uint64_t      fFcEdge, fFcPeriod;     /* INTF1 frame counter: last edge seen, measured period */
+	uint64_t      fFcPeriod;              /* INTF1 frame period: measureFcPeriod, then the IRQ edge chords */
 	uint64_t      fFcSmoothNs;            /* DSP-07: EWMA-smoothed INTF1 period (ns) for republish */
 	uint64_t      fRefreshPubAbs;         /* DSP-07: last republish timestamp (10 s cooldown) */
-	uint32_t      fFcFrame, fFcTicks, fFcMiss;
-	bool          fFcCal, fFcDead;
-	uint32_t      fFcEarlyUs;             /* 0995: the calibration tick's margin before the edge */
 	uint64_t      fRefreshNs;             /* 0995: the period published as IOMFBDisplayRefresh */
 	void          publishRefresh(uint64_t ns);
 	void          vsyncCmd(const char *s, const char *end);
@@ -520,15 +517,12 @@ public:
 	uintptr_t     cpuSource(SweetSurface *s);       /* 0978 */
 	struct { IOMemoryDescriptor *md; IOMemoryMap *map; } fCpuSrc[4];
 	uint32_t      fCpuSrcNext;
-	void          phaseFrameCount(uint64_t now);
 	/* 0944 (sweetfbx & 4): frames queued at SwapEnd for the present thread, ticks phased to the TE (fLock) */
 	bool          fSwapQ;
 	uint8_t      *fQ;             /* two swap records */
 	uint64_t      fQAbs[2];
 	uint32_t      fQHead, fQn;
 	uint64_t      fQRetry;        /* a put-off present is tried again from then on */
-	uint32_t      fTeFrame, fTeStale, fTeLogs;
-	void          phaseTick(uint64_t now);
 	bool          queueSwap(const uint8_t *rec, uint64_t now);
 	/* 0977 (sweetpace & 1): a tick that comes while CA is still drawing goes at that frame's SwapEnd (fLock) */
 	bool          fPaceSwapped;           /* a SwapEnd since the last vsync notification */
@@ -2082,12 +2076,11 @@ AppleCLCD::start(IOService *provider)
 	sweet_vlock = 1;
 	sweet_vsync |= SWEET_VSYNC_CRIT | SWEET_VSYNC_CAL | SWEET_VSYNC_PERIOD;
 	sweet_fb_refresh = 1;
-	fFcEarlyUs = 300;
 	if (sweet_vsync_lead > 5000) {
 		sweet_vsync_lead = 5000;
 	}
 	if (sweet_vsync || sweet_vsync_lead != 500) {
-		IOLog("SWEET FB: vsync %#x lead %u us (0995: 1 no timer slop, 2 calibration keeps its tick, 4 measured period)\n",
+		IOLog("SWEET FB: vsync %#x lead %u us (0995: 1 no timer slop, 4 measured period; 2 and the lead unused since DSP-08)\n",
 		    sweet_vsync, sweet_vsync_lead);
 	}
 	if (sweet_swapdone) {
@@ -2283,14 +2276,6 @@ AppleCLCD::resumeVsyncAction(OSObject *target, void *arg0 __unused, void *arg1 _
 {
 	AppleCLCD *fb = (AppleCLCD *)target;
 	if (fb != NULL && fb->fVsync != NULL && !fb->fPowerOff) {
-		if (fb->fLock != NULL) {
-			IOLockLock(fb->fLock);
-			fb->fFcEdge = 0;
-			fb->fFcCal = false;
-			fb->fFcTicks = 0;
-			fb->fFcMiss = 0;
-			IOLockUnlock(fb->fLock);
-		}
 		fb->fNextVsync = 0;
 		fb->fVsync->setTimeoutUS(fb->fHz == 90 ? 11111 : SWEET_FB_VSYNC_US);
 	}
@@ -2322,12 +2307,6 @@ AppleCLCD::vidleResumeAction(OSObject *target, void *arg0 __unused, void *arg1 _
 	bool idle = fb->fVsyncIdle;
 	fb->fVsyncIdle = false;
 	fb->fVidleKickAbs = mach_absolute_time();
-	if (idle) {
-		fb->fFcEdge = 0;
-		fb->fFcCal = false;
-		fb->fFcTicks = 0;
-		fb->fFcMiss = 0;
-	}
 	IOLockUnlock(fb->fLock);
 	if (idle) {
 		sweet_vsync_idle_resumes++;
@@ -2426,9 +2405,11 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
 		fb->fPhasePeriodAbs = 0;
 		if (sweet_virq_in_irq) {
 			fb->irqRefresh();       /* DSP-08: the IRQ places the ticks; the period from its edges */
-		} else {
-			fb->phaseTick(now);	/* 0944/1321: the next tick just after a TE */
 		}
+		/*
+		 * DSP-08 step 6: timer ticks (IRQ masked while the timer owns the tick, the 2-frame watchdog, boot-arg
+		 * sweetvirq=0) free-run on the period; phaseTick / phaseFrameCount's polled-edge calibration is retired.
+		 */
 	} else {
 		fb->fPhasePeriodAbs = 0;
 	}
@@ -3628,7 +3609,7 @@ AppleCLCD::publishRefresh(uint64_t ns)
 
 /*
  * 0995: p vsync [MASK [LEAD_US]] | p vsync refresh [NS]: the tick options (see sweet_vsync); no argument: the state and
- * the calibration counts since the last p vsync (ok, late = would have lost a tick, lost = did lose one).
+ * the panel period and the published refresh.
  * 0998: p vsync vrr N [STEP_NS]: IOMFBDisplayRefresh with max = N periods and the step (0 = one period); N 0 = only
  * the minimum again. Republished at once with the last published (else the measured) period.
  */
@@ -3702,16 +3683,12 @@ AppleCLCD::vsyncCmd(const char *q, const char *end)
 		if (haveLead) {
 			sweet_vsync_lead = lead > 5000 ? 5000 : lead;
 		}
-		fFcEarlyUs = 300;
 	}
-	uint32_t ok = sweet_vsync_cal_ok, late = sweet_vsync_cal_late, lost = sweet_vsync_cal_lost;
-	sweet_vsync_cal_ok = sweet_vsync_cal_late = sweet_vsync_cal_lost = 0;
 	uint64_t pns = 0;
 	absolutetime_to_nanoseconds(fFcPeriod, &pns);
 	IOLockUnlock(fLock);
-	IOLog("SWEET FB: vsync now %#x lead %u us (1 no timer slop, 2 calibration keeps its tick, 4 measured period); "
-	    "calibrations since last: ok %u late %u lost %u, margin %u us; panel period %llu ns; refresh published %llu ns\n",
-	    sweet_vsync, sweet_vsync_lead, ok, late, lost, fFcEarlyUs, pns, fRefreshNs);
+	IOLog("SWEET FB: vsync now %#x lead %u us (1 no timer slop, 4 measured period; 2 and the lead unused since DSP-08); "
+	    "panel period %llu ns; refresh published %llu ns\n", sweet_vsync, sweet_vsync_lead, pns, fRefreshNs);
 }
 
 /* 1042: kern.sweet_vsync_lock 0|1 (see sweet_vlock). From the sysctl handler (no locks held). */
@@ -3726,14 +3703,11 @@ AppleCLCD::vsyncLock(int on)
 		sweet_vlock_published = fRefreshNs == 0;
 		sweet_vsync |= SWEET_VSYNC_CRIT | SWEET_VSYNC_CAL | SWEET_VSYNC_PERIOD;
 		sweet_fb_refresh = 1;
-		fFcEarlyUs = 300;
-		sweet_vlock_ticks = sweet_vlock_ok = sweet_vlock_late = sweet_vlock_lost = sweet_vlock_driftN = 0;
-		sweet_vlock_drift_abs = sweet_vlock_drift_max = 0;
+		sweet_vlock_ticks = 0;
 		absolutetime_to_nanoseconds(fFcPeriod, &ns);
 	} else if (!on && sweet_vlock) {
 		sweet_vsync = sweet_vlock_old_vsync;
 		sweet_fb_refresh = sweet_vlock_old_refresh;
-		fFcEarlyUs = 300;
 	}
 	bool was = sweet_vlock != 0;
 	sweet_vlock = on ? 1 : 0;
@@ -3757,20 +3731,14 @@ AppleCLCD::vsyncLockLine(void)
 		return;
 	}
 	IOLockLock(fLock);
-	uint64_t pns = 0, dsum = 0, dmax = 0;
+	uint64_t pns = 0;
 	absolutetime_to_nanoseconds(fFcPeriod, &pns);
-	absolutetime_to_nanoseconds(sweet_vlock_drift_abs, &dsum);
-	absolutetime_to_nanoseconds(sweet_vlock_drift_max, &dmax);
-	uint32_t ticks = sweet_vlock_ticks, ok = sweet_vlock_ok, late = sweet_vlock_late, lost = sweet_vlock_lost;
-	uint32_t dn = sweet_vlock_driftN;
-	sweet_vlock_ticks = sweet_vlock_ok = sweet_vlock_late = sweet_vlock_lost = sweet_vlock_driftN = 0;
-	sweet_vlock_drift_abs = sweet_vlock_drift_max = 0;
+	uint32_t ticks = sweet_vlock_ticks;
+	sweet_vlock_ticks = 0;
 	uint64_t rns = fRefreshNs;
 	IOLockUnlock(fLock);
-	IOLog("SWEET FB: vsync lock 5s: period %llu ns (%llu.%03llu Hz) published %llu ns | ticks %u | cal ok %u late %u lost %u | "
-	    "drift corrected %u x avg %llu us max %llu us | dead %d\n", pns, pns ? 1000000000000ULL / pns / 1000 : 0,
-	    pns ? 1000000000000ULL / pns % 1000 : 0, rns, ticks, ok, late, lost, dn, dn ? dsum / 1000 / dn : 0, dmax / 1000,
-	    fFcDead ? 1 : 0);
+	IOLog("SWEET FB: vsync lock 5s: period %llu ns (%llu.%03llu Hz) published %llu ns | ticks %u\n", pns,
+	    pns ? 1000000000000ULL / pns / 1000 : 0, pns ? 1000000000000ULL / pns % 1000 : 0, rns, ticks);
 }
 
 /*
@@ -3911,7 +3879,7 @@ static const char *const sweet_fi_keys[] = {
 	"Min_FrameTime", "Max_FrameTime", "Vbl_FrameTime", "Last_Fence_or_Event_Time",
 };
 #define SWEET_FI_KEYS   (sizeof(sweet_fi_keys) / sizeof(sweet_fi_keys[0]))
-static uint32_t sweet_fi_sent, sweet_fi_irq, sweet_fi_fc, sweet_fi_now, sweet_fi_back, sweet_fi_off;
+static uint32_t sweet_fi_sent, sweet_fi_irq, sweet_fi_now, sweet_fi_back, sweet_fi_off;
 extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
     thread_t *new_thread);
 
@@ -4153,9 +4121,9 @@ static void
 sweet_virq_line(bool powerOff)
 {
 	if ((sweet_frame_info & 2) && (sweet_fi_sent | sweet_fi_off) != 0) {   /* step 5: one line (the VIRQ one is full) */
-		IOLog("SWEET FINFO 5s: sent %u (edge irq %u fc %u latch %u, moved back %u) | no client %u\n", sweet_fi_sent,
-		    sweet_fi_irq, sweet_fi_fc, sweet_fi_now, sweet_fi_back, sweet_fi_off);
-		sweet_fi_sent = sweet_fi_irq = sweet_fi_fc = sweet_fi_now = sweet_fi_back = sweet_fi_off = 0;
+		IOLog("SWEET FINFO 5s: sent %u (edge irq %u latch %u, moved back %u) | no client %u\n", sweet_fi_sent,
+		    sweet_fi_irq, sweet_fi_now, sweet_fi_back, sweet_fi_off);
+		sweet_fi_sent = sweet_fi_irq = sweet_fi_now = sweet_fi_back = sweet_fi_off = 0;
 	}
 	if (sweet_vsync_irq == 0) {
 		return;
@@ -4304,12 +4272,6 @@ AppleCLCD::measureFcPeriod(uint32_t edges)
 	}
 	fFcPeriod = p;
 	absolutetime_to_nanoseconds(p, &fFcSmoothNs);
-	fFcEdge = t1;
-	fFcFrame = f;
-	fFcTicks = 0;
-	fFcMiss = 0;
-	fFcCal = false;
-	fFcDead = false;
 	if (fLock != NULL) {
 		IOLockUnlock(fLock);
 	}
@@ -4351,16 +4313,9 @@ AppleCLCD::setHz(uint32_t hz, bool tc)
 	if (fVsyncAbs != 0) {
 		fVsyncAbs = period;     /* from the next tick on */
 	}
-	/* DSP-02: drop stale old-rate INTF1 calibration so phaseFrameCount re-locks cleanly */
+	/* DSP-02: drop the old rate's period (measured again below, then the IRQ chords) */
 	fFcPeriod = 0;
 	fFcSmoothNs = 0;
-	fFcEdge = 0;
-	fFcFrame = 0;
-	fFcTicks = 0;
-	fFcMiss = 0;
-	fFcCal = false;
-	fFcDead = false;
-	fFcEarlyUs = 300;
 	if (fLock != NULL) {
 		IOLockUnlock(fLock);
 	}
@@ -10727,8 +10682,6 @@ AppleCLCD::fbCmd(const char *s, const char *end)
 			IOLockWakeup(fLock, &fQn, true);
 		}
 		fSwapQ = q4;
-		fTeStale = 0;
-		fFcEdge = 0;            /* the tick phase is found again */
 		fPresentReq = true;     /* the present thread (re)binds itself */
 		IOLockWakeup(fLock, &fPresentReq, true);
 		IOLockUnlock(fLock);
@@ -10957,57 +10910,6 @@ AppleCLCD::queueSwap(const uint8_t *rec, uint64_t now)
 	fPendingAbs = now;
 	IOLockWakeup(fLock, &fPresentReq, true);
 	return true;
-}
-
-/*
- * The vsync tick on the panel's TE: INTF1's tear check counts TE frames (INT_COUNT 31:16) and, since the last TE,
- * lines from VSYNC_INIT_VAL at one per vsync_count 19.2 MHz clocks. The next tick is put 0.5 ms after the TE
- * nearest a period from now. A frame counter that stops (4 ticks) leaves the ticks free-running; the 0905 flip
- * follows the same ticks. Register reads only inside the MDP window (sweet_mdp_rd).
- */
-void
-AppleCLCD::phaseTick(uint64_t now)
-{
-	uint32_t ic = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_INT_COUNT);
-	uint32_t cnt = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC) & 0x7ffff;
-	uint32_t init = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_INIT_VAL) & 0xffff;
-	uint32_t frame = ic >> 16, line = ic & 0xffff;
-	if (frame == fTeFrame) {
-		if (++fTeStale == 4) {
-			IOLog("SWEET FB: TE frame counter stopped at %u (int_count %08x): ticks on the INTF frame counter\n",
-			    frame, ic);
-		}
-		if (fTeStale >= 4) {
-			phaseFrameCount(now);   /* 0946 */
-		}
-		return;
-	}
-	if (fTeStale >= 4) {
-		IOLog("SWEET FB: TE frame counter moving again (%u)\n", frame);
-	}
-	fTeFrame = frame;
-	fTeStale = 0;
-	if (cnt == 0 || line < init || fVsyncAbs == 0) {
-		return;
-	}
-	uint64_t ns = (uint64_t)(line - init) * cnt * 625 / 12, since, lead;   /* 19.2 MHz clocks -> ns */
-	nanoseconds_to_absolutetime(ns, &since);
-	nanoseconds_to_absolutetime(500000, &lead);
-	if (since > 2 * fVsyncAbs || since > now) {
-		return;
-	}
-	uint64_t next = now - since + lead;
-	while (next < now + fVsyncAbs / 2) {
-		next += fVsyncAbs;
-	}
-	if (fTeLogs < 3) {
-		uint64_t in;
-		absolutetime_to_nanoseconds(next - now, &in);
-		fTeLogs++;
-		IOLog("SWEET FB: tick phased: TE %llu us ago (frame %u line %u init %u count %u), next in %llu us\n",
-		    ns / 1000, frame, line, init, cnt, in / 1000);
-	}
-	fNextVsync = next;
 }
 
 /*
@@ -11374,7 +11276,7 @@ AppleCLCD::refreshFromPeriod(uint64_t p, uint32_t frames, uint64_t t)
 }
 
 /*
- * DSP-08: in an IRQ tick, instead of phaseTick (whose every-32nd-tick calibration IODelay-polls for the next
+ * DSP-08: in an IRQ tick, instead of the retired phaseTick (whose every-32nd-tick calibration IODelay-polled for the next
  * INTF_FRAME_COUNT edge: at the IRQ's phase that held the tick ~9.6 ms, a lost tick a second on r27-140): the panel
  * period from the IRQ edges themselves, a >= 32-frame chord of interrupt timestamps over INTF_FRAME_COUNT, into the
  * same fFcPeriod / EWMA / republish as the polled one. Chords over 256 frames (a masked display-off gap, where
@@ -11410,8 +11312,7 @@ AppleCLCD::irqRefresh(void)
 /*
  * DSP-08 step 5, with the fLock, at a direct-scanout latch: swap swapId (flushed in frame flipFrame) is on screen from
  * frame flipFrame + 1. Its TE edge: from the newest IRQ (the rd_ptr line, (thresh - init) lines after the TE it
- * follows, and INTF_FRAME_COUNT moved ~1.5-2 ms before that TE, display L13), else from phaseFrameCount's FC edge grid
- * (a constant offset before TE), else the latch time. Never in the future: add_timing drops a time past now.
+ * follows, and INTF_FRAME_COUNT moved ~1.5-2 ms before that TE, display L13), else the latch time. Never in the future: add_timing drops a time past now.
  */
 void
 AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint64_t now)
@@ -11451,9 +11352,6 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 			t = te + (int64_t)(int32_t)(frame - sweet_virq_last_fc) * (int64_t)per;
 		}
 		sweet_fi_irq++;
-	} else if (fFcCal && fFcEdge != 0 && per != 0 && now > fFcEdge && now - fFcEdge < 256 * per) {
-		t = fFcEdge + (int64_t)(int32_t)(frame - fFcFrame) * (int64_t)per;
-		sweet_fi_fc++;
 	} else {
 		t = now;
 		sweet_fi_now++;
@@ -11478,109 +11376,6 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 		}
 	}
 	sweet_fi_sent++;
-}
-
-void
-AppleCLCD::phaseFrameCount(uint64_t now)
-{
-	if (fFcDead || fVsyncAbs == 0) {
-		return;
-	}
-	if ((sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_AUTOREFRESH) & (1u << 31)) == 0) {
-		fFcEdge = 0;
-		fFcCal = false;
-		fFcTicks = 0;
-		fFcMiss = 0;
-		return;
-	}
-	uint64_t lead, early, period = fFcPeriod ? fFcPeriod : fVsyncAbs;
-	bool cal = (sweet_vsync & SWEET_VSYNC_CAL) != 0;
-	nanoseconds_to_absolutetime((uint64_t)sweet_vsync_lead * 1000, &lead);     /* 0995: default 500 us */
-	nanoseconds_to_absolutetime((uint64_t)(cal ? fFcEarlyUs : 300) * 1000, &early);
-	uint64_t prevEdge = fFcEdge;
-	uint32_t prevFrame = fFcFrame;
-	bool reanchored = false;
-	if (fFcCal && fFcEdge != 0 && cal) {
-		/* 0995 / DSP-02: check if edge went by; re-anchor if phase slipped across AP sleep or hit 2 ms ceiling */
-		uint32_t want = fFcFrame + (uint32_t)((now - fFcEdge + period / 2) / period);
-		int32_t diff = (int32_t)(sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT) - want);
-		if (diff > 0 || diff < -1 || (diff == 0 && fFcEarlyUs >= 2000)) {
-			fFcEdge = 0;
-			fFcEarlyUs = 300;
-			reanchored = true;
-		} else if (diff == 0) {
-			fFcCal = false;         /* no poll for the next edge: this tick goes out now, as a normal one */
-			fFcTicks = 24;          /* calibrate again in 8 ticks, with a larger margin */
-			fFcEarlyUs = fFcEarlyUs + 250 > 2000 ? 2000 : fFcEarlyUs + 250;
-			sweet_vsync_cal_late++;
-			sweet_vlock_late++;     /* 1042 */
-		}
-	}
-	if (fFcEdge == 0 || fFcCal) {
-		uint32_t f0 = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT), f = f0;
-		uint64_t t = now, limit = now + period * 3 / 2;
-		while (f == f0 && t < limit) {
-			IODelay(20);
-			f = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
-			t = mach_absolute_time();
-		}
-		fFcCal = false;
-		fFcTicks = 0;
-		if (f == f0) {
-			if (++fFcMiss >= 3) {
-				fFcDead = true;
-				IOLog("SWEET FB: INTF frame counter stopped at %u too: free-running ticks\n", f);
-			}
-			return;
-		}
-		fFcMiss = 0;
-		if (reanchored || (fFcEdge != 0 && t - now > period / 2)) {
-			sweet_vsync_cal_lost++;         /* 0995: polled past an edge or slipped phase: that edge got no tick */
-			sweet_vlock_lost++;
-		} else if (cal) {
-			sweet_vsync_cal_ok++;
-			sweet_vlock_ok++;
-			fFcEarlyUs = fFcEarlyUs >= 350 ? fFcEarlyUs - 50 : 300;
-		}
-		uint32_t frames = f - prevFrame;
-		if (prevEdge != 0 && frames >= 1 && frames < 4096) {
-			/* 1042: how far the edge found is from the one predicted with the old period (the phase corrected) */
-			uint64_t pred = prevEdge + (uint64_t)frames * period, d = t > pred ? t - pred : pred - t;
-			sweet_vlock_drift_abs += d;
-			sweet_vlock_driftN++;
-			if (d > sweet_vlock_drift_max) {
-				sweet_vlock_drift_max = d;
-			}
-			/*
-			 * DSP-04: still recompute fFcPeriod from prevEdge when reanchored (so a bad initial
-			 * period can self-heal instead of locking out forever), bounded to +-5% of nominal.
-			 */
-			uint64_t p = (t - prevEdge) / frames;
-			if (p > fVsyncAbs * 19 / 20 && p < fVsyncAbs * 21 / 20) {
-				fFcPeriod = p;
-				period = p;
-				refreshFromPeriod(p, frames, t);        /* DSP-08: shared with the IRQ tick */
-			}
-		}
-		if (fTeLogs < 3) {
-			uint64_t ns;
-			absolutetime_to_nanoseconds(period, &ns);
-			fTeLogs++;
-			IOLog("SWEET FB: tick phased on the INTF frame counter: frame %u, period %llu us\n", f, ns / 1000);
-		}
-		fFcEdge = t;
-		fFcFrame = f;
-		now = t;
-	}
-	uint64_t next = fFcEdge + ((now - fFcEdge) / period + 1) * period + lead;
-	while (next < now + period / 2) {
-		next += period;
-	}
-	if (++fFcTicks >= 32) {
-		next -= lead + early;   /* just before the edge: the next tick looks for it */
-		fFcCal = true;
-	}
-	fNextVsync = next;
 }
 
 static uint32_t sweet_fb_gpu_why_logged;
@@ -12609,11 +12404,6 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 			if (off != fFB->fPowerOff) {
 				fFB->fPowerOff = off;
 				fFB->fFadeStep = blanking ? 7 : 0;
-				/* DSP-02: drop pre-sleep INTF1 phase anchor (keep fFcPeriod) so post-wake calibration never wedges */
-				fFB->fFcEdge = 0;
-				fFB->fFcCal = false;
-				fFB->fFcTicks = 0;
-				fFB->fFcMiss = 0;
 				if (off) {
 					fFB->fDirty = false;
 					fFB->fPendingValid = false;
