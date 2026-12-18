@@ -25,6 +25,8 @@
  *   4 FREQ    frame signals (work_interval_notify start/finish/deadline of UI-type work intervals) floor
  *             sweet_cpufreq's domain frequency; replaces its touch boost / frame hold while set (as 1182).
  * kern.sweet_clpc_dump 1 prints the work interval table and the UI groups.
+ * With PLACE on two psets, the sweet_ui_sched.c binding / pull rules start off (kern.sweet_ui_bigcore and
+ * kern.sweet_ui_rebal 0; see clpc_start).
  */
 #include <pexpert/arm64/board_config.h>
 #include <kern/sched.h>         /* CONFIG_SCHED_EDGE (from __AMP__) */
@@ -642,6 +644,20 @@ clpc_start(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	clpc_mask = 0;
 	if (v) {
 		(void)sweet_clpc_set(0, v);
+	}
+	/*
+	 * Native placement replaces the hand-tagged UI rules (osfmk/kern/sweet_ui_sched.c): their binds / pulls only
+	 * reach CPUs of the thread's own pset, so under two psets they fight Edge instead of helping. On ice, not
+	 * removed: the code, kern.sweet_ui_bigcore / kern.sweet_ui_rebal and the per-class CPU counters stay, and with
+	 * one pset (boot-arg sweetamp=0) or kern.sweet_clpc without PLACE they keep their defaults. Set by hand to
+	 * bring them back. Runs before userland, so no thread holds a rule bind yet.
+	 */
+	if ((v & CLPC_PLACE) && clpc_p_pset() != sched_boot_pset->pset_id) {
+		extern int sweet_ui_bigcore;
+		extern int sweet_ui_rebal_set(int value, const char *why);
+		sweet_ui_bigcore = 0;
+		(void)sweet_ui_rebal_set(0, "KRN-07: native AMP placement (SweetCLPC) replaces it");
+		printf("SWEET CLPC: sweet_ui rules on ice (kern.sweet_ui_bigcore 0, kern.sweet_ui_rebal 0)\n");
 	}
 	clpc_tick(NULL, NULL);
 }

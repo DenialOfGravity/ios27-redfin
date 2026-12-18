@@ -56,6 +56,7 @@ extern queue_head_t tasks;
  * fast Home flicks active 1v 61.6% -> 73.7%, 4+v 8.8% -> 3.4%, SpringBoard >11.1 ms bursts 88 -> 35 (-60%);
  * touch-active 3-round transition-bench 4+v 167 (6.5%) -> 119 (4.4%, -29%), display 2% / rs 13% little.
  */
+/* KRN-07: on the AMP kernel SweetCLPC (sweet_clpc.c clpc_start) sets this and kern.sweet_ui_rebal to 0 at boot */
 int sweet_ui_bigcore = 767;
 int sweet_defer_pbind = 1;
 int sweet_ui_pbind = 0;
