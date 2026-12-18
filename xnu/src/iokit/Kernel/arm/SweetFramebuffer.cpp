@@ -492,6 +492,8 @@ public:
 	uint64_t      fCpuPa[2];
 	IOMemoryMap  *fCpuMap[2];
 	uint64_t      fFcEdge, fFcPeriod;     /* INTF1 frame counter: last edge seen, measured period */
+	uint64_t      fFcSmoothNs;            /* DSP-07: EWMA-smoothed INTF1 period (ns) for republish */
+	uint64_t      fRefreshPubAbs;         /* DSP-07: last republish timestamp (10 s cooldown) */
 	uint32_t      fFcFrame, fFcTicks, fFcMiss;
 	bool          fFcCal, fFcDead;
 	uint32_t      fFcEarlyUs;             /* 0995: the calibration tick's margin before the edge */
@@ -2179,7 +2181,7 @@ AppleCLCD::start(IOService *provider)
 		fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
 	}
 	if (fFcPeriod == 0) {
-		(void)measureFcPeriod(6);
+		(void)measureFcPeriod(16);
 	}
 	if (sweet_fbx & SWEET_FBX_MODES) {
 		publishModes();
@@ -3411,8 +3413,8 @@ AppleCLCD::publishModes(void)
 	const uint32_t hSync = 32, hBack = 42, hFront = 8, vSync = 8, vBack = 42, vFront = 32;
 	const uint32_t hTotal = fLogicalW + hSync + hBack + hFront;
 	const uint32_t vTotal = fLogicalH + vSync + vBack + vFront;
-	uint64_t periodNs = 0;
-	if (fFcPeriod != 0) {
+	uint64_t periodNs = fFcSmoothNs;
+	if (periodNs == 0 && fFcPeriod != 0) {
 		absolutetime_to_nanoseconds(fFcPeriod, &periodNs);
 	}
 	if (periodNs < 5000000ULL || periodNs > 50000000ULL) {
@@ -3887,6 +3889,7 @@ AppleCLCD::measureFcPeriod(uint32_t edges)
 		IOLockLock(fLock);
 	}
 	fFcPeriod = p;
+	absolutetime_to_nanoseconds(p, &fFcSmoothNs);
 	fFcEdge = t1;
 	fFcFrame = f;
 	fFcTicks = 0;
@@ -3936,6 +3939,7 @@ AppleCLCD::setHz(uint32_t hz, bool tc)
 	}
 	/* DSP-02: drop stale old-rate INTF1 calibration so phaseFrameCount re-locks cleanly */
 	fFcPeriod = 0;
+	fFcSmoothNs = 0;
 	fFcEdge = 0;
 	fFcFrame = 0;
 	fFcTicks = 0;
@@ -3958,7 +3962,7 @@ AppleCLCD::setHz(uint32_t hz, bool tc)
 		}
 		IOLog("SWEET FB: hz %u: tear-check vsync %#x -> %#x\n", hz, v, sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC));
 	}
-	(void)measureFcPeriod(4);
+	(void)measureFcPeriod(16);
 	if (sweet_fb_instance != NULL) {
 		if (sweet_fbx & SWEET_FBX_MODES) {
 			publishModes();
@@ -11003,15 +11007,28 @@ AppleCLCD::phaseFrameCount(uint64_t now)
 				fFcPeriod = p;
 				period = p;
 				if (sweet_fb_refresh == 1) {
-					/* 0995 / DSP-02: republish IORegistry heartbeat only when >=16-frame chord shifts > 0.2 % */
+					/*
+					 * 0995 / DSP-02 / DSP-07: smooth >=16-frame chords with 7/8 EWMA to filter
+					 * IODelay(20) jitter, and republish TimingElements/IOMFBDisplayRefresh when
+					 * the warm panel drifts > 0.025 % (~2.8 us) from fRefreshNs (10 s cooldown).
+					 */
 					uint64_t ns;
 					absolutetime_to_nanoseconds(p, &ns);
+					if (frames >= 16) {
+						fFcSmoothNs = fFcSmoothNs ? (fFcSmoothNs * 7 + ns + 4) / 8 : ns;
+					}
+					uint64_t curNs = fFcSmoothNs ? fFcSmoothNs : ns;
+					uint64_t diffNs = curNs > fRefreshNs ? curNs - fRefreshNs : fRefreshNs - curNs;
+					uint64_t coolAbs = 0;
+					nanoseconds_to_absolutetime(10ULL * NSEC_PER_SEC, &coolAbs);
 					if (fRefreshNs == 0 ||
-					    (frames >= 16 && (ns > fRefreshNs ? ns - fRefreshNs : fRefreshNs - ns) * 500 > fRefreshNs)) {
+					    (frames >= 16 && diffNs * 4000 > fRefreshNs &&
+					     (fRefreshPubAbs == 0 || t - fRefreshPubAbs >= coolAbs))) {
+						fRefreshPubAbs = t;
 						if (sweet_fbx & SWEET_FBX_MODES) {
 							publishModes();
 						}
-						publishRefresh(ns);
+						publishRefresh(curNs);
 					}
 				}
 			}

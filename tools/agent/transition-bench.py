@@ -82,7 +82,7 @@ def parse(path, t0, t1):
     pend = None
     re_gpu = re.compile(r'SWEET GPU: 5s: (\d+) submits .*GPU busy (\d+) ms \((\d+)%\), longest (\d+) us, mean (\d+) us;(.*)')
     re_fr = re.compile(r'SWEET SCANOUT: 5s frames: latches (\d+) \| vsyncs 1:(\d+) 2:(\d+) 3:(\d+) 4\+:(\d+) \| '
-                       r'p50 ([\d.]+) p95 ([\d.]+) max ([\d.]+) ms')
+                       r'p50 ([\d.]+) p95 ([\d.]+) max ([\d.]+) ms(?:.*touch->latch n (\d+))?')
     re_s2l = re.compile(r'SWEET SCANOUT: 5s: frames (\d+) .*swap->latch (\d+) us max (\d+) us.*chain (\d+)-(\d+)')
     with open(path, errors='replace') as f:
         for line in f:
@@ -148,6 +148,11 @@ def parse(path, t0, t1):
                     sc['act_v3'] += int(m.group(4))
                     sc['act_v4'] += int(m.group(5))
                     sc['act_p50'].append(float(m.group(6)))
+                if m.group(9) is not None and int(m.group(9)) > 0:  # touch-active window (excludes idle 11.2 Hz Clock)
+                    sc['ta'] = sc.get('ta', 0) + int(m.group(1))
+                    sc['ta_v2'] = sc.get('ta_v2', 0) + int(m.group(3))
+                    sc['ta_v3'] = sc.get('ta_v3', 0) + int(m.group(4))
+                    sc['ta_v4'] = sc.get('ta_v4', 0) + int(m.group(5))
                 continue
             m = re_s2l.search(line)
             if m and int(m.group(1)):
@@ -216,6 +221,12 @@ def main():
            f"chain<= {sc['chain_max']}\tgpu busy {gpu['busy_ms']}ms ({100 * gpu['busy_ms'] / (dur * 1000):.0f}%)\t"
            f"longest IB {gpu['longest_us'] / 1000:.1f}ms\t{cpu_cols(cpu)}\t{procs}")
     print(row)
+    if sc.get('ta', 0):
+        ta = sc['ta']
+        ta_h3 = sc['ta_v3'] + sc['ta_v4']
+        print(f"  touch-active (touch->latch n>0): frames {ta} | 2v {100*sc['ta_v2']/ta:.1f}% "
+              f"3v {100*sc['ta_v3']/ta:.1f}% 4+v {100*sc['ta_v4']/ta:.1f}% ({sc['ta_v4']}) | "
+              f"hitch3+ {ta_h3} ({100*ta_h3/ta:.1f}%)")
     if before:
         for k, v in before.items():
             print(f'{k}\n  before: {v}\n  after:  {sctl(k)}')
