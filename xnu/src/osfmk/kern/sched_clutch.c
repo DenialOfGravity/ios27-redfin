@@ -1490,8 +1490,19 @@ int sweet_edge_psets_report(char *buf, size_t len);
 int sweet_edge_p_buckets = (1 << TH_BUCKET_FIXPRI) | (1 << TH_BUCKET_SHARE_FG);
 
 static pset_id_t
-sweet_edge_default_pset(sched_bucket_t bucket)
+sweet_edge_default_pset(sched_clutch_bucket_group_t cbg)
 {
+	sched_bucket_t bucket = cbg->scbg_bucket;
+	struct thread_group *tg = cbg->scbg_clutch ? cbg->scbg_clutch->sc_tg : NULL;
+	/*
+	 * Kernel and system groups (THREAD_GROUP_SYSTEM .. THREAD_GROUP_CELLULAR: kernel threads are all fixed
+	 * priority, so they sit in FIXPRI) and groups userland marks efficient stay on E: on r27-133 with FIXPRI
+	 * -> P for everyone, display / render-server still ran 37-53% on A55s behind kernel threads on CPU6/7.
+	 */
+	if (tg != NULL && (thread_group_get_id(tg) <= THREAD_GROUP_CELLULAR ||
+	    (thread_group_get_flags(tg) & THREAD_GROUP_FLAGS_EFFICIENT))) {
+		return sched_boot_pset->pset_id;
+	}
 	if (bucket < TH_BUCKET_SCHED_MAX && (sweet_edge_p_buckets & (1 << bucket))) {
 		pset_node_t node = pset_node_for_pset_type(PSET_AMP_P);
 		int id = node ? bitmap_first(&node->pset_map, MAX_PSETS) : -1;
@@ -1547,7 +1558,7 @@ sched_edge_clutch_bucket_group_preferred_pset(sched_clutch_bucket_group_t clutch
 	pset_id_t id = os_atomic_load(&clutch_bucket_group->scbg_preferred_pset, relaxed);
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 	if (id == PSET_ID_INVALID) {
-		id = sweet_edge_default_pset(clutch_bucket_group->scbg_bucket);
+		id = sweet_edge_default_pset(clutch_bucket_group);
 	}
 #endif
 	return id;
