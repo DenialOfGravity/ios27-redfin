@@ -3,11 +3,10 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (2)
+## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
-| [GPU-16](GPU-16.md) | UBWC GMEM ceiling test: GMEM-compatible cull/DCE and memoryless color1 isolation | unassigned | tier 2 of 4 | 3/5 (definitive ceiling test for whether 24-tile binned UBWC GMEM can beat the 7.2 ms post-cull sysmem Control Centre 80-draw / 27-fbRead pass once culling and color1 inflation are removed) / 3/5 | medium (`pa27 framecap` A/B on Control Centre, UBWC-off `pa27 shot`, and 5-round `transition-bench.py` if GMEM wins) | no | GPU-12 |
 | [USR-07](USR-07.md) | locationd: first instance SIGBUS each boot and the occasional ARI-wait spin | unassigned | tier 2 of 4 | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 | medium (cold boots via `pa27 cycle`, `pstack` / `a2s` / `tsample` on locationd, klog EXIT lines) | no | nothing |
 
 ## todo (6)
@@ -21,7 +20,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [FS-03](FS-03.md) | UFS read path maps only each request's range (buf_map_range), not the whole UPL | unassigned | tier 3 of 4 | 3/5 (less kernel_task time per read: no whole-UPL kernel_map enter/remove per 256 KB request; removes the whole-UPL double-map EIO path before FS-04 adds concurrency) / 1/5 | light (one `pa27 cycle`, `pa27 trace` + `sweet-cpu.py` A/B, cold-read timing) | no | nothing |
 | [FS-04](FS-04.md) | UFS async read-ahead served by driver worker threads, not the issuing thread | unassigned | tier 3 of 4 | 3/5 (read-ahead and other B_ASYNC I/O stop blocking the thread that issued them, so app and SpringBoard threads do not pay for prefetch) / 3/5 | medium (`pa27 cycle`, `pa27 trace` A/B, app launch / scroll timing, a 10-min watch for I/O errors) | no | FS-03 (range mapping: concurrent requests of one UPL must not use `buf_map`) |
 
-## done (46)
+## done (47)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -54,6 +53,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-13](GPU-13.md) | Dual-ring A620 GPU preemption / priority ring for backboardd vs background/app IBs | unassigned | tier 2 of 4 | 5/5 (prevents 16 ms `MercuryPosterExt` and 40–55 ms `SpringBoard`/app IBs from blocking `backboardd` display flips on the single A6xx ring, directly cutting `swap->latch` spikes and 4+ vsync hitches) / 4/5 | heavy (kernel GPU ring/preemption bring-up via `pa27 cycle`, `transition-bench.py` A/B, stress tests) | no | DSP-03, GPU-07 |
 | [GPU-14](GPU-14.md) | Optimize Liquid Glass separable blur (narrow_blur_15_frag_lph) and texture-bound RenderBox fa16dhipa4 | GPU-14/gemini | tier 2 of 4 | 4/5 (targets the #1 single GPU pipeline in Control Centre — `narrow_blur_15_frag_lph` at 3.74 ms / 21% of frame — and the 25–45 ms texture-bound Lock Screen clock pass `fa16dhipa4`) / 4/5 | medium (`pa27 framecap` with TP/UCHE/SP counters, `transition-bench.py` A/B, UBWC-off `pa27 shot`) | no | GPU-10, GPU-11 |
 | [GPU-15](GPU-15.md) | Optimize SpringBoard Lock Screen RenderBox passes: cold RGBA16Float fbRead GMEM, 2-byte R16Float GMEM, and uber_vertex specialization | GPU-15/gemini | tier 2 of 4 | 3/5 (cuts the remaining 16.02 ms / 8.09 ms-worst-CB `SpringBoard` Lock Screen RenderBox clock update and eliminates cold-digit `sysmem` `fbRead` overdraw stalls) / 3/5 | medium (`pa27 framecap --proc SpringBoard --commit --wait 65`, `transition-bench.py` A/B, UBWC-off `pa27 shot`) | no | GPU-14 |
+| [GPU-16](GPU-16.md) | UBWC GMEM ceiling test: GMEM-compatible cull/DCE and memoryless color1 isolation | unassigned | tier 2 of 4 | 3/5 (definitive ceiling test for whether 24-tile binned UBWC GMEM can beat the 7.2 ms post-cull sysmem Control Centre 80-draw / 27-fbRead pass once culling and color1 inflation are removed) / 3/5 | medium (`pa27 framecap` A/B on Control Centre, UBWC-off `pa27 shot`, and 5-round `transition-bench.py` if GMEM wins) | no | GPU-12 |
 | [GPU-17](GPU-17.md) | Optimize ALU-bound Vfx* CoreAnimation fragment shaders (TimgBvcmA3Xhfs_Ialp and TdkfBvcmA3Xhfs_*) | unassigned | tier 2 of 4 | 4/5 (targets the largest remaining ALU-bound fragment shaders in Control Centre's 80-draw pass — 59–72% ALU-bound overall, with `TimgBvcmA3Xhfs_Ialp` at 85% ALU and `TdkfBvcmA3Xhfs_*` vibrancy shaders at 86–176% ALU) / 4/5 | medium (host `ir3sweep` + `stagedis` iteration first, then `hmesa`/`hmetal-mesa` deploy, `pa27 framecap` A/B, 5-round `transition-bench.py` A/B, and UBWC-off `pa27 shot`) | no | GPU-14, GPU-11, GPU-12 |
 | [KRN-04](KRN-04.md) | Port remaining ios-redfin core platform, power/thermal, watchdog, and diagnostic kernel modules | unassigned | tier 2 of 4 | 4/5 (prevents `watchdogd` panics, restores SM7250 cpufreq/thermals, enables stall/perf diagnostics for Phase 3 & 4) / 3/5 | light (boot + sysctl/telemetry smoke checks via `pa27`) | no | KRN-02, KRN-03 |
 | [KRN-05](KRN-05.md) | Retire sweet_krn04_stubs.c weak no-ops, restore IOSurface ledger/voice-proxy/sampler hooks, and trim XNU diff headroom | KRN-05/gemini | tier 2 of 4 | 4/5 (eliminates silent weak-stub traps like GPU-09's `pace_trace` panic, restores IOSurface jetsam accounting and cellular voice-proxy/sampler hooks, and recovers XNU rebase headroom) / 3/5 | light (RAM-boot smoke test of IOSurface footprint, `sweet_sample`, stall SPI routing, AKS sel 142, and voice call path via `pa27`) | no (unless verifying voice call audio/DTMF hands-on after `sweet_vproxy.c` port) | KRN-03, KRN-04, FS-02 |
