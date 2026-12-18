@@ -65,6 +65,7 @@
 #define A6_RPTR_OFF(r)		(0x10ull + 4ull * ((r) & 1u))	/* +0x0010 Ring 0 shadow rptr, +0x0014 Ring 1 */
 #define A6_PREEMPT_CTR_OFF(r)	(0x40ull + 0x40ull * ((r) & 1u)) /* +0x0040 Ring 0, +0x0080 Ring 1 (64 B each) */
 #define A6_TS_OFF_R1		0x2000ull			/* +0x2000..0x3000 Ring 1 timestamp slots (256 x 16 B) */
+#define A6_KMD_AMBLE_OFF	0x3400ull			/* +0x3400..0x37ff KMD_AMBLE post-reset restore IB */
 
 /* GPU-13: encode ring index in fence bit 31 (opaque uint32_t to all existing callers) */
 #define A6_FENCE_RING1		0x80000000u
@@ -126,7 +127,8 @@ struct a6_gpu {
 	volatile uint32_t next_ring;	/* target ring while preempt_state == A6_PREEMPT_TRIGGERED */
 	volatile uint32_t preempt_state; /* A6_PREEMPT_NONE | A6_PREEMPT_TRIGGERED */
 	bool preempt_ready;		/* CP_SET_PSEUDO_REG succeeded and records mapped */
-	bool rb1_inited;		/* GPU-13: Ring 1 post-cold-restore 64-bit/UBWC/GMEM regs emitted */
+	bool preempt_dirty;		/* GPU-13: restore cluster regs once more on Ring 0 after mode -> 0 */
+	uint32_t kmd_amble_dw;		/* GPU-13: dwords in A6_KMD_AMBLE_OFF restore IB */
 	volatile uint64_t preempt_start_ts; /* CP_ALWAYS_ON ticks when switch was triggered */
 	volatile uint64_t preempt_to_r0;    /* switches Ring 1 -> Ring 0 (preemptions or idle switch) */
 	volatile uint64_t preempt_to_r0_busy; /* true preemptions while Ring 1 had work in flight */
@@ -288,6 +290,7 @@ uint32_t a6_blit_ib(const struct a6_gpu *g, const struct a6_blit *b, uint32_t *d
 #define A6_CP_INDIRECT_BUFFER	0x3f
 #define A6_CP_EVENT_WRITE	0x46
 #define A6_CP_ME_INIT		0x48
+#define A6_CP_SET_AMBLE		0x55	/* GPU-13: KMD_AMBLE (type 3) post-switch-out register restore IB */
 #define A6_CP_SET_PSEUDO_REG	0x56	/* GPU-13: preemption save/counter pseudo-registers */
 #define A6_CP_SET_PROTECTED_MODE 0x5f	/* GPU-13: toggle CP_PROTECT from ringbuffer */
 #define A6_CP_SET_MARKER	0x65	/* GPU-13: RM6_IB1LIST_START (0xd) / END (0xe) */
