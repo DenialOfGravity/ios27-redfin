@@ -11,7 +11,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [KRN-08](KRN-08.md) | Harden APFS R/W free-queue/clonefile safety and fix kernel locking, CLPC, UFS, and diagnostic races | unassigned | tier 1 of 4 | 5/5 (closes an APFS rootfs free-queue non-idempotency / EROFS-latch hazard, a `task_lock()` -> `vm_map_read_user()` deadlock, a panic-time UFS DMA race, and live KRN-07 CLPC / scheduler / sysctl races) / 3/5 | medium (1–2 `pa27 cycle` RAM boots, APFS write/clone churn stress test, `klog` / sysctl smoke checks, 5-min uptime watch) | no | nothing |
 | [GPU-19](GPU-19.md) | Fix dual-ring GPU/surface coherency, preemption races, and HakiosMetal compiler/GMEM/transport bugs | unassigned | tier 2 of 4 | 5/5 (fixes live dual-ring `cohWriteFence` corruption under default `a6_preempt_mode=2`, an unclocked GPU MMIO panic race in `sweet_gpu_preempt_stats`, and HakiosMetal compiler/transport/UBWC-GMEM bugs) / 3/5 | medium (1 `pa27 cycle` RAM boot for kernel GPU/surface fixes, `HakiosMetal.bundle` deploy, `IOSurfaceLock` + M2Scaler video playback check, UBWC-off `pa27 shot` visual check) | no | nothing |
 
-## todo (9)
+## todo (10)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -24,6 +24,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-21](GPU-21.md) | HakiosMetal/Mesa ABI hygiene, Turnip clock fix (M23), patch cleanup, and host test gaps | unassigned | tier 3 of 4 | 3/5 (closes the confirmed Mesa 25.0.7 Turnip `timeline_cond` clock bug before Vulkan is ever enabled, addresses `NativeAdrenoABI.h` drift and `ir3-ra-compress-retry.patch` type assumptions, cleans stale Darwin patch/comment debt, and closes host test gaps with no phone contention) / 2/5 | none (host-only builds and unit tests; no kernel boot or deploy required) | no | nothing (`GPU-19` touches `native_adreno_transport.cpp` and `render_test.cpp`; coordinate or rebase after `GPU-19` merges) |
 | [KRN-09](KRN-09.md) | Fix fbcon_probe DT bounds (M11), sweet_emulate fault mapping (M14), and remaining minor kernel hygiene/races | unassigned | tier 3 of 4 | 3/5 (closes DT bounds/div-by-zero checks in early `fbcon_probe()`, corrects `SIGILL` vs `EXC_BAD_ACCESS` fault reporting in `sweet_emulate.c`, and cleans up the remaining minor kernel races and misleading panic text) / 2/5 | light (1 `pa27 cycle` RAM boot, sysctl bounds/smoke checks, early fbcon/console sanity check, short uptime watch) | no | nothing (`DSP-08` modifies `SweetFramebuffer.cpp` near `fFcSmoothNs`; defer that one item until `DSP-08` merges) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
+| [DSP-18](DSP-18.md) | Per-frame timestamps to CoreAnimation: bring back frame info (Presentation_time) once it helps pacing | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (57)
 
