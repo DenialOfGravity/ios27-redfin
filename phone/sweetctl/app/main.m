@@ -21,7 +21,7 @@
 #define SWEETCTL	"/var/local/bin/sweetctl"
 #define USER_KNOBS	@"/var/local/sweetctl/knobs.json"
 #define BOOT_CONF	@"/var/local/sweetctl/boot.conf"
-#define CORNERS_MARK	@"/var/tmp/sweetctl.corners"
+#define CORNERS_MARK	@"/var/local/sweetctl/corners.mark"
 #define HUD_NOTIFY	"org.iosonpixel.sweethud"
 
 extern char **environ;

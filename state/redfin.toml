@@ -54,6 +54,8 @@ volatile = [
   "/var/local/hmetal/intent/*",
   "/var/local/hmetal/trips/*",
   "/var/local/sweetctl/changes.log",
+  "/var/local/sweetctl/boot.mark",
+  "/var/local/sweetctl/corners.mark",
   "/var/local/modem-profiles-*.bak",
   "/var/local/ipa-ulflt.bin",
   "/var/local/sensd-probe.log",

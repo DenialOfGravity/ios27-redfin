@@ -54,15 +54,18 @@
 #include <unistd.h>
 
 #define DIR_LOCAL	"/var/local/"
+#define ROOT_LOCAL	"/private/var/local"
 #define DIR_CTL		"/var/local/sweetctl"
 #define BOOT_CONF	DIR_CTL "/boot.conf"
 #define CHANGES_LOG	DIR_CTL "/changes.log"
-#define BOOT_MARK	"/var/tmp/sweetctl.boot"
-#define CORNERS_MARK	"/var/tmp/sweetctl.corners"
+#define BOOT_MARK	DIR_CTL "/boot.mark"
+#define CORNERS_MARK	DIR_CTL "/corners.mark"
 #define POKE_PORT	5141
 #define IOMFB_GET_SIZE	8
 #define IOMFB_SET_CANVAS 53
 #define MAXF		(256 * 1024)
+#define MAX_SIZE_FILE	(1024 * 1024)
+#define LEAF_MAX	200
 
 static int
 die(const char *fmt, const char *a)
@@ -73,17 +76,136 @@ die(const char *fmt, const char *a)
 	return 1;
 }
 
+static int
+parse_long(const char *s, long *out)
+{
+	char *end = NULL;
+	if (s == NULL || *s == '\0') {
+		return -1;
+	}
+	errno = 0;
+	long v = strtol(s, &end, 0);
+	if (errno != 0 || end == s || *end != '\0') {
+		return -1;
+	}
+	*out = v;
+	return 0;
+}
+
+static int
+write_all(int fd, const char *data, size_t n)
+{
+	size_t off = 0;
+	while (off < n) {
+		ssize_t w = write(fd, data + off, n - off);
+		if (w < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			return -1;
+		}
+		if (w == 0) {
+			return -1;
+		}
+		off += (size_t)w;
+	}
+	return 0;
+}
+
+static int
+open_local_root(void)
+{
+	return open(ROOT_LOCAL, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+}
+
+/* Open a directory chain under /private/var/local without following symlinks. */
+static int
+open_local_dir(const char *rel, int create, mode_t mode)
+{
+	int dfd = open_local_root();
+	if (dfd < 0) {
+		return -1;
+	}
+	const char *p = rel;
+	while (*p != '\0') {
+		while (*p == '/') {
+			p++;
+		}
+		if (*p == '\0') {
+			break;
+		}
+		const char *end = strchr(p, '/');
+		size_t n = end ? (size_t)(end - p) : strlen(p);
+		char comp[256];
+		if (n == 0 || n >= sizeof(comp) ||
+		    (n == 1 && p[0] == '.') ||
+		    (n == 2 && p[0] == '.' && p[1] == '.')) {
+			close(dfd);
+			errno = EINVAL;
+			return -1;
+		}
+		memcpy(comp, p, n);
+		comp[n] = '\0';
+		if (create && mkdirat(dfd, comp, mode) != 0 && errno != EEXIST) {
+			int e = errno;
+			close(dfd);
+			errno = e;
+			return -1;
+		}
+		int next = openat(dfd, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+		if (next < 0) {
+			int e = errno;
+			close(dfd);
+			errno = e;
+			return -1;
+		}
+		close(dfd);
+		dfd = next;
+		p = end ? end : p + n;
+	}
+	return dfd;
+}
+
+static int
+ensure_local_dir(const char *rel, mode_t mode)
+{
+	int dfd = open_local_dir(rel, 1, mode);
+	if (dfd >= 0) {
+		(void)fchmod(dfd, mode);
+	}
+	return dfd;
+}
+
 static void
 logchange(int argc, char **argv)
 {
-	mkdir(DIR_CTL, 0755);
-	FILE *f = fopen(CHANGES_LOG, "a");
+	int dfd = ensure_local_dir("sweetctl", 0755);
+	if (dfd < 0) {
+		return;
+	}
+	int fd = openat(dfd, "changes.log", O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0644);
+	close(dfd);
+	if (fd < 0) {
+		return;
+	}
+	struct stat st;
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
+		return;
+	}
+	FILE *f = fdopen(fd, "a");
 	if (f == NULL) {
+		close(fd);
 		return;
 	}
 	time_t t = time(NULL);
 	char ts[32];
-	strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", localtime(&t));
+	struct tm tmbuf;
+	if (localtime_r(&t, &tmbuf) != NULL) {
+		strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmbuf);
+	} else {
+		strcpy(ts, "0000-00-00 00:00:00");
+	}
 	fprintf(f, "%s uid %d:", ts, (int)getuid());
 	for (int i = 1; i < argc; i++) {
 		fprintf(f, " '%s'", argv[i]);
@@ -92,70 +214,190 @@ logchange(int argc, char **argv)
 	fclose(f);
 }
 
-static int
-path_ok(const char *p)
+static const char *
+local_rel(const char *p)
 {
+	if (p == NULL || strlen(p) >= 900) {
+		return NULL;
+	}
 	const char *q = p;
 	if (strncmp(q, "/private", 8) == 0) {
 		q += 8;
 	}
-	return strncmp(q, DIR_LOCAL, strlen(DIR_LOCAL)) == 0 && strstr(p, "..") == NULL && strlen(p) < 900;
+	size_t pre = strlen(DIR_LOCAL);
+	if (strncmp(q, DIR_LOCAL, pre) != 0) {
+		return NULL;
+	}
+	q += pre;
+	while (*q == '/') {
+		q++;
+	}
+	return *q != '\0' ? q : NULL;
 }
 
-/* the whole file, NUL-terminated (NULL + *len 0 if absent) */
+static int
+open_local_parent(const char *p, char *leaf, size_t leaf_sz, int create_dirs)
+{
+	const char *rel = local_rel(p);
+	if (rel == NULL) {
+		errno = EINVAL;
+		return -1;
+	}
+	int dfd = open_local_root();
+	if (dfd < 0) {
+		return -1;
+	}
+	const char *cur = rel;
+	for (;;) {
+		while (*cur == '/') {
+			cur++;
+		}
+		if (*cur == '\0') {
+			close(dfd);
+			errno = EINVAL;
+			return -1;
+		}
+		const char *slash = strchr(cur, '/');
+		size_t n = slash ? (size_t)(slash - cur) : strlen(cur);
+		if (n == 0 ||
+		    (n == 1 && cur[0] == '.') ||
+		    (n == 2 && cur[0] == '.' && cur[1] == '.')) {
+			close(dfd);
+			errno = EINVAL;
+			return -1;
+		}
+		if (slash == NULL) {
+			if (n >= leaf_sz || n >= LEAF_MAX) {
+				close(dfd);
+				errno = ENAMETOOLONG;
+				return -1;
+			}
+			memcpy(leaf, cur, n);
+			leaf[n] = '\0';
+			return dfd;
+		}
+		const char *rest = slash;
+		while (*rest == '/') {
+			rest++;
+		}
+		if (*rest == '\0') {
+			/* Reject trailing slash on target file paths. */
+			close(dfd);
+			errno = EINVAL;
+			return -1;
+		}
+		char comp[256];
+		if (n >= sizeof(comp)) {
+			close(dfd);
+			errno = ENAMETOOLONG;
+			return -1;
+		}
+		memcpy(comp, cur, n);
+		comp[n] = '\0';
+		if (create_dirs && mkdirat(dfd, comp, 0755) != 0 && errno != EEXIST) {
+			int e = errno;
+			close(dfd);
+			errno = e;
+			return -1;
+		}
+		int next = openat(dfd, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+		if (next < 0) {
+			int e = errno;
+			close(dfd);
+			errno = e;
+			return -1;
+		}
+		close(dfd);
+		dfd = next;
+		cur = rest;
+	}
+}
+
+/* the whole file, NUL-terminated (NULL + *len 0 if absent/non-regular/symlink) */
 static char *
-slurp(const char *path, size_t *len)
+slurp_at(int dfd, const char *name, size_t *len)
 {
 	*len = 0;
-	int fd = open(path, O_RDONLY);
+	int fd = openat(dfd, name, O_RDONLY | O_NOFOLLOW);
 	if (fd < 0) {
 		return NULL;
 	}
+	struct stat st;
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
+		return NULL;
+	}
 	char *b = malloc(MAXF + 1);
-	ssize_t n, tot = 0;
+	if (b == NULL) {
+		close(fd);
+		return NULL;
+	}
+	ssize_t n = 0, tot = 0;
 	while (tot < MAXF && (n = read(fd, b + tot, MAXF - tot)) > 0) {
 		tot += n;
 	}
 	close(fd);
+	if (n < 0) {
+		free(b);
+		return NULL;
+	}
 	b[tot] = 0;
 	*len = (size_t)tot;
 	return b;
 }
 
+static char *
+slurp(const char *path, size_t *len)
+{
+	char leaf[256];
+	*len = 0;
+	int dfd = open_local_parent(path, leaf, sizeof(leaf), 0);
+	if (dfd < 0) {
+		return NULL;
+	}
+	char *b = slurp_at(dfd, leaf, len);
+	close(dfd);
+	return b;
+}
+
 static int
-copyfile_plain(const char *from, const char *to)
+copyfile_at(int dfd, const char *from, const char *to)
 {
 	size_t n;
-	char *b = slurp(from, &n);
+	char *b = slurp_at(dfd, from, &n);
 	if (b == NULL) {
 		return -1;
 	}
-	int fd = open(to, O_WRONLY | O_CREAT | O_EXCL, 0644);
+	int fd = openat(dfd, to, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
 	if (fd < 0) {
 		free(b);
 		return -1;
 	}
-	ssize_t w = write(fd, b, n);
+	int r = write_all(fd, b, n);
+	(void)fchmod(fd, 0644);
 	close(fd);
 	free(b);
-	return w == (ssize_t)n ? 0 : -1;
+	return r;
 }
 
 /* first change to FILE: keep the original beside it */
 static void
-backup_once(const char *path)
+backup_once_at(int dfd, const char *leaf)
 {
-	char bk[1024], ab[1024];
-	snprintf(bk, sizeof(bk), "%s.pre-sweetctl", path);
-	snprintf(ab, sizeof(ab), "%s.pre-sweetctl-absent", path);
+	char bk[256], ab[256];
+	snprintf(bk, sizeof(bk), "%s.pre-sweetctl", leaf);
+	snprintf(ab, sizeof(ab), "%s.pre-sweetctl-absent", leaf);
 	struct stat st;
-	if (stat(bk, &st) == 0 || stat(ab, &st) == 0) {
+	if (fstatat(dfd, bk, &st, AT_SYMLINK_NOFOLLOW) == 0 ||
+	    fstatat(dfd, ab, &st, AT_SYMLINK_NOFOLLOW) == 0) {
 		return;
 	}
-	if (stat(path, &st) == 0) {
-		copyfile_plain(path, bk);
-	} else {
-		int fd = open(ab, O_WRONLY | O_CREAT, 0644);
+	if (fstatat(dfd, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+		if (S_ISREG(st.st_mode)) {
+			(void)copyfile_at(dfd, leaf, bk);
+		}
+	} else if (errno == ENOENT) {
+		int fd = openat(dfd, ab, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
 		if (fd >= 0) {
 			close(fd);
 		}
@@ -163,24 +405,41 @@ backup_once(const char *path)
 }
 
 static int
-write_atomic(const char *path, const char *data, size_t n)
+write_atomic_at(int dfd, const char *leaf, const char *data, size_t n)
 {
-	char tmp[1024];
-	snprintf(tmp, sizeof(tmp), "%s.sweetctl-tmp", path);
-	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-	if (fd < 0) {
-		return die("cannot write %s", tmp);
+	static unsigned seq;
+	struct stat st;
+	if (fstatat(dfd, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(st.st_mode)) {
+		return die("refusing non-regular file %s", leaf);
 	}
-	if (n > 0 && write(fd, data, n) != (ssize_t)n) {
+	char tmp[256];
+	int fd = -1;
+	for (unsigned tries = 0; tries < 64; tries++) {
+		snprintf(tmp, sizeof(tmp), ".%s.sweetctl.%ld.%u", leaf, (long)getpid(), seq++);
+		fd = openat(dfd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
+		if (fd >= 0) {
+			break;
+		}
+		if (errno != EEXIST) {
+			return die("cannot write temp for %s", leaf);
+		}
+	}
+	if (fd < 0) {
+		return die("cannot allocate temp for %s", leaf);
+	}
+	if (n > 0 && write_all(fd, data, n) != 0) {
 		close(fd);
-		unlink(tmp);
+		unlinkat(dfd, tmp, 0);
 		return die("short write %s", tmp);
 	}
-	fchmod(fd, 0644);
-	close(fd);
-	if (rename(tmp, path) != 0) {
-		unlink(tmp);
-		return die("rename to %s failed", path);
+	(void)fchmod(fd, 0644);
+	if (close(fd) != 0) {
+		unlinkat(dfd, tmp, 0);
+		return die("close failed %s", tmp);
+	}
+	if (renameat(dfd, tmp, dfd, leaf) != 0) {
+		unlinkat(dfd, tmp, 0);
+		return die("rename to %s failed", leaf);
 	}
 	return 0;
 }
@@ -214,14 +473,34 @@ cmd_get(const char *name)
 	int kind = CTLTYPE_INT;
 	sysctl_kind(name, &kind);
 	if (kind == CTLTYPE_STRING) {
-		char s[4096];
-		size_t l = sizeof(s) - 1;
-		if (sysctlbyname(name, s, &l, NULL, 0) != 0) {
+		size_t len = 0;
+		if (sysctlbyname(name, NULL, &len, NULL, 0) != 0) {
 			return die("no sysctl %s", name);
 		}
-		s[l] = 0;
-		printf("%s\n", s);
-		return 0;
+		for (int i = 0; i < 6; i++) {
+			if (len > (size_t)MAXF * 4) {
+				return die("sysctl too large: %s", name);
+			}
+			size_t cap = len + len / 2 + 64;
+			char *s = malloc(cap + 1);
+			if (s == NULL) {
+				return die("out of memory%s", "");
+			}
+			size_t l = cap;
+			if (sysctlbyname(name, s, &l, NULL, 0) == 0) {
+				s[l] = 0;
+				printf("%s\n", s);
+				free(s);
+				return 0;
+			}
+			int e = errno;
+			free(s);
+			if (e != ENOMEM) {
+				return die("no sysctl %s", name);
+			}
+			len = cap * 2;
+		}
+		return die("sysctl grew while reading: %s", name);
 	}
 	uint64_t v = 0;
 	size_t l = sizeof(v);
@@ -250,10 +529,20 @@ sysctl_set(const char *name, const char *val)
 	if (kind == CTLTYPE_STRING) {
 		r = sysctlbyname(name, NULL, NULL, (void *)val, strlen(val) + 1);
 	} else if (kind == CTLTYPE_QUAD) {
-		int64_t q = strtoll(val, NULL, 0);
-		r = sysctlbyname(name, NULL, NULL, &q, sizeof(q));
+		char *end = NULL;
+		errno = 0;
+		long long q = strtoll(val, &end, 0);
+		if (errno != 0 || end == val || *end != '\0') {
+			return die("bad integer value: %s", val);
+		}
+		int64_t qv = (int64_t)q;
+		r = sysctlbyname(name, NULL, NULL, &qv, sizeof(qv));
 	} else {
-		int i = (int)strtol(val, NULL, 0);
+		long iv = 0;
+		if (parse_long(val, &iv) != 0) {
+			return die("bad integer value: %s", val);
+		}
+		int i = (int)iv;
 		r = sysctlbyname(name, NULL, NULL, &i, sizeof(i));
 	}
 	if (r != 0) {
@@ -284,15 +573,24 @@ line_is_key(const char *l, size_t n, const char *key)
 static int
 kv(const char *path, const char *key, const char *val, int op)	/* op 0 get, 1 set, 2 del */
 {
-	if (!path_ok(path)) {
-		return die("path not under /var/local: %s", path);
+	char leaf[256];
+	int dfd = open_local_parent(path, leaf, sizeof(leaf), 0);
+	if (dfd < 0) {
+		return die("bad path under /var/local: %s", path);
 	}
 	if (strchr(key, '=') || strchr(key, '\n') || (val && strchr(val, '\n'))) {
+		close(dfd);
 		return die("bad key or value%s", "");
 	}
 	size_t n;
-	char *b = slurp(path, &n);
-	char *out = malloc(n + strlen(key) + (val ? strlen(val) : 0) + 4);
+	char *b = slurp_at(dfd, leaf, &n);
+	size_t out_sz = n + strlen(key) + (val ? strlen(val) : 0) + 4;
+	char *out = malloc(out_sz);
+	if (out == NULL) {
+		free(b);
+		close(dfd);
+		return die("out of memory%s", "");
+	}
 	size_t o = 0;
 	int found = 0;
 	for (size_t i = 0; b != NULL && i < n;) {
@@ -307,6 +605,7 @@ kv(const char *path, const char *key, const char *val, int op)	/* op 0 get, 1 se
 				printf("%.*s\n", (int)(ll - (size_t)(eq + 1 - (b + i))), eq + 1);
 				free(b);
 				free(out);
+				close(dfd);
 				return 0;
 			}
 			if (op == 1 && !found) {
@@ -323,15 +622,17 @@ kv(const char *path, const char *key, const char *val, int op)	/* op 0 get, 1 se
 	if (op == 0) {
 		free(b);
 		free(out);
+		close(dfd);
 		return 2;	/* not set: exit 2, no output */
 	}
 	if (op == 1 && !found) {
 		o += (size_t)sprintf(out + o, "%s=%s\n", key, val);
 	}
-	backup_once(path);
-	int r = write_atomic(path, out, o);
+	backup_once_at(dfd, leaf);
+	int r = write_atomic_at(dfd, leaf, out, o);
 	free(b);
 	free(out);
+	close(dfd);
 	return r;
 }
 
@@ -354,17 +655,16 @@ ends_process(int sig)
 static void
 note_intent(const char *name, const char *text)
 {
-	char p[256];
-	int fd;
-
-	mkdir(HM_INTENT, 0777);
-	chmod(HM_INTENT, 0777);
-	snprintf(p, sizeof(p), HM_INTENT "/%s", name);
-	if ((fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644)) >= 0) {
-		(void)!write(fd, text, strlen(text));
-		fchmod(fd, 0644);
-		close(fd);
+	if (name == NULL || name[0] == '\0' || name[0] == '.' ||
+	    strchr(name, '/') != NULL || strlen(name) >= LEAF_MAX) {
+		return;
 	}
+	int dfd = ensure_local_dir("hmetal/intent", 0755);
+	if (dfd < 0) {
+		return;
+	}
+	(void)write_atomic_at(dfd, name, text, strlen(text));
+	close(dfd);
 }
 
 static int
@@ -377,6 +677,9 @@ kill_name(const char *name, int sig)
 	}
 	len += len / 4;
 	struct kinfo_proc *p = malloc(len);
+	if (p == NULL) {
+		return die("out of memory%s", "");
+	}
 	if (sysctl(mib, 3, p, &len, NULL, 0) < 0) {
 		free(p);
 		return die("proc list%s", "");
@@ -472,10 +775,10 @@ boot_apply(int once)
 		}
 	}
 	free(b);
-	int fd = open(BOOT_MARK, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-	if (fd >= 0) {
-		write(fd, mark, strlen(mark));
-		close(fd);
+	int dfd = ensure_local_dir("sweetctl", 0755);
+	if (dfd >= 0) {
+		(void)write_atomic_at(dfd, "boot.mark", mark, strlen(mark));
+		close(dfd);
 	}
 	printf("boot-apply: %d set, %d failed\n", done, bad);
 	return bad ? 1 : 0;
@@ -700,9 +1003,14 @@ cmd_corners_set(const char *arg)
 	}
 	char mark[64];
 	int mlen = snprintf(mark, sizeof(mark), "%ld %d\n", boottime_sec(), on);
-	if (write_atomic(CORNERS_MARK, mark, (size_t)mlen) != 0) {
+	int dfd = ensure_local_dir("sweetctl", 0755);
+	if (dfd < 0 || write_atomic_at(dfd, "corners.mark", mark, (size_t)mlen) != 0) {
+		if (dfd >= 0) {
+			close(dfd);
+		}
 		return 1;
 	}
+	close(dfd);
 	printf("corners %d\n", on);
 	return 0;
 }
@@ -731,11 +1039,14 @@ main(int argc, char **argv)
 		return kv(argv[2], argv[3], NULL, 0);
 	}
 	if (!strcmp(c, "cat") && argc == 3) {
-		if (!path_ok(argv[2])) {
-			return die("path not under /var/local: %s", argv[2]);
+		char leaf[256];
+		int dfd = open_local_parent(argv[2], leaf, sizeof(leaf), 0);
+		if (dfd < 0) {
+			return die("bad path under /var/local: %s", argv[2]);
 		}
 		size_t n;
-		char *b = slurp(argv[2], &n);
+		char *b = slurp_at(dfd, leaf, &n);
+		close(dfd);
 		if (b == NULL) {
 			return 2;
 		}
@@ -778,39 +1089,72 @@ main(int argc, char **argv)
 	}
 	if ((!strcmp(c, "flag") || !strcmp(c, "size") || !strcmp(c, "write")) && argc == 4) {
 		const char *p = argv[2];
-		if (!path_ok(p)) {
-			return die("path not under /var/local: %s", p);
+		char leaf[256];
+		int dfd = open_local_parent(p, leaf, sizeof(leaf), 0);
+		if (dfd < 0) {
+			return die("bad path under /var/local: %s", p);
 		}
-		backup_once(p);
 		if (!strcmp(c, "write")) {
 			size_t l = strlen(argv[3]);
 			char *d = malloc(l + 2);
+			if (d == NULL) {
+				close(dfd);
+				return die("out of memory%s", "");
+			}
 			memcpy(d, argv[3], l);
 			if (l > 0) {
 				d[l++] = '\n';
 			}
-			int r = write_atomic(p, d, l);
+			backup_once_at(dfd, leaf);
+			int r = write_atomic_at(dfd, leaf, d, l);
 			free(d);
+			close(dfd);
 			return r;
 		}
-		long v = strtol(argv[3], NULL, 0);
+		long v = 0;
+		if (parse_long(argv[3], &v) != 0) {
+			close(dfd);
+			return die("bad numeric value: %s", argv[3]);
+		}
+		if (!strcmp(c, "size") && v > MAX_SIZE_FILE) {
+			close(dfd);
+			return die("size too large (max 1 MiB): %s", argv[3]);
+		}
+		backup_once_at(dfd, leaf);
 		if (!strcmp(c, "flag") ? v == 0 : v < 0) {
-			return unlink(p) == 0 || errno == ENOENT ? 0 : die("cannot remove %s", p);
+			int r = (unlinkat(dfd, leaf, 0) == 0 || errno == ENOENT) ? 0 : die("cannot remove %s", p);
+			close(dfd);
+			return r;
+		}
+		struct stat st;
+		if (fstatat(dfd, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(st.st_mode)) {
+			close(dfd);
+			return die("refusing non-regular file %s", p);
 		}
 		if (!strcmp(c, "flag")) {
-			int fd = open(p, O_WRONLY | O_CREAT, 0644);
-			return fd >= 0 ? close(fd) : die("cannot create %s", p);
+			int fd = openat(dfd, leaf, O_WRONLY | O_CREAT | O_NOFOLLOW, 0644);
+			close(dfd);
+			if (fd < 0) {
+				return die("cannot create %s", p);
+			}
+			return close(fd) == 0 ? 0 : die("cannot create %s", p);
 		}
-		int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		int fd = openat(dfd, leaf, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0644);
 		if (fd < 0) {
+			close(dfd);
 			return die("cannot create %s", p);
 		}
-		int r = ftruncate(fd, (off_t)v);	/* zero bytes, as `head -c N /dev/zero` */
+		int r = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && ftruncate(fd, (off_t)v) == 0) ? 0 : -1;
 		close(fd);
+		close(dfd);
 		return r == 0 ? 0 : die("truncate %s", p);
 	}
 	if (!strcmp(c, "kill") && (argc == 3 || argc == 4)) {
-		return kill_name(argv[2], argc == 4 ? atoi(argv[3]) : SIGKILL);
+		long sig = SIGKILL;
+		if (argc == 4 && (parse_long(argv[3], &sig) != 0 || sig < 0 || sig >= NSIG)) {
+			return die("bad signal: %s", argv[3]);
+		}
+		return kill_name(argv[2], (int)sig);
 	}
 	if (!strcmp(c, "respring")) {
 		return kill_name("SpringBoard", SIGKILL);
@@ -828,7 +1172,10 @@ main(int argc, char **argv)
 		if (strncmp(argv[2], "kern.sweet_", 11) != 0) {
 			return die("boot-set: only kern.sweet_* (%s)", argv[2]);
 		}
-		mkdir(DIR_CTL, 0755);
+		int dfd = ensure_local_dir("sweetctl", 0755);
+		if (dfd >= 0) {
+			close(dfd);
+		}
 		return kv(BOOT_CONF, argv[2], argv[3], 1);
 	}
 	if (!strcmp(c, "boot-del") && argc == 3) {
