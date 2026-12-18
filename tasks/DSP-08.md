@@ -57,6 +57,8 @@ the panel edge, and our latch tick slides against both.
 5. Phase 2 (only after 4 holds): feed the edge timestamps to CA (`add_timing` via FrameInfo / relbuf notification,
    display L10 has the QuartzCore addresses) and check from userland that the CADisplayTimer phase stops sweeping
    (DSP-07's perfetto phase method).
+   **Outcome:** built and merged (main 6fa93b8). The phase locks, but CA paced worse with sends on, so they are off by
+   default (`kern.sweet_frame_info` 1). Bringing them back is future work in **DSP-18** (display L14, L15).
 6. Once the IRQ tick is default: list (and in a later commit retire) the calibration code it makes dead
    (`measureFcPeriod`, `phaseFrameCount` drift paths, `fFcSmoothNs` republish) - keep `TimingElements` publishing.
 
