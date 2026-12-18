@@ -2055,6 +2055,21 @@ filt_wlupdate_inheritor(struct kqworkloop *kqwl, struct turnstile *ts,
 #define FILT_WLTOUCH  1
 #define FILT_WLDROP   2
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+/*
+ * USR-07: iOS 27.3 libdispatch (__dispatch_event_loop_wait_for_ownership)
+ * passes fflags bit 0x200 with NOTE_WL_SYNC_WAKE | NOTE_WL_DISCOVER_OWNER |
+ * NOTE_WL_IGNORE_ESTALE (0x388) to debounce and validate an inner serial
+ * lane's owner before blocking on the parent workloop. That thread owns the
+ * inner lane rather than this workloop and may already be blocked in
+ * NOTE_WL_SYNC_WAIT here: validate the debounced owner port as usual, but do
+ * not claim kqwl_owner, do not wake or set NOTE_WL_SYNC_WAKE on an existing
+ * waiter knote, and drop the transient knote on FILT_WLATTACH so a later
+ * NOTE_WL_SYNC_WAIT by that thread still blocks until a real 0x88 handoff.
+ */
+#define SWEET_NOTE_WL_INNER_OWNER 0x00000200U
+#endif
+
 __result_use_check
 static int
 filt_wlupdate(struct kqworkloop *kqwl, struct knote *kn,
@@ -2143,7 +2158,12 @@ again:
 					error = EOWNERDEAD;
 					goto out;
 				}
-				new_owner = extra_thread_ref;
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+				if ((kev->fflags & SWEET_NOTE_WL_INNER_OWNER) == 0)
+#endif
+				{
+					new_owner = extra_thread_ref;
+				}
 			}
 		}
 	}
@@ -2160,15 +2180,20 @@ again:
 		}
 
 		if (op == FILT_WLTOUCH) {
-			/*
-			 * Save off any additional fflags/data we just accepted
-			 * But only keep the last round of "update" bits we acted on which helps
-			 * debugging a lot.
-			 */
-			kn->kn_sfflags &= ~NOTE_WL_UPDATES_MASK;
-			kn->kn_sfflags |= kev->fflags;
-			if (kev->fflags & NOTE_WL_SYNC_WAKE) {
-				needs_wake = (kn->kn_thread != THREAD_NULL);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+			if ((kev->fflags & SWEET_NOTE_WL_INNER_OWNER) == 0)
+#endif
+			{
+				/*
+				 * Save off any additional fflags/data we just accepted
+				 * But only keep the last round of "update" bits we acted on which helps
+				 * debugging a lot.
+				 */
+				kn->kn_sfflags &= ~NOTE_WL_UPDATES_MASK;
+				kn->kn_sfflags |= kev->fflags;
+				if (kev->fflags & NOTE_WL_SYNC_WAKE) {
+					needs_wake = (kn->kn_thread != THREAD_NULL);
+				}
 			}
 		} else if (op == FILT_WLDROP) {
 			if ((kn->kn_sfflags & (NOTE_WL_SYNC_WAIT | NOTE_WL_SYNC_WAKE)) ==
@@ -2497,6 +2522,12 @@ out:
 		knote_set_error(kn, error);
 		return result;
 	}
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (kn->kn_sfflags & SWEET_NOTE_WL_INNER_OWNER) {
+		knote_set_error(kn, 0);
+		return result;
+	}
+#endif
 	if (command == NOTE_WL_SYNC_WAIT) {
 		return kevent_register_wait_prepare(kn, kev, result);
 	}
@@ -2724,7 +2755,12 @@ filt_wltouch(struct knote *kn, struct kevent_qos_s *kev)
 		error = filt_wlupdate_sync_ipc(kqwl, kn, kev, FILT_WLTOUCH);
 	} else {
 		error = filt_wlupdate(kqwl, kn, kev, qos_index, FILT_WLTOUCH);
-		filt_wlremember_last_update(kn, kev, error);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		if ((kev->fflags & SWEET_NOTE_WL_INNER_OWNER) == 0)
+#endif
+		{
+			filt_wlremember_last_update(kn, kev, error);
+		}
 	}
 	if (error == EPREEMPTDISABLED) {
 		error = 0;
