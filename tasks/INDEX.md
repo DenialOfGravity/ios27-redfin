@@ -3,11 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (1)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
-| [USR-07](USR-07.md) | locationd: first instance SIGBUS each boot and the occasional ARI-wait spin | unassigned | tier 2 of 4 | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 | medium (cold boots via `pa27 cycle`, `pstack` / `a2s` / `tsample` on locationd, klog EXIT lines) | no | nothing |
+| [USR-07](USR-07.md) | locationd: first instance SIGBUS each boot and the occasional ARI-wait spin | USR-07/gemini | tier 2 of 4 | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 | medium (cold boots via `pa27 cycle`, `pstack` / `a2s` / `tsample` on locationd, klog EXIT lines) | no | nothing |
 
 ## todo (6)
 

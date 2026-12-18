@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | paused |
-| Owner | unassigned |
+| State | doing |
+| Owner | USR-07/gemini |
 | Branch | `task/USR-07` (worktree `~/wt27/USR-07`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 |
@@ -64,3 +64,4 @@ services, Wi-Fi and cellular still working.
 ## Result log
 - 2026-12-18 12:23 USR-07/antigravity [r27-111 (F2030801)]: Read learnings: userland L4/L6/L8/L9/L10, hid L1/L2, cellular L1..L8, macho L1, perf L14. Phone-free RE + patch implemented & host-built (9c967ef, builds/xnu/task_USR-07-9c967efc18, 13s, 9/9 host checks pass, 0 Apple files touched). Found locationd selects ICE/ARI via MGIsDeviceOfType()-backed sub_1001882e8 (isIceModem), not libTelephonyUtilDynamic; patching 0x1882e8 -> mov w0,#0; ret in sweet_abp.c (kern.sweet_locd_noice=1 default, boot-arg sweetlocdnoice=0 disables) routes locationd to CLGnssUnknownDevice cleanly. Also identified boot SIGBUS (userland L9) as ldadd retaining CFString 'com.apple.locationd' at 0x1e1fd4a50+0xc. Next: RAM-boot task_USR-07-9c967efc18 via pa27 cycle when phone is free, verify locationd no longer deadlocks/spins and Settings -> Date & Time opens, and check if first-boot SIGBUS still occurs (if so, bisect sweetmotion).
 - 2026-12-18 13:04 USR-07/antigravity [r27-112 (CE1405F2)]: Verified (userland) on r27-112 (CE1405F2, task/USR-07 9c967ef): SWEET ABP patches locationd isIceModem (0x1882e8) -> 0 on every spawn, eliminating the libARI/com.apple.commcenter.ari.rt.xpc deadlock and 99% spin (locationd 0% CPU at 5+ min uptime, CommCenter/wifid/display/touch all healthy), and unblocking Settings -> General -> Date & Time ('Central European Standard Time', 'Brussels') and Privacy & Security -> Location Services. Also bisected first-boot SIGBUS (userland L9: ldadd retaining CFString 'com.apple.locationd' at unslid 0x1e1fd4a50+0xc) on r27-113 with sweetmotion=0x0: SIGBUS still occurs with all 7 SweetHID sensor services off (ruling out both libARI and SweetHID sensors). Rebooted back to normal r27-112 (sensors on, locationd[356] healthy). Remaining for USR-07 done: catch locationd[69] boot SIGBUS in the act (Step 3) before merging, or merge 9c967ef now as Part 1.
+- 2026-12-18 14:50 USR-07/gemini [r27-116 (F2F18C11)]: resuming from ~/wt27/USR-07 (918a23e): read learnings userland L1..L12, cellular L1..L8 + ios16/cellular L1..L5, hid L1..L2, macho L1. Reverted temp_override record for /var/local/scratch/dirtyprobe (r27-116 rootfs currently EROFS, will clean file on next RW boot). Checking GNSS factory (0x1017b2808), shared-region unnest path, and booting 918a23e crash-dump kernel to catch locationd[69] SIGBUS in the act.
