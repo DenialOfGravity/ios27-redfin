@@ -301,8 +301,8 @@ uint64_t sweet_rebal_pull_mask;                 /* A55s with a pull pending (pse
 static uint8_t sweet_rebal_pull_tgt[2];         /* per big core (CPU6, CPU7): A55 cpu + 1 of its pull in flight */
 static uint64_t sweet_rebal_pull_at[2];
 static uint64_t sweet_rebal_abs_200us, sweet_rebal_abs_2ms;
-/* 0 hold set, 1 ran-on-target, 2 ran-elsewhere, 3 cleared-on-block, 4 requeued, 5 pull sent, 6 landed-big, 7 expired */
-static uint32_t sweet_rebal_st[8];
+/* 0 hold set, 1 ran-on-target, 2 ran-elsewhere, 3 cleared-on-block, 4 requeued, 5 pull sent, 6 landed-big, 7 expired, 8 preempt-hold */
+static uint32_t sweet_rebal_st[9];
 
 /* sweet_ui_cpu_cls value -> its kern.sweet_ui_bigcore class bit (1 render-server 2, 2 display 1, 3 app main 64) */
 static inline int
@@ -323,12 +323,12 @@ int sweet_ui_rebal_set(int value, const char *why);
 int
 sweet_ui_rebal_set(int value, const char *why)
 {
-	if (value < 0 || value > 3) {
+	if (value < 0 || value > 7) {
 		return -1;
 	}
 	os_atomic_store(&sweet_ui_rebal, value, relaxed);
-	printf("SWEET UI: rebal %d (%s; 1 hold tagged threads on the idle big core choose_processor gave them, "
-	    "2 pull them off an A55 when CPU6/7 idles; 0 off)\n", value, why);
+	printf("SWEET UI: rebal %d (%s; 1 hold on idle big core, 2 pull off A55 when CPU6/7 idles, "
+	    "4 hold on preempt-target running big core; 0 off)\n", value, why);
 	return 0;
 }
 
@@ -350,16 +350,59 @@ void sweet_rebal_hold(thread_t thread, processor_t processor, sched_options_t *o
 void
 sweet_rebal_hold(thread_t thread, processor_t processor, sched_options_t *options)
 {
-	if (processor->cpu_id < 6 || processor->state != PROCESSOR_IDLE || !processor->is_recommended ||
+	int rebal = os_atomic_load(&sweet_ui_rebal, relaxed);
+	if (processor->cpu_id < 6 || !processor->is_recommended ||
 	    thread->bound_processor != PROCESSOR_NULL || thread->sched_pri >= BASEPRI_RTQUEUES ||
 	    (thread->state & (TH_RUN | TH_IDLE)) != TH_RUN || !sweet_rebal_cls_on(thread->sched_flags)) {
+		return;
+	}
+	bool preempt_hold = false;
+	if (processor->state == PROCESSOR_IDLE) {
+		if (!(rebal & 1)) {
+			return;
+		}
+	} else if (processor->state == PROCESSOR_RUNNING && (rebal & 4)) {
+		/*
+		 * DSP-04: soft-bind preempt placements onto CPU6/7's bound_runq so an A55
+		 * cannot steal the woken UI thread before CPU6/7 services its AST_URGENT IPI.
+		 * Guard against starvation/stacking: empty bound_runq, non-RT target, no urgent
+		 * preempt already in flight, and strictly eligible to preempt active_thread
+		 * (matching sweet_ui_choose_processor + unbound active_thread on equal pri so
+		 * sched_clutch_processor_highest_thread() unconditionally dequeues bound_runq).
+		 */
+		processor_set_t pset = processor->processor_set;
+		if (processor->runq.count != 0 || processor->current_pri >= BASEPRI_RTQUEUES ||
+		    bit_test(pset->pending_AST_URGENT_cpu_mask, processor->cpu_id)) {
+			return;
+		}
+		int mode = os_atomic_load(&sweet_ui_bigcore, relaxed);
+		int running = sweet_ui_cpu_cls[processor->cpu_id];
+		uint32_t sf = thread->sched_flags;
+		int c = (sf & TH_SFLAG_SWEET_UI_DISPLAY) ? 0 : ((sf & TH_SFLAG_SWEET_UI_RS) ? 1 : 2);
+		int other = c == 0 ? 1 : 2;
+		if (((mode & 8) && running == other) ||
+		    (c == 2 && (running == 2 || ((mode & 8) && running == 1))) ||
+		    (c == 1 && running == 3 && (mode & 64))) {
+			return;
+		}
+		bool strictly_higher = processor->current_pri < thread->sched_pri;
+		bool equal_ok = (mode & 16) && running == 0 && processor->current_pri == thread->sched_pri &&
+		    (processor->active_thread == THREAD_NULL || processor->active_thread->bound_processor == PROCESSOR_NULL);
+		if (!strictly_higher && !equal_ok) {
+			return;
+		}
+		preempt_hold = true;
+	} else {
 		return;
 	}
 	sched_clutch_thread_run_bucket_decr(thread, thread->th_sched_bucket);   /* bound threads are not counted */
 	thread->bound_processor = processor;
 	thread->sched_flags |= TH_SFLAG_SWEET_SOFTBIND;
-	*options |= SCHED_REBALANCE;    /* processor_setrun: SCHED_IPI_EVENT_REBALANCE, not a deferred IPI */
+	*options |= preempt_hold ? (SCHED_PREEMPT | SCHED_REBALANCE) : SCHED_REBALANCE;
 	os_atomic_inc(&sweet_rebal_st[0], relaxed);
+	if (preempt_hold) {
+		os_atomic_inc(&sweet_rebal_st[8], relaxed);
+	}
 }
 
 /* thread_invoke: the thread is about to run on processor (thread locked, on no run queue) */
@@ -482,15 +525,15 @@ out:
 static void
 sweet_ui_rebal_log(void)
 {
-	uint32_t s[8];
-	for (int k = 0; k < 8; k++) {
+	uint32_t s[9];
+	for (int k = 0; k < 9; k++) {
 		s[k] = os_atomic_xchg(&sweet_rebal_st[k], 0, relaxed);
 	}
 	if (os_atomic_load(&sweet_ui_rebal, relaxed) == 0) {
 		return;
 	}
 	printf("SWEET UI: rebal 5s: hold set %u ran-on-target %u ran-elsewhere %u cleared-on-block %u | pull sent %u "
-	    "landed-big %u | mode %d | requeued %u expired %u\n", s[0], s[1], s[2], s[3], s[5], s[6], sweet_ui_rebal, s[4], s[7]);
+	    "landed-big %u | mode %d | requeued %u expired %u phold %u\n", s[0], s[1], s[2], s[3], s[5], s[6], sweet_ui_rebal, s[4], s[7], s[8]);
 }
 
 /*

@@ -307,7 +307,7 @@ sysctl_sweet_ui_rebal SYSCTL_HANDLER_ARGS
 	return sweet_ui_rebal_set(value, "sysctl") == 0 ? 0 : EINVAL;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_ui_rebal, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
-    0, 0, sysctl_sweet_ui_rebal, "I", "SWEET UI 1163: 1 hold tagged CA threads on the chosen idle big core, 2 pull them off an A55 when CPU6/7 idles (0 off)");
+    0, 0, sysctl_sweet_ui_rebal, "I", "SWEET UI 1163/DSP-04: 1 hold on idle big core, 2 pull off A55 when CPU6/7 idles, 4 hold on preempt-target running big core (default 3, 0 off)");
 
 extern volatile int sweet_display_off;
 extern uint32_t sweet_pm_idle_flags;
@@ -1096,7 +1096,7 @@ sweet_cpufreq_init(void)
 	{
 		int rb = 0;      /* 1163: sweetuirebal=N sets kern.sweet_ui_rebal at boot */
 		if (PE_parse_boot_argn("sweetuirebal", &rb, sizeof(rb)) && sweet_ui_rebal_set(rb, "boot-arg sweetuirebal") != 0) {
-			printf("SWEET UI: sweetuirebal=%d ignored (0..3)\n", rb);
+			printf("SWEET UI: sweetuirebal=%d ignored (0..7)\n", rb);
 		}
 	}
 	(void)PE_parse_boot_argn("flamecpufreq", &want, sizeof(want));

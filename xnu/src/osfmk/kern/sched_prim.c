@@ -5660,7 +5660,7 @@ thread_setrun(
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 		{
 			extern int sweet_ui_rebal;
-			if (__improbable(sweet_ui_rebal & 1) && (thread->sched_flags & TH_SFLAG_SWEET_UI_ANY)) {
+			if (__improbable(sweet_ui_rebal & 5) && (thread->sched_flags & TH_SFLAG_SWEET_UI_ANY)) {
 				extern void sweet_rebal_hold(thread_t thread, processor_t processor, sched_options_t *options);
 				sweet_rebal_hold(thread, processor, &options);  /* GPU-09: pset and thread locked */
 			}
