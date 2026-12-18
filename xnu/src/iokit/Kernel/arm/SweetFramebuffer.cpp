@@ -3248,10 +3248,10 @@ AppleCLCD::statLine(uint64_t now)
 		vsyncPhaseLine();       /* 1049 */
 		IOLockLock(fLock);
 	}
-	if (sweet_vsync_irq) {
+	if (sweet_vsync_irq || (sweet_frame_info & 2)) {
 		bool off = fPowerOff;
 		IOLockUnlock(fLock);
-		sweet_virq_line(off);   /* DSP-08 */
+		sweet_virq_line(off);   /* DSP-08 (and the step-5 frame-info line) */
 		IOLockLock(fLock);
 	}
 	fStBlitqAbs = 0;
@@ -4139,6 +4139,11 @@ sweet_virq_tick(uint64_t now, uint64_t period, bool panelOn)
 static void
 sweet_virq_line(bool powerOff)
 {
+	if ((sweet_frame_info & 2) && (sweet_fi_sent | sweet_fi_off) != 0) {   /* step 5: one line (the VIRQ one is full) */
+		IOLog("SWEET FINFO 5s: sent %u (edge irq %u fc %u latch %u, moved back %u) | no client %u\n", sweet_fi_sent,
+		    sweet_fi_irq, sweet_fi_fc, sweet_fi_now, sweet_fi_back, sweet_fi_off);
+		sweet_fi_sent = sweet_fi_irq = sweet_fi_fc = sweet_fi_now = sweet_fi_back = sweet_fi_off = 0;
+	}
 	if (sweet_vsync_irq == 0) {
 		return;
 	}
@@ -4181,15 +4186,13 @@ sweet_virq_line(bool powerOff)
 	IOLog("SWEET VIRQ 5s: mode %u | irq +%llu fc +%u | since on: irq %llu fc %u diff %lld | interval avg %llu.%03llu "
 	    "min %llu.%03llu max %llu.%03llu ms | tick after edge avg %llu max %llu us (%llu ticks, %llu far) | ticks irq %llu "
 	    "timer %llu skip %llu | line %u lead %u us te-reset %u masks %u | chords %llu period %llu ns | empty %llu stuck %llu "
-	    "reenabled %u | finfo %u sent %u (edge irq %u fc %u latch %u, back %u, no client %u)\n", sweet_vsync_irq,
+	    "reenabled %u\n", sweet_vsync_irq,
 	    n - sweet_virq_win_n, fc - sweet_virq_win_fc, n - sweet_virq_base_n,
 	    fc - sweet_virq_base_fc, (long long)(n - sweet_virq_base_n) - (long long)(uint32_t)(fc - sweet_virq_base_fc),
 	    avg / 1000000, avg / 1000 % 1000, mn / 1000000, mn / 1000 % 1000, mx / 1000000, mx / 1000 % 1000, tka / 1000,
 	    tkm / 1000, sweet_virq_tk_n, sweet_virq_tk_far, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip, rdl,
 	    sweet_vsync_irq_lead, sweet_virq_te_reset, sweet_virq_masks, sweet_virq_chords, fper, sweet_virq_empty,
-	    sweet_virq_stuck, sweet_virq_reen, sweet_frame_info, sweet_fi_sent, sweet_fi_irq, sweet_fi_fc, sweet_fi_now,
-	    sweet_fi_back, sweet_fi_off);
-	sweet_fi_sent = sweet_fi_irq = sweet_fi_fc = sweet_fi_now = sweet_fi_back = sweet_fi_off = 0;
+	    sweet_virq_stuck, sweet_virq_reen);
 	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = 0;
 	sweet_virq_win_n = n;
 	sweet_virq_win_fc = fc;
