@@ -1623,10 +1623,6 @@ OSKext::driverkitEnabled(void)
 bool
 OSKext::iokitDaemonAvailable(void)
 {
-#if defined(ARM64_BOARD_CONFIG_SWEET)
-	/* No kexts/dexts or kernelmanagerd run here; do not hold IOKit registry busy. */
-	return false;
-#endif
 #if XNU_TARGET_OS_XR || XNU_TARGET_OS_BRIDGE
 	int notused;
 	if (PE_parse_boot_argn("-restore", &notused, sizeof(notused))) {
