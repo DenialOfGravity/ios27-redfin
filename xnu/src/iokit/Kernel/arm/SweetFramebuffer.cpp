@@ -2179,7 +2179,7 @@ AppleCLCD::start(IOService *provider)
 		fVsync->setTimeoutUS(SWEET_FB_VSYNC_US);
 	}
 	if (fFcPeriod == 0) {
-		(void)measureFcPeriod(4);
+		(void)measureFcPeriod(6);
 	}
 	if (sweet_fbx & SWEET_FBX_MODES) {
 		publishModes();
@@ -3813,33 +3813,52 @@ AppleCLCD::measureFcPeriod(uint32_t edges)
 	uint64_t nomNs = fHz == 90 ? 11111111ULL : SWEET_FB_VSYNC_US * 1000ULL;
 	uint64_t nomAbs = 0, maxWait = 0;
 	nanoseconds_to_absolutetime(nomNs, &nomAbs);
-	nanoseconds_to_absolutetime(nomNs * (edges + 3), &maxWait);
+	nanoseconds_to_absolutetime(nomNs * (edges + 8), &maxWait);
 	uint64_t deadline = mach_absolute_time() + maxWait;
-	/* Skip one in-flight frame first so any preceding DCS 0x53 rate switch has settled. */
-	uint32_t f0 = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT), f = f0;
-	while (f == f0 && mach_absolute_time() < deadline) {
-		IODelay(20);
-		f = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
-	}
-	if (f == f0) {
-		return false;
-	}
-	uint64_t t0 = mach_absolute_time(), t1 = t0;
-	uint32_t base = f, seen = 0;
+	uint64_t loAbs = nomAbs * 19 / 20, hiAbs = nomAbs * 21 / 20;
+	/*
+	 * DSP-04: wait until INTF_FRAME_COUNT has settled at the target rate (2 consecutive
+	 * in-band +-5% frames) before measuring. A DCS 0x53 0x38 60->90 Hz switch can leave
+	 * 1-2 16.67 ms frames in flight; measuring immediately after 1 edge averaged
+	 * (16.67 + 3*11.14)/4 = 12.528 ms (79.818 Hz) on ~39% of boots.
+	 */
+	uint32_t f = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT), base = f, seen = 0, settled = 0;
+	uint64_t prevT = 0, t0 = 0, t1 = 0;
 	while (seen < edges && (t1 = mach_absolute_time()) < deadline) {
 		IODelay(20);
 		uint32_t fn = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
-		if (fn != f) {
-			t1 = mach_absolute_time();
-			f = fn;
+		if (fn == f) {
+			continue;
+		}
+		t1 = mach_absolute_time();
+		uint32_t step = fn - f;
+		f = fn;
+		if (settled < 2) {
+			if (prevT != 0 && step == 1) {
+				uint64_t dt = t1 - prevT;
+				if (dt > loAbs && dt < hiAbs) {
+					settled++;
+				} else {
+					settled = 0;
+				}
+			} else {
+				settled = 0;
+			}
+			prevT = t1;
+			if (settled == 2) {
+				t0 = t1;
+				base = f;
+				seen = 0;
+			}
+		} else {
 			seen = f - base;
 		}
 	}
-	if (seen < edges || t1 <= t0) {
+	if (settled < 2 || seen < edges || t1 <= t0) {
 		return false;
 	}
 	uint64_t p = (t1 - t0) / seen;
-	if (p <= nomAbs * 3 / 4 || p >= nomAbs * 5 / 4) {
+	if (p <= loAbs || p >= hiAbs) {
 		return false;
 	}
 	if (fLock != NULL) {
@@ -10898,6 +10917,9 @@ AppleCLCD::phaseFrameCount(uint64_t now)
 	bool cal = (sweet_vsync & SWEET_VSYNC_CAL) != 0;
 	nanoseconds_to_absolutetime((uint64_t)sweet_vsync_lead * 1000, &lead);     /* 0995: default 500 us */
 	nanoseconds_to_absolutetime((uint64_t)(cal ? fFcEarlyUs : 300) * 1000, &early);
+	uint64_t prevEdge = fFcEdge;
+	uint32_t prevFrame = fFcFrame;
+	bool reanchored = false;
 	if (fFcCal && fFcEdge != 0 && cal) {
 		/* 0995 / DSP-02: check if edge went by; re-anchor if phase slipped across AP sleep or hit 2 ms ceiling */
 		uint32_t want = fFcFrame + (uint32_t)((now - fFcEdge + period / 2) / period);
@@ -10905,6 +10927,7 @@ AppleCLCD::phaseFrameCount(uint64_t now)
 		if (diff > 0 || diff < -1 || (diff == 0 && fFcEarlyUs >= 2000)) {
 			fFcEdge = 0;
 			fFcEarlyUs = 300;
+			reanchored = true;
 		} else if (diff == 0) {
 			fFcCal = false;         /* no poll for the next edge: this tick goes out now, as a normal one */
 			fFcTicks = 24;          /* calibrate again in 8 ticks, with a larger margin */
@@ -10931,27 +10954,29 @@ AppleCLCD::phaseFrameCount(uint64_t now)
 			return;
 		}
 		fFcMiss = 0;
-		if (fFcEdge != 0 && t - now > period / 2) {
-			sweet_vsync_cal_lost++;         /* 0995: polled past an edge that had gone by: that edge got no tick */
+		if (reanchored || (fFcEdge != 0 && t - now > period / 2)) {
+			sweet_vsync_cal_lost++;         /* 0995: polled past an edge or slipped phase: that edge got no tick */
 			sweet_vlock_lost++;
 		} else if (cal) {
 			sweet_vsync_cal_ok++;
 			sweet_vlock_ok++;
 			fFcEarlyUs = fFcEarlyUs >= 350 ? fFcEarlyUs - 50 : 300;
 		}
-		uint32_t frames = f - fFcFrame;
-		if (fFcEdge != 0 && frames >= 1 && frames < 4096) {
+		uint32_t frames = f - prevFrame;
+		if (prevEdge != 0 && frames >= 1 && frames < 4096) {
 			/* 1042: how far the edge found is from the one predicted with the old period (the phase corrected) */
-			uint64_t pred = fFcEdge + (uint64_t)frames * period, d = t > pred ? t - pred : pred - t;
+			uint64_t pred = prevEdge + (uint64_t)frames * period, d = t > pred ? t - pred : pred - t;
 			sweet_vlock_drift_abs += d;
 			sweet_vlock_driftN++;
 			if (d > sweet_vlock_drift_max) {
 				sweet_vlock_drift_max = d;
 			}
-		}
-		if (fFcEdge != 0 && frames >= 1 && frames < 4096) {
-			uint64_t p = (t - fFcEdge) / frames;
-			if (p > fVsyncAbs * 3 / 4 && p < fVsyncAbs * 5 / 4) {
+			/*
+			 * DSP-04: still recompute fFcPeriod from prevEdge when reanchored (so a bad initial
+			 * period can self-heal instead of locking out forever), bounded to +-5% of nominal.
+			 */
+			uint64_t p = (t - prevEdge) / frames;
+			if (p > fVsyncAbs * 19 / 20 && p < fVsyncAbs * 21 / 20) {
 				fFcPeriod = p;
 				period = p;
 				if (sweet_fb_refresh == 1) {
