@@ -124,3 +124,41 @@ MDP INTF1 vsync/TE interrupt so the latch tick is the panel edge and the DSP-02/
 
 **Next:** port SweetCLPC (thread-group/work-interval preferred pset, frame-driven), then re-A/B; decide the fate
 of `sweet_ui_sched.c` under AMP; demote background extensions (MercuryPoster) to E.
+
+### 2026-12-18 · KRN-07/claude · pass 2: SweetCLPC (task/KRN-07 HEAD, image r27-135)
+
+**Port.** `osfmk/kern/sweet_clpc.c` (new): registers perfcontrol callbacks v7 and places every thread group through
+`sched_edge_tg_preferred_pset_change()`: UI groups (`THREAD_GROUP_FLAGS_UI_APP`, or holding a CA render server /
+HID / frame compositor work interval) FIXPRI..DF on P; kernel and efficient groups E; other user groups
+`kern.sweet_clpc_other` (default FIXPRI on P). Placed at birth (`thread_group_init` callback) and re-placed by a thread
+call on UI changes. Hooks: `thread_group.c` (foreach, group from machine data), `work_interval.c` (create, workload
+id), `sys_work_interval.c` (DIAG count of ops 6/7/8). FREQ (frame floors) ported, off: no input on iOS 27 (below).
+Sysctls `kern.sweet_clpc` (boot-arg `sweetclpc`, default 3), `_other`, `_uitypes`, `_ut`, `_dump`, `_stats`.
+
+**Signals seen (r27-135):** 322 of 361 groups efficient/kernel; UI_APP on SpringBoard, systemstatusd, kbd, InputUI;
+one CA render server work interval in backboardd (home group, no own group); no HID / frame compositor intervals;
+CA sends 0 `NOTIFY`, only ops 6/7/8 (iOS 27 0x60-byte ABI, refused ENOTSUP) → FREQ would need that struct decoded.
+
+**Placement: verified (trace).** CPU6/7 run only SpringBoard / backboardd threads; NewsToday2, MercuryPoster,
+mapspushd stay on A55s. SpringBoard main 92% big, backboardd display thread 85% big, render-server 59% big (it wakes
+with both A76s busy and Edge spills it to an idle A55).
+
+**A/B (same session, 3 rounds):**
+
+| run | hitch3+ | 4+ | touch-active 4+v | display on A55 | rs on A55 |
+|---|---|---|---|---|---|
+| main r27-131 | 22.9% | 7.9% | 4.3% | 3% | 14% |
+| r27-135 CLPC, rules off | 24.0% | 6.9% | 5.4% | 26% | 57% |
+| r27-135 CLPC, rules 767/7 | 23.9% | 7.2% | 4.6% | 19% | 47% |
+
+Parity again. **Why:** per-frame stages (trace krn07-r135-clpc-1218-212438): backboardd wake → GPU submit median
+8.5 ms / p90 25 ms (CPU composition, already on an A76 at 2.4 GHz), commit → backboardd wake median 10.6 ms (waits for
+CA's free-running timer, DSP-08). CPU frequency sits at the top of every domain throughout. Placement and frequency
+are not what limits this bench.
+
+**Soak:** r27-135 10.4 min: panic 0, CRASH 0, 8badf00d 0, netlog alive; bench / trace ran (display, touch OK).
+**verified (driver + userland placement)**; smoothness not better. `xnu-diff-audit.py --check` PASS.
+
+**Options:** (a) merge AMP + CLPC as a structural base (background work kept off the A76s; the sweet_ui rules can
+then shrink) with no smoothness claim, after an owner hands-on; (b) keep it parked and put effort into backboardd
+composition cost and DSP-08 (CA phase-lock), which the stage data point at.
