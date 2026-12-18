@@ -265,6 +265,33 @@ work_interval_ctl(__unused proc_t p, struct work_interval_ctl_args *uap,
 
 		break;
 
+	case 6:
+	case 7:
+	case 8:
+		/*
+		 * iOS 27 (xnu-13432): work_interval_ctl ops 6/7/8 are os_workgroup_interval
+		 * start/update/finish (0x60-byte arg with perf-controller token at +8).
+		 * Without a perf controller, CoreAudio RT threads hit ENOTSUP 50x/s.
+		 * Match xnu-13432's no-controller behavior for WORK_INTERVAL_TYPE_COREAUDIO.
+		 */
+		if (kern_work_interval_type_of_thread(current_thread()) != WORK_INTERVAL_TYPE_COREAUDIO) {
+			return ENOTSUP;
+		}
+		if (uap->arg == USER_ADDR_NULL || uap->work_interval_id == 0 || uap->len < 0x60) {
+			return EINVAL;
+		}
+		if (uap->operation == 6) {
+			uint8_t op6[0x60];
+			if ((error = copyin(uap->arg, op6, sizeof(op6)))) {
+				return error;
+			}
+			bzero(op6 + 8, sizeof(uint64_t));
+			if ((error = copyout(op6, uap->arg, sizeof(op6)))) {
+				return error;
+			}
+		}
+		break;
+
 	default:
 		return ENOTSUP;
 	}
