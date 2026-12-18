@@ -71,3 +71,4 @@ Eliminate these kernel data-integrity, deadlock, and concurrency hazards in clea
 - Any fix to stock Apple files (`pe_fiq.c`, `corecrypto_rand.c`) pushes `xnu-diff-audit.py` over a hard check.
 
 ## Result log
+- 2026-12-18 22:53 KRN-08/antigravity [r27-139 (1DB6EC7B)]: read learnings (apfs L1-L6, stability L1-L2) and audit notes; committed 3 reversible commits (e863e54 apfs fq_flush+rm_wake, 245d25a apfs rw_clone_node, 8272afa kernel locking/CLPC/UFS/diag); xnu-diff-audit --check PASS; building xnu (pid 1691938)
