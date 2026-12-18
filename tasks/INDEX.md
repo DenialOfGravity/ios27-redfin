@@ -3,17 +3,17 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (1)
+## paused (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-18](GPU-18.md) | Cut backboardd per-frame CPU cost (CA composition + HakiosMetal encode/PM4 recording) so frames reach the GPU inside the 11.1 ms budget | unassigned | tier 1 of 4 | 5/5 (the largest stage of a hitching frame on iOS 27.3 after KRN-07: what a smoother UI now waits on) / 4/5 | heavy (`pa27 trace`, `tsample` on backboardd, HakiosMetal `HM_TRACE` / `HM_PERF` runs, `transition-bench.py` A/B, hm cache recompiles) | no | nothing |
+| [KRN-08](KRN-08.md) | Harden APFS R/W free-queue/clonefile safety and fix kernel locking, CLPC, UFS, and diagnostic races | unassigned | tier 1 of 4 | 5/5 (closes an APFS rootfs free-queue non-idempotency / EROFS-latch hazard, a `task_lock()` -> `vm_map_read_user()` deadlock, a panic-time UFS DMA race, and live KRN-07 CLPC / scheduler / sysctl races) / 3/5 | medium (1–2 `pa27 cycle` RAM boots, APFS write/clone churn stress test, `klog` / sysctl smoke checks, 5-min uptime watch) | no | nothing |
 
-## todo (10)
+## todo (9)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
-| [KRN-08](KRN-08.md) | Harden APFS R/W free-queue/clonefile safety and fix kernel locking, CLPC, UFS, and diagnostic races | unassigned | tier 1 of 4 | 5/5 (closes an APFS rootfs free-queue non-idempotency / EROFS-latch hazard, a `task_lock()` -> `vm_map_read_user()` deadlock, a panic-time UFS DMA race, and live KRN-07 CLPC / scheduler / sysctl races) / 3/5 | medium (1–2 `pa27 cycle` RAM boots, APFS write/clone churn stress test, `klog` / sysctl smoke checks, 5-min uptime watch) | no | nothing |
 | [DSP-08](DSP-08.md) | Hardware vsync: MDSS INTF1 vsync/TE interrupt drives the frame tick, then feed CoreAnimation real frame timestamps | unassigned | tier 2 of 4 | 4/5 (frames latch on the panel's real edge instead of a predicted one; removes the drift-chasing code DSP-02/04/07 kept patching; step 2 lets CoreAnimation's frame clock phase-lock to the panel instead of free-running) / 4/5 | heavy (`pa27 cycle` RAM boots, `pa27 trace --pace`, `transition-bench.py`, 10-min soaks) | no | nothing |
 | [FS-06](FS-06.md) | UFS command completion by interrupt (UTRCS via GIC SPI) instead of busy-polling UTRLDBR | unassigned | tier 2 of 4 | 4/5 (removes the last busy-wait from every disk command: up to a whole core of spin during disk activity (perf L15), heat, and CPU that UI threads compete with, without the throughput loss of the timed-sleep path) / 3/5 | medium (several `pa27 cycle` RAM boots, same-boot A/B via a runtime sysctl, cold-read / dd timing, `sweet-cpu.py`, 10-min soak) | no | nothing |
 | [GPU-19](GPU-19.md) | Fix dual-ring GPU/surface coherency, preemption races, and HakiosMetal compiler/GMEM/transport bugs | unassigned | tier 2 of 4 | 5/5 (fixes live dual-ring `cohWriteFence` corruption under default `a6_preempt_mode=2`, an unclocked GPU MMIO panic race in `sweet_gpu_preempt_stats`, and HakiosMetal compiler/transport/UBWC-GMEM bugs) / 3/5 | medium (1 `pa27 cycle` RAM boot for kernel GPU/surface fixes, `HakiosMetal.bundle` deploy, `IOSurfaceLock` + M2Scaler video playback check, UBWC-off `pa27 shot` visual check) | no | nothing |
