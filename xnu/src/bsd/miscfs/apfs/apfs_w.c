@@ -1211,7 +1211,7 @@ apfs_w_queues_full(struct apfs_w *w)
 		 * ip_fq_node_limit 1), so every change forced a commit at once -- ~23 commits a second, each with two
 		 * cache flushes and a push of every file. The commit's own ring check still guards the real room.
 		 */
-		extra = q == APFS_SFQ_IP ? dirty_bitmaps(w) + w->cib_count + 8 : 512;
+		extra = q == APFS_SFQ_IP ? dirty_bitmaps(w) + w->cib_count + 16 : 512;
 		need = (w->fq[q].count + extra + per - 1) / per;
 		if (need > (q == APFS_SFQ_IP ? limit : (limit + 1) / 2)) {
 			return true;
@@ -1350,6 +1350,15 @@ apfs_w_io_done(struct apfs_w *w, struct apfs_wiolist *l, int err)
 {
 	if (l != NULL && err == 0 && l->xid > w->durable) {
 		w->durable = l->xid;
+		/*
+		 * FS-05: Under deferred I/O, apfs_w_commit() ran fq_flush() before w->durable
+		 * advanced, leaving the just-committed xid's entries in fq[APFS_SFQ_IP] and
+		 * fq[APFS_SFQ_MAIN]. Flush durable entries now so two consecutive commits do
+		 * not coexist in APFS_SFQ_IP (sfq_tree_node_limit=1) during the next fq_build(),
+		 * and so dirty_bitmaps(w) immediately reflects freed main-pool chunks.
+		 */
+		(void)fq_flush(w, APFS_SFQ_IP);
+		(void)fq_flush(w, APFS_SFQ_MAIN);
 	}
 	io_free(l, w->bs);
 }
@@ -1366,6 +1375,11 @@ apfs_w_commit(struct apfs_w *w)
 	int err;
 
 	memset(&el, 0, sizeof(el));
+
+	/* Flush any durable free-queue entries before moving bitmaps/CIBs and building fq trees. */
+	if ((err = fq_flush(w, APFS_SFQ_IP)) != 0 || (err = fq_flush(w, APFS_SFQ_MAIN)) != 0) {
+		return err;
+	}
 
 	/* 1. the chunk bitmaps changed: each to a new block of the internal pool, the old one to its free queue */
 	for (uint64_t c = 0; c < w->chunk_count; c++) {

@@ -1676,7 +1676,7 @@ rw_map(struct apfs_rwmount *rm, struct apfs_rwnode *node, uint64_t lblk, uint64_
 	if (write) {
 		rw_lock(rm);
 		t0 = mach_absolute_time();
-		error = rm->rm_broken ? EROFS : 0;
+		error = rw_may_change(rm, want);
 		if (error == 0) {
 			rw_begin(rm);
 			error = rw_changed(rm, apfs_fs_map(&rm->rm_v, node->n_id, lblk, want, true, p, run), "allocating blocks");
@@ -1790,6 +1790,15 @@ apfs_rw_pageout(struct vnop_pageout_args *ap)
 			return EAGAIN;
 		}
 		rw_hold_begin(rm, "apfs_rw_pageout");
+		if (!rm->rm_broken && apfs_w_queues_full(&rm->rm_w)) {
+			rm->rm_commit_now = true;
+			wakeup(&rm->rm_dirty);
+			rw_unlock(rm);
+			if (!(ap->a_flags & UPL_NOCOMMIT)) {
+				ubc_upl_abort_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)ap->a_size, UPL_ABORT_FREE_ON_EMPTY);
+			}
+			return EAGAIN;
+		}
 		for (uint64_t b = first; b < end && error == 0;) {
 			uint64_t p, run;
 

@@ -160,7 +160,11 @@ recount_startup(void)
 	for (unsigned int i = 0; i < cpu_count; i++) {
 		cpu_kind_bits |= 1 << _topo_cpu_kinds[i];
 	}
-	_recount_cpu_kind_count = __builtin_popcount(cpu_kind_bits);
+	/*
+	 * Tracks are indexed by kind number (e.g. RCT_CPU_EFFICIENCY = 1 even on cpus=1),
+	 * so size to highest kind + 1 rather than popcount to avoid OOB zone writes.
+	 */
+	_recount_cpu_kind_count = cpu_kind_bits ? 32 - __builtin_clz(cpu_kind_bits) : 1;
 	assertf(_recount_cpu_kind_count <= RECOUNT_CPU_KIND_COUNT,
 	    "detected number of CPU kinds (%u) greater-than expected (%u), from bits 0x%x",
 	    _recount_cpu_kind_count, RECOUNT_CPU_KIND_COUNT, cpu_kind_bits);
