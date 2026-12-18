@@ -2198,18 +2198,19 @@ sweet_ufs_strategy(buf_t bp)
 	 * page-out's UPL re-dirtied each page just after vm_object_upl_request cleared its modify bit: every
 	 * written-back page stayed dirty forever, and APFS's committer (rw_push_cb's ubc_msync on every file)
 	 * wrote all of them again on every commit -- ~80 MB/s of writes at idle. Reads still map writable.
+	 *
+	 * (FS-03) Reads map only this request's range too, not the whole UPL: the cluster layer splits one
+	 * UPL (up to several MB) into many requests, and buf_map() entered and removed the WHOLE UPL in
+	 * kernel_map for each of them. A legacy whole-UPL map can also exist only once per UPL, so two
+	 * requests of one UPL served concurrently (FS-04) would fail the second with EIO.
 	 */
-	if (rd ? buf_map(bp, &vaddr) : buf_map_range_with_prot(bp, &vaddr, VM_PROT_READ)) {
+	if (buf_map_range_with_prot(bp, &vaddr, rd ? VM_PROT_DEFAULT : VM_PROT_READ)) {
 		error = EIO;
 		goto done;
 	}
 	error = sweet_ufs_xfer(off, count, vaddr, rd, &done);
 	buf_setresid(bp, count - done);
-	if (rd) {
-		buf_unmap(bp);
-	} else {
-		buf_unmap_range(bp);
-	}
+	buf_unmap_range(bp);
 
 done:
 	if (error) {
