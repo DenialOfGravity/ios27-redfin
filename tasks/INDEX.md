@@ -9,7 +9,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [GPU-18](GPU-18.md) | Cut backboardd per-frame CPU cost (CA composition + HakiosMetal encode/PM4 recording) so frames reach the GPU inside the 11.1 ms budget | unassigned | tier 1 of 4 | 5/5 (the largest stage of a hitching frame on iOS 27.3 after KRN-07: what a smoother UI now waits on) / 4/5 | heavy (`pa27 trace`, `tsample` on backboardd, HakiosMetal `HM_TRACE` / `HM_PERF` runs, `transition-bench.py` A/B, hm cache recompiles) | no | nothing |
 
-## todo (7)
+## todo (8)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -20,6 +20,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [TEL-03](TEL-03.md) | Enable live cellular mobile data (pdp_ip0 WDS StartNetworkInterface) and fix slow post-PIN registration | unassigned | tier 2 of 4 | 5/5 (completes live iOS 27.3 cellular bring-up by enabling `pdp_ip0` mobile data with Wi-Fi off and eliminating the ~15 s post-PIN emulated `bbreset` registration delay) / 3/5 | heavy (live `CommCenter` oslog, `WDS`/`DSD`/`WDA` QMI traces, `pdp_ip0` `nettest` with Wi-Fi off, and `sweet_qmux.c` / `sweet_pdp` testing via `pa27`) | yes (hands-on SIM PIN unlock and confirmation of mobile data loading with Wi-Fi off + faster registration) | TEL-02 |
 | [USR-08](USR-08.md) | Deep analysis of SpringBoard stalls, hangs, CPU/GPU/I/O overhead, and IPC blockers | unassigned | tier 2 of 4 | 5/5 (SpringBoard is now the dominant remaining source of freezes, 60 s Control Center hangs, `app_rate` hitches, background I/O/CPU churn, and 50 ms GPU spikes across multiple subsystems) / 4/5 | heavy (`tsample` + `ipsw dyld a2s`, `/var/local/bin/oslog`, `pa27 trace --pace`, `sweet-cpu.py`, `hm-passes.py --proc SpringBoard`, Control Center / NC / Home / App-switcher repros) | yes (repro confirmation for Control Center 60 s freeze & hands-on smoothness/responsiveness check) | DSP-06, DSP-07 |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
+| [GPU-19](GPU-19.md) | Fix dual-ring GPU/surface coherency, preemption races, and HakiosMetal compiler/GMEM/transport bugs | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (56)
 
