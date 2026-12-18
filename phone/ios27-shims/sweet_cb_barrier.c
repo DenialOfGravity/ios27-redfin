@@ -91,22 +91,28 @@ cb_barrier_bounded(id self, SEL sel)
 {
 	dispatch_semaphore_t done;
 
-	if (atomic_load(&cb_stuck)) {
+	if (atomic_exchange(&cb_stuck, true)) {
 		return;
 	}
 	done = dispatch_semaphore_create(0);
-	atomic_store(&cb_stuck, true);
+	if (done == NULL) {
+		atomic_store(&cb_stuck, false);
+		return;
+	}
 	CFRetain((CFTypeRef)self);
+	dispatch_retain(done);
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
 		cb_original(self, sel);
 		CFRelease((CFTypeRef)self);
 		atomic_store(&cb_stuck, false);
 		dispatch_semaphore_signal(done);
+		dispatch_release(done);
 	});
 	if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)CB_BARRIER_MS * NSEC_PER_MSEC)) != 0 &&
 	    atomic_fetch_add(&cb_cut, 1) == 0) {
 		cb_say("barrier timed out at 100 ms; continuing without bluetoothd");
 	}
+	dispatch_release(done);
 }
 
 static void
@@ -130,7 +136,8 @@ cb_try_hook(void)
 	if (atomic_exchange(&cb_hooked, true)) {
 		return;
 	}
-	cb_original = (void (*)(id, SEL))method_setImplementation(method, (IMP)cb_barrier_bounded);
+	cb_original = (void (*)(id, SEL))method_getImplementation(method);
+	(void)method_setImplementation(method, (IMP)cb_barrier_bounded);
 	cb_say("-[CBXpcConnection _sendBarrier] hooked (100 ms cap)");
 }
 
