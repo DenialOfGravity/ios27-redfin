@@ -2238,6 +2238,7 @@ done:
 #define UFS_QUEUE       128
 static buf_t ufs_q[UFS_QUEUE];
 static uint64_t ufs_q_t0[UFS_QUEUE];            /* mach_absolute_time() when queued */
+static uint64_t ufs_ms10, ufs_ms100;            /* 10 ms / 100 ms in absolute time */
 static uint32_t ufs_q_head, ufs_q_tail;         /* (ufs_q_lock) */
 static LCK_MTX_DECLARE(ufs_q_lock, &sweet_ufs_grp);
 static int sweet_ufs_async = 3;
@@ -2245,7 +2246,8 @@ static bool ufs_q_running;
 static struct {
 	uint64_t queued_rd, queued_wr, inline_full, served;
 	uint32_t deepest;
-	uint64_t wait_max_abs, wait_sum_abs;
+	uint64_t wait_max_abs[2], wait_sum_abs[2], served_rw[2];   /* [0] reads, [1] writes */
+	uint64_t over10ms[2], over100ms[2];
 } ufs_qs;
 
 static void
@@ -2260,11 +2262,15 @@ ufs_async_worker(__unused void *arg, __unused wait_result_t wr)
 		uint32_t i = ufs_q_head++ % UFS_QUEUE;
 		buf_t bp = ufs_q[i];
 		uint64_t waited = mach_absolute_time() - ufs_q_t0[i];
+		int w = (buf_flags(bp) & B_READ) ? 0 : 1;
 		ufs_qs.served++;
-		ufs_qs.wait_sum_abs += waited;
-		if (waited > ufs_qs.wait_max_abs) {
-			ufs_qs.wait_max_abs = waited;
+		ufs_qs.served_rw[w]++;
+		ufs_qs.wait_sum_abs[w] += waited;
+		if (waited > ufs_qs.wait_max_abs[w]) {
+			ufs_qs.wait_max_abs[w] = waited;
 		}
+		ufs_qs.over10ms[w] += (waited > ufs_ms10);
+		ufs_qs.over100ms[w] += (waited > ufs_ms100);
 		lck_mtx_unlock(&ufs_q_lock);
 		sweet_ufs_serve(bp);
 	}
@@ -2314,6 +2320,8 @@ ufs_async_start(void)
 	if (PE_parse_boot_argn("ufsasync", &on, sizeof(on))) {
 		sweet_ufs_async = (int)(on & 3);
 	}
+	nanoseconds_to_absolutetime(10 * NSEC_PER_MSEC, &ufs_ms10);
+	nanoseconds_to_absolutetime(100 * NSEC_PER_MSEC, &ufs_ms100);
 	PE_parse_boot_argn("ufsasyncpri", &pri, sizeof(pri));
 	if (pri < 4 || pri > 81) {      /* MAXPRI_THROTTLE .. BASEPRI_KERNEL */
 		pri = 47;
@@ -2335,19 +2343,25 @@ static int
 sysctl_sweet_ufs_async_stats SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-	char s[256];
-	uint64_t max_ns, sum_ns;
+	char s[384];
+	uint64_t mx[2], sm[2];
 
 	lck_mtx_lock(&ufs_q_lock);
 	uint32_t depth = ufs_q_tail - ufs_q_head;
-	absolutetime_to_nanoseconds(ufs_qs.wait_max_abs, &max_ns);
-	absolutetime_to_nanoseconds(ufs_qs.wait_sum_abs, &sum_ns);
+	for (int w = 0; w < 2; w++) {
+		absolutetime_to_nanoseconds(ufs_qs.wait_max_abs[w], &mx[w]);
+		absolutetime_to_nanoseconds(ufs_qs.wait_sum_abs[w], &sm[w]);
+	}
 	int n = snprintf(s, sizeof(s),
-	    "mode %d worker %d queued_rd %llu queued_wr %llu served %llu inline_full %llu depth %u deepest %u "
-	    "wait_avg_us %llu wait_max_us %llu",
+	    "mode %d worker %d queued_rd %llu queued_wr %llu served %llu inline_full %llu depth %u deepest %u | "
+	    "rd wait avg_us %llu max_us %llu >10ms %llu >100ms %llu | "
+	    "wr wait avg_us %llu max_us %llu >10ms %llu >100ms %llu",
 	    sweet_ufs_async, ufs_q_running, ufs_qs.queued_rd, ufs_qs.queued_wr, ufs_qs.served,
 	    ufs_qs.inline_full, depth, ufs_qs.deepest,
-	    ufs_qs.served ? sum_ns / ufs_qs.served / 1000 : 0, max_ns / 1000);
+	    ufs_qs.served_rw[0] ? sm[0] / ufs_qs.served_rw[0] / 1000 : 0, mx[0] / 1000,
+	    ufs_qs.over10ms[0], ufs_qs.over100ms[0],
+	    ufs_qs.served_rw[1] ? sm[1] / ufs_qs.served_rw[1] / 1000 : 0, mx[1] / 1000,
+	    ufs_qs.over10ms[1], ufs_qs.over100ms[1]);
 	lck_mtx_unlock(&ufs_q_lock);
 	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
 }
