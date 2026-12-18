@@ -50,11 +50,13 @@ extern lck_mtx_t tasks_threads_lock;
 extern queue_head_t tasks;
 
 /*
- * GPU-09 r27-74/75 transition-bench (rebal 3, 3 rounds each, share of active frames at 3+ vsyncs): mask 127 7.7/7.3/7.4 %,
- * 63 6.2/6.2/7.8/6.8 %, 255 (SpringBoard only) 9.5/7.8 %. With 64 the display threads still ran 21-26 % on A55s,
- * with 63 10-21 %. App launch / in-app scrolling was not measured: set 64 (or 64|128) to tag app main threads again.
+ * DSP-06: default 767 (63 | 64 | 128 | 512) with sweet_ui_rebal=7 and sweet_ui_app_pull_us=2000:
+ * SpringBoard main thread runs subordinate to backboardd display/render-server on CPU6/7 (idle + untagged
+ * preempt + Tier-2 A55->big pull after 2 ms, always yielding to display/render-server). On r27-125 A/B:
+ * fast Home flicks active 1v 61.6% -> 73.7%, 4+v 8.8% -> 3.4%, SpringBoard >11.1 ms bursts 88 -> 35 (-60%);
+ * touch-active 3-round transition-bench 4+v 167 (6.5%) -> 119 (4.4%, -29%), display 2% / rs 13% little.
  */
-int sweet_ui_bigcore = 63;
+int sweet_ui_bigcore = 767;
 int sweet_defer_pbind = 1;
 int sweet_ui_pbind = 0;
 
@@ -308,7 +310,7 @@ extern uint32_t sched_clutch_thread_run_bucket_incr(thread_t, sched_bucket_t);
 extern uint32_t sched_clutch_thread_run_bucket_decr(thread_t, sched_bucket_t);
 
 int sweet_ui_rebal = 7;          /* DSP-04: default hold + pull + preempt-target hold (r27-114/115: display little 6% -> 2%) */
-int sweet_ui_app_pull_us = 500;  /* DSP-06: min A55 runtime (us) before Tier-2 pull of subordinate appmain (bit 512; 0 off) */
+int sweet_ui_app_pull_us = 2000; /* DSP-06: min A55 runtime (us) before Tier-2 pull of subordinate appmain (bit 512; 0 off) */
 uint64_t sweet_rebal_pull_mask;                 /* A55s with a pull pending (pset lock) */
 static uint8_t sweet_rebal_pull_tgt[2];         /* per big core (CPU6, CPU7): A55 cpu + 1 of its pull in flight */
 static uint64_t sweet_rebal_pull_at[2];
