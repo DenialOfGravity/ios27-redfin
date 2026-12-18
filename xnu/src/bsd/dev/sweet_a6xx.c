@@ -219,7 +219,7 @@ bool a6_gx_up(void)
 
 bool a6_cp_running(const struct a6_gpu *g)
 {
-	return a6_gx_up() && rd32(GREG(CP_SQE_INSTR_BASE)) == (uint32_t)a6_pool_va(A6_OFF_SQE) && g->gpu_cb >= 0;
+	return a6_gx_up() && rd32(GREG(CP_SQE_INSTR_BASE)) == (uint32_t)A6_GVA_SQE && g->gpu_cb >= 0;
 }
 
 void a6_init_state(struct a6_gpu *g, uint64_t pool_pa)
@@ -1546,6 +1546,9 @@ static void map_gpu_low(struct a6_gpu *g)
 	for (uint64_t o = 0; o < A6_POOL_SIZE; o += 0x200000)	/* AP=01, NC, 2 MB blocks */
 		wr64(l2 + 8 * (((A6_GVA_POOL + o) >> 21) & 0x1ff),
 		     (g->pool_pa + o) | (1u << 10) | (3u << 8) | (1u << 6) | 1u);
+	/* GPU-13: map A6_OFF_SQE 2 MB block read-only (AP=11: EL1+EL0 RO, PXN=0/UXN=0) for privileged SQE ICACHE fetches */
+	wr64(l2 + 8 * ((A6_GVA_SQE >> 21) & 0x1ff),
+	     (g->pool_pa + A6_OFF_SQE) | (1u << 10) | (3u << 8) | (3u << 6) | 1u);
 	for (uint64_t o = 0; o < A6_FB_SIZE; o += 0x200000)
 		wr64(l2 + 8 * (((A6_GVA_FB + o) >> 21) & 0x1ff),
 		     (A6_FB_PA + o) | (1u << 10) | (3u << 8) | (1u << 6) | 1u);
@@ -1993,7 +1996,7 @@ static int gpu_cp_init(struct a6_gpu *g, bool resume)
 	if (!sqe || len < 8 || len > 0x10000)
 		return -1;
 	a6_write(a6_pool_pa(g, A6_OFF_SQE), sqe + 4, (len - 4 + 3) & ~3u);	/* minus the first dword */
-	wr32(GREG(CP_SQE_INSTR_BASE), (uint32_t)a6_pool_va(A6_OFF_SQE));
+	wr32(GREG(CP_SQE_INSTR_BASE), (uint32_t)A6_GVA_SQE);
 	wr32(GREG(CP_SQE_INSTR_BASE + 1), 0);
 	wr32(GREG(CP_RB_BASE), (uint32_t)a6_pool_va(A6_OFF_RING));
 	wr32(GREG(CP_RB_BASE + 1), 0);
@@ -2015,8 +2018,8 @@ static int gpu_cp_init(struct a6_gpu *g, bool resume)
 	} else {
 		wr32(GREG(CP_RB_CNTL), A6_RB_CNTL_NOSHADOW);	/* 32K ring, 32-byte blocks, no rptr update */
 	}
-	/* ADRENO_APRIV (a620): CP_APRIV_CNTL = kgsl A6XX_APRIV_DEFAULT (CD write/read, RB rptr wb, priv level, fetch) */
-	wr32(GREG(0x0844), (1u << 6) | (1u << 5) | (1u << 3) | (1u << 2) | (1u << 1));
+	/* ADRENO_APRIV (a620): CP_APRIV_CNTL = kgsl A6XX_APRIV_DEFAULT (CD write/read, RB rptr wb, priv level, fetch, icache) */
+	wr32(GREG(0x0844), (1u << 6) | (1u << 5) | (1u << 3) | (1u << 2) | (1u << 1) | 1u);
 	wr32(GREG(CP_SQE_CNTL), 1);
 
 	uint32_t me_init[] = { a6_pkt7(A6_CP_ME_INIT, 8), 0x2f, 3, 0x20000000, 0, 0, 0, 0, 0 };

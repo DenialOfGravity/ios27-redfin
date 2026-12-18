@@ -45,6 +45,7 @@
 #define A6_OFF_FREE		0x400000ull
 
 #define A6_GVA_POOL		0x10000000ull
+#define A6_GVA_SQE		0x12000000ull	/* GPU-13: 2 MB RO alias (AP=11) of A6_OFF_SQE so privileged ICACHE fetches pass SMMU */
 #define A6_GVA_FB		0x20000000ull
 #define A6_GVA_PREEMPT		0x30000000ull	/* GPU-13: 10 MB below 1 GB for Ring 0/1 preemption records */
 #define A6_RING_SIZE		0x8000u
