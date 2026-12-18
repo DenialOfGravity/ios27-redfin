@@ -774,8 +774,10 @@ def compute_diff(m, d):
         dr.add('flashed', 'boot slot', f"holds {fl.get('image', '?')} ({fl.get('kernel_branch', '?')} {fl.get('kernel_sha', '')[:10]}), "
                                        f"the baseline is {b.get('image', '?')}: a reset comes back on the older kernel until "
                                        f"the owner flashes the baseline")
-    if b.get('bootargs') and d.h.get('kern.bootargs') is not None and b['bootargs'].strip() != d.h['kern.bootargs'].strip():
-        a, c = set(b['bootargs'].split()), set(d.h['kern.bootargs'].split())
+    # (DSP-05) sweetrtcoff is added by mkimage.py from the phone's own RTC offset, not chosen: not drift
+    norm = lambda s: ' '.join(w for w in s.split() if not w.startswith('sweetrtcoff='))
+    if b.get('bootargs') and d.h.get('kern.bootargs') is not None and norm(b['bootargs']) != norm(d.h['kern.bootargs']):
+        a, c = set(norm(b['bootargs']).split()), set(norm(d.h['kern.bootargs']).split())
         dr.add('boot', 'bootargs', f"only in manifest: {' '.join(sorted(a - c)) or '-'}; only running: {' '.join(sorted(c - a)) or '-'}")
     temp = load_temp()
     # files
