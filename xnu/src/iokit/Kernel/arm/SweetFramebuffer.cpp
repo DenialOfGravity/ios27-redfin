@@ -451,6 +451,7 @@ public:
 	bool          fVsyncIdle;     /* 1310: stopped while on, idle (kern.sweet_wake_opt 0x4); with the fLock */
 	uint64_t      fVidleKickAbs;  /* 1310: last restart (an idle period counts from the later of it and the last swap) */
 	static IOReturn vidleResumeAction(OSObject *target, void *arg0, void *arg1, void *arg2, void *arg3);
+	static IOReturn vsyncIrqAction(OSObject *target, void *arg0, void *arg1, void *arg2, void *arg3);   /* DSP-08 */
 	void          vidleKick(void);        /* 1310: restart the ticks if fVsyncIdle (without the fLock held) */
 	bool          fWantGPU;       /* sweetgpu=1 boot-arg parsed at start */
 	bool          fGPU;           /* panel switched to the GPU's stride; frames scaled to fit */
@@ -3820,7 +3821,17 @@ sweet_fb_vsync_lock(int on)
  * 1 wr_ptr, 2 rd_ptr (the panel's TE: Linux's intr_tear_rd_ptr), 3 tear detected; with autorefresh all four latch
  * once per panel frame. kern.sweet_vsync_irq (bsd/dev/sweet_fb_sysctl.c, default 0): 0 off, 2 count only (the probe:
  * the timer still ticks, the 5 s line compares the count with INTF_FRAME_COUNT and times each timer tick against the
- * last edge). sweet_spi_attach is one-way: off masks the GIC line and clears EN.
+ * last edge), 1 the IRQ tick. sweet_spi_attach is one-way: off masks the GIC line and clears EN.
+ *
+ * Where the edge is: the rd_ptr counter is loaded with INTF_TEAR_INIT_VAL (2340 = vdisplay) at each TE and counts
+ * lines of vsync_count (INTF_TEAR_SYNC_VSYNC 18:0, 19.2 MHz clocks: 90 = 4.69 us) up to ~4716 (2376 lines = one
+ * 11.14 ms frame); the IRQ fires when it reaches INTF_TEAR_RD_PTR_IRQ (Linux and ABL: vdisplay + 1, right after TE;
+ * 4760 never fires, 4700 does every frame, r27-137). Autorefresh kicks a frame at TE and the DSI transfer ends ~10 ms
+ * later; the timer tick has been landing ~0.5 ms before the next TE, the last moment for a flip to make it. Mode 1
+ * programs RD_PTR_IRQ = INIT_VAL + lines per frame - kern.sweet_vsync_irq_lead us (default 500) of lines, so the panel
+ * itself fires at that moment; the IRQ wakes sweet_virq_thread, which runs vsyncFired under the work loop gate and
+ * arms the vsync timer 2 frames out as the watchdog (no IRQ for 2 frames: the timer ticks on its prediction until the
+ * IRQs return). Panel off / fade / pause stay on the timer.
  */
 #define MDP_INTF1_TEAR_INTR_EN          0x6e800u
 #define MDP_INTF1_TEAR_INTR_STATUS      0x6e804u
@@ -3828,6 +3839,7 @@ sweet_fb_vsync_lock(int on)
 #define MDP_TEAR_INTR_RD_PTR            (1u << 2)
 #define MDSS_HW_INTR_STATUS             0x10u
 #define SWEET_MDSS_INTID                115u
+#define INTF_TEAR_RD_PTR_IRQ            0x2a4
 extern "C" bool sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg);
 extern "C" bool sweet_spi_route_any(uint32_t intid);
 extern "C" void sweet_spi_mask(uint32_t intid, bool masked);
@@ -3840,6 +3852,15 @@ static volatile uint64_t sweet_virq_iv_sum, sweet_virq_iv_min = ~0ULL, sweet_vir
 static uint64_t sweet_virq_base_n, sweet_virq_win_n;   /* at enable, at the last 5 s line */
 static uint32_t sweet_virq_base_fc, sweet_virq_win_fc, sweet_virq_reen;
 static uint64_t sweet_virq_tk_sum, sweet_virq_tk_max, sweet_virq_tk_n, sweet_virq_tk_far;
+extern "C" uint32_t sweet_vsync_irq_lead;
+uint32_t sweet_vsync_irq_lead = 500;    /* us before TE (kern.sweet_vsync_irq_lead) */
+static uint32_t sweet_virq_thresh;      /* RD_PTR_IRQ mode 1 programmed, 0 = not ours */
+static volatile uint32_t sweet_virq_posted, sweet_virq_taken;
+static bool sweet_virq_thread_on, sweet_virq_in_irq;
+static uint64_t sweet_virq_last_tick, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip, sweet_virq_wd;
+static uint32_t sweet_virq_te_reset;
+extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
+    thread_t *new_thread);
 
 /* Interrupt context (sleh_irq -> sweet_spi_dispatch): W1C the INTF1 rd_ptr status (level line), note the edge time. */
 static void
@@ -3876,14 +3897,95 @@ sweet_virq_handler(__unused void *arg)
 	}
 	sweet_virq_last = now;
 	sweet_virq_n++;
+	if (sweet_vsync_irq == 1) {
+		sweet_virq_posted++;
+		thread_wakeup((event_t)&sweet_virq_posted);
+	}
+}
+
+/* RD_PTR_IRQ for mode 1: lead us before the next TE, from the measured frame period (abs units) or 0 = fVsyncAbs. */
+static uint32_t
+sweet_virq_thresh_for(uint64_t per_abs)
+{
+	uint32_t init = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_INIT_VAL) & 0xffff;
+	uint32_t vc = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC) & 0x7ffff;
+	uint64_t per = 0;
+	if (per_abs == 0 && sweet_fb_instance != NULL) {
+		per_abs = sweet_fb_instance->fVsyncAbs;
+	}
+	absolutetime_to_nanoseconds(per_abs, &per);
+	if (vc == 0 || per < 4000000 || per > 40000000) {
+		return init + 1;
+	}
+	uint64_t lines = per * 192 / ((uint64_t)vc * 10000);           /* per ns * 19.2 MHz / vc */
+	uint64_t lead = (uint64_t)sweet_vsync_irq_lead * 192 / ((uint64_t)vc * 10);
+	if (lead < 16) {
+		lead = 16;      /* the panel's RC oscillator moves ~1 line as it warms: never at the counter's last line */
+	}
+	if (lead + 1 >= lines) {
+		return init + 1;
+	}
+	return init + (uint32_t)(lines - lead);
+}
+
+static void
+sweet_virq_thread(__unused void *arg, __unused wait_result_t wr)
+{
+	for (;;) {
+		assert_wait((event_t)&sweet_virq_posted, THREAD_UNINT);
+		if (sweet_virq_posted == sweet_virq_taken) {
+			thread_block(THREAD_CONTINUE_NULL);
+		} else {
+			clear_wait(current_thread(), THREAD_AWAKENED);
+		}
+		sweet_virq_taken = sweet_virq_posted;
+		AppleCLCD *fb = sweet_fb_instance;
+		if (sweet_vsync_irq == 1 && fb != NULL && fb->fWorkLoop != NULL) {
+			fb->fWorkLoop->runAction(&AppleCLCD::vsyncIrqAction, fb);
+		}
+	}
+}
+
+/* DSP-08: the IRQ tick, on the work loop gate (as the vsync timer's own action). */
+IOReturn
+AppleCLCD::vsyncIrqAction(OSObject *target, void *arg0 __unused, void *arg1 __unused,
+    void *arg2 __unused, void *arg3 __unused)
+{
+	AppleCLCD *fb = (AppleCLCD *)target;
+	if (sweet_vsync_irq != 1 || fb == NULL || fb->fVsync == NULL) {
+		return kIOReturnSuccess;
+	}
+	IOLockLock(fb->fLock);
+	bool timerOwns = fb->fPowerOff || fb->fVsyncPaused || fb->fVsyncIdle;
+	IOLockUnlock(fb->fLock);
+	uint64_t now = mach_absolute_time(), per = fb->fVsyncAbs;
+	if (timerOwns || per == 0) {
+		return kIOReturnSuccess;        /* off / fade / pause / idle: the timer's, as before */
+	}
+	if (sweet_virq_last_tick != 0 && now - sweet_virq_last_tick < per / 2) {
+		sweet_virq_skip++;              /* a fallback timer tick already ran in this frame */
+	} else {
+		sweet_virq_in_irq = true;
+		vsyncFired(fb, fb->fVsync);
+		sweet_virq_in_irq = false;
+	}
+	IOLockLock(fb->fLock);
+	timerOwns = fb->fPowerOff || fb->fVsyncPaused || fb->fVsyncIdle;
+	IOLockUnlock(fb->fLock);
+	if (!timerOwns) {
+		/* the watchdog: replaces the deadline vsyncFired just armed; the next IRQ pushes it out again */
+		fb->fNextVsync = now + 2 * per;
+		fb->fVsync->wakeAtTime(kIOTimeOptionsSweetCritical, fb->fNextVsync, 0);
+	}
+	return kIOReturnSuccess;
 }
 
 extern "C" int sweet_fb_vsync_irq(int mode);
 int
 sweet_fb_vsync_irq(int mode)
 {
-	if (mode < 0 || mode > 2 || mode == 1) {
-		return 22;      /* EINVAL: 1 (the IRQ tick) is not in this build yet */
+	if (mode < 0 || mode > 2) {
+		return 22;      /* EINVAL */
 	}
 	if (sweet_fb_instance == NULL) {
 		return 19;      /* ENODEV */
@@ -3898,6 +4000,26 @@ sweet_fb_vsync_irq(int mode)
 		}
 		sweet_virq_any = sweet_spi_route_any(SWEET_MDSS_INTID);
 	}
+	if (mode == 1 && !sweet_virq_thread_on) {
+		thread_t th = THREAD_NULL;
+		if (kernel_thread_start_priority(sweet_virq_thread, NULL, 93, &th) != KERN_SUCCESS) {
+			IOLog("SWEET VIRQ: no thread\n");
+			return 12;      /* ENOMEM */
+		}
+		thread_set_thread_name(th, "sweet_vsync_irq");
+		thread_deallocate(th);
+		sweet_virq_thread_on = true;
+	}
+	uint32_t init = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_INIT_VAL) & 0xffff;
+	if (mode == 1) {
+		sweet_virq_thresh = sweet_virq_thresh_for(0);
+		sweet_mdp_wr(SWEET_INTF1 + INTF_TEAR_RD_PTR_IRQ, sweet_virq_thresh);
+	} else if (sweet_virq_thresh != 0) {
+		sweet_virq_thresh = 0;
+		sweet_mdp_wr(SWEET_INTF1 + INTF_TEAR_RD_PTR_IRQ, init + 1);     /* as ABL / Linux set it */
+	}
+	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = sweet_virq_wd = 0;
+	sweet_virq_te_reset = 0;
 	if (mode != 0) {
 		sweet_virq_empty_run = 0;
 		sweet_virq_last = 0;
@@ -3918,9 +4040,11 @@ sweet_fb_vsync_irq(int mode)
 		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_EN, 0);
 		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, 0xf);
 	}
-	IOLog("SWEET VIRQ: mode %d (DSP-08: 0 off, 2 count only), INTID %u %s, irqs %llu so far, INTF1 frame count %u\n",
-	    mode, SWEET_MDSS_INTID, sweet_virq_attached ? (sweet_virq_any ? "attached (1-of-N)" : "attached") : "not attached",
-	    sweet_virq_n, sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT));
+	IOLog("SWEET VIRQ: mode %d (DSP-08: 0 off, 1 IRQ tick, 2 count only), INTID %u %s, irqs %llu so far, INTF1 frame "
+	    "count %u, rd_ptr irq line %u (lead %u us)\n", mode, SWEET_MDSS_INTID,
+	    sweet_virq_attached ? (sweet_virq_any ? "attached (1-of-N)" : "attached") : "not attached",
+	    sweet_virq_n, sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT), sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_RD_PTR_IRQ),
+	    sweet_vsync_irq_lead);
 	return 0;
 }
 
@@ -3929,6 +4053,14 @@ static void
 sweet_virq_tick(uint64_t now, uint64_t period)
 {
 	uint64_t last = sweet_virq_last;
+	sweet_virq_last_tick = now;
+	if (sweet_vsync_irq == 1) {
+		if (sweet_virq_in_irq) {
+			sweet_virq_irq_ticks++;
+		} else {
+			sweet_virq_fb_ticks++;  /* the timer: the watchdog fired, or a resume / power path armed it */
+		}
+	}
 	if (sweet_vsync_irq == 0 || last == 0 || now < last) {
 		return;
 	}
@@ -3958,6 +4090,23 @@ sweet_virq_line(bool powerOff)
 	}
 	uint64_t n = sweet_virq_n, ivn = sweet_virq_iv_n;
 	uint32_t fc = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
+	uint32_t rdl = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_RD_PTR_IRQ);
+	if (sweet_vsync_irq == 1 && !powerOff && sweet_virq_thresh != 0) {
+		uint32_t init = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_INIT_VAL) & 0xffff;
+		if (n == sweet_virq_win_n && fc != sweet_virq_win_fc) {
+			/* frames went out, no IRQ: the line is past this panel's last one: back to TE, which always fires */
+			sweet_virq_thresh = init + 1;
+			sweet_virq_te_reset++;
+			sweet_mdp_wr(SWEET_INTF1 + INTF_TEAR_RD_PTR_IRQ, sweet_virq_thresh);
+		} else if (sweet_virq_te_reset == 0) {
+			uint32_t want = sweet_virq_thresh_for(ivn >= 64 ? sweet_virq_iv_sum / ivn : 0);
+			if (want > sweet_virq_thresh + 1 || want + 1 < sweet_virq_thresh || rdl != sweet_virq_thresh) {
+				sweet_virq_thresh = want;      /* the panel warmed up, a Hz change, or something rewrote it */
+				sweet_mdp_wr(SWEET_INTF1 + INTF_TEAR_RD_PTR_IRQ, want);
+			}
+		}
+		rdl = sweet_virq_thresh;
+	}
 	uint64_t avg = 0, mn = 0, mx = 0, tka = 0, tkm = 0;
 	absolutetime_to_nanoseconds(ivn ? sweet_virq_iv_sum / ivn : 0, &avg);
 	absolutetime_to_nanoseconds(ivn ? sweet_virq_iv_min : 0, &mn);
@@ -3965,11 +4114,14 @@ sweet_virq_line(bool powerOff)
 	absolutetime_to_nanoseconds(sweet_virq_tk_n ? sweet_virq_tk_sum / sweet_virq_tk_n : 0, &tka);
 	absolutetime_to_nanoseconds(sweet_virq_tk_max, &tkm);
 	IOLog("SWEET VIRQ 5s: mode %u | irq +%llu fc +%u | since on: irq %llu fc %u diff %lld | interval avg %llu.%03llu "
-	    "min %llu.%03llu max %llu.%03llu ms | timer tick after edge avg %llu max %llu us (%llu ticks, %llu far) | empty %llu "
-	    "stuck %llu reenabled %u\n", sweet_vsync_irq, n - sweet_virq_win_n, fc - sweet_virq_win_fc, n - sweet_virq_base_n,
+	    "min %llu.%03llu max %llu.%03llu ms | tick after edge avg %llu max %llu us (%llu ticks, %llu far) | ticks irq %llu "
+	    "timer %llu skip %llu | line %u lead %u us te-reset %u | empty %llu stuck %llu reenabled %u\n", sweet_vsync_irq,
+	    n - sweet_virq_win_n, fc - sweet_virq_win_fc, n - sweet_virq_base_n,
 	    fc - sweet_virq_base_fc, (long long)(n - sweet_virq_base_n) - (long long)(uint32_t)(fc - sweet_virq_base_fc),
 	    avg / 1000000, avg / 1000 % 1000, mn / 1000000, mn / 1000 % 1000, mx / 1000000, mx / 1000 % 1000, tka / 1000,
-	    tkm / 1000, sweet_virq_tk_n, sweet_virq_tk_far, sweet_virq_empty, sweet_virq_stuck, sweet_virq_reen);
+	    tkm / 1000, sweet_virq_tk_n, sweet_virq_tk_far, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip, rdl,
+	    sweet_vsync_irq_lead, sweet_virq_te_reset, sweet_virq_empty, sweet_virq_stuck, sweet_virq_reen);
+	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = 0;
 	sweet_virq_win_n = n;
 	sweet_virq_win_fc = fc;
 	sweet_virq_iv_sum = sweet_virq_iv_max = sweet_virq_iv_n = 0;

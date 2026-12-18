@@ -185,9 +185,10 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_vsync_lock, CTLTYPE_INT | CTLFLAG_RW | CTLFLA
     0, 0, sysctl_sweet_vsync_lock, "I", "SWEET FB: vsync ticks + IOMFBDisplayRefresh on the measured panel period (0995 mask 7)");
 
 /*
- * DSP-08: kern.sweet_vsync_irq 0|2 (default 0 = off): the MDSS interrupt (INTID 115) on the INTF1 tear check's
- * rd_ptr, one per panel frame (iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_vsync_irq). 2 = count only: the
- * timer still ticks; SWEET VIRQ 5s lines compare the count with INTF_FRAME_COUNT. 1 (the IRQ tick) comes later.
+ * DSP-08: kern.sweet_vsync_irq 0|1|2 (default 0 = off, the timer ticks as before): the MDSS interrupt (INTID 115) on
+ * the INTF1 tear check's rd_ptr, one per panel frame (iokit/Kernel/arm/SweetFramebuffer.cpp sweet_fb_vsync_irq).
+ * 1 = the IRQ ticks: the panel fires kern.sweet_vsync_irq_lead us (default 500) before each TE and that runs the
+ * vsync tick, the timer is the 2-frame watchdog. 2 = count only: the timer still ticks. SWEET VIRQ 5s lines either way.
  */
 extern int sweet_fb_vsync_irq(int mode);        /* iokit/Kernel/arm/SweetFramebuffer.cpp */
 extern uint32_t sweet_vsync_irq;
@@ -203,7 +204,10 @@ sysctl_sweet_vsync_irq SYSCTL_HANDLER_ARGS
 	return sweet_fb_vsync_irq(value);
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_vsync_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
-    0, 0, sysctl_sweet_vsync_irq, "I", "SWEET FB: MDSS vsync interrupt (DSP-08): 0 off, 2 count only");
+    0, 0, sysctl_sweet_vsync_irq, "I", "SWEET FB: MDSS vsync interrupt (DSP-08): 0 off, 1 IRQ tick, 2 count only");
+extern uint32_t sweet_vsync_irq_lead;
+SYSCTL_UINT(_kern, OID_AUTO, sweet_vsync_irq_lead, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_vsync_irq_lead, 0,
+    "SWEET FB: vsync IRQ tick this many us before TE (DSP-08, default 500; applied at the next 5 s line)");
 
 /*
  * redfin 1049: kern.sweet_vsyncphase US (0 = off, default; boot-arg sweetvsyncphase): vsync ticks US us before CA's
