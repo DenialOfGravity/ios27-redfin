@@ -1211,6 +1211,32 @@ thread_group_machine_data_size(void)
 	return tg_machine_data_size;
 }
 
+#if defined(__arm64__)
+#include <pexpert/arm64/board_config.h>     /* KRN-07: SWEET_AMP */
+#endif
+#if defined(SWEET_AMP) && SWEET_AMP
+/* KRN-07 SweetCLPC (osfmk/kern/sweet_clpc.c): walk every thread group under tg_lock */
+void sweet_thread_group_foreach(void (*fn)(struct thread_group *, void *), void *arg);
+void
+sweet_thread_group_foreach(void (*fn)(struct thread_group *, void *), void *arg)
+{
+	struct thread_group *tg;
+	lck_mtx_lock(&tg_lock);
+	qe_foreach_element(tg, &tg_queue, tg_queue_chain) {
+		fn(tg, arg);
+	}
+	lck_mtx_unlock(&tg_lock);
+}
+
+/* the group whose perfcontrol machine data this is (the thread_group_init / flags callbacks pass only that) */
+struct thread_group *sweet_thread_group_from_machine_data(void *machine_data);
+struct thread_group *
+sweet_thread_group_from_machine_data(void *machine_data)
+{
+	return (struct thread_group *)((uintptr_t)machine_data - offsetof(struct thread_group, tg_machine_data));
+}
+#endif /* SWEET_AMP */
+
 inline boolean_t
 thread_group_uses_immediate_ipi(struct thread_group *tg)
 {

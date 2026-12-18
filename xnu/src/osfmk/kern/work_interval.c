@@ -47,6 +47,13 @@
 #include <mach/notify.h>
 #include <os/refcnt.h>
 
+#if defined(__arm64__)
+#include <pexpert/arm64/board_config.h>     /* KRN-07: SWEET_AMP */
+#endif
+#if defined(SWEET_AMP) && SWEET_AMP && CONFIG_THREAD_GROUPS
+extern void sweet_clpc_wi_create(uint32_t create_flags, int pid, struct thread_group *tg);     /* KRN-07 sweet_clpc.c */
+#endif
+
 /*
  * With the introduction of auto-join work intervals, it is possible
  * to change the work interval (and related thread group) of a thread in a
@@ -1222,6 +1229,10 @@ kern_work_interval_create(thread_t thread,
 
 	/* Capture the tg_id for tracing purposes */
 	tg_id = work_interval->wi_group ? thread_group_get_id(work_interval->wi_group) : ~0;
+#if defined(SWEET_AMP) && SWEET_AMP
+	/* KRN-07 SweetCLPC: count it and mark the group by work interval type (CA render server, HID, ...) */
+	sweet_clpc_wi_create(create_flags, (int)work_interval->wi_creator_pid, work_interval->wi_group);
+#endif
 
 #endif /* CONFIG_THREAD_GROUPS */
 
@@ -1465,6 +1476,9 @@ kern_work_interval_set_workload_id(mach_port_name_t port_name,
 
 			assert(work_interval->wi_group == NULL);
 			work_interval->wi_group = tg;
+#if defined(SWEET_AMP) && SWEET_AMP
+			sweet_clpc_wi_create(work_interval->wi_create_flags, (int)work_interval->wi_creator_pid, tg);     /* KRN-07 */
+#endif
 			KDBG_RELEASE(MACHDBG_CODE(DBG_MACH_WORKGROUP, WORKGROUP_INTERVAL_CREATE),
 			    work_interval->wi_id, work_interval->wi_create_flags,
 			    work_interval->wi_creator_pid, thread_group_get_id(tg));
