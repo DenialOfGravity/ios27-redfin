@@ -268,7 +268,7 @@ sysctl_sweet_ui_bigcore SYSCTL_HANDLER_ARGS
 	if (error || !changed) {
 		return error;
 	}
-	if (value < 0 || value > 511) {
+	if (value < 0 || value > 1023) {
 		return EINVAL;
 	}
 	int old = sweet_ui_bigcore;
@@ -278,7 +278,7 @@ sysctl_sweet_ui_bigcore SYSCTL_HANDLER_ARGS
 	    "1121: 32 hakios.metal.defer* threads named from now on are display class; "
 	    "1164: 64 main thread of SpringBoard / the foreground app, after display, before render-server; "
 	    "GPU-09: 128 app main = SpringBoard only, not every darwin-role-foreground task; "
-	    "DSP-04: 256 idle-only app main: idle CPU6/7 only, no preempt/pull, render-server may preempt)\n",
+	    "DSP-04: 256 idle-only app main; DSP-06: 512 subordinate app main: idle + untagged preempt + Tier-2 pull, always yields to display/rs)\n",
 	    value);
 	if ((old ^ value) & (64 | 128)) {
 		sweet_ui_appmain_sync("sysctl");      /* 1164: after the store */
@@ -309,6 +309,26 @@ sysctl_sweet_ui_rebal SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_ui_rebal, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_ui_rebal, "I", "SWEET UI 1163/DSP-04: 1 hold on idle big core, 2 pull off A55 when CPU6/7 idles, 4 hold on preempt-target running big core (default 7, 0 off)");
+
+extern int sweet_ui_app_pull_us;
+static int
+sysctl_sweet_ui_app_pull_us SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int value = 0, changed = 0;
+	int error = sysctl_io_number(req, sweet_ui_app_pull_us, sizeof(value), &value, &changed);
+	if (error || !changed) {
+		return error;
+	}
+	if (value < 0 || value > 50000) {
+		return EINVAL;
+	}
+	sweet_ui_app_pull_us = value;
+	printf("SWEET UI: app_pull_us %d (DSP-06: min A55 runtime us for Tier-2 subordinate appmain pull; 0 off)\n", value);
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_ui_app_pull_us, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_ui_app_pull_us, "I", "SWEET UI DSP-06: min A55 runtime (us) for Tier-2 subordinate appmain pull (0 off, default 500)");
 
 extern volatile int sweet_display_off;
 extern uint32_t sweet_pm_idle_flags;
