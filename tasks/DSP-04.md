@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/DSP-04` (worktree `~/wt27/DSP-04`) |
 | Priority | tier 2 of 4 |
@@ -39,3 +39,4 @@ Identify why `SpringBoard`'s main thread burns ~49% of a core during swipes and 
 - **human-verified:** Owner confirms interactive swipe/touch responsiveness feels noticeably snappier.
 
 ## Result log
+- 2026-12-18 14:24 DSP-04/gemini [r27-116 (F2F18C11)]: merged: task/DSP-04 (22394e69c2 -> df7a5382aa) into main (local only, not pushed). Verified (userland) on r27-115 (3/3 cold boots 89.8 Hz, 0 lost ticks) and r27-116 (4/4 boot, rebal=7 default, panic 0, CRASH 0, display little 2%, rs little 15%, 3-round transition-bench hitch3+ 21.5% / 4+v 1.7%; bc511 eliminated rs contention at 14% little and pull storm at 319 pulls but washed Home swipes 88.7% vs 89.9% slow and 74.6% vs 76.0% active fast and trailed 23.9% vs 21.5% hitch3+ so default stays bigcore=63). Human-verified: owner tried the phone and approved merge ('I am okay to merge i just tried the phone out and it seems ok').
