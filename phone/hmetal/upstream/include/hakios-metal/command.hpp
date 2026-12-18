@@ -710,6 +710,8 @@ private:
         bool dual = false;
         pm4::Stream sysStream, headGmem;
         uint32_t clears = 0;        // the attachments a GMEM pass clears in its tiles (render::gmemClearWords), and their words
+        uint32_t clearsElided = 0;  // (GPU-16) GMEM clears elided by HM_CLEAR_DCE (skip DRAM load when inside)
+        bool mlIsolated = false;    // (GPU-16) HM_GMEM_ISOLATE_ML=1|2: pass opened for a color1..N bracket; split back once read
         uint32_t clearWords[kMaxColorOutputs][4] = {};
         uint32_t perfEnc = 0xffff;  // (ws-hm-perf) the encoder that opened it (HM_PASS)
         uint64_t kind = 0;          // render::tuneKeyOf the pass and its ordinal in the buffer among passes of that kind
@@ -725,6 +727,8 @@ private:
             render::DrawCache cache;   // (ws-hm-drawcpu)
             render::GroupKeys groups;   // (redfin hm-perf) HM_GROUP_SKIP
             bool lastFetched = false;
+            uint32_t area[4] = {~0u, ~0u, 0, 0};   // (GPU-16) pre-draw GMEM tracking for HM_DEADFILL rollback
+            uint32_t written = 0, read = 0, fetches = 0;
             std::vector<uint8_t> key;
         } df;
         render::GroupKeys groups;   // (redfin hm-perf) HM_GROUP_SKIP: the register groups the pass's last draw wrote (render::GroupKeys)

@@ -10684,3 +10684,180 @@ TEST(gpu15_cold_rgba16f_fbread_and_r16float_gmem_toggles) {
         CHECK(r.fake->stats().tileStores >= 1u);
     }
 }
+
+// (GPU-16) GMEM-compatible HM_CULL / HM_DEADFILL / HM_CLEAR_DCE (HM_GMEM_CULL) and memoryless color1 isolation
+// (HM_GMEM_ISOLATE_ML=1|2|3) keeping 1125x2436 UBWC BGRA8Unorm passes at 24 tiles instead of 78.
+TEST(gpu16_gmem_cull_deadfill_cleardce_and_ml_isolation) {
+    struct EnvGuard {
+        const char* keys[7] = {"HM_CULL", "HM_DEADFILL", "HM_CLEAR_DCE", "HM_MEMLESS", "HM_GMEM_UBWC", "HM_GMEM_CULL", "HM_GMEM_ISOLATE_ML"};
+        std::string prev[7];
+        bool had[7] = {};
+        EnvGuard() {
+            for (int i = 0; i < 7; i++) {
+                if (const char* e = getenv(keys[i]); e != nullptr) { had[i] = true; prev[i] = e; }
+            }
+        }
+        ~EnvGuard() {
+            for (int i = 0; i < 7; i++) {
+                if (had[i]) setenv(keys[i], prev[i].c_str(), 1);
+                else unsetenv(keys[i]);
+            }
+            render::reloadDrawEnvForTesting();
+            render::reloadMemlessForTesting();
+        }
+    } guard;
+
+    auto setEnv = [](const char* cull, const char* df, const char* dce, const char* ml, const char* ubwc, const char* gmemCull, const char* isoMl) {
+        setenv("HM_CULL", cull, 1);
+        setenv("HM_DEADFILL", df, 1);
+        setenv("HM_CLEAR_DCE", dce, 1);
+        setenv("HM_MEMLESS", ml, 1);
+        setenv("HM_GMEM_UBWC", ubwc, 1);
+        setenv("HM_GMEM_CULL", gmemCull, 1);
+        setenv("HM_GMEM_ISOLATE_ML", isoMl, 1);
+        render::reloadDrawEnvForTesting();
+        render::reloadMemlessForTesting();
+    };
+
+    // 1. HM_GMEM_CULL=0 vs 1: GMEM HM_CULL=3 CP_NOPs hidden victim inside open_->bodies without faults,
+    //    and HM_CLEAR_DCE=2 elides color0's overwritten GMEM LoadAction::kClear.
+    for (int on : {0, 1}) {
+        setEnv("3", "0", "2", "1", "0", on ? "1" : "0", "0");
+        CullRig c;
+        c.o.gmem = true;
+        c.o.gmemBinning = true;
+        c.pass.load = LoadAction::kClear;
+        c.pass.store = StoreAction::kStore;
+        const Program flat = flatProgram(), cover = CullRig::lph();
+        const uint32_t tc0 = c.r.fake->stats().tileClears;
+        const uint32_t tl0 = c.r.fake->stats().tileLoads;
+        auto cb = c.r.queue->commandBuffer();
+        cb->setGmemBinning(true);
+        RenderPass passCont = c.pass;
+        passCont.load = LoadAction::kLoad;
+        CHECK(cb->draw(flat, c.pass, wholeDraw(3), Bindings{}, Bindings{}, c.o));
+        CHECK(cb->draw(cover, passCont, wholeDraw(6), c.rect(-1, -1, 1, 1, 0xff00ff00u), Bindings{}, c.o));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(c.r.fake->stats().faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, 1u);
+        if (on) {
+            CHECK(c.delta(0) >= 1u);
+            CHECK_EQ(cb->counts().clearsNoped, 1u);
+            CHECK_EQ(c.r.fake->stats().tileClears - tc0, 0u);
+            CHECK_EQ(c.r.fake->stats().tileLoads - tl0, 0u);
+        } else {
+            CHECK_EQ(c.delta(0), 0u);
+            CHECK_EQ(cb->counts().clearsNoped, 0u);
+            CHECK(c.r.fake->stats().tileClears - tc0 >= 1u);
+        }
+    }
+
+    // 2. HM_GMEM_CULL=1 + HM_DEADFILL=2: full-screen fill in GMEM taken back from open_->bodies and open_->bodyRegs rolled back.
+    {
+        setEnv("0", "2", "1", "1", "0", "1", "0");
+        CullRig c;
+        c.o.gmem = true;
+        c.o.gmemBinning = true;
+        c.pass.load = LoadAction::kDontCare;
+        c.pass.store = StoreAction::kStore;
+        const Program cover = CullRig::lph();
+        auto cb = c.r.queue->commandBuffer();
+        cb->setGmemBinning(true);
+        CHECK(cb->draw(cover, c.pass, wholeDraw(6), c.rect(-1, -1, 1, 1, 0xff0000ffu), Bindings{}, c.o));
+        CHECK(cb->draw(cover, c.pass, wholeDraw(6), c.rect(-1, -1, 1, 1, 0xff00ff00u), Bindings{}, c.o));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(c.r.fake->stats().faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, 1u);
+        CHECK_EQ(cb->counts().fillsDropped, 1u);
+    }
+
+    // 3. HM_GMEM_ISOLATE_ML=0 vs 1|2|3 on 1125x2436 UBWC BGRA8Unorm color0 + memoryless RGBA16Float color1:
+    //    verifies legacy mode inflates to 78 tiles on frame 1 while modes 1/2/3 keep color0 at 24 tiles.
+    {
+        const Program flat = flatProgram();
+        const Program mrt1{kernels::tri_flat_vs_air, kernels::tri_mrt1_fs_air, Linkage{}, "gpu16_mrt1"};
+        Program fb1{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "gpu16_fb1"};
+        for (uint32_t i = 0; i < fb1.fs.k.numTextureSlots; i++) {
+            if (fb1.fs.k.textures[i].fbTarget != 0) fb1.fs.k.textures[i].fbTarget = 2;
+        }
+
+        for (int mode : {0, 1, 2, 3}) {
+            char mBuf[4];
+            std::snprintf(mBuf, sizeof mBuf, "%d", mode);
+            setEnv("0", "0", "0", "1", "1", "0", mBuf);
+
+            Rig r;
+            auto c0 = ubwcTarget(r, 1125, 2436, PixelFormat::kBGRA8Unorm);
+            auto c1 = target(r, 1125, 2436, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kRGBA16Float);
+            if (c0 == nullptr || c1 == nullptr) return;
+            c1->setMemoryless(true);
+
+            RenderPass p{};
+            p.color0 = c0.get();
+            p.load = LoadAction::kLoad;
+            p.store = StoreAction::kStore;
+            p.more[0].texture = c1.get();
+            p.more[0].load = LoadAction::kDontCare;
+            p.more[0].store = StoreAction::kDontCare;
+
+            render::GmemPlan planC0{}, planBoth{};
+            CHECK(render::gmemPlan(p, &planC0, nullptr, ~0u, 2u));
+            CHECK(render::gmemPlan(p, &planBoth, nullptr, ~0u, 0u));
+            CHECK_EQ(planC0.tiles(), 24u);
+            CHECK(planBoth.tiles() >= 72u);
+
+            render::Options o;
+            o.gmem = true;
+            o.gmemBinning = true;
+
+            // Run 2 identical frames so frame 1 exercises steady-state memlessTouched history.
+            uint32_t f1Gmem = 0, f1Tiles = 0;
+            for (int frame = 0; frame < 2; frame++) {
+                auto cb = r.queue->commandBuffer();
+                cb->setGmemMaxTiles(24);
+                cb->setGmemBinning(true);
+                // Opening color0-only draws
+                CHECK(cb->draw(flat, p, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}, o));
+                CHECK(cb->draw(flat, p, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}, o));
+                // Local 192x192 memoryless color1 write + read bracket
+                Draw mlDraw = wholeDraw(3, 1125, 2436);
+                mlDraw.scissor = Scissor{64, 64, 192, 192};
+                CHECK(cb->draw(mrt1, p, mlDraw, Bindings{}, Bindings{}, o));
+                CHECK(cb->draw(fb1, p, mlDraw, Bindings{}, Bindings{}, o));
+                // Trailing color0-only draws
+                CHECK(cb->draw(flat, p, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}, o));
+                cb->encoderEnd();
+                cb->commit();
+                cb->waitUntilCompleted();
+                CHECK(cb->status() == CommandBuffer::kCompleted);
+                CHECK_EQ(r.fake->stats().faults, 0u);
+                if (frame == 1) {
+                    f1Gmem = cb->counts().gmemPasses;
+                    f1Tiles = cb->counts().tiles;
+                }
+            }
+            if (mode == 0) {
+                CHECK_EQ(f1Gmem, 1u);
+                CHECK_EQ(f1Tiles, planBoth.tiles());
+            } else if (mode == 1) {
+                // Opening 24t GMEM + sysmem color1 bracket + trailing 24t GMEM.
+                CHECK_EQ(f1Gmem, 2u);
+                CHECK_EQ(f1Tiles, 48u);
+            } else if (mode == 2) {
+                // Opening 24t GMEM + small local-bbox color1 GMEM sub-pass + trailing 24t GMEM.
+                CHECK_EQ(f1Gmem, 3u);
+                CHECK(f1Tiles < planBoth.tiles());
+            } else if (mode == 3) {
+                // Opening 24t GMEM + sysmem remainder.
+                CHECK_EQ(f1Gmem, 1u);
+                CHECK_EQ(f1Tiles, 24u);
+            }
+        }
+    }
+}

@@ -37,6 +37,8 @@ void fetchGranuleOut(int32_t* gx, int32_t* gy);
 int gmemUbwcMode();
 bool gmemFbReadOn();
 bool gmemR16fOn();
+bool gmemCullOn();
+int gmemIsolateMlMode();
 void reloadFetchEnv();
 
 }  // namespace hakios::metal::rende

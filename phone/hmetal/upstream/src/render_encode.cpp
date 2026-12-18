@@ -1094,7 +1094,7 @@ std::atomic<uint64_t> gBlendsMadeWrites{0};   // ...how many draws' targets it t
 //   2 as 1, and the barrier only for the first fetching draw of a pass (every later one: the hardware's overlap flush alone)
 // Counted for HM_PROF (hakios_metal_fetch_counts): barriers encoded, fetching draws ordered without one.
 std::atomic<int> gEnvFetchOrder{-999}, gEnvFetchLight{-999}, gEnvBarrierLight{-999}, gEnvFetchGranX{-999}, gEnvFetchGranY{-999}, gEnvGmemUbwc{-999},
-    gEnvGmemFbRead{-999}, gEnvGmemR16f{-999};
+    gEnvGmemFbRead{-999}, gEnvGmemR16f{-999}, gEnvGmemCull{-999}, gEnvGmemIsolateMl{-999};
 // (GPU-12) HM_GMEM_UBWC=0|1|2:
 //   0 (default): compressed (UBWC) targets stay in sysmem
 //   1: allow eligible UBWC targets in GMEM (subject to normal HM_GMEM / auto tuning)
@@ -1131,6 +1131,33 @@ bool gmemR16fOnEnv() {
         gEnvGmemR16f.store(v, std::memory_order_relaxed);
     }
     return v != 0;
+}
+// (GPU-16) HM_GMEM_CULL=0 (default): keep HM_CULL/HM_DEADFILL/HM_CLEAR_DCE sysmem-only.
+// 1: enable HM_CULL, HM_DEADFILL, and HM_CLEAR_DCE on pure GMEM passes (patching open_->bodies and open_->clears).
+bool gmemCullOnEnv() {
+    int v = gEnvGmemCull.load(std::memory_order_relaxed);
+    if (v == -999) {
+        const char* e = getenv("HM_GMEM_CULL");
+        v = (e != nullptr && e[0] != 0 && atoi(e) != 0) ? 1 : 0;
+        gEnvGmemCull.store(v, std::memory_order_relaxed);
+    }
+    return v != 0;
+}
+// (GPU-16) HM_GMEM_ISOLATE_ML=0 (default): legacy HM_MEMLESS (memoryless color1..N joins the main pass once touched).
+// 1: keep color1..N out of the main color0 GMEM tile plan when adding it blows past the tile cap, isolate color1..N
+//    draw brackets into sysmem sub-passes, and return to color0-only GMEM once color1..N has been read.
+// 2: same as 1, but run the isolated color1..N bracket in a local-bbox GMEM sub-pass instead of sysmem.
+// 3: keep color1..N out of the main color0 GMEM pass and split once into sysmem for the remainder of the encoder.
+int gmemIsolateMlModeEnv() {
+    int v = gEnvGmemIsolateMl.load(std::memory_order_relaxed);
+    if (v == -999) {
+        const char* e = getenv("HM_GMEM_ISOLATE_ML");
+        v = e != nullptr && e[0] != 0 ? atoi(e) : 0;
+        if (v < 0) v = 0;
+        if (v > 3) v = 3;
+        gEnvGmemIsolateMl.store(v, std::memory_order_relaxed);
+    }
+    return v;
 }
 int fetchOrderModeEnv() {
     int v = gEnvFetchOrder.load(std::memory_order_relaxed);
@@ -3800,9 +3827,11 @@ void fetchGranuleOut(int32_t* gx, int32_t* gy) { fetchGranule(gx, gy); }
 int gmemUbwcMode() { return gmemUbwcModeEnv(); }
 bool gmemFbReadOn() { return gmemFbReadOnEnv(); }
 bool gmemR16fOn() { return gmemR16fOnEnv(); }
+bool gmemCullOn() { return gmemCullOnEnv(); }
+int gmemIsolateMlMode() { return gmemIsolateMlModeEnv(); }
 void reloadFetchEnv() {
     for (std::atomic<int>* s : {&gEnvFetchOrder, &gEnvFetchLight, &gEnvBarrierLight, &gEnvFetchGranX, &gEnvFetchGranY, &gEnvGmemUbwc,
-                                &gEnvGmemFbRead, &gEnvGmemR16f})
+                                &gEnvGmemFbRead, &gEnvGmemR16f, &gEnvGmemCull, &gEnvGmemIsolateMl})
         s->store(-999);
 }
 
