@@ -67,3 +67,4 @@ Eliminate these userland memory leaks, thread-safety/startup races, and setuid-r
 - `SweetFPS.m` type-encoding checks reject a legitimate iOS 27.3 `CADisplayLink` method signature.
 
 ## Result log
+- 2026-12-18 22:46 USR-09/antigravity [r27-138 (FB10A0DA)]: host done: 3 commits (daa3ac4 ios27-shims, a04c2c1 sweetctl, 3c45beb fps/audio/haptics/tools), all built cleanly with -Wall -Wextra -Werror; read learnings shims L1, audio L1-L3, state L1-L6, tooling/display/ios16 hits / next: deploy and smoke-test on phone once lock clears
