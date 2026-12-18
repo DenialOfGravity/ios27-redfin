@@ -2228,7 +2228,7 @@ done:
  * One worker: the controller has one slot (0) and one bounce buffer, both under sweet_ufs_lock, so a
  * second worker would only queue on the mutex. Completion (buf_biodone) runs in the worker.
  *
- * kern.sweet_ufs_async (boot-arg ufsasync, default 1): 1 queue async reads, 2 queue async writes,
+ * kern.sweet_ufs_async (boot-arg ufsasync, default 3): 1 queue async reads, 2 queue async writes,
  * 0 serve everything in the caller's thread as before. Runtime-settable: A/B inside one boot.
  * boot-arg ufsasyncpri: the worker's priority (default 47, BASEPRI_FOREGROUND). Not kernel priority:
  * the worker busy-spins on the controller (su.wait=0) and must not preempt UI threads for read-ahead;
@@ -2240,7 +2240,7 @@ static buf_t ufs_q[UFS_QUEUE];
 static uint64_t ufs_q_t0[UFS_QUEUE];            /* mach_absolute_time() when queued */
 static uint32_t ufs_q_head, ufs_q_tail;         /* (ufs_q_lock) */
 static LCK_MTX_DECLARE(ufs_q_lock, &sweet_ufs_grp);
-static int sweet_ufs_async = 1;
+static int sweet_ufs_async = 3;
 static bool ufs_q_running;
 static struct {
 	uint64_t queued_rd, queued_wr, inline_full, served;
@@ -2308,7 +2308,7 @@ sweet_ufs_strategy(buf_t bp)
 static void
 ufs_async_start(void)
 {
-	uint32_t on = 1, pri = 47;     /* BASEPRI_FOREGROUND (osfmk/kern/sched.h, not exported to BSD) */
+	uint32_t on = 3, pri = 47;     /* BASEPRI_FOREGROUND (osfmk/kern/sched.h, not exported to BSD) */
 	thread_t thread;
 
 	if (PE_parse_boot_argn("ufsasync", &on, sizeof(on))) {
