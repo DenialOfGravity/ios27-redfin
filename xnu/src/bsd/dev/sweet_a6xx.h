@@ -287,8 +287,9 @@ uint32_t a6_blit_ib(const struct a6_gpu *g, const struct a6_blit *b, uint32_t *d
 #define A6_CP_EVENT_WRITE	0x46
 #define A6_CP_ME_INIT		0x48
 #define A6_CP_SET_PSEUDO_REG	0x56	/* GPU-13: preemption save/counter pseudo-registers */
+#define A6_CP_SET_MARKER	0x65	/* GPU-13: RM6_IB1LIST_START (0xd) / END (0xe) */
 #define A6_CP_SET_SECURE_MODE	0x66
-#define A6_CP_CONTEXT_SWITCH_YIELD 0x6b	/* GPU-13: yield point for LEVEL=0 preemption */
+#define A6_CP_CONTEXT_SWITCH_YIELD 0x6b	/* GPU-13: yield point for preemption */
 #define A6_CP_MEMCPY		0x75
 
 /* Register/state access for status and dumps */

@@ -1164,6 +1164,31 @@ static uint32_t a6_preempt_cntl(int mode, bool cur_busy)
 	return cntl;
 }
 
+/* Caller holds a6_preempt_lock(): append a 5-dword CP_CONTEXT_SWITCH_YIELD to cur_ring if idle & switch pending. */
+static void a6_preempt_yield_cur_locked(struct a6_gpu *g)
+{
+	uint32_t cntl = rd32(GREG(CP_CONTEXT_SWITCH_CNTL));
+	/* Only wake an idle cur_ring when STOP=1 (bit 0) is still pending and switch-in-progress (bit 4) is clear */
+	if ((cntl & 0x11u) != 0x01u)
+		return;
+	uint32_t cur = g->cur_ring & 1u;
+	uint32_t r = rd32(GREG(CP_RB_RPTR));
+	uint32_t w = g->rb[cur].wptr;
+	if (r != w)
+		return;
+	uint32_t ydw[5] = { a6_pkt7(A6_CP_CONTEXT_SWITCH_YIELD, 4), 0, 0, 0, 0 };
+	uint64_t roff = a6_ring_off(cur);
+	uint32_t first = 5u < A6_RING_DW - w ? 5u : A6_RING_DW - w;
+	a6_write(a6_pool_pa(g, roff) + 4ull * w, ydw, 4ull * first);
+	if (first < 5u)
+		a6_write(a6_pool_pa(g, roff), ydw + first, 4ull * (5u - first));
+	uint32_t nw = (w + 5u) % A6_RING_DW;
+	g->rb[cur].wptr = nw;
+	if (cur == 0)
+		g->wptr = nw;
+	wr32(GREG(CP_RB_WPTR), nw);
+}
+
 /* Caller holds a6_preempt_lock(), g->preempt_ready, g->preempt_state == A6_PREEMPT_NONE, next != g->cur_ring. */
 static void a6_preempt_trigger_locked(struct a6_gpu *g, uint32_t next, bool cur_busy)
 {
@@ -1184,6 +1209,8 @@ static void a6_preempt_trigger_locked(struct a6_gpu *g, uint32_t next, bool cur_
 		g->preempt_to_r1++;
 	}
 	wr32(GREG(CP_CONTEXT_SWITCH_CNTL), a6_preempt_cntl(a6_preempt_mode, cur_busy));
+	/* If cur_ring is idle (rptr == wptr), SQE defers until CP_CONTEXT_SWITCH_YIELD; push one now to wake it. */
+	a6_preempt_yield_cur_locked(g);
 }
 
 void a6_preempt_irq_sw(struct a6_gpu *g)
@@ -1234,6 +1261,8 @@ void a6_preempt_irq_ts(struct a6_gpu *g)
 		    !a6_ring_fence_done(g, 1, g->rb[1].fence)) {
 			a6_preempt_trigger_locked(g, 1, false);
 		}
+	} else if (g->preempt_state == A6_PREEMPT_TRIGGERED) {
+		a6_preempt_yield_cur_locked(g);
 	}
 	a6_preempt_unlock(flags);
 }
@@ -1305,8 +1334,8 @@ uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iov
 	uint64_t ts_base = ring ? A6_TS_OFF_R1 : A6_TS_OFF;
 	/* GPU time of this submit: CP_ALWAYS_ON_COUNTER before the IBs and once they are idle (a6_submit_time) */
 	uint64_t ts = a6_pool_va(A6_OFF_SCRATCH + ts_base) + 16ull * (seq % A6_TS_SLOTS);
-	/* 0988: + the longer end stamp; 0989: + the wait; 1038: up to A6_SUBMIT_MAX_HW IBs; GPU-13: +5 dw yield */
-	static uint32_t dw[7 + 4 + 4 + 4 * A6_SUBMIT_MAX_HW + 5 + 5 + 5 + 2];
+	/* 0988: + the longer end stamp; 0989: + the wait; 1038: up to A6_SUBMIT_MAX_HW IBs; GPU-13: +markers + yield */
+	static uint32_t dw[48 + 4 * A6_SUBMIT_MAX_HW];
 	uint32_t n = 0;
 	if (nib == 0 || nib > a6_submit_max || nib > A6_SUBMIT_MAX_HW)
 		return 0;
@@ -1327,11 +1356,21 @@ uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iov
 	dw[n++] = 0x980 | 2u << 18;
 	dw[n++] = (uint32_t)ts;
 	dw[n++] = (uint32_t)(ts >> 32);
+	if (g->preempt_ready) {
+		/* GPU-13: RM6_IB1LIST_START sets SQE [0x120]=1 so LEVEL=1/2 hardware preemption triggers mid-IB */
+		dw[n++] = a6_pkt7(A6_CP_SET_MARKER, 1);
+		dw[n++] = 0x00du;
+	}
 	for (unsigned i = 0; i < nib; i++) {
 		dw[n++] = a6_pkt7(A6_CP_INDIRECT_BUFFER, 3);
 		dw[n++] = (uint32_t)iova[i];
 		dw[n++] = (uint32_t)(iova[i] >> 32);
 		dw[n++] = dwords[i] & 0xfffff;
+	}
+	if (g->preempt_ready) {
+		/* GPU-13: RM6_IB1LIST_END clears SQE [0x120]=0 after the IB list */
+		dw[n++] = a6_pkt7(A6_CP_SET_MARKER, 1);
+		dw[n++] = 0x00eu;
 	}
 	/* 0157: no wait-for-idle between client submits (sweetwfi=1 brings it back): CACHE_FLUSH_TS below
 	 * lands only once the work before it is done, and the CP may start the next submit meanwhile */
@@ -1355,30 +1394,30 @@ uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iov
 	dw[n++] = (uint32_t)fva;
 	dw[n++] = (uint32_t)(fva >> 32);
 	dw[n++] = seq;
-	if (ring == 1) {
-		/* GPU-13: yield boundary on Ring 1 so LEVEL=0 preemption switches cleanly between submits */
+	if (g->preempt_ready) {
+		/* GPU-13: yield boundary on both Ring 0 and Ring 1 (no-op when CP_CONTEXT_SWITCH_CNTL==0) */
 		dw[n++] = a6_pkt7(A6_CP_CONTEXT_SWITCH_YIELD, 4);
 		dw[n++] = 0;
 		dw[n++] = 0;
 		dw[n++] = 0;
 		dw[n++] = 0;
 	}
-	/* room in the ring: what the CP has not read yet stays intact */
+	/* room in the ring: keep 64 dwords headroom for idle-ring yield kicks */
 	for (unsigned i = 0; ; i++) {
 		uint32_t r = a6_ring_rptr(g, ring), used = (g->rb[ring].wptr + A6_RING_DW - r) % A6_RING_DW;
-		if (used + n + 16 < A6_RING_DW)
+		if (used + n + 64u < A6_RING_DW)
 			break;
 		if (i >= timeout_ms * 50)
 			return 0;
 		a6_delay_us(20);
 	}
 	uint64_t roff = a6_ring_off(ring);
+	unsigned long flags = a6_preempt_lock();
 	uint32_t w = g->rb[ring].wptr, first = n < A6_RING_DW - w ? n : A6_RING_DW - w;
 	a6_write(a6_pool_pa(g, roff) + 4ull * w, dw, 4ull * first);
 	if (first < n)
 		a6_write(a6_pool_pa(g, roff), dw + first, 4ull * (n - first));
 	uint32_t new_wptr = (w + n) % A6_RING_DW;
-	unsigned long flags = a6_preempt_lock();
 	g->rb[ring].wptr = new_wptr;
 	g->rb[ring].fence = seq;
 	g->rb[ring].submits++;
@@ -1396,6 +1435,8 @@ uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iov
 			/* Ring 1 arrived while Ring 0 is idle: switch to Ring 1 now */
 			a6_preempt_trigger_locked(g, 1, false);
 		}
+	} else if (ring == g->cur_ring) {
+		a6_preempt_yield_cur_locked(g);
 	}
 	a6_preempt_unlock(flags);
 	return seq | (ring ? A6_FENCE_RING1 : 0u);
@@ -1404,7 +1445,7 @@ uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iov
 bool a6_rb_has_room_ring(struct a6_gpu *g, unsigned ring, uint32_t nibs)
 {
 	ring &= 1u;
-	uint32_t need = 4u * nibs + 48u;
+	uint32_t need = 4u * nibs + 112u;
 	uint32_t r = a6_ring_rptr(g, ring), used = (g->rb[ring].wptr + A6_RING_DW - r) % A6_RING_DW;
 	return used + need < A6_RING_DW;
 }
@@ -1927,6 +1968,7 @@ static int gpu_cp_init(struct a6_gpu *g, bool resume)
 		 */
 		{ 0x8e08, (1u << 4) | (1u << 1) }, { 0xb604, 1u << 1 }, { 0xae02, (2u << 4) | (1u << 1) },
 		{ 0x0e01, 1u << 21 }, { 0x0534, 0 },
+		{ 0x8e50, 1 },				/* GPU-13: RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE */
 	};
 	for (unsigned i = 0; i < sizeof(init) / sizeof(init[0]); i++)
 		wr32(GREG(init[i][0]), init[i][1]);
