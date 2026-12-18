@@ -26,7 +26,7 @@ int a6_submit_rbts;
 /* 0999: the GPU interrupt for fence waits (sweet_gpu.c: boot-arg sweetgpuirq, p gpuirq); 0: none, as before */
 uint32_t a6_irq_mask;
 int a6_submit_irq;
-int a6_preempt_mode;	/* GPU-13: 0=off (single-ring), 1=L0/yield, 2=L1+GMEM, 3=L2+GMEM, 4=L1 no-GMEM */
+int a6_preempt_mode = 2;	/* GPU-13 / DSP-07: 0=off (single-ring), 1=L0/yield, 2=L1+GMEM (default), 3=L2+GMEM, 4=L1 no-GMEM */
 int a6_hwcg = 1;	/* GPU-39: Adreno 620 hardware clock gating (kern.sweet_gpu_hwcg) */
 int a6_cp_protect = 1;	/* GPU-39: Adreno 650-family CP_PROTECT (kern.sweet_gpu_protect) */
 unsigned a6_submit_max = A6_SUBMIT_MAX;	/* 1038 */
