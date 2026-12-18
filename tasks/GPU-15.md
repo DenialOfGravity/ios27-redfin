@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | GPU-15/gemini |
 | Branch | `task/GPU-15` (worktree `~/wt27/GPU-15`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 3/5 (cuts the remaining 16.02 ms / 8.09 ms-worst-CB `SpringBoard` Lock Screen RenderBox clock update and eliminates cold-digit `sysmem` `fbRead` overdraw stalls) / 3/5 |
@@ -70,3 +70,4 @@ Reduce `SpringBoard` Lock Screen RenderBox GPU cost (and general RenderBox `uber
 - Single-draw `R16Float` GMEM load/store overhead exceeds the `fbRead` savings on Pass 1+2 (keep `R16Float` in `sysmem` for 1-draw passes if so).
 
 ## Result log
+- 2026-12-18 06:34 GPU-15/gemini [r27-111 (F2030801)]: Branched task/GPU-15 from task/GPU-17 (669d31d4c6). Read learnings hmetal (L13, L16, L22, L24, L25) and perf (L10, L23). Audited all 3 SpringBoard Lock Screen RenderBox bottlenecks in gpu14-sb-lock-1217-211108: (1) render.cpp:1814 intFbSmall excludes float RGBA16Float fbRead targets and preferGmem() trials sysmem first; (2) render_encode.cpp:3162 excludes 2-byte R16Float from GMEM; (3) all 48 setVertexBytes/setFragmentBytes draws in gpu14-sb-lock pass identical 32-byte VS[6]/FS[6] control structs (9 unique payloads), while hakios_metal_program_specialize only specializes FS. Running host uber_vertex specialization probe next.
