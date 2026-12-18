@@ -2192,13 +2192,24 @@ sweet_ufs_strategy(buf_t bp)
 		error = ENOTSUP;
 		goto done;
 	}
-	if (buf_map(bp, &vaddr)) {
+	/*
+	 * (DSP-05) A write maps the pages READ-only. The arm pmap marks every page it maps writable into
+	 * kernel_pmap as modified (pmap_construct_pte: PP_ATTR_MODIFIED), so a writable buf_map() of a
+	 * page-out's UPL re-dirtied each page just after vm_object_upl_request cleared its modify bit: every
+	 * written-back page stayed dirty forever, and APFS's committer (rw_push_cb's ubc_msync on every file)
+	 * wrote all of them again on every commit -- ~80 MB/s of writes at idle. Reads still map writable.
+	 */
+	if (rd ? buf_map(bp, &vaddr) : buf_map_range_with_prot(bp, &vaddr, VM_PROT_READ)) {
 		error = EIO;
 		goto done;
 	}
 	error = sweet_ufs_xfer(off, count, vaddr, rd, &done);
 	buf_setresid(bp, count - done);
-	buf_unmap(bp);
+	if (rd) {
+		buf_unmap(bp);
+	} else {
+		buf_unmap_range(bp);
+	}
 
 done:
 	if (error) {
