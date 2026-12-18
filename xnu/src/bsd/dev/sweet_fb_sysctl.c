@@ -210,6 +210,16 @@ SYSCTL_UINT(_kern, OID_AUTO, sweet_vsync_irq_lead, CTLFLAG_RW | CTLFLAG_LOCKED, 
     "SWEET FB: vsync IRQ tick this many us before TE (DSP-08, default 500; applied at the next 5 s line)");
 
 /*
+ * DSP-08 step 5: kern.sweet_frame_info MASK (default 3): 1 = IOMFB sel 74 offers CoreAnimation's frame-info keys (read
+ * when backboardd opens the framebuffer), 2 = each direct-scanout latch sends CA a type-3 frame-info notification with
+ * the frame's Presentation_time (the panel TE edge), which feeds IOMFBDisplay::add_timing (CADisplayTimer phase).
+ * Bit 2 is live; bit 1 only takes effect at the next backboardd launch.
+ */
+extern uint32_t sweet_frame_info;
+SYSCTL_UINT(_kern, OID_AUTO, sweet_frame_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info, 0,
+    "SWEET FB: CA frame info (DSP-08): 1 offer keys (sel 74), 2 send Presentation_time per latched frame");
+
+/*
  * redfin 1049: kern.sweet_vsyncphase US (0 = off, default; boot-arg sweetvsyncphase): vsync ticks US us before CA's
  * display-link grid (Yofuness 0274/0275, sunfish 5000), kern.sweet_vsyncphase_grid 0 auto | Hz (<= 1000) | ns: the grid
  * (iokit/Kernel/arm/SweetFramebuffer.cpp, vsyncPhaseNext). Live from the next tick.
