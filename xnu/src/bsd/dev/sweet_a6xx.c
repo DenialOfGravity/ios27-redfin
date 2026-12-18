@@ -1231,7 +1231,8 @@ void a6_preempt_irq_sw(struct a6_gpu *g)
 		uint32_t old_err = 0, old_rptr = 0;
 		a6_read(a6_preempt_rec_pa(g, old) + 0x08u, &old_err, 4);
 		a6_read(a6_preempt_rec_pa(g, old) + 0x14u, &old_rptr, 4);
-		if (old_err) {
+		/* GPU-13: a650_sqe.fw writes 0xfadebac* section markers (e.g. 0xfadebac3 on L1 saves) at +0x08 */
+		if (old_err && (old_err & 0xfffffff0u) != 0xfadebac0u) {
 			g->preempt_errs++;
 			g->preempt_last_err = old_err;
 		}
