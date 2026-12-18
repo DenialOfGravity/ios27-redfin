@@ -1486,6 +1486,7 @@ sched_clutch_destroy(
  * Edge's own defaults then apply: P -> E weighted spill (64 us) and steal, E -> P none.
  * Resolved when read, so a sysctl change takes effect at each thread's next placement.
  */
+int sweet_edge_psets_report(char *buf, size_t len);
 int sweet_edge_p_buckets = (1 << TH_BUCKET_FIXPRI) | (1 << TH_BUCKET_SHARE_FG);
 
 static pset_id_t
@@ -1499,6 +1500,30 @@ sweet_edge_default_pset(sched_bucket_t bucket)
 		}
 	}
 	return sched_boot_pset->pset_id;
+}
+
+/*
+ * KRN-07: bsd/dev/sweet_cpufreq.c (ported from ios-redfin) calls ios-redfin's SweetCLPC (redfin 1182: frame-driven
+ * frequency floors from CA work intervals) whenever SWEET_AMP is set. Not ported yet: report it inactive, so the
+ * governor keeps today's touch boost / frame hold. Porting 1181/1182 is the follow-up to this prototype.
+ */
+uint32_t sweet_clpc_need_khz(unsigned dom, uint64_t now);
+uint32_t
+sweet_clpc_need_khz(__unused unsigned dom, __unused uint64_t now)
+{
+	return 0;
+}
+int sweet_clpc_freq_active(void);
+int
+sweet_clpc_freq_active(void)
+{
+	return 0;
+}
+uint32_t sweet_clpc_p_load(void);
+uint32_t
+sweet_clpc_p_load(void)
+{
+	return 0;
 }
 
 /* KRN-07: "pset N type T cpus 0x.. | ..." for kern.sweet_edge_psets */
