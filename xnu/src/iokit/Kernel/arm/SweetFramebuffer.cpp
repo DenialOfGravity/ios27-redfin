@@ -3862,8 +3862,10 @@ static uint32_t sweet_virq_thresh;      /* RD_PTR_IRQ mode 1 programmed, 0 = not
 static volatile uint32_t sweet_virq_posted, sweet_virq_taken;
 static bool sweet_virq_thread_on, sweet_virq_in_irq, sweet_virq_masked;
 static uint32_t sweet_virq_masks;
+static uint64_t sweet_virq_iv_cap;
 static uint64_t sweet_virq_last_tick, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip;
 static uint32_t sweet_virq_te_reset;
+static bool sweet_virq_te_hold;
 extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
     thread_t *new_thread);
 
@@ -3889,7 +3891,10 @@ sweet_virq_handler(__unused void *arg)
 		sweet_virq_stuck++;
 	}
 	uint64_t last = sweet_virq_last;
-	if (last != 0 && now > last) {
+	if (__improbable(sweet_virq_iv_cap == 0)) {
+		nanoseconds_to_absolutetime(20 * NSEC_PER_MSEC, &sweet_virq_iv_cap);
+	}
+	if (last != 0 && now > last && now - last < sweet_virq_iv_cap) {   /* not across a masked (display off) gap */
 		uint64_t iv = now - last;
 		sweet_virq_iv_sum += iv;
 		sweet_virq_iv_n++;
@@ -3914,9 +3919,9 @@ sweet_virq_thresh_for(uint64_t per_abs)
 {
 	uint32_t init = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_INIT_VAL) & 0xffff;
 	uint32_t vc = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC) & 0x7ffff;
-	uint64_t per = 0;
-	if (per_abs == 0 && sweet_fb_instance != NULL) {
-		per_abs = sweet_fb_instance->vsyncPeriodAbs();
+	uint64_t per = 0, tper = sweet_fb_instance != NULL ? sweet_fb_instance->vsyncPeriodAbs() : 0;
+	if (per_abs == 0 || (tper != 0 && (per_abs > tper + tper / 50 || per_abs + tper / 50 < tper))) {
+		per_abs = tper;         /* the measured mean only within 2 % of the timer's (calibrated) period */
 	}
 	absolutetime_to_nanoseconds(per_abs, &per);
 	if (vc == 0 || per < 4000000 || per > 40000000) {
@@ -4029,6 +4034,7 @@ sweet_fb_vsync_irq(int mode)
 	}
 	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = 0;
 	sweet_virq_te_reset = 0;
+	sweet_virq_te_hold = false;
 	sweet_virq_masked = false;
 	sweet_virq_masks = 0;
 	if (mode != 0) {
@@ -4073,6 +4079,7 @@ sweet_virq_tick(uint64_t now, uint64_t period, bool panelOn)
 			if (sweet_virq_masked && panelOn) {
 				sweet_virq_masked = false;
 				sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, 0xf);   /* no stale edge from the off time */
+				sweet_virq_last = 0;                            /* nor an interval across it */
 				sweet_spi_mask(SWEET_MDSS_INTID, false);
 			}
 		}
@@ -4113,8 +4120,11 @@ sweet_virq_line(bool powerOff)
 			/* frames went out, no IRQ: the line is past this panel's last one: back to TE, which always fires */
 			sweet_virq_thresh = init + 1;
 			sweet_virq_te_reset++;
+			sweet_virq_te_hold = true;
 			sweet_mdp_wr(SWEET_INTF1 + INTF_TEAR_RD_PTR_IRQ, sweet_virq_thresh);
-		} else if (sweet_virq_te_reset == 0) {
+		} else if (sweet_virq_te_hold) {
+			sweet_virq_te_hold = false;     /* one window on TE, then the lead line again from a fresh period */
+		} else {
 			uint32_t want = sweet_virq_thresh_for(ivn >= 64 ? sweet_virq_iv_sum / ivn : 0);
 			if (want > sweet_virq_thresh + 1 || want + 1 < sweet_virq_thresh || rdl != sweet_virq_thresh) {
 				sweet_virq_thresh = want;      /* the panel warmed up, a Hz change, or something rewrote it */
