@@ -57,3 +57,4 @@ After `DSP-04` (`r27-116`, merged at `df7a5382aa`) fixed the 60→90 Hz boot set
 
 ## Result log
 - 2026-12-18 17:24 DSP-06/antigravity [r27-124 (1F11DC27)]: started DSP-06: read perf L1-L25 (esp L7, L8, L24, L25), display L7-L9, userland L12-L14; next: inspect DSP-04 SpringBoard tsample/a2s stacks, resolve private-framework selectors, trace 30 Hz idle Home ticks
+- 2026-12-18 17:51 DSP-06/antigravity [r27-126 (CE66694B)]: r27-126 verified (defaults bigcore=767, rebal=7, app_pull_us=2000; panic 0, CRASH 0, merge-check ok); awaiting owner hands-on check of fast Home flicks and transitions before merging task/DSP-06
