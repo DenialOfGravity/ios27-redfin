@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/DSP-08` (worktree `~/wt27/DSP-08`) |
 | Priority | tier 2 of 4 |
@@ -105,3 +105,4 @@ Compare step 4's A/B on these numbers, and on transition-bench's percentages.
 
 ## Result log
 - 2026-12-18 23:12 DSP-08/claude [r27-140 (1B48F22D)]: Read: display L6/L7/L9/L10/L11, perf L34, tooling L24-26 (none contradicted). Step 1 done: MDSS line = GIC SPI 83/INTID 115 level (stock DTB), INTF1 tear rd_ptr bit 2 per frame, RD_PTR_IRQ line programmable (new display learning). Step 2 probe (kern.sweet_vsync_irq=2, r27-137): 1 IRQ per frame, count == INTF_FRAME_COUNT, 11.14 ms, no empty/stuck - verified (driver). Step 3 IRQ tick (=1): RD_PTR_IRQ set 500 us before TE, IRQ wakes a prio-93 thread that runs vsyncFired under the gate, timer = 2-frame watchdog, GIC line masked while the timer owns (display off). r27-140 same-boot A/B transition-bench 2x3 rounds: hitch3+ irq1 23.0/23.9% vs irq0 26.1/21.9%, 4+v equal (verified userland, equal within noise); pace trace: tick-to-tick p10-p90 11.11-11.18 vs 10.31-11.97 ms, but 28 lost ticks: phaseTick's 1/32 calibration IODelay-polled ~9.6 ms inside IRQ ticks. Fixed in 3e? (IRQ ticks skip phaseTick, refresh period from IRQ edge chords). Next: boot r27-141, re-trace (no_tick ~0), 10-min soak with screen off/on.
+- 2026-12-18 23:29 DSP-08/claude [r27-141 (4F444580)]: merged: task/DSP-08 (581b9ec) into main as 760fb3d, kern.sweet_vsync_irq default 0 (timer as before). Steps 1-4 done. r27-141: IRQ ticks skip phaseTick (fixed the 1/s 9.6 ms calibration poll); refresh period fed from IRQ edge chords (tracks 11141.0 us, published 11139.3 within the 0.025% rule). Same-boot pace trace irq1 vs irq0: lost ticks 2 vs 2 (both screen-off gaps), no_tick 0, tick-to-tick p10/p90 11.11/11.18 vs 10.39/11.91 ms, late frames equal (verified userland). r27-140 transition-bench 2x3: hitch3+ 23.0/23.9 vs 26.1/21.9%, 4+v equal (within noise). 10-min soak irq=1 with 4 screen off/on: 55505/55515 IRQs ticked, 6 timer ticks (one unmask per wake), te-reset 0, IRQ->tick max 817 us, panic 0 CRASH 0 (verified driver). Left: step 5 phase 2 (IRQ timestamps -> add_timing/FrameInfo, display L10), step 6 retire phaseFrameCount/measureFcPeriod once default on, OWNER ACTION before default on: set kern.sweet_vsync_irq=1 and judge scrolling/transitions vs 0. Wi-Fi/display/touch fine on r27-141.
