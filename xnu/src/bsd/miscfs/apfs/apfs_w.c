@@ -894,6 +894,21 @@ apfs_w_alloc_run(struct apfs_w *w, uint64_t count, uint64_t *addr)
 		}
 		return 0;
 	}
+	/*
+	 * (DSP-05) A longer run than any chunk has free is no error: the callers (apfs_fsw.c) halve COUNT and ask again,
+	 * so only one block not found is out of space. A line for every halving was ~3000 klog lines an hour on a
+	 * fragmented volume; say how often it happens instead.
+	 */
+	if (count > 1) {
+		static uint64_t shorter;
+
+		w->why = "no free run of blocks that long";
+		if ((++shorter & 4095) == 1) {
+			apfs_log("write: %llu allocations so far found no free run that long and took shorter runs "
+			    "(free space is fragmented)\n", (unsigned long long)shorter);
+		}
+		return ENOSPC;
+	}
 	return fail(w, ENOSPC, "no free run of blocks that long");
 }
 
@@ -1163,6 +1178,18 @@ out:
 }
 
 /* Nodes the free queues' trees would take now, and their limits: for a writer to commit before it is too late */
+/* The chunk bitmaps the transaction has changed: what the commit moves to new blocks of the internal pool */
+static uint64_t
+dirty_bitmaps(struct apfs_w *w)
+{
+	uint64_t n = 0;
+
+	for (uint64_t c = 0; w->chunk_bm != NULL && c < w->chunk_count; c++) {
+		n += w->chunk_bm[c] != NULL && w->chunk_bm[c]->dirty;
+	}
+	return n;
+}
+
 bool
 apfs_w_queues_full(struct apfs_w *w)
 {
@@ -1179,8 +1206,12 @@ apfs_w_queues_full(struct apfs_w *w)
 		 * What the commit adds itself: the internal pool's queue a block for every chunk bitmap and chunk-info
 		 * block it moves; the main queue the old blocks of what is written anew (a margin). The main queue's tree
 		 * is kept to half its limit.
+		 * (DSP-05) The commit moves only the bitmaps this transaction changed (apfs_w_commit step 1), not all of
+		 * them. Counting every chunk made this always true where the pool's queue may have one node (288 chunks:
+		 * ip_fq_node_limit 1), so every change forced a commit at once -- ~23 commits a second, each with two
+		 * cache flushes and a push of every file. The commit's own ring check still guards the real room.
 		 */
-		extra = q == APFS_SFQ_IP ? w->chunk_count + w->cib_count + 8 : 512;
+		extra = q == APFS_SFQ_IP ? dirty_bitmaps(w) + w->cib_count + 8 : 512;
 		need = (w->fq[q].count + extra + per - 1) / per;
 		if (need > (q == APFS_SFQ_IP ? limit : (limit + 1) / 2)) {
 			return true;
