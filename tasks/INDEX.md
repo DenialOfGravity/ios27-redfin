@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [USR-07](USR-07.md) | locationd: first instance SIGBUS each boot and the occasional ARI-wait spin | USR-07/gemini | tier 2 of 4 | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 | medium (cold boots via `pa27 cycle`, `pstack` / `a2s` / `tsample` on locationd, klog EXIT lines) | no | nothing |
-
 ## todo (9)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -23,7 +17,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [FS-04](FS-04.md) | UFS async read-ahead served by driver worker threads, not the issuing thread | unassigned | tier 3 of 4 | 3/5 (read-ahead and other B_ASYNC I/O stop blocking the thread that issued them, so app and SpringBoard threads do not pay for prefetch) / 3/5 | medium (`pa27 cycle`, `pa27 trace` A/B, app launch / scroll timing, a 10-min watch for I/O errors) | no | FS-03 (range mapping: concurrent requests of one UPL must not use `buf_map`) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (48)
+## done (49)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -67,6 +61,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [TEL-01](TEL-01.md) | Live SIM/cellular data & registration (IPC Router bridge) + iPhone13,2 (D53gAP) device-ID migration with D421AP display curvature | unassigned | tier 2 of 4 | 5/5 (unlocks live SIM PIN/detection, carrier registration, cellular data/calls, and drops brittle dyld shared-cache baseband COW patches via native Qualcomm `Mav20` device ID while preserving Pixel 5's `39 pt` display curvature) / 4/5 | heavy (live `CommCenter` IPC Router / QMI traffic, SIM registration, cellular data, and `D53gAP` visual/display checks via `pa27`) | yes (live SIM PIN unlock, carrier registration/data/call verification, and approval before any rootfs cutover if switching IPSW) | SYS-02 |
 | [TEL-02](TEL-02.md) | Kernel physical SIM slot switch (P1), modem RFC 549_38_0.mbn, live SIM unlock, registration, and cellular data/calls | TEL-02/mcp | tier 2 of 4 | 5/5 (switches Pixel 5 from blank eSIM P2 to the physical SIM tray P1 in-kernel, brings MPSS out of OFFLINE mode with RFC 549_38_0.mbn, and unlocks live SIM PIN, carrier registration, cellular data, and calls on iOS 27.3 D421AP) / 3/5 | heavy (live modem QMI slot switch, RFC staging, SIM PIN unlock, NAS registration, `pdp_ip0` data, and voice/SMS smoke via `pa27`) | yes (explicit approval before backing up `/var/local/fw/rmtfs/*.img`, switching UIM slot / staging `549_38_0.mbn`, plus hands-on SIM PIN unlock and carrier/data/call verification) | TEL-01 |
 | [USR-02](USR-02.md) | Cherry-pick HakiOS & sunfish-27 Darwin 27 userland, daemon, and Metal/Arcturus fixes | unassigned | tier 2 of 4 | 4/5 (reuses proven Pixel 4a / HakiOS iOS 27 solutions instead of rediscovering quirks) / 3/5 | light (targeted userland/daemon/Metal verification once `USR-01`/`DSP-01` reach SSH/SpringBoard) | no | USR-01 |
+| [USR-07](USR-07.md) | locationd: first instance SIGBUS each boot and the occasional ARI-wait spin | USR-07/gemini | tier 2 of 4 | 4/5 (location services start clean every boot; no core lost to the occasional 99% spin that skews DSP-04 benchmarks) / 4/5 | medium (cold boots via `pa27 cycle`, `pstack` / `a2s` / `tsample` on locationd, klog EXIT lines) | no | nothing |
 | [AGT-05](AGT-05.md) | Agent attribution & rules: MCP actor from session, start --model/--effort, read-only raw ssh rule | AGT-05/claude | tier 3 of 4 | 3/5 (correct per-agent attribution and model/effort stats; rule matches what the guards enforce) / 1/5 | none | no | nothing |
 | [AGT-06](AGT-06.md) | Gemini skill for redfin27-mcp (tools/mcp/gemini-skill.md) | AGT-06/claude | tier 3 of 4 | 3/5 (cheaper, safer Gemini MCP sessions) / 1/5 | none | no | nothing |
 | [AGT-07](AGT-07.md) | Retire iOS 16 debt in state/redfin.toml, tools/agent/, and phone/ (daemons, tb24 clocks, DSC symbolication, boot-slot fallback) | AGT-07/gemini | tier 3 of 4 | 4/5 (fixes broken `RedwoodAudio` restarts, `tb24` timing skew in trace/replay scripts, unsymbolicated `tsample`/crash stacks, empty `[sysctl_expect]` checks, and unknown boot-slot fallback) / 2/5 | light (`pa27 state diff`, symbolicated `tsample`/`pstack` check, optional owner-approved `flash-boot` + cold-boot DWC3 check) | yes (only for the final `OWNER ACTION` if recording/flashing a known `[flashed]` boot-slot fallback) | AGT-05, DSP-02 |
