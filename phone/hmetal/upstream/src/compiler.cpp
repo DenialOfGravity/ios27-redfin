@@ -119,7 +119,11 @@ uint64_t monoNs() { return uint64_t(std::chrono::duration_cast<std::chrono::nano
 // one compiler for the chip, as the kernel names it: Mesa's table resolves 0x06030500 to the Adreno 7c+ Gen 3 row and
 // (redfin) 0x06020000 to FD620 through its 0x060200ff wildcard. The chip is the device's own (a6xx::chip(), selected
 // when the Gpu was made), so a Gpu must exist before the first compile; one GPU per process
-ir3_compiler* makeCompiler() {
+// (GPU-17) Default-off A620 gen3 compiler feature probes (HM_SCALAR_ALU=1 / HM_EARLY_PREAMBLE=1)
+bool scalarAluOn() { return comp::envOn("HM_SCALAR_ALU", false); }
+bool earlyPreambleOn() { return comp::envOn("HM_EARLY_PREAMBLE", false); }
+
+ir3_compiler* makeCompiler(struct ::fd_dev_info* infoStorage) {
     fd_dev_id id{};
     id.gpu_id = 0;
     id.chip_id = a6xx::chip().chipId;
@@ -145,21 +149,28 @@ ir3_compiler* makeCompiler() {
                      c.regSizeVec4, c.fibersPerSp, c.waveGranularity, c.csSharedMemSize);
         std::abort();
     }
-    return ir3_compiler_create(nullptr, &id, info, &options);
+    *infoStorage = *info;
+    if (scalarAluOn()) infoStorage->a6xx.has_scalar_alu = true;
+    if (earlyPreambleOn()) infoStorage->a6xx.has_early_preamble = true;
+    return ir3_compiler_create(nullptr, &id, infoStorage, &options);
 }
 // Per-thread ir3_compiler (GPU-38: HM_COMPILE_TLS always on; retired legacy HM_COMPILE_SPLIT/PRIO mutexes)
 struct ThreadCompiler {
     ir3_compiler* compiler = nullptr;
+    struct ::fd_dev_info devInfo{};
     uint32_t chipId = 0;
+    uint32_t featMask = 0;
     ir3_compiler* get() {
         const uint32_t want = a6xx::chip().chipId;
-        if (compiler != nullptr && chipId == want) return compiler;
+        const uint32_t wantFeat = (scalarAluOn() ? 1u : 0u) | (earlyPreambleOn() ? 2u : 0u);
+        if (compiler != nullptr && chipId == want && featMask == wantFeat) return compiler;
         if (compiler != nullptr) {
             ir3_compiler_destroy(compiler);
             compiler = nullptr;
         }
-        compiler = makeCompiler();
+        compiler = makeCompiler(&devInfo);
         chipId = want;
+        featMask = wantFeat;
         return compiler;
     }
     ~ThreadCompiler() {
@@ -649,16 +660,20 @@ bool fcOutputFoldOn() { return envOn("HM_FC_OUTPUT_FOLD", true); }
 // TP L1 texture-cached isam fetches (bit-exact across all 65536 16-bit patterns including denorms). Note bit 3 (8u)
 // avoids colliding with fePreOn()'s 4u in FrontEndMemo::flags.
 bool lutTexOn() { return envOn("HM_LUT_TEX", true); }
-// (GPU-17) HM_FBREAD_SINK=1 (default): sink read-only framebuffer fetch (lowerFbRead txf) and its pure
-// post-discard consumers (plus single-use frag_coord/f2i32 producers) past discard/demote/terminate CF
-// blocks so killed pixels skip sysmem isaml fetches and pre-kill SDF/lighting blocks avoid holding fbRead GPRs.
-bool fbReadSinkOn() { return envOn("HM_FBREAD_SINK", true); }
 }  // namespace
 namespace comp {
+// (GPU-17) HM_FBREAD_SINK=1 (default): sink read-only framebuffer fetch (lowerFbRead txf) and its pure
+// post-discard consumers (plus single-use frag_coord/f2i32 producers) past discard/demote/terminate CF
+// blocks. Cache-keyed per bitcode in stageCacheName() only when bitcode contains "discard_fragment",
+// preserving 100% cache-seed hits for all non-discard shaders.
+bool fbReadSinkOn() { return envOn("HM_FBREAD_SINK", true); }
 uint32_t codegenFlags() { return (scratchFoldOn() ? 1u : 0u) | (fcOutputFoldOn() ? 0u : 2u) | (lutTexOn() ? 0u : 8u); }
-// (GPU-09/GPU-11/GPU-17) the stage cache's key: codegenFlags plus bit 6 (64u) for HM_SCRATCH_PROMOTE and bit 7 (128u)
-// for HM_FBREAD_SINK. Not in codegenFlags: the front-end memo and read/control masks come before lowering and stay valid.
-uint32_t stageCodegenFlags() { return codegenFlags() | (scratchPromoteOn() ? 64u : 0u) | (fbReadSinkOn() ? 128u : 0u); }
+// (GPU-09/GPU-11/GPU-17) the stage cache's key: codegenFlags plus bit 6 (64u) for HM_SCRATCH_PROMOTE,
+// plus optional default-off gen3 probe bits 8 (256u, HM_SCALAR_ALU) and 9 (512u, HM_EARLY_PREAMBLE).
+// Not in codegenFlags: the front-end memo and read/control masks come before lowering and stay valid.
+uint32_t stageCodegenFlags() {
+    return codegenFlags() | (scratchPromoteOn() ? 64u : 0u) | (scalarAluOn() ? 256u : 0u) | (earlyPreambleOn() ? 512u : 0u);
+}
 
 // (redfin hm-int4) HM_FE_MEMO=1 (default): the front end's NIR of a stage that is specialised (compileStage with a
 // KnownBuffer) is kept, and every later specialisation of the same bitcode + constants starts from a clone of it instead
@@ -1254,7 +1269,7 @@ static bool isDiscardIntrinsic(nir_intrinsic_op op) {
 }
 
 static bool sinkFbReadPastDiscard(nir_shader* nir, const uint8_t fbTargets[kMaxTextureSlots]) {
-    if (!fbReadSinkOn() || nir->info.stage != MESA_SHADER_FRAGMENT ||
+    if (!comp::fbReadSinkOn() || nir->info.stage != MESA_SHADER_FRAGMENT ||
         !nir->info.fs.uses_fbfetch_output || !nir->info.fs.uses_discard) {
         return false;
     }

@@ -4,6 +4,7 @@
 
 #include "compiler_internal.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
@@ -104,6 +105,14 @@ std::string stageCacheName(const void* bitcode, size_t size, const FunctionConst
         h.mix(kYcTag, sizeof(kYcTag));
         h.mix(ycbcr->slots, sizeof(ycbcr->slots));
         h.mix(&ycbcr->unnormSamplers, sizeof(ycbcr->unnormSamplers));
+    }
+    if (fbReadSinkOn() && bitcode != nullptr && size >= 16) {
+        static constexpr char kNeedle[16] = {'d', 'i', 's', 'c', 'a', 'r', 'd', '_', 'f', 'r', 'a', 'g', 'm', 'e', 'n', 't'};
+        const auto* p = static_cast<const char*>(bitcode);
+        if (std::search(p, p + size, kNeedle, kNeedle + sizeof(kNeedle)) != p + size) {
+            static const char kFbSinkTag[] = "fbsink1";
+            h.mix(kFbSinkTag, sizeof(kFbSinkTag));
+        }
     }
     return "/" + h.hex() + ".stage";
 }
