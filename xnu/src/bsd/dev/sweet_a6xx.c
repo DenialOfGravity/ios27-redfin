@@ -26,9 +26,18 @@ int a6_submit_rbts;
 /* 0999: the GPU interrupt for fence waits (sweet_gpu.c: boot-arg sweetgpuirq, p gpuirq); 0: none, as before */
 uint32_t a6_irq_mask;
 int a6_submit_irq;
+int a6_preempt_mode;	/* GPU-13: 0=off (single-ring), 1=L0/yield, 2=L1+GMEM, 3=L2+GMEM, 4=L1 no-GMEM */
 int a6_hwcg = 1;	/* GPU-39: Adreno 620 hardware clock gating (kern.sweet_gpu_hwcg) */
 int a6_cp_protect = 1;	/* GPU-39: Adreno 650-family CP_PROTECT (kern.sweet_gpu_protect) */
 unsigned a6_submit_max = A6_SUBMIT_MAX;	/* 1038 */
+
+#ifdef KERNEL
+extern unsigned long a6_preempt_lock(void);
+extern void a6_preempt_unlock(unsigned long flags);
+#else
+static inline unsigned long a6_preempt_lock(void) { return 0; }
+static inline void a6_preempt_unlock(unsigned long flags) { (void)flags; }
+#endif
 
 #define rd32		a6_rd
 #define wr32		a6_wr
@@ -172,12 +181,21 @@ static void zero_pa(uint64_t pa, uint64_t size)
 #define RBBM_INT_0_MASK		0x038	/* 0999 */
 #define CP_RB_BASE		0x800
 #define CP_RB_CNTL		0x802
+#define CP_RB_RPTR_ADDR		0x804	/* GPU-13: 64-bit shadow rptr GPU VA */
 #define CP_RB_RPTR		0x806
 #define CP_RB_WPTR		0x807
 #define CP_SQE_CNTL		0x808
 #define CP_HW_FAULT		0x821
 #define CP_STATUS_1		0x825
 #define CP_SQE_INSTR_BASE	0x830
+#define CP_CONTEXT_SWITCH_CNTL				0x8a0
+#define CP_CONTEXT_SWITCH_SMMU_INFO			0x8a1
+#define CP_CONTEXT_SWITCH_PRIV_NON_SECURE_RESTORE_ADDR	0x8a3
+#define CP_CONTEXT_SWITCH_PRIV_SECURE_RESTORE_ADDR	0x8a5
+#define CP_CONTEXT_SWITCH_NON_PRIV_RESTORE_ADDR		0x8a7
+#define CP_PREEMPT_THRESHOLD				0x8c0
+#define A6_RB_CNTL_SHADOW	0x0000020cu	/* 32K ring, 32-byte blocks, RPTR shadow writeback enabled */
+#define A6_RB_CNTL_NOSHADOW	0x0800020cu	/* 32K ring, 32-byte blocks, no rptr update */
 
 static bool is_on(uint64_t gdscr)
 {
@@ -1046,6 +1064,185 @@ uint32_t a6_pkt4(uint32_t reg, uint32_t cnt)
 	return 0x40000000 | cnt | (pm4_parity(cnt) << 7) | ((reg & 0x3ffff) << 8) | (pm4_parity(reg) << 27);
 }
 
+/* ---- GPU-13: dual-ring & A620 preemption helpers ---- */
+
+struct a6_preempt_record {
+	uint32_t magic;
+	uint32_t info;
+	uint32_t errno_val;
+	uint32_t data;
+	uint32_t cntl;
+	uint32_t rptr;
+	uint32_t wptr;
+	uint32_t _pad;
+	uint64_t rptr_addr;
+	uint64_t rbase;
+	uint64_t counter;
+};
+
+static inline uint64_t a6_ring_off(unsigned ring)
+{
+	return (ring & 1u) ? A6_OFF_RING1 : A6_OFF_RING;
+}
+
+static inline uint64_t a6_preempt_rec_pa(const struct a6_gpu *g, unsigned ring)
+{
+	return g->preempt_pa + A6_PREEMPT_RING_STRIDE * (ring & 1u);
+}
+
+static inline uint64_t a6_preempt_rec_va(unsigned ring)
+{
+	return A6_GVA_PREEMPT + A6_PREEMPT_RING_STRIDE * (ring & 1u);
+}
+
+static inline uint64_t a6_preempt_np_va(unsigned ring)
+{
+	return a6_preempt_rec_va(ring) + A6_PREEMPT_NP_OFF;
+}
+
+static inline uint64_t a6_preempt_ctr_va(unsigned ring)
+{
+	return a6_pool_va(A6_OFF_SCRATCH + A6_PREEMPT_CTR_OFF(ring));
+}
+
+static inline uint64_t a6_rptr_va(unsigned ring)
+{
+	return a6_pool_va(A6_OFF_SCRATCH + A6_RPTR_OFF(ring));
+}
+
+static inline uint64_t a6_rptr_pa(const struct a6_gpu *g, unsigned ring)
+{
+	return a6_pool_pa(g, A6_OFF_SCRATCH + A6_RPTR_OFF(ring));
+}
+
+static void wr64_greg(uint32_t reg, uint64_t v)
+{
+	wr32(GREG(reg), (uint32_t)v);
+	wr32(GREG(reg + 1), (uint32_t)(v >> 32));
+}
+
+uint32_t a6_ring_fence_read(const struct a6_gpu *g, unsigned ring)
+{
+	uint32_t v = 0;
+	a6_read(a6_pool_pa(g, A6_OFF_SCRATCH + A6_FENCE_OFF(ring)), &v, 4);
+	return v;
+}
+
+bool a6_ring_fence_done(const struct a6_gpu *g, unsigned ring, uint32_t seq)
+{
+	uint32_t done = a6_ring_fence_read(g, ring);
+	return ((int32_t)((done - seq) << 1)) >= 0;
+}
+
+bool a6_all_fences_done(const struct a6_gpu *g)
+{
+	return a6_ring_fence_done(g, 0, g->rb[0].fence) && a6_ring_fence_done(g, 1, g->rb[1].fence);
+}
+
+uint32_t a6_ring_rptr(const struct a6_gpu *g, unsigned ring)
+{
+	ring &= 1u;
+	if (ring == g->cur_ring && g->preempt_state == A6_PREEMPT_NONE)
+		return rd32(GREG(CP_RB_RPTR));
+	uint32_t v = 0;
+	a6_read(a6_rptr_pa(g, ring), &v, 4);
+	return v;
+}
+
+static uint32_t a6_preempt_cntl(int mode, bool cur_busy)
+{
+	/* STOP=1 triggers context switch; LEVEL bits 7:6; USES_GMEM bit 8 */
+	uint32_t cntl = 1u;
+	if (cur_busy) {
+		if (mode == 2)
+			cntl |= (1u << 6) | (1u << 8);	/* LEVEL=1 (draw/bin) + USES_GMEM */
+		else if (mode == 3)
+			cntl |= (2u << 6) | (1u << 8);	/* LEVEL=2 (instr/prim) + USES_GMEM */
+		else if (mode == 4)
+			cntl |= (1u << 6);		/* LEVEL=1 without USES_GMEM (diagnostic) */
+	}
+	return cntl;
+}
+
+/* Caller holds a6_preempt_lock(), g->preempt_ready, g->preempt_state == A6_PREEMPT_NONE, next != g->cur_ring. */
+static void a6_preempt_trigger_locked(struct a6_gpu *g, uint32_t next, bool cur_busy)
+{
+	uint32_t w = g->rb[next].wptr;
+	a6_write(a6_preempt_rec_pa(g, next) + 0x18u, &w, 4);
+	wr64_greg(CP_CONTEXT_SWITCH_SMMU_INFO, 0);
+	wr64_greg(CP_CONTEXT_SWITCH_PRIV_NON_SECURE_RESTORE_ADDR, a6_preempt_rec_va(next));
+	wr64_greg(CP_CONTEXT_SWITCH_PRIV_SECURE_RESTORE_ADDR, 0);
+	wr64_greg(CP_CONTEXT_SWITCH_NON_PRIV_RESTORE_ADDR, a6_preempt_np_va(next));
+	g->next_ring = next;
+	g->preempt_state = A6_PREEMPT_TRIGGERED;
+	g->preempt_start_ts = a6_timestamp(g);
+	if (next == 0) {
+		g->preempt_to_r0++;
+		if (cur_busy)
+			g->preempt_to_r0_busy++;
+	} else {
+		g->preempt_to_r1++;
+	}
+	wr32(GREG(CP_CONTEXT_SWITCH_CNTL), a6_preempt_cntl(a6_preempt_mode, cur_busy));
+}
+
+void a6_preempt_irq_sw(struct a6_gpu *g)
+{
+	if (!g->preempt_ready)
+		return;
+	unsigned long flags = a6_preempt_lock();
+	if (g->preempt_state == A6_PREEMPT_TRIGGERED) {
+		uint64_t dt = a6_timestamp(g) - g->preempt_start_ts;
+		g->preempt_ticks_sum += dt;
+		if (dt > g->preempt_ticks_max)
+			g->preempt_ticks_max = dt;
+		uint32_t old = g->cur_ring;
+		g->cur_ring = g->next_ring;
+		g->preempt_state = A6_PREEMPT_NONE;
+		g->preempt_sw_irqs++;
+		/* Read saved error & rptr from old ring's preemption record and mirror shadow rptr */
+		uint32_t old_err = 0, old_rptr = 0;
+		a6_read(a6_preempt_rec_pa(g, old) + 0x08u, &old_err, 4);
+		a6_read(a6_preempt_rec_pa(g, old) + 0x14u, &old_rptr, 4);
+		if (old_err) {
+			g->preempt_errs++;
+			g->preempt_last_err = old_err;
+		}
+		a6_write(a6_rptr_pa(g, old), &old_rptr, 4);
+		/* Push latest wptr for the newly active ring (in case submits arrived mid-switch) */
+		wr32(GREG(CP_RB_WPTR), g->rb[g->cur_ring].wptr);
+		/* Check if an immediate follow-up switch is needed */
+		if (g->cur_ring == 1 && !a6_ring_fence_done(g, 0, g->rb[0].fence)) {
+			a6_preempt_trigger_locked(g, 0, !a6_ring_fence_done(g, 1, g->rb[1].fence));
+		} else if (g->cur_ring == 0 && a6_ring_fence_done(g, 0, g->rb[0].fence) &&
+		    !a6_ring_fence_done(g, 1, g->rb[1].fence)) {
+			a6_preempt_trigger_locked(g, 1, false);
+		}
+	}
+	a6_preempt_unlock(flags);
+}
+
+void a6_preempt_irq_ts(struct a6_gpu *g)
+{
+	if (!g->preempt_ready)
+		return;
+	unsigned long flags = a6_preempt_lock();
+	if (g->preempt_state == A6_PREEMPT_NONE) {
+		if (g->cur_ring == 1 && !a6_ring_fence_done(g, 0, g->rb[0].fence)) {
+			a6_preempt_trigger_locked(g, 0, !a6_ring_fence_done(g, 1, g->rb[1].fence));
+		} else if (g->cur_ring == 0 && a6_ring_fence_done(g, 0, g->rb[0].fence) &&
+		    !a6_ring_fence_done(g, 1, g->rb[1].fence)) {
+			a6_preempt_trigger_locked(g, 1, false);
+		}
+	}
+	a6_preempt_unlock(flags);
+}
+
+void a6_preempt_kick(struct a6_gpu *g)
+{
+	a6_preempt_irq_ts(g);
+}
+
 int a6_ring(struct a6_gpu *g, const uint32_t *dw, uint32_t n, const char *what, unsigned timeout_ms)
 {
 	if (n >= A6_RING_DW)
@@ -1055,6 +1252,7 @@ int a6_ring(struct a6_gpu *g, const uint32_t *dw, uint32_t n, const char *what, 
 	if (first < n)
 		a6_write(a6_pool_pa(g, A6_OFF_RING), dw + first, 4ull * (n - first));
 	g->wptr = (w + n) % A6_RING_DW;
+	g->rb[0].wptr = g->wptr;
 	wr32(GREG(CP_RB_WPTR), g->wptr);
 	/* poll: a few reads, then 20 us sleeps (1 ms ones made every submit take whole milliseconds) */
 	unsigned i;
@@ -1075,15 +1273,13 @@ int a6_ring(struct a6_gpu *g, const uint32_t *dw, uint32_t n, const char *what, 
 
 uint32_t a6_fence_read(const struct a6_gpu *g)
 {
-	uint32_t v = 0;
-	a6_read(a6_pool_pa(g, A6_OFF_SCRATCH), &v, 4);
-	return v;
+	return a6_ring_fence_read(g, 0);
 }
 
 uint32_t a6_submit_ibs_async(struct a6_gpu *g, const uint64_t *iova, const uint32_t *dwords, unsigned nib,
 			     unsigned timeout_ms)
 {
-	return a6_submit_ibs_async_wait(g, iova, dwords, nib, timeout_ms, 0, 0);
+	return a6_submit_ibs_ring(g, 0, iova, dwords, nib, timeout_ms, 0, 0);
 }
 
 /*
@@ -1093,11 +1289,24 @@ uint32_t a6_submit_ibs_async(struct a6_gpu *g, const uint64_t *iova, const uint3
 uint32_t a6_submit_ibs_async_wait(struct a6_gpu *g, const uint64_t *iova, const uint32_t *dwords, unsigned nib,
 				  unsigned timeout_ms, uint64_t wait_va, uint32_t wait_ref)
 {
-	uint64_t fva = a6_pool_va(A6_OFF_SCRATCH);
+	return a6_submit_ibs_ring(g, 0, iova, dwords, nib, timeout_ms, wait_va, wait_ref);
+}
+
+uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iova, const uint32_t *dwords, unsigned nib,
+			    unsigned timeout_ms, uint64_t wait_va, uint32_t wait_ref)
+{
+	ring &= 1u;
+	if (ring != 0 && !g->preempt_ready)
+		ring = 0;
+	uint32_t seq = (g->rb[ring].fence + 1u) & 0x7fffffffu;
+	if (seq == 0)
+		seq = 1u;
+	uint64_t fva = a6_pool_va(A6_OFF_SCRATCH + A6_FENCE_OFF(ring));
+	uint64_t ts_base = ring ? A6_TS_OFF_R1 : A6_TS_OFF;
 	/* GPU time of this submit: CP_ALWAYS_ON_COUNTER before the IBs and once they are idle (a6_submit_time) */
-	uint64_t ts = a6_pool_va(A6_OFF_SCRATCH + A6_TS_OFF) + 16ull * ((g->fence + 1) % A6_TS_SLOTS);
-	/* 0988: + the longer end stamp; 0989: + the wait; 1038: up to A6_SUBMIT_MAX_HW IBs, static (callers hold the GPU lock) */
-	static uint32_t dw[7 + 4 + 4 + 4 * A6_SUBMIT_MAX_HW + 5 + 5 + 2];
+	uint64_t ts = a6_pool_va(A6_OFF_SCRATCH + ts_base) + 16ull * (seq % A6_TS_SLOTS);
+	/* 0988: + the longer end stamp; 0989: + the wait; 1038: up to A6_SUBMIT_MAX_HW IBs; GPU-13: +5 dw yield */
+	static uint32_t dw[7 + 4 + 4 + 4 * A6_SUBMIT_MAX_HW + 5 + 5 + 5 + 2];
 	uint32_t n = 0;
 	if (nib == 0 || nib > a6_submit_max || nib > A6_SUBMIT_MAX_HW)
 		return 0;
@@ -1145,56 +1354,99 @@ uint32_t a6_submit_ibs_async_wait(struct a6_gpu *g, const uint64_t *iova, const 
 	dw[n++] = 0x04 | (a6_submit_irq ? 1u << 31 : 0);
 	dw[n++] = (uint32_t)fva;
 	dw[n++] = (uint32_t)(fva >> 32);
-	dw[n++] = g->fence + 1;
+	dw[n++] = seq;
+	if (ring == 1) {
+		/* GPU-13: yield boundary on Ring 1 so LEVEL=0 preemption switches cleanly between submits */
+		dw[n++] = a6_pkt7(A6_CP_CONTEXT_SWITCH_YIELD, 4);
+		dw[n++] = 0;
+		dw[n++] = 0;
+		dw[n++] = 0;
+		dw[n++] = 0;
+	}
 	/* room in the ring: what the CP has not read yet stays intact */
 	for (unsigned i = 0; ; i++) {
-		uint32_t r = rd32(GREG(CP_RB_RPTR)), used = (g->wptr + A6_RING_DW - r) % A6_RING_DW;
+		uint32_t r = a6_ring_rptr(g, ring), used = (g->rb[ring].wptr + A6_RING_DW - r) % A6_RING_DW;
 		if (used + n + 16 < A6_RING_DW)
 			break;
 		if (i >= timeout_ms * 50)
 			return 0;
 		a6_delay_us(20);
 	}
-	uint32_t w = g->wptr, first = n < A6_RING_DW - w ? n : A6_RING_DW - w;
-	a6_write(a6_pool_pa(g, A6_OFF_RING) + 4ull * w, dw, 4ull * first);
+	uint64_t roff = a6_ring_off(ring);
+	uint32_t w = g->rb[ring].wptr, first = n < A6_RING_DW - w ? n : A6_RING_DW - w;
+	a6_write(a6_pool_pa(g, roff) + 4ull * w, dw, 4ull * first);
 	if (first < n)
-		a6_write(a6_pool_pa(g, A6_OFF_RING), dw + first, 4ull * (n - first));
-	g->wptr = (w + n) % A6_RING_DW;
-	wr32(GREG(CP_RB_WPTR), g->wptr);
-	return ++g->fence;
+		a6_write(a6_pool_pa(g, roff), dw + first, 4ull * (n - first));
+	uint32_t new_wptr = (w + n) % A6_RING_DW;
+	unsigned long flags = a6_preempt_lock();
+	g->rb[ring].wptr = new_wptr;
+	g->rb[ring].fence = seq;
+	g->rb[ring].submits++;
+	if (ring == 0) {
+		g->wptr = new_wptr;
+		g->fence = seq;
+	}
+	if (g->preempt_state == A6_PREEMPT_NONE) {
+		if (ring == g->cur_ring) {
+			wr32(GREG(CP_RB_WPTR), new_wptr);
+		} else if (ring == 0) {
+			/* Ring 0 (high priority) arrived while Ring 1 is active: preempt now */
+			a6_preempt_trigger_locked(g, 0, !a6_ring_fence_done(g, 1, g->rb[1].fence));
+		} else if (a6_ring_fence_done(g, 0, g->rb[0].fence)) {
+			/* Ring 1 arrived while Ring 0 is idle: switch to Ring 1 now */
+			a6_preempt_trigger_locked(g, 1, false);
+		}
+	}
+	a6_preempt_unlock(flags);
+	return seq | (ring ? A6_FENCE_RING1 : 0u);
+}
+
+bool a6_rb_has_room_ring(struct a6_gpu *g, unsigned ring, uint32_t nibs)
+{
+	ring &= 1u;
+	uint32_t need = 4u * nibs + 48u;
+	uint32_t r = a6_ring_rptr(g, ring), used = (g->rb[ring].wptr + A6_RING_DW - r) % A6_RING_DW;
+	return used + need < A6_RING_DW;
 }
 
 bool a6_rb_has_room(struct a6_gpu *g, uint32_t nibs)
 {
-	uint32_t need = 4u * nibs + 40u;
-	uint32_t r = rd32(GREG(CP_RB_RPTR)), used = (g->wptr + A6_RING_DW - r) % A6_RING_DW;
-	return used + need < A6_RING_DW;
+	return a6_rb_has_room_ring(g, 0, nibs);
 }
 
 uint32_t a6_submit_ib_async(struct a6_gpu *g, uint64_t iova, uint32_t dwords, unsigned timeout_ms)
 {
-	return a6_submit_ibs_async(g, &iova, &dwords, 1, timeout_ms);
+	return a6_submit_ibs_ring(g, 0, &iova, &dwords, 1, timeout_ms, 0, 0);
 }
 
 void a6_fence_force(struct a6_gpu *g)
 {
-	uint32_t v = g->fence;
-	a6_write(a6_pool_pa(g, A6_OFF_SCRATCH), &v, 4);
+	for (unsigned r = 0; r < A6_NRINGS; r++) {
+		uint32_t v = g->rb[r].fence;
+		a6_write(a6_pool_pa(g, A6_OFF_SCRATCH + A6_FENCE_OFF(r)), &v, 4);
+	}
 }
 
-uint64_t a6_submit_time(const struct a6_gpu *g, uint32_t fence)
+uint64_t a6_submit_time_ring(const struct a6_gpu *g, unsigned ring, uint32_t seq)
 {
+	ring &= 1u;
+	uint64_t ts_base = ring ? A6_TS_OFF_R1 : A6_TS_OFF;
 	uint64_t t[2] = { 0, 0 };
-	a6_read(a6_pool_pa(g, A6_OFF_SCRATCH + A6_TS_OFF) + 16ull * (fence % A6_TS_SLOTS), t, 16);
+	a6_read(a6_pool_pa(g, A6_OFF_SCRATCH + ts_base) + 16ull * (seq % A6_TS_SLOTS), t, 16);
 	if (a6_submit_rbts) {
 		/* 0988: the GPU was on the submit before until its end */
 		uint64_t p[2] = { 0, 0 };
-		a6_read(a6_pool_pa(g, A6_OFF_SCRATCH + A6_TS_OFF) + 16ull * ((fence - 1) % A6_TS_SLOTS), p, 16);
+		a6_read(a6_pool_pa(g, A6_OFF_SCRATCH + ts_base) + 16ull * ((seq - 1u) % A6_TS_SLOTS), p, 16);
 		if (p[1] > t[0] && p[1] < t[1]) {
 			t[0] = p[1];
 		}
 	}
 	return t[1] > t[0] ? t[1] - t[0] : 0;
+}
+
+uint64_t a6_submit_time(const struct a6_gpu *g, uint32_t fence)
+{
+	return a6_submit_time_ring(g, A6_FENCE_RING(fence), A6_FENCE_SEQ(fence));
 }
 
 uint64_t a6_timestamp(const struct a6_gpu *g)
@@ -1224,13 +1476,16 @@ uint32_t a6_irq_ack(void)
 
 bool a6_fence_done(const struct a6_gpu *g, uint32_t fence)
 {
-	return (int32_t)(a6_fence_read(g) - fence) >= 0;
+	return a6_ring_fence_done(g, A6_FENCE_RING(fence), A6_FENCE_SEQ(fence));
 }
 
 int a6_submit_ib(struct a6_gpu *g, uint64_t iova, uint32_t dwords, unsigned timeout_ms)
 {
 	uint64_t fva = a6_pool_va(A6_OFF_SCRATCH);
-	uint32_t fence = ++g->fence;
+	uint32_t fence = (g->rb[0].fence + 1u) & 0x7fffffffu;
+	if (fence == 0)
+		fence = 1u;
+	g->rb[0].fence = g->fence = fence;
 	uint32_t dw[] = {
 		a6_pkt7(A6_CP_INDIRECT_BUFFER, 3), (uint32_t)iova, (uint32_t)(iova >> 32), dwords,
 		a6_pkt7(A6_CP_WAIT_FOR_IDLE, 0),
@@ -1253,6 +1508,11 @@ static void map_gpu_low(struct a6_gpu *g)
 	for (uint64_t o = 0; o < A6_FB_SIZE; o += 0x200000)
 		wr64(l2 + 8 * (((A6_GVA_FB + o) >> 21) & 0x1ff),
 		     (A6_FB_PA + o) | (1u << 10) | (3u << 8) | (1u << 6) | 1u);
+	if (g->preempt_pa != 0) {
+		for (uint64_t o = 0; o < A6_PREEMPT_POOL_SIZE; o += 0x200000)
+			wr64(l2 + 8 * (((A6_GVA_PREEMPT + o) >> 21) & 0x1ff),
+			     (g->preempt_pa + o) | (1u << 10) | (3u << 8) | (1u << 6) | 1u);
+	}
 }
 
 static uint64_t pt_alloc(struct a6_gpu *g)
@@ -1695,10 +1955,26 @@ static int gpu_cp_init(struct a6_gpu *g, bool resume)
 	wr32(GREG(CP_SQE_INSTR_BASE + 1), 0);
 	wr32(GREG(CP_RB_BASE), (uint32_t)a6_pool_va(A6_OFF_RING));
 	wr32(GREG(CP_RB_BASE + 1), 0);
-	wr32(GREG(CP_RB_CNTL), 0x0800020c);	/* 32K ring, 32-byte blocks, no rptr update */
+	unsigned long pflags = a6_preempt_lock();
+	g->cur_ring = 0;
+	g->next_ring = 0;
+	g->preempt_state = A6_PREEMPT_NONE;
+	g->preempt_ready = false;
+	g->wptr = 0;
+	g->rb[0].wptr = 0;
+	g->rb[1].wptr = 0;
+	a6_preempt_unlock(pflags);
+	uint32_t zero_rptr[2] = { 0, 0 };
+	a6_write(a6_pool_pa(g, A6_OFF_SCRATCH + A6_RPTR_OFF(0)), zero_rptr, sizeof(zero_rptr));
+	if (g->preempt_pa != 0) {
+		wr64_greg(CP_RB_RPTR_ADDR, a6_rptr_va(0));
+		wr32(GREG(CP_RB_CNTL), A6_RB_CNTL_SHADOW);
+		wr32(GREG(CP_PREEMPT_THRESHOLD), 0x200000u);
+	} else {
+		wr32(GREG(CP_RB_CNTL), A6_RB_CNTL_NOSHADOW);	/* 32K ring, 32-byte blocks, no rptr update */
+	}
 	/* ADRENO_APRIV (a620): CP_APRIV_CNTL = kgsl A6XX_APRIV_DEFAULT (CD write/read, RB rptr wb, priv level, fetch) */
 	wr32(GREG(0x0844), (1u << 6) | (1u << 5) | (1u << 3) | (1u << 2) | (1u << 1));
-	g->wptr = 0;
 	wr32(GREG(CP_SQE_CNTL), 1);
 
 	uint32_t me_init[] = { a6_pkt7(A6_CP_ME_INIT, 8), 0x2f, 3, 0x20000000, 0, 0, 0, 0, 0 };
@@ -1707,7 +1983,42 @@ static int gpu_cp_init(struct a6_gpu *g, bool resume)
 	if (resume ? zap_resume() : zap_load(g))
 		return -1;
 	uint32_t secure[] = { a6_pkt7(A6_CP_SET_SECURE_MODE, 1), 0 };
-	return a6_ring(g, secure, 2, "secure mode off", 1000);
+	if (a6_ring(g, secure, 2, "secure mode off", 1000))
+		return -1;
+	if (g->preempt_pa != 0) {
+		/* GPU-13: initialize Ring 0 & Ring 1 preemption records and register Ring 0 save buffers */
+		static const uint8_t zctr[128];
+		a6_write(a6_pool_pa(g, A6_OFF_SCRATCH + A6_PREEMPT_CTR_OFF(0)), zctr, sizeof(zctr));
+		for (unsigned r = 0; r < A6_NRINGS; r++) {
+			struct a6_preempt_record rec;
+			memset(&rec, 0, sizeof(rec));
+			rec.magic = A6_PREEMPT_RECORD_MAGIC;
+			rec.cntl = A6_RB_CNTL_SHADOW;
+			rec.rptr_addr = a6_rptr_va(r);
+			rec.rbase = a6_pool_va(a6_ring_off(r));
+			rec.counter = a6_preempt_ctr_va(r);
+			a6_write(a6_preempt_rec_pa(g, r), &rec, sizeof(rec));
+		}
+		uint64_t r0_rec = a6_preempt_rec_va(0);
+		uint64_t r0_np  = a6_preempt_np_va(0);
+		uint64_t r0_ctr = a6_preempt_ctr_va(0);
+		uint32_t pseudo[] = {
+			a6_pkt7(A6_CP_SET_PSEUDO_REG, 15),
+			0u, 0u, 0u,					/* SMMU_INFO = 0 (shared page table) */
+			1u, (uint32_t)r0_rec, (uint32_t)(r0_rec >> 32),	/* NON_SECURE_SAVE_ADDR */
+			2u, 0u, 0u,					/* SECURE_SAVE_ADDR = 0 */
+			3u, (uint32_t)r0_np,  (uint32_t)(r0_np >> 32),	/* NON_PRIV_SAVE_ADDR */
+			4u, (uint32_t)r0_ctr, (uint32_t)(r0_ctr >> 32),	/* COUNTER */
+		};
+		if (a6_ring(g, pseudo, 16, "preempt_init", 500) == 0) {
+			g->preempt_ready = true;
+			a6_log("preempt: dual-ring ready (rec0 0x%llx rec1 0x%llx, mode %d)\n",
+			    r0_rec, a6_preempt_rec_va(1), a6_preempt_mode);
+		} else {
+			a6_log("preempt: CP_SET_PSEUDO_REG failed, staying single-ring\n");
+		}
+	}
+	return 0;
 }
 
 int a6_power_up(struct a6_gpu *g)
@@ -1730,7 +2041,7 @@ int a6_slumber(struct a6_gpu *g)
 {
 	if (!a6_cx_up())
 		return 0;
-	if (!a6_fence_done(g, g->fence))
+	if (!a6_all_fences_done(g) || g->preempt_state != A6_PREEMPT_NONE)
 		return -1;
 	if (a6_gx_up() && wait_bit(GREG(RBBM_STATUS), 0xfffffffeu, 0, 100))
 		return -1;

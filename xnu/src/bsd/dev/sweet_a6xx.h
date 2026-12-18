@@ -41,12 +41,37 @@
 #define A6_OFF_SQE		0x200000ull
 #define A6_OFF_RING		0x210000ull
 #define A6_OFF_SCRATCH		0x218000ull
+#define A6_OFF_RING1		0x220000ull	/* GPU-13: Ring 1 (32 KB, low-priority background/app IBs) */
 #define A6_OFF_FREE		0x400000ull
 
 #define A6_GVA_POOL		0x10000000ull
 #define A6_GVA_FB		0x20000000ull
+#define A6_GVA_PREEMPT		0x30000000ull	/* GPU-13: 10 MB below 1 GB for Ring 0/1 preemption records */
 #define A6_RING_SIZE		0x8000u
 #define A6_RING_DW		(A6_RING_SIZE / 4)
+#define A6_NRINGS		2u
+
+/* GPU-13: preemption record layout inside A6_GVA_PREEMPT (2 MB aligned, 5 x 2 MB L2 blocks = 10 MB) */
+#define A6_PREEMPT_POOL_SIZE	0x00a00000ull	/* 10 MB total (2 rings x 5 MB stride) */
+#define A6_PREEMPT_RING_STRIDE	0x00500000ull	/* 5 MB per ring: 4.25 MB priv rec + 256 KB non-priv */
+#define A6_PREEMPT_REC_SIZE	0x00440000u	/* 4352 KB (>= A650 4192 KB) */
+#define A6_PREEMPT_NP_OFF	0x00440000ull	/* non-priv save buffer offset within ring stride */
+#define A6_PREEMPT_NP_SIZE	0x00040000u	/* 256 KB (>= A6xx 192 KB user record) */
+#define A6_PREEMPT_RECORD_MAGIC	0xAE399D6Eu
+
+/* GPU-13: scratch offsets inside A6_OFF_SCRATCH (32 KB: 0x218000..0x220000) */
+#define A6_FENCE_OFF(r)		(4ull * ((r) & 1u))		/* +0x0000 Ring 0, +0x0004 Ring 1 */
+#define A6_RPTR_OFF(r)		(0x10ull + 4ull * ((r) & 1u))	/* +0x0010 Ring 0 shadow rptr, +0x0014 Ring 1 */
+#define A6_PREEMPT_CTR_OFF(r)	(0x40ull + 0x40ull * ((r) & 1u)) /* +0x0040 Ring 0, +0x0080 Ring 1 (64 B each) */
+#define A6_TS_OFF_R1		0x2000ull			/* +0x2000..0x3000 Ring 1 timestamp slots (256 x 16 B) */
+
+/* GPU-13: encode ring index in fence bit 31 (opaque uint32_t to all existing callers) */
+#define A6_FENCE_RING1		0x80000000u
+#define A6_FENCE_RING(f)	(((f) >> 31) & 1u)
+#define A6_FENCE_SEQ(f)		((f) & 0x7fffffffu)
+
+#define A6_PREEMPT_NONE		0u
+#define A6_PREEMPT_TRIGGERED	1u
 
 /*
  * Which Adreno this kernel drives: 640 (flame, SM8150), 618 (sunfish, SM7150, legacy GMU) or
@@ -77,18 +102,41 @@
 #define A6_CHIP_ID		0x06040001ull
 #endif
 
+struct a6_ring_state {
+	uint32_t wptr;			/* ring write pointer, dwords */
+	uint32_t fence;			/* last 31-bit fence seq submitted (1..0x7fffffff) */
+	uint64_t submits;		/* total submits queued on this ring */
+};
+
 struct a6_gpu {
 	uint64_t pool_pa;
+	uint64_t preempt_pa;		/* GPU-13: 10 MB 2MB-aligned preemption pool PA (0 = unavailable) */
 	int32_t gmu_smr, gmu_cb, gmu_smr4, gpu_smr, gpu_cb;
-	uint32_t wptr;			/* ring write pointer, dwords */
-	uint32_t fence;			/* last fence value submitted */
+	uint32_t wptr;			/* ring 0 write pointer mirror, dwords */
+	uint32_t fence;			/* ring 0 last fence value mirror */
 	uint32_t hfi_seq;
 	uint32_t pt_next;		/* next free table in the arena */
 	uint64_t pt_free_head;		/* GPU-36: freelist of reclaimed 4K L3 page tables (PA; 0 = empty) */
 	uint32_t pt_reclaimed;		/* GPU-36: count of reclaimed L3 page tables */
 	uint32_t perf_level;		/* GMU perf vote: 1 (257 MHz) .. 5 (585 MHz); 0 = 1 */
+	/* GPU-13: dual-ring & preemption state */
+	struct a6_ring_state rb[A6_NRINGS];
+	volatile uint32_t cur_ring;	/* active hardware ring (0 = high/backboardd, 1 = low/bg+apps) */
+	volatile uint32_t next_ring;	/* target ring while preempt_state == A6_PREEMPT_TRIGGERED */
+	volatile uint32_t preempt_state; /* A6_PREEMPT_NONE | A6_PREEMPT_TRIGGERED */
+	bool preempt_ready;		/* CP_SET_PSEUDO_REG succeeded and records mapped */
+	volatile uint64_t preempt_start_ts; /* CP_ALWAYS_ON ticks when switch was triggered */
+	volatile uint64_t preempt_to_r0;    /* switches Ring 1 -> Ring 0 (preemptions or idle switch) */
+	volatile uint64_t preempt_to_r0_busy; /* true preemptions while Ring 1 had work in flight */
+	volatile uint64_t preempt_to_r1;    /* switches Ring 0 -> Ring 1 */
+	volatile uint64_t preempt_sw_irqs;  /* CP_SW interrupts completed */
+	volatile uint64_t preempt_ticks_sum;
+	volatile uint64_t preempt_ticks_max;
+	volatile uint32_t preempt_errs;
+	volatile uint32_t preempt_last_err;
 };
 bool a6_rb_has_room(struct a6_gpu *g, uint32_t nibs);
+bool a6_rb_has_room_ring(struct a6_gpu *g, unsigned ring, uint32_t nibs);
 
 /* ---- environment ---- */
 uint32_t a6_rd(uint64_t pa);
@@ -139,6 +187,8 @@ uint32_t a6_submit_ib_async(struct a6_gpu *g, uint64_t iova, uint32_t dwords, un
 #define A6_SUBMIT_MAX	16
 #define A6_SUBMIT_MAX_HW	128	/* 1038: kern.sweet_gpu_ibmax up to this (ring: 27 + 4 x 128 = 539 of 8192 dwords) */
 extern unsigned a6_submit_max;		/* 1038: IBs one submit may carry (default A6_SUBMIT_MAX) */
+uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iova, const uint32_t *dwords, unsigned n,
+	unsigned timeout_ms, uint64_t wait_va, uint32_t wait_ref);	/* GPU-13 */
 uint32_t a6_submit_ibs_async_wait(struct a6_gpu *g, const uint64_t *iova, const uint32_t *dwords, unsigned n,
 	unsigned timeout_ms, uint64_t wait_va, uint32_t wait_ref);	/* 0989 */
 #define A6_SCAN_WORD_OFF	0x3000ull	/* 0989: in the scratch page: the direct scanout's latched frame */
@@ -149,17 +199,28 @@ uint32_t a6_submit_ibs_async(struct a6_gpu *g, const uint64_t *iova, const uint3
  * a6_irq_enable now); a6_submit_irq: the fence's CACHE_FLUSH_TS raises CP_CACHE_FLUSH_TS (CP_EVENT_WRITE IRQ bit).
  * a6_irq_ack: RBBM_INT_0_STATUS, cleared (the line is level: before the handler returns).
  */
+#define A6_INT_CP_SW			0x00000100u	/* a6xx.xml A6XX_RBBM_INT_0_MASK_CP_SW (GPU-13) */
 #define A6_INT_CP_RB_DONE_TS		0x00020000u	/* a6xx.xml A6XX_RBBM_INT_0_MASK */
 #define A6_INT_CP_CACHE_FLUSH_TS	0x00100000u
 extern uint32_t a6_irq_mask;
 extern int a6_submit_irq;
+extern int a6_preempt_mode;	/* GPU-13: 0=off (single-ring), 1=L0/yield, 2=L1+GMEM, 3=L2+GMEM, 4=L1 no-GMEM */
 extern int a6_hwcg;		/* GPU-39: Adreno 620 RBBM_CLOCK_CNTL* hardware clock gating (default 1) */
 extern int a6_cp_protect;	/* GPU-39: Adreno 650-family CP_PROTECT register access protection (default 1) */
 void a6_set_hwcg(bool on);
 void a6_set_cp_protect(bool on);
 void a6_irq_enable(uint32_t mask);
 uint32_t a6_irq_ack(void);
-/* Has the fence (from a6_submit_ib_async) landed? (wraparound-safe) */
+/* GPU-13: dual-ring preemption IRQ/kick hooks & per-ring fence helpers */
+void a6_preempt_irq_sw(struct a6_gpu *g);
+void a6_preempt_irq_ts(struct a6_gpu *g);
+void a6_preempt_kick(struct a6_gpu *g);
+uint32_t a6_ring_fence_read(const struct a6_gpu *g, unsigned ring);
+bool a6_ring_fence_done(const struct a6_gpu *g, unsigned ring, uint32_t seq);
+bool a6_all_fences_done(const struct a6_gpu *g);
+uint32_t a6_ring_rptr(const struct a6_gpu *g, unsigned ring);
+uint64_t a6_submit_time_ring(const struct a6_gpu *g, unsigned ring, uint32_t seq);
+/* Has the fence (from a6_submit_ib_async / a6_submit_ibs_ring) landed? (wraparound-safe, ring-tagged) */
 bool a6_fence_done(const struct a6_gpu *g, uint32_t fence);
 uint32_t a6_fence_read(const struct a6_gpu *g);
 /* After a6_recover: the fence memory to the last fence submitted (lost work counts as done) */
@@ -225,7 +286,9 @@ uint32_t a6_blit_ib(const struct a6_gpu *g, const struct a6_blit *b, uint32_t *d
 #define A6_CP_INDIRECT_BUFFER	0x3f
 #define A6_CP_EVENT_WRITE	0x46
 #define A6_CP_ME_INIT		0x48
+#define A6_CP_SET_PSEUDO_REG	0x56	/* GPU-13: preemption save/counter pseudo-registers */
 #define A6_CP_SET_SECURE_MODE	0x66
+#define A6_CP_CONTEXT_SWITCH_YIELD 0x6b	/* GPU-13: yield point for LEVEL=0 preemption */
 #define A6_CP_MEMCPY		0x75
 
 /* Register/state access for status and dumps */
