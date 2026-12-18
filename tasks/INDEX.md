@@ -11,7 +11,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [KRN-08](KRN-08.md) | Harden APFS R/W free-queue/clonefile safety and fix kernel locking, CLPC, UFS, and diagnostic races | unassigned | tier 1 of 4 | 5/5 (closes an APFS rootfs free-queue non-idempotency / EROFS-latch hazard, a `task_lock()` -> `vm_map_read_user()` deadlock, a panic-time UFS DMA race, and live KRN-07 CLPC / scheduler / sysctl races) / 3/5 | medium (1–2 `pa27 cycle` RAM boots, APFS write/clone churn stress test, `klog` / sysctl smoke checks, 5-min uptime watch) | no | nothing |
 | [GPU-19](GPU-19.md) | Fix dual-ring GPU/surface coherency, preemption races, and HakiosMetal compiler/GMEM/transport bugs | unassigned | tier 2 of 4 | 5/5 (fixes live dual-ring `cohWriteFence` corruption under default `a6_preempt_mode=2`, an unclocked GPU MMIO panic race in `sweet_gpu_preempt_stats`, and HakiosMetal compiler/transport/UBWC-GMEM bugs) / 3/5 | medium (1 `pa27 cycle` RAM boot for kernel GPU/surface fixes, `HakiosMetal.bundle` deploy, `IOSurfaceLock` + M2Scaler video playback check, UBWC-off `pa27 shot` visual check) | no | nothing |
 
-## todo (8)
+## todo (9)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -23,6 +23,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [USR-08](USR-08.md) | Deep analysis of SpringBoard stalls, hangs, CPU/GPU/I/O overhead, and IPC blockers | unassigned | tier 2 of 4 | 5/5 (SpringBoard is now the dominant remaining source of freezes, 60 s Control Center hangs, `app_rate` hitches, background I/O/CPU churn, and 50 ms GPU spikes across multiple subsystems) / 4/5 | heavy (`tsample` + `ipsw dyld a2s`, `/var/local/bin/oslog`, `pa27 trace --pace`, `sweet-cpu.py`, `hm-passes.py --proc SpringBoard`, Control Center / NC / Home / App-switcher repros) | yes (repro confirmation for Control Center 60 s freeze & hands-on smoothness/responsiveness check) | DSP-06, DSP-07 |
 | [USR-09](USR-09.md) | Harden setuid sweetctl and fix userland shim/daemon leaks and thread-safety races | unassigned | tier 2 of 4 | 4/5 (fixes a confirmed per-call non-ARC semaphore leak + race in `sweet_cb_barrier.c`, a startup NULL-deref window in `SweetFPS.m`, audio daemon lock-held blocking I/O & races, and setuid-root symlink/path-validation flaws in `sweetctl.c`) / 2/5 | light (userland-only builds and deploys via `pa27`; no kernel reboot required) | no | nothing |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
+| [GPU-21](GPU-21.md) | HakiosMetal/Mesa ABI hygiene, Turnip clock fix (M23), patch cleanup, and host test gaps | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (56)
 
