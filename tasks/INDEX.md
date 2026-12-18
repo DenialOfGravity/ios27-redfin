@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [KRN-07](KRN-07.md) | AMP scheduling on SM7250: __AMP__ + Edge scheduler with E (A55) / P (A76) clusters, plus a vsync-interrupt investigation | unassigned | tier 1 of 4 | 5/5 (the scheduler places every thread of every process by its QoS on the right core type, instead of the hand-tagged UI threads only; most of `sweet_ui_sched.c`'s binding/pull rules can then be retired) / 5/5 | heavy (iterative `pa27 cycle` RAM boots of scheduler changes, `transition-bench.py`, `pa27 trace --pace`, `sweet-cpu.py` placement, 10-min soaks) | no | nothing |
-
 ## todo (7)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -21,7 +15,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [USR-08](USR-08.md) | Deep analysis of SpringBoard stalls, hangs, CPU/GPU/I/O overhead, and IPC blockers | unassigned | tier 2 of 4 | 5/5 (SpringBoard is now the dominant remaining source of freezes, 60 s Control Center hangs, `app_rate` hitches, background I/O/CPU churn, and 50 ms GPU spikes across multiple subsystems) / 4/5 | heavy (`tsample` + `ipsw dyld a2s`, `/var/local/bin/oslog`, `pa27 trace --pace`, `sweet-cpu.py`, `hm-passes.py --proc SpringBoard`, Control Center / NC / Home / App-switcher repros) | yes (repro confirmation for Control Center 60 s freeze & hands-on smoothness/responsiveness check) | DSP-06, DSP-07 |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (55)
+## done (56)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -29,6 +23,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [FS-02](FS-02.md) | Migrate Pixel 5 iOS 27.3 rootfs / `/private/var` from HFS+ to in-kernel APFS (`FS-01`) | gemini | tier 1 of 4 | 5/5 (native APFS semantics for iOS 27.3 `containermanagerd`/`lsd`/`PosterBoard`/`usermanagerd`, drops HFS+ workarounds and `clonefile` errors) / 3/5 | medium (non-destructive image/volume test first, then owner-approved `sda20` cutover and live boot verification via `pa27`) | yes (explicit approval required before formatting or replacing the live `sda20` `ios27` partition; image-backed / RAM testing needs no approval) | FS-01, USR-03 |
 | [GPU-01](GPU-01.md) | Port Adreno 620 kernel GPU stack & update HakiosMetal for iOS 27 Liquid Glass | antigravity | tier 1 of 4 | 5/5 (hardware-accelerated Adreno 620 Metal & CoreAnimation Liquid Glass on iOS 27.3) / 5/5 | heavy (kernel GPU bring-up, `hakios-metal-probe`, `hmbench`, live `SpringBoard` Liquid Glass visual checks via `pa27`) | no (RAM-only boot + rootfs userland deployment via `pa27`) | DSP-01, USR-02 |
 | [KRN-03](KRN-03.md) | Enforce minimal Apple-file XNU diff hygiene and automated rebase audit | unassigned | tier 1 of 4 | 4/5 (keeps `xnu/src` cleanly rebaseable to future Apple XNU / iOS 28 releases) / 2/5 | none (desk-only tooling + git diff audit; light boot smoke test only if code is refactored) | no | KRN-01, KRN-02 |
+| [KRN-07](KRN-07.md) | AMP scheduling on SM7250: __AMP__ + Edge scheduler with E (A55) / P (A76) clusters, plus a vsync-interrupt investigation | unassigned | tier 1 of 4 | 5/5 (the scheduler places every thread of every process by its QoS on the right core type, instead of the hand-tagged UI threads only; most of `sweet_ui_sched.c`'s binding/pull rules can then be retired) / 5/5 | heavy (iterative `pa27 cycle` RAM boots of scheduler changes, `transition-bench.py`, `pa27 trace --pace`, `sweet-cpu.py` placement, 10-min soaks) | no | nothing |
 | [USB-01](USB-01.md) | USB-Ethernet gadget bulk-IN wedge: auto-recover in the kernel and find the root cause | USB-01/claude | tier 1 of 4 | 5/5 (every agent loses the phone several times a day; each loss costs an owner button press, and on a wedged link `pa27 to-fastboot` falls back to the Wi-Fi reboot, which stalls) / 3/5 | heavy (repeated large pulls to reproduce, kernel boots) | no (unless a test leaves the phone stuck: Power + Vol-) | nothing (Wi-Fi up helps: NET-02) |
 | [USR-03](USR-03.md) | Unblock SpringBoard past Apple logo (container perms, lsd/pkd/datamigrator, MobileGestalt, arm64e shims) | local | tier 1 of 4 | 5/5 (takes iOS 27.3 from Apple boot logo/spinner into interactive Lock Screen & Home Screen with live Metal UI) / 3/5 | medium (live `pa27` verification of `containermanagerd`/`lsd`/`pkd`/`datamigrator`/`SpringBoard` + OLED screenshots via `fb-shot.py`) | no (RAM-only boot + rootfs fixes via `pa27`) | DSP-01, GPU-01, USR-02 |
 | [USR-04](USR-04.md) | iOS 27.3 SpringBoard, Notification Centre, PosterBoard & First-Party App Stability | USR-04/gemini | tier 1 of 4 | 5/5 (turns bootable Lock Screen/Home Screen into a stable, usable daily-interactive iOS 27.3 UI with working apps & wallpapers) / 3/5 | heavy (live `pa27` crash capture, `pstack`/`oslog` inspection, touch/gesture tests, and OLED screenshot verification) | no (RAM-only boot + rootfs userland updates via `pa27`) | USR-03 |

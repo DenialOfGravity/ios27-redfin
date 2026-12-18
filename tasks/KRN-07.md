@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-07` (worktree `~/wt27/KRN-07`) |
 | Priority | tier 1 of 4 (owner: top priority, 2026-12-18) |
@@ -164,3 +164,4 @@ are not what limits this bench.
 **Options:** (a) merge AMP + CLPC as a structural base (background work kept off the A76s; the sweet_ui rules can
 then shrink) with no smoothness claim, after an owner hands-on; (b) keep it parked and put effort into backboardd
 composition cost and DSP-08 (CA phase-lock), which the stage data point at.
+- 2026-12-18 21:45 KRN-07/claude [r27-136 (DE49B736)]: merged: task/KRN-07 (31809a0) into main a7bec8d on the owner's decision (native Apple scheduling as the base). AMP Edge two psets + SweetCLPC placement default (kern.sweet_clpc 3), sweet_ui rules on ice (bigcore/rebal 0 at boot, code kept). r27-136 verified, 5+ min panic 0 / CRASH 0 / 8badf00d 0, Wi-Fi nettest OK, display + touch (bench) + AX 22 targets OK; transition-bench 21.8% hitch3+ (main SMP 22.9%): verified (userland), parity. Owner hands-on smoothness: not done. Follow-ups: FREQ needs the iOS 27 ops 6/7/8 0x60 struct decoded; DSP-08 (vsync); backboardd composition cost
