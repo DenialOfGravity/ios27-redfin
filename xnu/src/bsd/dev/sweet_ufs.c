@@ -63,6 +63,8 @@ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern int get_preemption_level(void);
 extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
 extern void thread_deallocate(thread_t);
+extern kern_return_t kernel_thread_start_priority(thread_continue_t, void *, integer_t, thread_t *);
+extern void thread_set_thread_name(thread_t, const char *);
 extern int hz;
 static void sweet_log_start(void);
 extern void sweet_sample_start(void);
@@ -2160,7 +2162,7 @@ sweet_ufs_xfer(uint64_t off, uint32_t count, caddr_t kaddr, bool rd, uint32_t *d
 }
 
 static void
-sweet_ufs_strategy(buf_t bp)
+sweet_ufs_serve(buf_t bp)
 {
 	int error = 0;
 	caddr_t vaddr = NULL;
@@ -2218,6 +2220,139 @@ done:
 	}
 	buf_biodone(bp);
 }
+
+/*
+ * (FS-04) Requests that do not wait (B_ASYNC: the cluster layer's read-ahead, async write-behind) are
+ * served by a driver thread of our own, so the thread that issued them goes on instead of spinning in
+ * ufs_scsi_once() for the whole transfer. Requests that wait are still served in the caller's thread.
+ * One worker: the controller has one slot (0) and one bounce buffer, both under sweet_ufs_lock, so a
+ * second worker would only queue on the mutex. Completion (buf_biodone) runs in the worker.
+ *
+ * kern.sweet_ufs_async (boot-arg ufsasync, default 1): 1 queue async reads, 2 queue async writes,
+ * 0 serve everything in the caller's thread as before. Runtime-settable: A/B inside one boot.
+ * boot-arg ufsasyncpri: the worker's priority (default 47, BASEPRI_FOREGROUND). Not kernel priority:
+ * the worker busy-spins on the controller (su.wait=0) and must not preempt UI threads for read-ahead;
+ * not much lower either: a UI thread that faults on a page being read ahead waits for the worker.
+ * A full queue serves the request inline.
+ */
+#define UFS_QUEUE       128
+static buf_t ufs_q[UFS_QUEUE];
+static uint64_t ufs_q_t0[UFS_QUEUE];            /* mach_absolute_time() when queued */
+static uint32_t ufs_q_head, ufs_q_tail;         /* (ufs_q_lock) */
+static LCK_MTX_DECLARE(ufs_q_lock, &sweet_ufs_grp);
+static int sweet_ufs_async = 1;
+static bool ufs_q_running;
+static struct {
+	uint64_t queued_rd, queued_wr, inline_full, served;
+	uint32_t deepest;
+	uint64_t wait_max_abs, wait_sum_abs;
+} ufs_qs;
+
+static void
+ufs_async_worker(__unused void *arg, __unused wait_result_t wr)
+{
+	thread_set_thread_name(current_thread(), "sweet_ufs_async");
+	for (;;) {
+		lck_mtx_lock(&ufs_q_lock);
+		while (ufs_q_head == ufs_q_tail) {
+			msleep(&ufs_q_head, &ufs_q_lock, PRIBIO, "ufsq", NULL);
+		}
+		uint32_t i = ufs_q_head++ % UFS_QUEUE;
+		buf_t bp = ufs_q[i];
+		uint64_t waited = mach_absolute_time() - ufs_q_t0[i];
+		ufs_qs.served++;
+		ufs_qs.wait_sum_abs += waited;
+		if (waited > ufs_qs.wait_max_abs) {
+			ufs_qs.wait_max_abs = waited;
+		}
+		lck_mtx_unlock(&ufs_q_lock);
+		sweet_ufs_serve(bp);
+	}
+}
+
+static void
+sweet_ufs_strategy(buf_t bp)
+{
+	int flags = buf_flags(bp);
+	int want = (flags & B_READ) ? 1 : 2;
+
+	if ((flags & B_ASYNC) && (sweet_ufs_async & want) && ufs_q_running) {
+		bool queued = false;
+		lck_mtx_lock(&ufs_q_lock);
+		uint32_t depth = ufs_q_tail - ufs_q_head;
+		if (depth < UFS_QUEUE) {
+			uint32_t i = ufs_q_tail++ % UFS_QUEUE;
+			ufs_q[i] = bp;
+			ufs_q_t0[i] = mach_absolute_time();
+			if (want == 1) {
+				ufs_qs.queued_rd++;
+			} else {
+				ufs_qs.queued_wr++;
+			}
+			if (depth + 1 > ufs_qs.deepest) {
+				ufs_qs.deepest = depth + 1;
+			}
+			queued = true;
+			wakeup_one((caddr_t)&ufs_q_head);
+		} else {
+			ufs_qs.inline_full++;
+		}
+		lck_mtx_unlock(&ufs_q_lock);
+		if (queued) {
+			return;
+		}
+	}
+	sweet_ufs_serve(bp);
+}
+
+static void
+ufs_async_start(void)
+{
+	uint32_t on = 1, pri = 47;     /* BASEPRI_FOREGROUND (osfmk/kern/sched.h, not exported to BSD) */
+	thread_t thread;
+
+	if (PE_parse_boot_argn("ufsasync", &on, sizeof(on))) {
+		sweet_ufs_async = (int)(on & 3);
+	}
+	PE_parse_boot_argn("ufsasyncpri", &pri, sizeof(pri));
+	if (pri < 4 || pri > 81) {      /* MAXPRI_THROTTLE .. BASEPRI_KERNEL */
+		pri = 47;
+	}
+	if (kernel_thread_start_priority(ufs_async_worker, NULL, (integer_t)pri, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+		ufs_q_running = true;
+	} else {
+		printf("SWEET UFS: no async worker thread: every request served inline\n");
+	}
+	printf("SWEET UFS: async worker %s, kern.sweet_ufs_async=%d, priority %u\n",
+	    ufs_q_running ? "on" : "off", sweet_ufs_async, pri);
+}
+
+SYSCTL_INT(_kern, OID_AUTO, sweet_ufs_async, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ufs_async, 0,
+    "FS-04: B_ASYNC requests served by the driver worker: 1 reads, 2 writes, 0 none");
+
+static int
+sysctl_sweet_ufs_async_stats SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char s[256];
+	uint64_t max_ns, sum_ns;
+
+	lck_mtx_lock(&ufs_q_lock);
+	uint32_t depth = ufs_q_tail - ufs_q_head;
+	absolutetime_to_nanoseconds(ufs_qs.wait_max_abs, &max_ns);
+	absolutetime_to_nanoseconds(ufs_qs.wait_sum_abs, &sum_ns);
+	int n = snprintf(s, sizeof(s),
+	    "mode %d worker %d queued_rd %llu queued_wr %llu served %llu inline_full %llu depth %u deepest %u "
+	    "wait_avg_us %llu wait_max_us %llu",
+	    sweet_ufs_async, ufs_q_running, ufs_qs.queued_rd, ufs_qs.queued_wr, ufs_qs.served,
+	    ufs_qs.inline_full, depth, ufs_qs.deepest,
+	    ufs_qs.served ? sum_ns / ufs_qs.served / 1000 : 0, max_ns / 1000);
+	lck_mtx_unlock(&ufs_q_lock);
+	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_async_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_ufs_async_stats, "A", "FS-04: async worker counters");
 
 static int
 sweet_ufs_ioctl(__unused dev_t dev, u_long cmd, caddr_t data, __unused int flag,
@@ -2475,6 +2610,7 @@ sweet_ufs_init(void)
 	/* Only now, with the partition bounds known, can writes be allowed. */
 	su.writable = (rw != 0);
 	su.ready = true;
+	ufs_async_start();
 	printf("SWEET UFS: \"%s\" on LUN %u: first block 0x%llx, %llu MiB, %s, DMA at 0x%llx\n",
 	    want, su.lun, su.first_block, su.nblocks * UFS_BLOCK >> 20,
 	    su.writable ? "read-write" : "read-only", su.dma_pa);
