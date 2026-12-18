@@ -637,6 +637,7 @@ static uint64_t sweet_virq_ch_t, sweet_virq_chords;
 static uint32_t sweet_virq_ch_fc;
 static bool sweet_virq_in_irq;
 extern "C" uint32_t sweet_vsync_irq;
+extern "C" uint32_t sweet_frame_info;      /* DSP-08 step 5 */
 
 static AppleCLCD *sweet_fb_instance;    /* 0943: for the poke commands (p fc, p hz) */
 static volatile bool sweet_scan_auto_armed;     /* 1046: sweetscanout=2 (default): direct on at the first slot swap */
