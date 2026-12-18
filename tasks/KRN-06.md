@@ -44,3 +44,4 @@ Audit synchronization and pthread/workqueue ABIs between `xnu-12377.121.6` (`swe
 - `xnu-13432.62.1` requires structural `struct kqworkloop` / `struct turnstile` layout changes that exceed `xnu-diff-audit.py` single-file budgets without extracting into a `sweet_*` helper.
 
 ## Result log
+- 2026-12-18 16:24 KRN-06/gemini [r27-120 (98544062)]: Read learnings: userland L1..L13. Surveyed HakiOS (hakios-xnu-kernel) & Relish (relish-xnu-sm8150): both also run xnu-12377.121.6 + libpthread-514.100.2. HakiOS already solved EVFILT_WORKLOOP 0x200 as NOTE_WL_DISCOVER_HINT + kqwl_owner_hint (0006-bsd-process.patch), plus work_interval_ctl ops 6/7/8 (0004-mach.patch); Relish has work_interval_ctl op 6, _posix_spawnattr sec_flags=0 remap, and 5 new syscalls (pipe2/fchflagsat/getumask/fsctlat/guarded_ftruncate_np) but not 0x200. Next: disassemble xnu-13432.62.1 kernelcache to verify exact semantics of 0x200, ulock, workq/pthread, work_interval, and syscalls.
