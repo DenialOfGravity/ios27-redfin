@@ -38,6 +38,39 @@ TOOLS_HOME = os.path.expanduser('~/redfin-build/tools')
 CLONES = {'mkbootimg': 'https://github.com/LineageOS/android_system_tools_mkbootimg',
           'avb': 'https://github.com/LineageOS/android_external_avb'}
 NAME_RX = re.compile(r'^[a-z][0-9a-z]*(-[0-9a-z]+)*$')
+
+RTC_SET_RX = re.compile(rb'SWEET RTC: time set to (\d+) \(RTC (\d+), offset (-?\d+)\)')
+
+
+def rtc_offset():
+    """(DSP-05) the PM8150 RTC -> Unix time offset (boot-arg sweetrtcoff) last seen in a klog, and where.
+    The RTC is read-only and counts from its last reset, so without sweetrtcoff every boot starts in January 1970
+    until timed sets the clock (~5-10 min later; SweetPlatformExpert::setGMTTimeOfDay logs the offset each time).
+    That 56-year jump lands in the middle of launchd/dasd/locationd start-up. MKIMAGE_RTCOFF=0 turns it off,
+    MKIMAGE_RTCOFF=N forces N."""
+    env = os.environ.get('MKIMAGE_RTCOFF', '').strip()
+    if env == '0':
+        return None, 'MKIMAGE_RTCOFF=0'
+    if env:
+        return int(env), 'MKIMAGE_RTCOFF'
+    logs = os.path.join(P, 'logs')
+    cands = [os.path.join(logs, 'mon', f) for f in os.listdir(os.path.join(logs, 'mon'))
+             if f.startswith('klog-')] if os.path.isdir(os.path.join(logs, 'mon')) else []
+    cands += [os.path.join(logs, f) for f in os.listdir(logs) if f.endswith('-klog.txt') or f == 'klog.txt'] \
+        if os.path.isdir(logs) else []
+    for f in sorted(cands, key=os.path.getmtime, reverse=True)[:12]:
+        try:
+            with open(f, 'rb') as fh:
+                fh.seek(max(0, os.path.getsize(f) - (64 << 20)))
+                hits = RTC_SET_RX.findall(fh.read())
+        except OSError:
+            continue
+        if hits:
+            off = int(hits[-1][2])
+            if off > 1_600_000_000:   # an offset that puts RTC 0 after 2020: a real network time, not a test value
+                return off, os.path.relpath(f, P)
+    return None, 'no SWEET RTC: time set to line in the newest klogs'
+
 CMDLINE_OFF, BOOT_LINE_LENGTH = 0x48, 608
 RAMLOG_OFF = CMDLINE_OFF + BOOT_LINE_LENGTH - 16
 
@@ -243,6 +276,10 @@ def main():
             cl = open(resolve_in_p(clfile), encoding='utf-8').read().strip().splitlines()[0].strip()
         else:
             cl = bcl
+        rtcoff, rtc_src = rtc_offset()
+        if rtcoff is not None:
+            cl = ' '.join([w for w in cl.split() if not w.startswith('sweetrtcoff=')] + [f'sweetrtcoff={rtcoff}'])
+        rtc_note = f'sweetrtcoff    {rtcoff} (from {rtc_src})' if rtcoff is not None else f'sweetrtcoff    none ({rtc_src})'
         if len(cl.encode()) >= BOOT_LINE_LENGTH - 16:
             die(f'cmdline {len(cl.encode())} bytes: at most {BOOT_LINE_LENGTH - 17}')
         # --- payload (nm stub: ramlog VAs 0, as in r47a)
@@ -316,6 +353,7 @@ base           {base} (redfin-{base}.img sha256 {bsha}): boot header, shim, ADT 
 kernel         {os.path.relpath(kdir, P)}/kernel.development.sweet  sha256 {ksha}
 {train_note}KLOG_PA        {klog}
 {adt_note}
+{rtc_note}
 compiler       {open(os.path.join(kdir, 'COMPILER.txt')).read().strip()}
 {('build          ' + build.replace(chr(10), chr(10) + '               ')) if build else ''}
 cmdline        {name}.cmdline ({len(cl)} bytes){' (differs from the base)' if cl != bcl else ' (= base)'}

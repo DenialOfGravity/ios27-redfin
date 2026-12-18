@@ -42,7 +42,7 @@ DEFAULT_TOP_N = 15
 TOPICS: List[Tuple[str, str, int]] = [
     ("build", "Build system, file lists, config, host/toolchain portability", 1),
     ("arm64-platform", "ARM64/SM7250 bring-up, pexpert, pmap, traps, serial/fbcon", 2),
-    ("iokit-hooks", "IOKit core matching, init, and platform driver hooks", 3),
+    ("iokit-hooks", "IOKit core matching, init, platform driver hooks, and the libkern C++ (OSKext) runtime", 3),
     ("crypto", "In-kernel BearSSL/PRNG fallback for corecrypto and prng_random", 4),
     ("mach", "Mach IPC, kernel debug, and printf hooks", 5),
     ("vm-shared-region", "Shared cache, dyld pager, and non-PAC arm64e VM fixups", 6),
@@ -88,6 +88,7 @@ TOPIC_RULES: List[Tuple[str, List[str]]] = [
     ]),
     ("iokit-hooks", [
         "iokit/*",
+        "libkern/c++/*",   # OSKext / OSObject: the kext and IOKit C++ runtime (DSP-05)
     ]),
     ("mach", [
         "osfmk/ipc/*",
