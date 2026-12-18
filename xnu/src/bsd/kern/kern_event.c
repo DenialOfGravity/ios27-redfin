@@ -2056,6 +2056,85 @@ filt_wlupdate_inheritor(struct kqworkloop *kqwl, struct turnstile *ts,
 #define FILT_WLTOUCH  1
 #define FILT_WLDROP   2
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+#define SWEET_WL_HINT_MAX_PROCS 64
+struct sweet_wl_hint_slot {
+	char comm[17];
+	_Atomic uint32_t attach_total;
+	_Atomic uint32_t attach_boosted;
+	_Atomic uint32_t attach_busy;
+	_Atomic uint32_t attach_estale;
+	_Atomic uint32_t touch_total;
+};
+static struct sweet_wl_hint_slot sweet_wl_hint_slots[SWEET_WL_HINT_MAX_PROCS];
+static _Atomic uint32_t sweet_wl_hint_nprocs;
+static _Atomic uint32_t sweet_wl_hint_overflow;
+
+static struct sweet_wl_hint_slot *
+sweet_wl_hint_slot_for(struct proc *p)
+{
+	char comm[17];
+	if (p == NULL) {
+		strlcpy(comm, "?", sizeof(comm));
+	} else {
+		proc_name(proc_pid(p), comm, sizeof(comm));
+		if (comm[0] == '\0') {
+			strlcpy(comm, "?", sizeof(comm));
+		}
+	}
+	uint32_t n = os_atomic_load(&sweet_wl_hint_nprocs, acquire);
+	if (n > SWEET_WL_HINT_MAX_PROCS) {
+		n = SWEET_WL_HINT_MAX_PROCS;
+	}
+	for (uint32_t i = 0; i < n; i++) {
+		if (strncmp(sweet_wl_hint_slots[i].comm, comm, sizeof(comm)) == 0) {
+			return &sweet_wl_hint_slots[i];
+		}
+	}
+	for (;;) {
+		uint32_t cur = os_atomic_load(&sweet_wl_hint_nprocs, acquire);
+		if (cur >= SWEET_WL_HINT_MAX_PROCS) {
+			os_atomic_inc(&sweet_wl_hint_overflow, relaxed);
+			return NULL;
+		}
+		if (os_atomic_cmpxchg(&sweet_wl_hint_nprocs, cur, cur + 1, acq_rel)) {
+			strlcpy(sweet_wl_hint_slots[cur].comm, comm, sizeof(sweet_wl_hint_slots[cur].comm));
+			return &sweet_wl_hint_slots[cur];
+		}
+	}
+}
+
+static int
+sysctl_sweet_wl_hint_stats SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char buf[2048];
+	size_t off = 0;
+	uint32_t n = os_atomic_load(&sweet_wl_hint_nprocs, acquire);
+	if (n > SWEET_WL_HINT_MAX_PROCS) {
+		n = SWEET_WL_HINT_MAX_PROCS;
+	}
+	off += (size_t)scnprintf(buf + off, sizeof(buf) - off,
+	    "procs=%u overflow=%u\n", n, os_atomic_load(&sweet_wl_hint_overflow, relaxed));
+	for (uint32_t i = 0; i < n && off + 64 < sizeof(buf); i++) {
+		struct sweet_wl_hint_slot *s = &sweet_wl_hint_slots[i];
+		off += (size_t)scnprintf(buf + off, sizeof(buf) - off,
+		    "%-16s att=%u boost=%u busy=%u stale=%u touch=%u\n",
+		    s->comm,
+		    os_atomic_load(&s->attach_total, relaxed),
+		    os_atomic_load(&s->attach_boosted, relaxed),
+		    os_atomic_load(&s->attach_busy, relaxed),
+		    os_atomic_load(&s->attach_estale, relaxed),
+		    os_atomic_load(&s->touch_total, relaxed));
+	}
+	return SYSCTL_OUT(req, buf, off + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_wl_hint_stats,
+    CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_wl_hint_stats, "A",
+    "KRN-06 temporary per-process EVFILT_WORKLOOP 0x200 hint stats");
+#endif
+
 __result_use_check
 static int
 filt_wlupdate(struct kqworkloop *kqwl, struct knote *kn,
@@ -2074,6 +2153,12 @@ filt_wlupdate(struct kqworkloop *kqwl, struct knote *kn,
 	struct turnstile *ts = TURNSTILE_NULL;
 
 	if (op == FILT_WLTOUCH && (kev->fflags & NOTE_WL_DISCOVER_HINT)) {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		struct sweet_wl_hint_slot *hs = sweet_wl_hint_slot_for(kqwl->kqwl_p);
+		if (hs) {
+			os_atomic_inc(&hs->touch_total, relaxed);
+		}
+#endif
 		return EKNOTE_HINT_DONE;
 	}
 
@@ -2162,10 +2247,24 @@ again:
 	 * workloop has neither an owner nor a bound servicer; never clobber an
 	 * existing owner or servicer, and leave cur_owner's ref intact.
 	 */
-	if ((kev->fflags & NOTE_WL_DISCOVER_HINT) &&
-	    (cur_owner != THREAD_NULL || kqr_thread(kqr) != THREAD_NULL || new_owner == THREAD_NULL)) {
-		new_owner = cur_owner;
-		goto out;
+	if (kev->fflags & NOTE_WL_DISCOVER_HINT) {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		struct sweet_wl_hint_slot *hs = sweet_wl_hint_slot_for(kqwl->kqwl_p);
+		if (hs) {
+			os_atomic_inc(&hs->attach_total, relaxed);
+			if (error == ESTALE) {
+				os_atomic_inc(&hs->attach_estale, relaxed);
+			} else if (cur_owner != THREAD_NULL || kqr_thread(kqr) != THREAD_NULL || new_owner == THREAD_NULL) {
+				os_atomic_inc(&hs->attach_busy, relaxed);
+			} else {
+				os_atomic_inc(&hs->attach_boosted, relaxed);
+			}
+		}
+#endif
+		if (cur_owner != THREAD_NULL || kqr_thread(kqr) != THREAD_NULL || new_owner == THREAD_NULL) {
+			new_owner = cur_owner;
+			goto out;
+		}
 	}
 
 	if (error == 0) {
