@@ -78,3 +78,33 @@ baseline (r27-136: hitch3+ 21.8%, touch-active 4+v 5.7%).
 
 ## Result log
 - 2026-12-18 22:15 GPU-18/claude [r27-136 (DE49B736)]: step 1 measured on r27-136 (verified userland, trace + tsample): bb CPU start->submit 5.5/12.3 ms (the 8.5 ms stage was a sweet-trace pairing artefact, fixed + merged main b3c54fa); touch frames: GPU-only over 17%, both 22%, CPU-only 3.7% -> backboardd CPU is not the hitch lever; GPU time and CA tick (DSP-08) are. Read: hmetal L1-27, perf L30-33, display L10-11, tooling L24-25, surface L1-2, ios16/gpu L27/29/33. Next: owner decides re-scope (GPU per-frame time or DSP-08 first)
+
+
+### 2026-12-18 GPU-18/claude: step 1 (measure) done: the brief's premise does not hold
+
+Learnings read: hmetal L1-L27, perf L30-L33, display L10-L11, tooling L24-L25, surface L1-L2, ios16/gpu L27/L29/L33,
+ios16/hmetal L3/L6/L7.
+
+- **The 8.5 ms "bb wake -> GPU submit" was a measurement artefact** of `sweet-trace.py`'s stage table: it took the display
+  thread's first wake after the previous SwapEnd (it wakes ~4x per frame), not the frame's start. Measured from CA's own
+  `render_for_time` (kdebug CA 0x003) on r27-136 (`pa27 trace gpu18-r136-base`, verified (userland) trace data):
+  start -> submit **median 5.5 ms, p90 12.3**; display thread on CPU 4.2 / 8.9; hakios.metal.defer thread 2.4 / 6.4;
+  GPU (submit -> fence) 6.9 / 15.0. Fixed in `sweet-trace.py` (46b9bdf, merged into main b3c54fa): with the fix
+  "bb wake -> GPU submit" is the largest gap in 58 of 1202 frames (was 329); "app->bb msg -> bb wake" (CA's
+  free-running tick, DSP-08) is now the largest, 341x.
+- **Touch-active frames (456):** 58% fit one vsync on both CPU and GPU; 17% only the GPU is over 11.1 ms; 22% both;
+  **3.7% only the CPU**. Cutting backboardd CPU alone moves at most ~4% of frames; the GPU side moves 17% on its own.
+  Late (>=3 vsync) frames are mostly frames not started in the gap: light content ticking at a steady 33.4 ms
+  (CA running at 30 Hz) and GPU-heavy frames (GPU 11-25 ms). CPU and GPU are pipelined (204 of 242 heavy frames start
+  before the previous frame's GPU is done), so it is not a serialization problem.
+- **Where the CPU goes** (tsample, symbolicated: `tools/agent/prof/tsample-sym.py`; hmetal L28): display thread CA
+  54% (Apple), HakiosMetal 16%, waiting for the defer thread in `commitAndWaitUntilSubmitted` 12%, malloc xzone
+  `madvise` 8%, CA swap wait 6%. Defer thread busy time ~70% PM4 draw recording, ~9% `madvise`. HakiosMetal-side
+  cuts exist (draw recording, per-frame BO map/unmap churn, madvise-heavy vector frees) but each is a fraction of a
+  ~5 ms frame.
+- Side finding (perf L35; frame split: perf L34): under `tb24=1` every userspace `mach_absolute_time` / `clock_gettime` is a kernel trap
+  (USER_TIMEBASE_NONE), system-wide.
+
+Stopped at the brief's "stop and report": the lever for hitches is GPU time per frame and CA's tick timing (DSP-08),
+not backboardd CPU. Waiting on the owner's call on re-scoping. No phone state changed (lease released, state diff
+clean, no temp overrides).
