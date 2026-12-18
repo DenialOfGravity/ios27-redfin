@@ -5,32 +5,37 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/TEL-04` (worktree `~/wt27/TEL-04`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task TEL-04` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/TEL-04` in `xnu/src` |
+| Priority | tier 3 of 4 |
+| Value / complexity | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 |
+| Phone use | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) |
+| Owner needed | optional (outdoor sky-view check if indoor signal is too weak) |
+| Depends on | USR-07 |
+| Related | USR-07, TEL-01, TEL-02 |
+| Learnings | `userland`, `cellular` |
+| Visual check | no |
+| Kernel changes | commits on `task/TEL-04` in `xnu/src` (`bsd/dev/sweet_loc.c`, `bsd/dev/sweet_abp.c`, `iokit/KernelConfigTables.cpp`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+After `USR-07`, `locationd` survives cold boot cleanly without `SIGBUS` or `libARI` 99% CPU spins because `sweet_abp.c` patches `isIceModem` (`sub_1001882e8`) -> `0`, routing `locationd`'s GNSS factory (`sub_1017b2808`, `userland L11`/`L12`) away from `CLGnssAriDevice` to `CLGnssUnknownDevice`. That gives working Wi-Fi-based location (time zone, Weather/Maps coarse fix), but hardware GPS/GNSS via SM7250 MPSS `QMI_LOC` (`svc 0x10`) is unused because `locationd` on D421AP only instantiates `CLGnssQmiDevice` when its Baseband/GNSS device-type check selects the Qualcomm QMI path and the matching IOKit/devfs QMI location transport (`sweet_loc.c` from iOS 16 redfin) is exposed.
 
 ## Goal
 
+Port/enable the SM7250 `QMI_LOC` kernel bridge (`sweet_loc.c`) on iOS 27.3 and wire `locationd`'s GNSS factory (`0x1017b2808`) to `CLGnssQmiDevice` so CoreLocation receives live satellite fixes without disturbing `CommCenter` cellular service.
+
 ## Steps
 
-1. 
+1. Reverse `CLGnssQmiDevice` initialization and `sub_1017b2808` in iOS 27.3 `/usr/libexec/locationd` (`userland L11`) to identify the exact IOKit service / `/dev` node / XPC or QMI client transport it opens on iOS 27.3 and compare against iOS 16 `sweet_loc.c` (`ios16/cellular`).
+2. Bring up `sweet_loc.c` (QRTR `QMI_LOC` service `0x10`) and any `sweet_abp.c` selector patch needed for `locationd` to choose `CLGnssQmiDevice` cleanly (gated by a sysctl/boot-arg so fallback to `CLGnssUnknownDevice` stays trivial).
+3. Boot via `pa27 cycle` and verify `QMI_LOC` session start, NMEA/PVT position reports, `locationd` idle CPU (<5%), and untouched `CommCenter` cellular registration/data.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- **verified (driver):** `QMI_LOC` (`0x10`) client registers cleanly and streams GNSS position/SV indications without QRTR port leaks.
+- **verified (userland):** `locationd` instantiates `CLGnssQmiDevice`, stays <5% CPU at idle, answers CoreLocation/Maps with satellite fixes when sky view is available, and cellular + Wi-Fi remain healthy.
 
 ## Stop and report if
 
-## Result log
+- Enabling `CLGnssQmiDevice` requires `CommCenter` radio-selection changes that risk breaking cellular (`cellular L4`/`L5`/`L8`).
 
+## Result log

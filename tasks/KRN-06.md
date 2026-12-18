@@ -5,32 +5,42 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/KRN-06` (worktree `~/wt27/KRN-06`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Priority | tier 2 of 4 |
+| Value / complexity | 5/5 (prevents subtle synchronization corruption, daemon crashes, and UI hitches caused by Darwin 25 kernel vs iOS 27.3 userland flag/struct skew) / 3/5 |
+| Phone use | light (1 boot with per-process `0x200` / skew counters + klog/sysctl readout; mostly host RE) |
 | Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task KRN-06` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/KRN-06` in `xnu/src` |
+| Depends on | USR-07 |
+| Related | USR-07, DSP-05, DSP-06, KRN-03 |
+| Learnings | `userland`, `perf` |
+| Visual check | no |
+| Kernel changes | commits on `task/KRN-06` in `xnu/src` (`bsd/kern/kern_event.c`, `bsd/kern/sys_ulock.c`, `bsd/pthread/*`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+`ios27-redfin` runs open-source `xnu-12377.121.6` (macOS 26.0 / Darwin 25) beneath iOS 27.3 (`24C69`) userland, which shipped against `xnu-13432.62.1` (`~/redfin-work/ipsw-27.3/24C69__iPhone12,3/kernelcache.release.iPhone12,3_5`).
+
+In `USR-07`, `locationd`'s deterministic first-boot `SIGBUS`/`SIGSEGV` turned out to be an undocumented `EVFILT_WORKLOOP` `fflags` modifier bit (`0x00000200`, passed as `0x388 = 0x200 | NOTE_WL_IGNORE_ESTALE | NOTE_WL_DISCOVER_OWNER | NOTE_WL_SYNC_WAKE` at `libdispatch.dylib` `__dispatch_event_loop_wait_for_ownership+0x234`) used when contending on a nested serial lane targeting a workloop. `xnu-12377` ignored `0x200` and treated `0x388` as a parent-workloop `NOTE_WL_SYNC_WAKE`, waking nested `dispatch_sync` waiters before ownership handoff and corrupting stack `dispatch_sync_context_s` entries.
+
+`USR-07` landed a safe compatibility guard (`SWEET_NOTE_WL_INNER_OWNER` in `kern_event.c`), and also noted that iOS 27.3 `libsystem_pthread` passes a `0x3c`-byte `_pthread_registration_data` (`+0x38 = 0x780`) to `_bsdthread_register` where `sweet_libpthread` (`libpthread-514.100.2`) consumes `0x38` bytes. Other kevent/workloop/ulock/workq/pthread flags or turnstile inheritor rules added between `xnu-12377` and `xnu-13432` could affect any multi-queue iOS 27 daemon (including SpringBoard hitches tracked in `DSP-06`).
 
 ## Goal
 
+Audit synchronization and pthread/workqueue ABIs between `xnu-12377.121.6` (`sweet_libpthread` `514.100.2`) and the shipped iOS 27.3 kernelcache (`xnu-13432.62.1`), confirm exact `EVFILT_WORKLOOP` `0x200` turnstile/inheritor semantics, measure per-process `0x200` usage live, patch any remaining ABI skews, and prepare for rebasing onto `xnu-13432` once Apple publishes source.
+
 ## Steps
 
-1. 
+1. Disassemble `filt_wlattach` / `filt_wltouch` / `filt_wlupdate` / `filt_wlvalidate_kev_flags`, `kevent_id` / `kevent_qos`, `sys_ulock_wait2` / `ulock_wake`, `workq_kernreturn` / `bsdthread_ctl` / `_bsdthread_register` in `~/redfin-work/ipsw-27.3/24C69__iPhone12,3/kernelcache.release.iPhone12,3_5` (`xnu-13432.62.1`) and diff their flag masks, struct sizes, and turnstile inheritor behavior against `xnu-12377.121.6` and `sweet_libpthread`.
+2. Add a temporary per-process `EVFILT_WORKLOOP` `0x200` counter sysctl on a test boot to quantify which iOS 27 processes hit nested workloop sync contention (checking `SpringBoard`, `backboardd`, `coreduetd`, `locationd`, `CommCenter` for links to `DSP-06`), then drop the counter.
+3. Update `SWEET_NOTE_WL_INNER_OWNER` (e.g., transient turnstile inheritor push if `xnu-13432` tracks one) and land `SWEET`-guarded compatibility shims for any other `xnu-13432` flags/fields uncovered in step 1, keeping `tools/xnu-diff-audit.py --check` clean.
+4. Document the `xnu-12377` -> `xnu-13432` delta table so the port can rebase cleanly onto `xnu-13432` when Apple releases its open-source tarball.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- **verified (driver):** Full `xnu-12377` vs `xnu-13432.62.1` ABI audit recorded in learnings (`kevent`/`EVFILT_WORKLOOP`/`ulock`/`workq`/`pthread`), per-process `0x200` usage measured and temporary counter dropped, and `tools/xnu-diff-audit.py --check` passes.
+- **verified (userland):** Any compatibility shims booted and verified over >=5 min uptime with zero panics, zero new `EXIT` signals, and `SpringBoard` / `locationd` / `CommCenter` healthy.
 
 ## Stop and report if
 
-## Result log
+- `xnu-13432.62.1` requires structural `struct kqworkloop` / `struct turnstile` layout changes that exceed `xnu-diff-audit.py` single-file budgets without extracting into a `sweet_*` helper.
 
+## Result log
