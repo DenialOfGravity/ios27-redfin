@@ -2487,3 +2487,102 @@ TEST(gpu11_promote_8bit_scratch_eliminates_spills) {
         if (off != nullptr) CHECK(on->words != off->words);
     }
 }
+
+// (GPU-19) sinkFbReadPastDiscard() must reject derivative ALU ops (fddx/fddy/_fine/_coarse) consuming an fbRead.
+TEST(gpu19_fbread_sink_rejects_derivative_alu) {
+    if (!hasCompiler()) {
+        std::printf("       (no compiler in this build: derivative fbRead sink check did not run)\n");
+        return;
+    }
+    struct EnvGuard {
+        std::string prev;
+        bool had = false;
+        EnvGuard() {
+            if (const char* e = getenv("HM_FBREAD_SINK"); e != nullptr) { had = true; prev = e; }
+        }
+        ~EnvGuard() {
+            if (had) setenv("HM_FBREAD_SINK", prev.c_str(), 1);
+            else unsetenv("HM_FBREAD_SINK");
+        }
+    } guard;
+
+    const char* ll =
+        "source_filename = \"fb_deriv_discard\"\n"
+        "target datalayout = \"e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v24:32:32-v32:32:32-v48:64:64-v64:64:64-v96:128:128-v128:128:128-v192:256:256-v256:256:256-v512:512:512-v1024:1024:1024-n8:16:32\"\n"
+        "target triple = \"air64-apple-ios16.5.0\"\n"
+        "declare float @air.dfdx.f32(float)\n"
+        "declare float @air.dfdy.f32(float)\n"
+        "declare void @air.discard_fragment()\n"
+        "define <4 x float> @fb_deriv_discard(<4 x float> %c, <4 x float> %pos) local_unnamed_addr {\n"
+        "entry:\n"
+        "  %x = extractelement <4 x float> %c, i32 0\n"
+        "  %y = extractelement <4 x float> %c, i32 1\n"
+        "  %dx = tail call float @air.dfdx.f32(float %x)\n"
+        "  %dy = tail call float @air.dfdy.f32(float %y)\n"
+        "  %px = extractelement <4 x float> %pos, i32 0\n"
+        "  %cmp = fcmp olt float %px, 0.5\n"
+        "  br i1 %cmp, label %kill, label %keep\n"
+        "kill:\n"
+        "  tail call void @air.discard_fragment()\n"
+        "  br label %keep\n"
+        "keep:\n"
+        "  %o0 = insertelement <4 x float> %c, float %dx, i32 0\n"
+        "  %o1 = insertelement <4 x float> %o0, float %dy, i32 1\n"
+        "  ret <4 x float> %o1\n"
+        "}\n"
+        "!air.version = !{!0}\n"
+        "!air.language_version = !{!1}\n"
+        "!air.fragment = !{!2}\n"
+        "!0 = !{i32 2, i32 5, i32 0}\n"
+        "!1 = !{!\"Metal\", i32 3, i32 0, i32 0}\n"
+        "!2 = !{ptr @fb_deriv_discard, !3, !5}\n"
+        "!3 = !{!4}\n"
+        "!4 = !{!\"air.render_target\", i32 0, i32 0, !\"air.arg_type_name\", !\"float4\"}\n"
+        "!5 = !{!6, !7}\n"
+        "!6 = !{i32 0, !\"air.render_target\", i32 0, !\"air.arg_type_name\", !\"float4\", !\"air.arg_name\", !\"c\"}\n"
+        "!7 = !{i32 1, !\"air.position\", !\"air.arg_type_name\", !\"float4\", !\"air.arg_name\", !\"pos\"}\n";
+
+    const char* llPath = "/tmp/gpu19_fb_deriv_discard.ll";
+    const char* bcPath = "/tmp/gpu19_fb_deriv_discard.bc";
+    FILE* f = std::fopen(llPath, "wb");
+    if (f == nullptr) { CHECK(false); return; }
+    std::fwrite(ll, 1, std::strlen(ll), f);
+    std::fclose(f);
+    char cmd[256];
+    std::snprintf(cmd, sizeof cmd, "llvm-as %s -o %s", llPath, bcPath);
+    if (std::system(cmd) != 0) {
+        std::remove(llPath);
+        std::remove(bcPath);
+        std::printf("       (llvm-as unavailable: derivative fbRead sink check did not run)\n");
+        return;
+    }
+    std::vector<uint8_t> bc;
+    if (FILE* bf = std::fopen(bcPath, "rb")) {
+        std::fseek(bf, 0, SEEK_END);
+        const long sz = std::ftell(bf);
+        std::fseek(bf, 0, SEEK_SET);
+        if (sz > 0) {
+            bc.resize(size_t(sz));
+            const size_t got = std::fread(bc.data(), 1, bc.size(), bf);
+            if (got != bc.size()) bc.clear();
+        }
+        std::fclose(bf);
+    }
+    std::remove(llPath);
+    std::remove(bcPath);
+    CHECK(!bc.empty());
+    if (bc.empty()) return;
+
+    std::string why;
+    setenv("HM_FBREAD_SINK", "0", 1);
+    auto off = compileStage(bc.data(), bc.size(), &why);
+    CHECK(off != nullptr);
+    setenv("HM_FBREAD_SINK", "1", 1);
+    auto on = compileStage(bc.data(), bc.size(), &why);
+    CHECK(on != nullptr);
+    if (off != nullptr && on != nullptr) {
+        CHECK_EQ(on->stage.fbRead, 1);
+        CHECK_EQ(on->words.size(), off->words.size());
+        CHECK(on->words == off->words);
+    }
+}

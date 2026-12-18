@@ -1254,6 +1254,9 @@ bool lowerFbRead(nir_shader* nir, uint8_t fbTargets[kMaxTextureSlots], uint8_t f
 // (GPU-17) Sink read-only framebuffer-fetch txf (lowerFbRead) + its pure non-derivative ALU consumers in the same
 // block (and single-use frag_coord/f2i32 coord producers) down to the lowest common dominator of all external uses
 // whenever a discard/demote/terminate intervenes between the fetch block and that post-discard dominator.
+// (GPU-17/GPU-19) In Mesa 25.0.7, all 6 derivative ops (ddx, ddy, ddx_fine, ddy_fine, ddx_coarse, ddy_coarse)
+// are nir_instr_type_intrinsic (nir_intrinsic_ddx*), not nir_instr_type_alu, so checking nir_instr_type_alu
+// inherently excludes them from being sunk past discard/demote/terminate.
 static bool isPureNonDerivAlu(const nir_instr* ins) {
     return ins->type == nir_instr_type_alu;
 }

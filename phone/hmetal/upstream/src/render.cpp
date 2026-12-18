@@ -1689,7 +1689,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     // ends that pass here (the part after has it in its bins)
     uint32_t memTouch = 0;
     bool lean = false;   // (it may open a pass of its own in tiles)
-    const int isoMl = render::gmemIsolateMlMode();
+    const int isoMl = render::memlessMode() != 0 ? render::gmemIsolateMlMode() : 0;
     const uint32_t mlMask = render::memlessAttachments(pass) & ~1u;
     if (render::memlessMode() != 0 || isoMl != 0) {
         memTouch = render::drawnAttachments(program, pass);
@@ -3954,7 +3954,8 @@ void CommandBuffer::cullResolve() {
     // (GPU-35/GPU-16) HM_CLEAR_DCE>=2: elide color0's initial LoadAction::kClear when an opaque full-target cover overwrites
     // color0 before any surviving draw reads or blends it (sysmem CP_BLIT or GMEM tile clear when H is granule-aligned).
     const bool c0SysSpan = open_->memlessClears[0].end > open_->memlessClears[0].start && open_->memlessClears[0].end <= stream_.size();
-    const bool c0GmemClear = open_->gmem && (open_->clears & 1u) != 0 && render::alignUp(dceH, a6xx::chip().gmemAlignH) <= dceH;
+    const uint32_t c0AlignH = (open_->pass.color0 != nullptr && open_->pass.color0->compressed()) ? 16u : a6xx::chip().gmemAlignH;
+    const bool c0GmemClear = open_->gmem && (open_->clears & 1u) != 0 && render::alignUp(dceH, c0AlignH) <= dceH;
     if (clearDceMode() >= 2 && open_->cullOk && (c0SysSpan || c0GmemClear)) {
         bool c0Overwritten = false;
         for (const PassCullNote& f : v) {
@@ -4240,7 +4241,6 @@ void CommandBuffer::closePass(bool lazy) {
         // (past the right edge the granules land in the row's own padding, which gmemPlan saw the pitch hold; only the
         // rows past the bottom may be another layer's or level's)
         (void)W;
-        const bool inside = render::alignUp(plan.area[3] + 1, a6xx::chip().gmemAlignH) <= H;
         uint32_t load = 0, store = 0;
         // (redfin memless) HM_MEMLESS: a memoryless attachment lives in the tiles alone. Not loaded when the pass is its
         // encoder's start (its load action DontCare or Clear, as Metal requires of one; the plug-in makes the later
@@ -4262,6 +4262,7 @@ void CommandBuffer::closePass(bool lazy) {
                 if (!open_->encoderEnded && (cleared || ((open_->written >> i) & 1))) store |= 1u << i;
                 continue;
             }
+            const bool inside = render::alignUp(plan.area[3] + 1, t->compressed() ? 16u : a6xx::chip().gmemAlignH) <= H;
             const bool clearElided = ((open_->clearsElided >> i) & 1) != 0;
             if (!cleared && (every || !((la == LoadAction::kDontCare || clearElided) && inside))) load |= 1u << i;
             if ((every || cleared || ((open_->written >> i) & 1)) && (sa != StoreAction::kDontCare || open_->goesOn)) store |= 1u << i;
