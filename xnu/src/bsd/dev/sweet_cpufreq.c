@@ -310,6 +310,46 @@ sysctl_sweet_edge_psets SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_edge_psets, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_edge_psets, "A", "KRN-07: scheduler psets (type, cluster, cpus)");
+/* KRN-07 SweetCLPC (osfmk/kern/sweet_clpc.c): 0 mask, 1 other, 2 uitypes, 3 ut, 4 target, 5 hold ms, 6 dump */
+extern int sweet_clpc_get(int which);
+extern int sweet_clpc_set(int which, int v);
+extern int sweet_clpc_report(char *buf, size_t len);
+static int
+sysctl_sweet_clpc SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg2)
+	int which = (int)(uintptr_t)arg1;
+	int v = sweet_clpc_get(which);
+	int err = sysctl_handle_int(oidp, &v, 0, req);
+	if (err || req->newptr == USER_ADDR_NULL) {
+		return err;
+	}
+	return sweet_clpc_set(which, v) == 0 ? 0 : EINVAL;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_clpc, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)0, 0, sysctl_sweet_clpc, "I",
+    "KRN-07 SweetCLPC mask: 1 diag, 2 place (UI groups P), 4 freq (frame floors)");
+SYSCTL_PROC(_kern, OID_AUTO, sweet_clpc_other, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)1, 0, sysctl_sweet_clpc, "I",
+    "KRN-07: buckets of non-UI user groups that prefer P (bit = TH_BUCKET_*: 0 FIXPRI 1 FG 2 IN 3 DF 4 UT 5 BG)");
+SYSCTL_PROC(_kern, OID_AUTO, sweet_clpc_uitypes, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)2, 0, sysctl_sweet_clpc, "I",
+    "KRN-07: work interval types that make a group UI (bit = type: 2 CA render server, 3 CA client, 4 HID, 7 frame compositor)");
+SYSCTL_PROC(_kern, OID_AUTO, sweet_clpc_ut, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)3, 0, sysctl_sweet_clpc, "I",
+    "KRN-07: UT bucket of UI groups on P too");
+SYSCTL_PROC(_kern, OID_AUTO, sweet_clpc_target, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)4, 0, sysctl_sweet_clpc, "I",
+    "KRN-07: FREQ: % of the frame budget a frame should use");
+SYSCTL_PROC(_kern, OID_AUTO, sweet_clpc_hold_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)5, 0, sysctl_sweet_clpc, "I",
+    "KRN-07: FREQ: floor hold after the last frame");
+SYSCTL_PROC(_kern, OID_AUTO, sweet_clpc_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)6, 0, sysctl_sweet_clpc, "I",
+    "KRN-07: write 1: klog the work interval table and UI groups");
+static int
+sysctl_sweet_clpc_stats SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char s[512];
+	int n = sweet_clpc_report(s, sizeof(s));
+	return SYSCTL_OUT(req, s, (size_t)MIN(MAX(n, 0), (int)sizeof(s) - 1) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_clpc_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_clpc_stats, "A", "KRN-07: SweetCLPC groups and counters");
 #endif /* SWEET_AMP */
 extern int sweet_ui_rebal;
 extern int sweet_ui_rebal_set(int value, const char *why);

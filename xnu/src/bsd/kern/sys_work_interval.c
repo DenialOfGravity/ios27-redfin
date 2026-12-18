@@ -38,6 +38,10 @@
 
 #include <libkern/libkern.h>
 
+#if defined(__arm64__)
+#include <pexpert/arm64/board_config.h>     /* KRN-07: SWEET_AMP */
+#endif
+
 int
 work_interval_ctl(__unused proc_t p, struct work_interval_ctl_args *uap,
     __unused int32_t *retval)
@@ -268,6 +272,16 @@ work_interval_ctl(__unused proc_t p, struct work_interval_ctl_args *uap,
 	case 6:
 	case 7:
 	case 8:
+#if defined(SWEET_AMP) && SWEET_AMP
+		/* KRN-07 SweetCLPC DIAG: which work interval types send per-frame instance ops on iOS 27 */
+		{
+			extern void sweet_clpc_wi_instance(uint32_t create_flags);
+			uint32_t wit = kern_work_interval_type_of_thread(current_thread());
+			if (wit != WORK_INTERVAL_TYPE_LAST || uap->operation == 6) {
+				sweet_clpc_wi_instance(wit == WORK_INTERVAL_TYPE_LAST ? 0 : wit);
+			}
+		}
+#endif
 		/*
 		 * iOS 27 (xnu-13432): work_interval_ctl ops 6/7/8 are os_workgroup_interval
 		 * start/update/finish (0x60-byte arg with perf-controller token at +8).

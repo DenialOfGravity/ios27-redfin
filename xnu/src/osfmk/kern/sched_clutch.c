@@ -1487,13 +1487,13 @@ sched_clutch_destroy(
  * Resolved when read, so a sysctl change takes effect at each thread's next placement.
  */
 int sweet_edge_psets_report(char *buf, size_t len);
+void sweet_clpc_late_init(void);
 int sweet_edge_p_buckets = (1 << TH_BUCKET_FIXPRI) | (1 << TH_BUCKET_SHARE_FG);
 
-static pset_id_t
-sweet_edge_default_pset(sched_clutch_bucket_group_t cbg)
+pset_id_t sweet_edge_default_pset_for(struct thread_group *tg, sched_bucket_t bucket);
+pset_id_t
+sweet_edge_default_pset_for(struct thread_group *tg, sched_bucket_t bucket)
 {
-	sched_bucket_t bucket = cbg->scbg_bucket;
-	struct thread_group *tg = cbg->scbg_clutch ? cbg->scbg_clutch->sc_tg : NULL;
 	/*
 	 * Kernel and system groups (THREAD_GROUP_SYSTEM .. THREAD_GROUP_CELLULAR: kernel threads are all fixed
 	 * priority, so they sit in FIXPRI) and groups userland marks efficient stay on E: on r27-133 with FIXPRI
@@ -1513,29 +1513,13 @@ sweet_edge_default_pset(sched_clutch_bucket_group_t cbg)
 	return sched_boot_pset->pset_id;
 }
 
-/*
- * KRN-07: bsd/dev/sweet_cpufreq.c (ported from ios-redfin) calls ios-redfin's SweetCLPC (redfin 1182: frame-driven
- * frequency floors from CA work intervals) whenever SWEET_AMP is set. Not ported yet: report it inactive, so the
- * governor keeps today's touch boost / frame hold. Porting 1181/1182 is the follow-up to this prototype.
- */
-uint32_t sweet_clpc_need_khz(unsigned dom, uint64_t now);
-uint32_t
-sweet_clpc_need_khz(__unused unsigned dom, __unused uint64_t now)
+static pset_id_t
+sweet_edge_default_pset(sched_clutch_bucket_group_t cbg)
 {
-	return 0;
+	return sweet_edge_default_pset_for(cbg->scbg_clutch ? cbg->scbg_clutch->sc_tg : NULL, cbg->scbg_bucket);
 }
-int sweet_clpc_freq_active(void);
-int
-sweet_clpc_freq_active(void)
-{
-	return 0;
-}
-uint32_t sweet_clpc_p_load(void);
-uint32_t
-sweet_clpc_p_load(void)
-{
-	return 0;
-}
+
+/* KRN-07: the sweet_clpc_* frequency hooks sweet_cpufreq.c calls live in osfmk/kern/sweet_clpc.c (SweetCLPC). */
 
 /* KRN-07: "pset N type T cpus 0x.. | ..." for kern.sweet_edge_psets */
 int
@@ -6562,6 +6546,9 @@ sched_edge_cpu_init_completed(void)
 	assert(sched_edge_config_verify());
 #endif /* DEVELOPMENT || DEBUG */
 	splx(s);
+#if defined(ARM64_BOARD_CONFIG_SWEET) && defined(SWEET_AMP) && SWEET_AMP
+	sweet_clpc_late_init();         /* KRN-07: SweetCLPC (osfmk/kern/sweet_clpc.c) */
+#endif
 }
 
 static bool

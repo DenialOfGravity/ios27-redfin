@@ -182,6 +182,7 @@ osfmk/kern/sched_common.c	standard
 osfmk/kern/sched_dualq.c	standard
 osfmk/kern/sched_prim.c		standard
 osfmk/kern/sweet_ui_sched.c	standard
+osfmk/kern/sweet_clpc.c	standard
 osfmk/kern/sweet_wakeprof_kern.c	standard
 osfmk/kern/sweet_task_helpers.c	standard
 osfmk/kern/sched_rt.c       standard
