@@ -1341,11 +1341,13 @@ uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iov
 		return 0;
 	if (ring == 1 && !g->rb1_inited) {
 		/*
-		 * GPU-13: a650_sqe.fw cold-restore (rec.info == 0, 0x10ea) resets the 3D/2D clusters
-		 * without calling 0x1b38 (warm-restore's *_ADDR_MODE_CNTL sync), leaving RB/HLSQ/SP in
-		 * 32-bit addressing mode. Re-program 64-bit addressing, UBWC NC mode, and GMEM save/restore
-		 * once on Ring 1's first submit after boot/wake/recovery.
+		 * GPU-13: a650_sqe.fw cold-restore (rec.info == 0, 0x10c6) zeroes [0x10a..0x17e]
+		 * (including SAVE_REGISTER_PRIV_NON_SECURE [0x10d/0x10e], which otherwise faults at
+		 * GVA 0x80 on switch-out) and resets clusters without calling 0x1b38 (*_ADDR_MODE_CNTL).
+		 * Emit CP_SET_PSEUDO_REG for Ring 1 + 64-bit/UBWC/GMEM init once after boot/wake/reset.
 		 */
+		uint64_t r1_rec = a6_preempt_rec_va(1);
+		uint64_t r1_np  = a6_preempt_np_va(1);
 		static const uint32_t rb1_regs[][2] = {
 			{ 0x0c01, 1 }, { 0x8601, 1 }, { 0x8e05, 1 }, { 0x9e01, 1 }, { 0xbe05, 1 },
 			{ 0xa601, 1 }, { 0x9601, 1 }, { 0x0e00, 1 }, { 0xae01, 1 }, { 0xb601, 1 },
@@ -1360,6 +1362,12 @@ uint32_t a6_submit_ibs_ring(struct a6_gpu *g, unsigned ring, const uint64_t *iov
 		dw[n++] = a6_pkt7(A6_CP_SET_PROTECTED_MODE, 1);
 		dw[n++] = 0;
 		dw[n++] = a6_pkt7(A6_CP_WAIT_FOR_IDLE, 0);
+		dw[n++] = a6_pkt7(A6_CP_SET_PSEUDO_REG, 15);
+		dw[n++] = 0u; dw[n++] = 0u; dw[n++] = 0u;
+		dw[n++] = 1u; dw[n++] = (uint32_t)r1_rec; dw[n++] = (uint32_t)(r1_rec >> 32);
+		dw[n++] = 2u; dw[n++] = 0u; dw[n++] = 0u;
+		dw[n++] = 3u; dw[n++] = (uint32_t)r1_np;  dw[n++] = (uint32_t)(r1_np >> 32);
+		dw[n++] = 4u; dw[n++] = 0u; dw[n++] = 0u;
 		for (unsigned i = 0; i < sizeof(rb1_regs) / sizeof(rb1_regs[0]); i++) {
 			dw[n++] = a6_pkt4(rb1_regs[i][0], 1);
 			dw[n++] = rb1_regs[i][1];
@@ -2072,19 +2080,18 @@ static int gpu_cp_init(struct a6_gpu *g, bool resume)
 			rec.cntl = A6_RB_CNTL_SHADOW;
 			rec.rptr_addr = a6_rptr_va(r);
 			rec.rbase = a6_pool_va(a6_ring_off(r));
-			rec.counter = a6_preempt_ctr_va(r);
+			rec.counter = 0;
 			a6_write(a6_preempt_rec_pa(g, r), &rec, sizeof(rec));
 		}
 		uint64_t r0_rec = a6_preempt_rec_va(0);
 		uint64_t r0_np  = a6_preempt_np_va(0);
-		uint64_t r0_ctr = a6_preempt_ctr_va(0);
 		uint32_t pseudo[] = {
 			a6_pkt7(A6_CP_SET_PSEUDO_REG, 15),
 			0u, 0u, 0u,					/* SMMU_INFO = 0 (shared page table) */
 			1u, (uint32_t)r0_rec, (uint32_t)(r0_rec >> 32),	/* NON_SECURE_SAVE_ADDR */
 			2u, 0u, 0u,					/* SECURE_SAVE_ADDR = 0 */
 			3u, (uint32_t)r0_np,  (uint32_t)(r0_np >> 32),	/* NON_PRIV_SAVE_ADDR */
-			4u, (uint32_t)r0_ctr, (uint32_t)(r0_ctr >> 32),	/* COUNTER */
+			4u, 0u, 0u,					/* COUNTER = 0 (skip perf counter save/restore) */
 		};
 		if (a6_ring(g, pseudo, 16, "preempt_init", 500) == 0) {
 			g->preempt_ready = true;
