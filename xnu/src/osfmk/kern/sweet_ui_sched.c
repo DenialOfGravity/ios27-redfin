@@ -17,6 +17,8 @@
  *      TASK_FOREGROUND_APPLICATION to many UI-hosting extensions and daemons too (MercuryPosterExtension and the other
  *      poster extensions, WidgetRenderer, InputUI, AccessibilityUIServer, kbd, systemstatusd, ...), so bit 64 alone
  *      puts their main threads on CPU6/7 next to backboardd's display / render-server threads.
+ * 256  (DSP-04, with 64) idle-only app main: place app main on an idle CPU6/7 only (no preempt, no A55 pull), and
+ *      allow render-server (prio 55) to preempt app main (prio 47) on CPU6/7.
  */
 
 #include <pexpert/arm64/board_config.h>
@@ -159,13 +161,16 @@ sweet_ui_choose_processor(processor_set_t pset, processor_t *hint, thread_t thre
 		if (running != 0) {
 			tagged_busy = true;
 		}
+		if (c == 2 && (mode & 256)) {
+			continue;
+		}
 		if ((mode & 8) && running == other) {
 			continue;
 		}
 		if (c == 2 && (running == 2 || ((mode & 8) && running == 1))) {
 			continue;
 		}
-		if (c == 1 && running == 3 && (mode & 64)) {
+		if (c == 1 && running == 3 && (mode & 64) && !(mode & 256)) {
 			continue;
 		}
 		bool lower = bp->current_pri < pri || ((mode & 16) && running == 0 && bp->current_pri == pri);
@@ -296,7 +301,7 @@ sweet_ui_appmain_sync(const char *why)
 extern uint32_t sched_clutch_thread_run_bucket_incr(thread_t, sched_bucket_t);
 extern uint32_t sched_clutch_thread_run_bucket_decr(thread_t, sched_bucket_t);
 
-int sweet_ui_rebal = 3;          /* GPU-09: default hold + pull (r27-74: 3+ vsync frames 13.7 % -> 7.5 %) */
+int sweet_ui_rebal = 7;          /* DSP-04: default hold + pull + preempt-target hold (r27-114/115: display little 6% -> 2%) */
 uint64_t sweet_rebal_pull_mask;                 /* A55s with a pull pending (pset lock) */
 static uint8_t sweet_rebal_pull_tgt[2];         /* per big core (CPU6, CPU7): A55 cpu + 1 of its pull in flight */
 static uint64_t sweet_rebal_pull_at[2];
@@ -317,6 +322,24 @@ sweet_rebal_cls_on(uint32_t sflags)
 	int ui = ((sflags & TH_SFLAG_SWEET_UI_DISPLAY) ? 1 : 0) | ((sflags & TH_SFLAG_SWEET_UI_RS) ? 2 : 0) |
 	    ((sflags & TH_SFLAG_SWEET_UI_APPMAIN) ? 64 : 0);
 	return (ui & os_atomic_load(&sweet_ui_bigcore, relaxed)) != 0;
+}
+
+static inline bool
+sweet_rebal_pull_cls_on(uint32_t sflags)
+{
+	int mode = os_atomic_load(&sweet_ui_bigcore, relaxed);
+	int ui = ((sflags & TH_SFLAG_SWEET_UI_DISPLAY) ? 1 : 0) | ((sflags & TH_SFLAG_SWEET_UI_RS) ? 2 : 0) |
+	    (((sflags & TH_SFLAG_SWEET_UI_APPMAIN) && !(mode & 256)) ? 64 : 0);
+	return (ui & mode) != 0;
+}
+
+static inline bool
+sweet_rebal_pull_bit_on(uint8_t cls, int mode)
+{
+	if (cls == 0 || (cls == 3 && (mode & 256))) {
+		return false;
+	}
+	return (sweet_ui_cls_bit(cls) & mode) != 0;
 }
 
 int sweet_ui_rebal_set(int value, const char *why);
@@ -380,9 +403,10 @@ sweet_rebal_hold(thread_t thread, processor_t processor, sched_options_t *option
 		uint32_t sf = thread->sched_flags;
 		int c = (sf & TH_SFLAG_SWEET_UI_DISPLAY) ? 0 : ((sf & TH_SFLAG_SWEET_UI_RS) ? 1 : 2);
 		int other = c == 0 ? 1 : 2;
-		if (((mode & 8) && running == other) ||
+		if ((c == 2 && (mode & 256)) ||
+		    ((mode & 8) && running == other) ||
 		    (c == 2 && (running == 2 || ((mode & 8) && running == 1))) ||
-		    (c == 1 && running == 3 && (mode & 64))) {
+		    (c == 1 && running == 3 && (mode & 64) && !(mode & 256))) {
 			return;
 		}
 		bool strictly_higher = processor->current_pri < thread->sched_pri;
@@ -427,7 +451,7 @@ bool
 sweet_rebal_pull_pending(processor_t processor, thread_t thread)
 {
 	return processor->cpu_id < 64 && bit_test(sweet_rebal_pull_mask, processor->cpu_id) &&
-	       thread->sched_pri < BASEPRI_RTQUEUES && sweet_rebal_cls_on(thread->sched_flags);
+	       thread->sched_pri < BASEPRI_RTQUEUES && sweet_rebal_pull_cls_on(thread->sched_flags);
 }
 
 /* thread_select (pset and thread locked): take this CPU's pending pull; true = the current thread leaves */
@@ -445,7 +469,7 @@ sweet_rebal_pull_take(processor_t processor, thread_t thread, bool still_running
 			sweet_rebal_pull_tgt[b] = 0;            /* the big core may pull again */
 		}
 	}
-	if (!still_running || thread->sched_pri >= BASEPRI_RTQUEUES || !sweet_rebal_cls_on(thread->sched_flags)) {
+	if (!still_running || thread->sched_pri >= BASEPRI_RTQUEUES || !sweet_rebal_pull_cls_on(thread->sched_flags)) {
 		return false;
 	}
 	thread->sched_flags |= TH_SFLAG_SWEET_PULLED;
@@ -472,8 +496,7 @@ sweet_rebal_idle_pull(processor_t processor)
 	int mode = os_atomic_load(&sweet_ui_bigcore, relaxed);
 	bool any = false;
 	for (int i = 0; i < 6; i++) {
-		uint8_t cls = sweet_ui_cpu_cls[i];
-		if (cls != 0 && (sweet_ui_cls_bit(cls) & mode)) {
+		if (sweet_rebal_pull_bit_on(sweet_ui_cpu_cls[i], mode)) {
 			any = true;
 			break;
 		}
@@ -497,8 +520,8 @@ sweet_rebal_idle_pull(processor_t processor)
 		for (int i = 0; i < 6; i++) {
 			processor_t p = processor_array[i];
 			uint8_t cls = sweet_ui_cpu_cls[i];
-			if (p == PROCESSOR_NULL || p->processor_set != pset || p->state != PROCESSOR_RUNNING || cls == 0 ||
-			    !(sweet_ui_cls_bit(cls) & mode) || p->current_pri >= BASEPRI_RTQUEUES ||
+			if (p == PROCESSOR_NULL || p->processor_set != pset || p->state != PROCESSOR_RUNNING ||
+			    !sweet_rebal_pull_bit_on(cls, mode) || p->current_pri >= BASEPRI_RTQUEUES ||
 			    bit_test(sweet_rebal_pull_mask, i) || p->last_dispatch > now ||
 			    now - p->last_dispatch < sweet_rebal_abs_200us) {
 				continue;
