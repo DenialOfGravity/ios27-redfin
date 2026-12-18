@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/DSP-06` (worktree `~/wt27/DSP-06`) |
 | Priority | tier 2 of 4 |
@@ -58,3 +58,4 @@ After `DSP-04` (`r27-116`, merged at `df7a5382aa`) fixed the 60→90 Hz boot set
 ## Result log
 - 2026-12-18 17:24 DSP-06/antigravity [r27-124 (1F11DC27)]: started DSP-06: read perf L1-L25 (esp L7, L8, L24, L25), display L7-L9, userland L12-L14; next: inspect DSP-04 SpringBoard tsample/a2s stacks, resolve private-framework selectors, trace 30 Hz idle Home ticks
 - 2026-12-18 17:51 DSP-06/antigravity [r27-126 (CE66694B)]: r27-126 verified (defaults bigcore=767, rebal=7, app_pull_us=2000; panic 0, CRASH 0, merge-check ok); awaiting owner hands-on check of fast Home flicks and transitions before merging task/DSP-06
+- 2026-12-18 17:57 DSP-06/antigravity [r27-126 (CE66694B)]: merged: task/DSP-06 (a28b7b42) into main. Verified (userland) on r27-125 A/B (fast 140 ms flicks active 1v 61.6% -> 73.7%, 4+v 8.8% -> 3.4%, SpringBoard >11.1 ms bursts 88 -> 35 -60%; touch-active 3-round transition-bench 4+v 168/166 -> 119 -29%, display 2% / rs 13% little, SpringBoard 61% big) and r27-126 (CE66694B, 396 s uptime, panic 0, CRASH 0, defaults 767/7/2000). Human-verified: owner confirmed 'it's significantly better' and approved merge; filing DSP-07 for remaining intermittent crawl/hitching.
