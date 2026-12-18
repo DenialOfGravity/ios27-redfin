@@ -73,6 +73,8 @@ SW = {0x01: 'VSYNC', 0x02: 'VSYNC_SEND', 0x03: 'NOTIFY', 0x04: 'IOMFB_SEL', 0x05
       0x10: 'GPU_SUBMIT', 0x11: 'GPU_DONE', 0x12: 'GPU_WAIT', 0x13: 'GPU_CAL', 0x14: 'GPU_GATE', 0x15: 'ACCEL_SEL',
       0x16: 'GPU_IRQ', 0x20: 'TOUCH', 0x21: 'MOTION'}
 SW_BASE = (6 << 24) | (0xF5 << 16)
+# QuartzCore's own kdebug class (swtr_perfetto.py CA_BASE): code 0x003 brackets the render server's render_for_time (GPU-18)
+CA_RENDER = (0x31 << 24) | (0xCA << 16) | (0x003 << 2)
 IOMFB_SEL_NAMES = {3: 'GetLayerDefaultSurface', 4: 'SwapBegin', 5: 'SwapEnd', 6: 'SwapWait', 7: 'GetID',
                    8: 'GetDisplaySize', 12: 'RequestPowerChange', 18: 'IsMainDisplay', 28: 'GetDotPitch',
                    72: 'Notifications', 77: 'GetCurrentAbsoluteTime', 79: 'GetBlock'}
@@ -182,6 +184,7 @@ def main():
     sw = collections.defaultdict(list)         # name -> [(abs, tid, func, a1, a2, a3, a4)]
     call_stack = collections.defaultdict(list) # tid -> [(code, abs, a1..a4)]
     calls = collections.defaultdict(list)      # tid -> (start, end, name, args)
+    ca_render = collections.defaultdict(list)  # tid -> [abs]: CA render_for_time starts (CA 0x003 START) (GPU-18)
     t_lo = T.start_abs + (T.abs_of_ns(a.t_from * 1e6) if a.t_from is not None else 0)
     t_hi = T.start_abs + (T.abs_of_ns(a.t_to * 1e6) if a.t_to is not None else float('inf'))
 
@@ -220,7 +223,9 @@ def main():
                 go_on(new, ts)
             cpu_cur[cpu] = new
         elif cid == MACH_MAKERUNNABLE:
-            pend_wake[a1] = (ts, tid, cpu_intr[cpu] > 0)        # arg5: the waker (the interrupted thread in an IRQ)
+            pend_wake[a1] = (ts, tid, cpu_intr[cpu] > 0)
+        elif cid == CA_RENDER and fn == 1:
+            ca_render[tid].append(ts)        # arg5: the waker (the interrupted thread in an IRQ)
         elif cid == INTR:
             if fn == 1:
                 cpu_intr[cpu] += 1
@@ -435,10 +440,23 @@ def main():
         # the display thread's wake that started this frame: its first wake since the previous SwapEnd that is not
         # inside one of its kernel calls (SwapWait, fence waits), before its first submit (or this SwapEnd)
         ref = st['GPU submit'] or se_t
-        w = frame_wake(se_tid, lo, ref)
+        # GPU-18: with CA's own events, the frame starts where CA's render_for_time (CA 0x003) began on the display
+        # thread: its first wake after the previous SwapEnd is often an unrelated one (it wakes ~4x per frame), and
+        # with HM_DEFER=1 the submit is the hakios.metal.defer thread's, so wake -> submit overstated the frame's
+        # CPU stage by ~3 ms median (gpu18-r136-base: 9.1 vs 5.9 ms). Without CA events: the first wake, as before.
+        cr = ca_render.get(se_tid)
+        k = bisect.bisect_right(cr, ref) - 1 if cr else -1
+        if k >= 0 and cr[k] > lo:
+            st['bb wake'] = cr[k]
+            w = last_wake(se_tid, cr[k], cr[k] - T.abs_of_ns(100e6))
+            info['bb waker'] = wdesc(w) if w else 'went on from the previous frame'
+            if w is None:
+                w = (cr[k],)
+        else:
+            w = frame_wake(se_tid, lo, ref)
         if w:
-            st['bb wake'] = w[0]
-            info['bb waker'] = wdesc(w)
+            st['bb wake'] = st['bb wake'] or w[0]
+            info.setdefault('bb waker', wdesc(w) if len(w) > 1 else '-')
             # the app's message to backboardd before that wake
             j = bisect.bisect_right(bb_msgs, (w[0], float('inf'))) - 1
             if j >= 0 and w[0] - bb_msgs[j][0] < T.abs_of_ns(50e6):
@@ -462,6 +480,8 @@ def main():
     print()
     print(f'per-frame critical path ({len(rows)} frames on screen; vsync period {period_ms:.2f} ms). '
           'Gaps in ms; "-" = stage not found; negative = out of the listed order')
+    print('  bb wake = ' + ('the display thread\'s CA render_for_time start (CA 0x003)' if ca_render.get(disp) else
+                            'the display thread\'s first wake after the previous SwapEnd (no CA events recorded)'))
     hdr = ' '.join(f'{x[:4]}>{y[:4]:>4}' for x, y in PAIRS)
     print(f'{"t ms":>9} {"swap":>6} {"intv":>6} | {hdr} | bb waker / app waker')
     prev_on = None
