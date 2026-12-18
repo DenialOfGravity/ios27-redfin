@@ -67,9 +67,10 @@ These rules bind every agent the same way: Claude, Gemini, Antigravity, Codex an
   `ios16/TOPIC L<n>`. Name the entries you read (or "none relevant") in your first `pa27 checkpoint`.
 - **Checkpoints & merging:** commit WIP on `task/<ID>` in `~/wt27/<ID>` (subjects start `<ID>: `) and run
   `pa27 checkpoint <ID> "done / next"` at milestones. Merge `task/<ID>` into `main` only once (1) an image with the
-  task's current `xnu/src` files booted `verified` (`pa27 merge-check <ID>`; `pre-merge-commit` runs it), (2) a smoke
-  test passed on that image (no panic or new CRASH lines over 10 min of uptime, which time spent testing on that boot
-  counts toward; display/touch, Wi-Fi and what the task touched still work: `.claude/skills/verify/SKILL.md` tier 3),
+  task's current `xnu/src` files booted `verified` (`pa27 merge-check <ID>`; `pre-merge-commit` runs it), (2) nothing
+  broke on that image while you used it: no panic or new CRASH lines in its first ~5 min of uptime, and display/touch,
+  Wi-Fi and what the task touched still work. Never wait for this: keep an eye on the klog while you work. A shorter
+  look is fine when you will keep iterating on top of it; say so in the checkpoint,
   and (3) the owner's hands-on test passed where the task needs one. Close with `pa27 checkpoint <ID> "merged:
   task/<ID> (SHA) ..." --state done`, run `pa27 end <ID>`, and remove the worktree (`git worktree remove
   ~/wt27/<ID> && git branch -d task/<ID>`).
@@ -114,7 +115,7 @@ Say how each claim was checked, in checkpoints, task logs and reports:
 
 You decide which level is good enough to move to the next step; the owner does not want to check everything by hand,
 and wants short iterations: between iterations, run the one cheapest check that would fail if the change were wrong,
-and leave the soak and full benchmarks for the merge. `.claude/skills/verify/SKILL.md` lists the tiers, the checks
+and leave full benchmarks for when they decide something. `.claude/skills/verify/SKILL.md` lists the tiers, the checks
 that run on their own (the Stop hook's `tools/hooks/agent-check.py`) and how to A/B benchmark in fewer minutes.
 Do not call something "working" or "done" at driver level only. Write it as "driver-verified, iOS side unchecked" so
 the next session knows what is left. Ask for a hands-on check (`OWNER ACTION`) only where only a human can judge

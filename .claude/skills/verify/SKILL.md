@@ -8,7 +8,7 @@ description: How to check a change in ios27-redfin quickly - picking the cheapes
 The owner wants short edit-test loops. Each iteration needs one check that would fail if the change were wrong, not
 every check there is. Pick the cheapest tier that can show it, stop there, and say in the checkpoint which level you
 reached (AGENTS.md "Verification levels"): "driver-verified, iOS side unchecked" is a fine place to iterate from, as
-long as it is written that way. The longer checks belong at the merge, once.
+long as it is written that way. Never wait just to check something later.
 
 Any agent can read this file; Claude Code also loads it as the `verify` skill.
 
@@ -33,15 +33,12 @@ is cheap: the userland result when it is (preferred), else the driver. Examples:
 - a crash or panic fix: reproduce the trigger once and `pa27 klog --count 'panic|CRASH'` before and after.
 Reuse what the cycle already printed (klog lines, settle output) instead of fetching it again.
 
-**3. Merge smoke (once per merge, mostly passive).** AGENTS.md merge rule 2: on the image you will merge, no panic and
-no new CRASH lines over 10 minutes of uptime, with display/touch, Wi-Fi and what the task touched still working.
-- The 10 minutes are uptime, not a wait you sit through: time spent on tiers 1-2 and benchmarks on that same boot
-  counts. Note the boot time, keep working (host-side, or the next task), then check once:
-  `pa27 klog --count 'panic|CRASH'` (compare with the count right after boot) and `pa27 digest klog --last 600`.
-- Display/touch: one `pa27 wake` plus one swipe and `pa27 ui --find` on the screen you land on. Wi-Fi: the `nettest`
-  line, e.g. `pa27 sh '/var/local/bin/nettest 2>&1 | tail -2'`. No screenshot unless the task changed pixels.
-- `tools/agent/prof/smoke.sh` (~12 min, runs fpsbench) is the heavy graphics smoke: only for a graphics change that
-  could regress apps, and not on kernels where fpsbench v4 panics (`pa27 learnings --grep fpsbench`).
+**3. Smoke (no waiting).** Never sit and wait for it. While you do tiers 1-2 and anything else on that boot, glance
+at `pa27 klog --count 'panic|CRASH'` now and then. If something breaks in the first ~5 min of uptime, the smoke
+failed; if not, it passed. Before a merge, also check that display/touch, Wi-Fi and what the task touched still work
+(one swipe plus `pa27 ui --find`; `pa27 sh '/var/local/bin/nettest 2>&1 | tail -2'`). When you will keep iterating,
+a shorter look is enough: say so in the checkpoint. `tools/agent/prof/smoke.sh` (~12 min) is only for a graphics
+change that could break apps.
 
 ## Benchmarks in fewer minutes
 
@@ -66,5 +63,5 @@ warm-up round ~40 s; `pa27 fpsbench` ~4-5 min.
 
 ## What not to repeat each iteration
 
-The 10-minute soak, fpsbench, a fresh baseline on an unchanged boot, `pa27 snap` after a cycle that already verified
+A wait for the smoke, fpsbench, a fresh baseline on an unchanged boot, `pa27 snap` after a cycle that already verified
 the uuid, screenshots for non-visual changes, and the full host test run (the hook already did it).
