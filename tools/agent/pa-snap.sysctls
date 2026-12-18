@@ -11,3 +11,4 @@ kern.sweet_fb_frames
 kern.sweet_nfc_id
 kern.sweet_mqrtr_aux
 kern.sweet_qmux_pds
+kern.sweet_vsync_irq
