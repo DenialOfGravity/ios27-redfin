@@ -3,7 +3,7 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
+## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -13,6 +13,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
+| [AGT-08](AGT-08.md) | Faster, optional verification and enforced guardrails: verify skill, Stop-hook host check, destructive-git and guardrail-edit guards, AGENTS.md trims | unassigned | tier 2 of 4 | 4/5 (shorter edit-test loops: fast tiered verification instead of a 10-min soak per iteration; host checks run automatically; destructive git commands and guardrail edits enforced in code, not prose) / 2/5 | none (host-only: hooks, skill, docs) | no | nothing |
 | [DSP-04](DSP-04.md) | Profile and cut SpringBoard CPU frame budget and app->backboardd wake latency during interactive swipes | unassigned | tier 2 of 4 | 4/5 (targets the CPU half of UI sluggishness: `SpringBoard` burning 49% of a core on little A55s during swipes, `app->bb msg -> bb wake` as the #1 per-frame gap 147×, and `touch -> app wake` p90 86.7 ms) / 3/5 | heavy (`pa27 trace`, `sweet-cpu.py`, `tsample` + `a2s`, `sweet-prof.py`, `transition-bench.py` A/B) | yes (hands-on confirmation of snappier swipe/touch responsiveness) | DSP-03, DSP-05 (idle baseline: telemetry panic, locationd spin, dasd/kernel_task, APFS) |
 | [GPU-13](GPU-13.md) | Dual-ring A620 GPU preemption / priority ring for backboardd vs background/app IBs | unassigned | tier 2 of 4 | 5/5 (prevents 16 ms `MercuryPosterExt` and 40–55 ms `SpringBoard`/app IBs from blocking `backboardd` display flips on the single A6xx ring, directly cutting `swap->latch` spikes and 4+ vsync hitches) / 4/5 | heavy (kernel GPU ring/preemption bring-up via `pa27 cycle`, `transition-bench.py` A/B, stress tests) | no | DSP-03, GPU-07 |
 | [GPU-15](GPU-15.md) | Optimize SpringBoard Lock Screen RenderBox passes: cold RGBA16Float fbRead GMEM, 2-byte R16Float GMEM, and uber_vertex specialization | unassigned | tier 2 of 4 | 3/5 (cuts the remaining 16.02 ms / 8.09 ms-worst-CB `SpringBoard` Lock Screen RenderBox clock update and eliminates cold-digit `sysmem` `fbRead` overdraw stalls) / 3/5 | medium (`pa27 framecap --proc SpringBoard --commit --wait 65`, `transition-bench.py` A/B, UBWC-off `pa27 shot`) | no | GPU-14 |
@@ -21,7 +22,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [PWR-01](PWR-01.md) | Port SM7250 CPU idle (PSCI), AOSS system sleep, and normal display auto-lock to iOS 27.3 | unassigned | tier 2 of 4 | 5/5 (replaces 13 silent weak power/sleep stubs with working PSCI CPU idle, AOSS suspend, and normal auto-lock; cuts idle heat and enables real unplugged battery life) / 4/5 | heavy (iterative RAM-boot sleep/wake cycles, `SWEET THERMAL` / `SWEET BATTERY` unplugged drain checks, rotation-after-sleep visual check via `pa27`) | yes (hands-on unplugged battery soak and sleep/wake check) | KRN-04, DSP-02 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [TEL-03](TEL-03.md) | Enable live cellular mobile data (pdp_ip0 WDS StartNetworkInterface) and fix slow post-PIN registration | unassigned | tier 2 of 4 | 5/5 (completes live iOS 27.3 cellular bring-up by enabling `pdp_ip0` mobile data with Wi-Fi off and eliminating the ~15 s post-PIN emulated `bbreset` registration delay) / 3/5 | heavy (live `CommCenter` oslog, `WDS`/`DSD`/`WDA` QMI traces, `pdp_ip0` `nettest` with Wi-Fi off, and `sweet_qmux.c` / `sweet_pdp` testing via `pa27`) | yes (hands-on SIM PIN unlock and confirmation of mobile data loading with Wi-Fi off + faster registration) | TEL-02 |
-| [AGT-08](AGT-08.md) | Faster, optional verification and enforced guardrails: verify skill, Stop-hook host check, destructive-git and guardrail-edit guards, AGENTS.md trims | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (41)
 
