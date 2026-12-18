@@ -101,7 +101,7 @@ ios16/hmetal L3/L6/L7.
   `madvise` 8%, CA swap wait 6%. Defer thread busy time ~70% PM4 draw recording, ~9% `madvise`. HakiosMetal-side
   cuts exist (draw recording, per-frame BO map/unmap churn, madvise-heavy vector frees) but each is a fraction of a
   ~5 ms frame.
-- Side finding (perf L36): under `tb24=1` every userspace `mach_absolute_time` / `clock_gettime` is a kernel trap
+- Side finding (perf L35; frame split: perf L34): under `tb24=1` every userspace `mach_absolute_time` / `clock_gettime` is a kernel trap
   (USER_TIMEBASE_NONE), system-wide.
 
 Stopped at the brief's "stop and report": the lever for hitches is GPU time per frame and CA's tick timing (DSP-08),
