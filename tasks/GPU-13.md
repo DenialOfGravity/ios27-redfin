@@ -45,3 +45,4 @@ Enable A620 dual-ring priority scheduling (with hardware preemption where suppor
 - The Pixel 5 A620 SQE firmware rejects `CP_SET_PREEMPT` or requires TZ-only registers unavailable to EL1 (in which case document the exact fault/register block and evaluate IB-chunking in HakiosMetal instead).
 
 ## Result log
+- 2026-12-18 04:06 GPU-13/gemini [r27-104 (C84512B8)]: Starting GPU-13 (A620 dual-ring preemption). Read learnings: perf L1-L17 (L2, L5, L6, L10, L11, L13, L17), display L2-L8, hmetal L1-L24, ios16/gpu L1-L18. Next: verify A620 preemption register map & SQE support, implement dual-ring + kill-switch sysctl in sweet_a6xx/sweet_gpu, RAM-boot verify.
