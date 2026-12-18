@@ -6440,7 +6440,16 @@ sched_edge_cpu_init_completed(void)
 	/* P -> E */
 	edge_config_defaults[PSET_AMP_P][PSET_AMP_E] = weighted_spill;
 	/* E -> P */
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/*
+	 * KRN-07: Apple leaves E -> P closed because CLPC moves work up to P itself. Without CLPC the boot launch
+	 * storm held all six A55s at 100% for ~140 s while gold/prime ran 26-76% (r27-132), and launches hit
+	 * 0x8badf00d scene-create watchdogs. Weighted spill + steal lets a saturated E cluster hand work up.
+	 */
+	edge_config_defaults[PSET_AMP_E][PSET_AMP_P] = weighted_spill;
+#else
 	edge_config_defaults[PSET_AMP_E][PSET_AMP_P] = no_spill;
+#endif
 #if HAS_MCORE
 	/* M -> M */
 	edge_config_defaults[PSET_AMP_M][PSET_AMP_M] = free_spill;
