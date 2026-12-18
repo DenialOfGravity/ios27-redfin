@@ -2436,14 +2436,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             loadDirect(stream, s, ST6_UBO, 0, uint32_t(ubos.size() / 2), ubos.data(), uint32_t(ubos.size()));
         }
     };
-    const auto earlyPreambleAllowed = [&]() -> bool {
-        if (chip().hasEarlyPreamble) return true;
-        const char* e = getenv("HM_EARLY_PREAMBLE");
-        return e != nullptr && e[0] != 0 && atoi(e) != 0;
-    };
-    const bool allowEp = earlyPreambleAllowed();
     if (o.programVs) {
-        programOf(vs, vsBindings, vsRanges, vsUbos, vsProgram, spVsCtrlReg0(uint32_t(vs.k.maxReg + 1), uint32_t(vs.k.maxHalfReg + 1), vs.k.branchstackHw, vs.k.mergedRegs, vs.k.earlyPreamble && allowEp),
+        programOf(vs, vsBindings, vsRanges, vsUbos, vsProgram, spVsCtrlReg0(uint32_t(vs.k.maxReg + 1), uint32_t(vs.k.maxHalfReg + 1), vs.k.branchstackHw, vs.k.mergedRegs, vs.k.earlyPreamble && chip().hasEarlyPreamble),
                   REG_A6XX_SP_VS_CTRL_REG0, REG_A6XX_SP_VS_INSTRLEN, REG_A6XX_SP_VS_OBJ_FIRST_EXEC_OFFSET, REG_A6XX_SP_VS_PVT_MEM_HW_STACK_OFFSET);
     }
     // 10a. the VS's driver params, every draw since they are the draw's own (tu6_emit_vs_params, tu_cmd_buffer.cc:
@@ -2458,7 +2452,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     if (o.programFs) {
         programOf(fs, fsBindings, fsRanges, fsUbos, fsProgram,
                   spFsCtrlReg0(uint32_t(fs.k.maxReg + 1), uint32_t(fs.k.maxHalfReg + 1), fs.k.branchstackHw, fsThreads, fs.totalIn != 0, fs.needFullQuad != 0,
-                               fs.needPixlod != 0, fs.k.earlyPreamble && allowEp, fs.k.mergedRegs),
+                               fs.needPixlod != 0, fs.k.earlyPreamble && chip().hasEarlyPreamble, fs.k.mergedRegs),
                   REG_A6XX_SP_FS_CTRL_REG0, REG_A6XX_SP_FS_INSTRLEN, REG_A6XX_SP_FS_OBJ_FIRST_EXEC_OFFSET, REG_A6XX_SP_FS_PVT_MEM_HW_STACK_OFFSET);
     }
     // (DSP-15) FS driver params: IR3_DP_FS(frag_size) sits at dword 8 (vec4 offset +2), carrying upright surface (W, H) as floats

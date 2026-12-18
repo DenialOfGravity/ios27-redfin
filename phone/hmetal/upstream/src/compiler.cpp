@@ -119,9 +119,8 @@ uint64_t monoNs() { return uint64_t(std::chrono::duration_cast<std::chrono::nano
 // one compiler for the chip, as the kernel names it: Mesa's table resolves 0x06030500 to the Adreno 7c+ Gen 3 row and
 // (redfin) 0x06020000 to FD620 through its 0x060200ff wildcard. The chip is the device's own (a6xx::chip(), selected
 // when the Gpu was made), so a Gpu must exist before the first compile; one GPU per process
-// (GPU-17) Default-off A620 gen3 compiler feature probes (HM_SCALAR_ALU=1 / HM_EARLY_PREAMBLE=1)
+// (GPU-17) Default-off A620 scalar ALU opt-in (HM_SCALAR_ALU=1; verified clean on A620 silicon; early_preamble is NO-GO on A620)
 bool scalarAluOn() { return comp::envOn("HM_SCALAR_ALU", false); }
-bool earlyPreambleOn() { return comp::envOn("HM_EARLY_PREAMBLE", false); }
 
 ir3_compiler* makeCompiler(struct ::fd_dev_info* infoStorage) {
     fd_dev_id id{};
@@ -151,7 +150,6 @@ ir3_compiler* makeCompiler(struct ::fd_dev_info* infoStorage) {
     }
     *infoStorage = *info;
     if (scalarAluOn()) infoStorage->a6xx.has_scalar_alu = true;
-    if (earlyPreambleOn()) infoStorage->a6xx.has_early_preamble = true;
     return ir3_compiler_create(nullptr, &id, infoStorage, &options);
 }
 // Per-thread ir3_compiler (GPU-38: HM_COMPILE_TLS always on; retired legacy HM_COMPILE_SPLIT/PRIO mutexes)
@@ -162,7 +160,7 @@ struct ThreadCompiler {
     uint32_t featMask = 0;
     ir3_compiler* get() {
         const uint32_t want = a6xx::chip().chipId;
-        const uint32_t wantFeat = (scalarAluOn() ? 1u : 0u) | (earlyPreambleOn() ? 2u : 0u);
+        const uint32_t wantFeat = scalarAluOn() ? 1u : 0u;
         if (compiler != nullptr && chipId == want && featMask == wantFeat) return compiler;
         if (compiler != nullptr) {
             ir3_compiler_destroy(compiler);
@@ -664,15 +662,24 @@ bool lutTexOn() { return envOn("HM_LUT_TEX", true); }
 namespace comp {
 // (GPU-17) HM_FBREAD_SINK=1 (default): sink read-only framebuffer fetch (lowerFbRead txf) and its pure
 // post-discard consumers (plus single-use frag_coord/f2i32 producers) past discard/demote/terminate CF
-// blocks. Cache-keyed per bitcode in stageCacheName() only when bitcode contains "discard_fragment",
-// preserving 100% cache-seed hits for all non-discard shaders.
-bool fbReadSinkOn() { return envOn("HM_FBREAD_SINK", true); }
+// blocks. Eligibility + cache-key salt ("fbsink1") are shared here: requires bitcode < 64 KB (skipping
+// unspecialized 93 KB A2Xghfc/A3Xghfc uber shaders so they keep hitting cache-seed), containing
+// "discard_fragment" and not "glass_background" (no fbRead).
+bool fbReadSinkEligible(const void* bitcode, size_t size) {
+    if (!envOn("HM_FBREAD_SINK", true) || bitcode == nullptr || size < 16 || size >= 65536) return false;
+    const auto* p = static_cast<const char*>(bitcode);
+    static constexpr char kDisc[16] = {'d', 'i', 's', 'c', 'a', 'r', 'd', '_', 'f', 'r', 'a', 'g', 'm', 'e', 'n', 't'};
+    if (std::search(p, p + size, kDisc, kDisc + sizeof(kDisc)) == p + size) return false;
+    static constexpr char kGlass[16] = {'g', 'l', 'a', 's', 's', '_', 'b', 'a', 'c', 'k', 'g', 'r', 'o', 'u', 'n', 'd'};
+    if (std::search(p, p + size, kGlass, kGlass + sizeof(kGlass)) != p + size) return false;
+    return true;
+}
 uint32_t codegenFlags() { return (scratchFoldOn() ? 1u : 0u) | (fcOutputFoldOn() ? 0u : 2u) | (lutTexOn() ? 0u : 8u); }
 // (GPU-09/GPU-11/GPU-17) the stage cache's key: codegenFlags plus bit 6 (64u) for HM_SCRATCH_PROMOTE,
-// plus optional default-off gen3 probe bits 8 (256u, HM_SCALAR_ALU) and 9 (512u, HM_EARLY_PREAMBLE).
+// plus optional default-off bit 8 (256u) for HM_SCALAR_ALU.
 // Not in codegenFlags: the front-end memo and read/control masks come before lowering and stay valid.
 uint32_t stageCodegenFlags() {
-    return codegenFlags() | (scratchPromoteOn() ? 64u : 0u) | (scalarAluOn() ? 256u : 0u) | (earlyPreambleOn() ? 512u : 0u);
+    return codegenFlags() | (scratchPromoteOn() ? 64u : 0u) | (scalarAluOn() ? 256u : 0u);
 }
 
 // (redfin hm-int4) HM_FE_MEMO=1 (default): the front end's NIR of a stage that is specialised (compileStage with a
@@ -1269,7 +1276,7 @@ static bool isDiscardIntrinsic(nir_intrinsic_op op) {
 }
 
 static bool sinkFbReadPastDiscard(nir_shader* nir, const uint8_t fbTargets[kMaxTextureSlots]) {
-    if (!comp::fbReadSinkOn() || nir->info.stage != MESA_SHADER_FRAGMENT ||
+    if (nir->info.stage != MESA_SHADER_FRAGMENT ||
         !nir->info.fs.uses_fbfetch_output || !nir->info.fs.uses_discard) {
         return false;
     }
@@ -1927,7 +1934,7 @@ bool rotateDerivatives(nir_builder* b, nir_intrinsic_instr* intr, void* data) {
     return true;
 }
 
-bool compileVariant(Translation& t, PassOrder order, std::string* why, bool nonUniform = false, uint8_t rotation = 0) {
+bool compileVariant(Translation& t, PassOrder order, std::string* why, bool nonUniform = false, uint8_t rotation = 0, bool allowFbReadSink = false) {
     ir3_compiler* compiler = theCompiler();
     nir_shader* nir = t.nir;
     PhaseClock clock;
@@ -1993,7 +2000,7 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why, bool nonU
         ir3_optimize_loop(compiler, &t.shader->options.nir_options, nir);
     }
     compactUbos(t);
-    if (sinkFbReadPastDiscard(nir, t.fbTargets)) {
+    if (allowFbReadSink && sinkFbReadPastDiscard(nir, t.fbTargets)) {
         clock.mark("sinkFbReadPastDiscard", nir);
     }
     if (nir->info.stage == MESA_SHADER_FRAGMENT && needsQuadHelpers(nir)) nir->info.fs.needs_quad_helper_invocations = true;
@@ -3653,7 +3660,7 @@ std::unique_ptr<CompiledStage> compileStageOnce(const void* bitcode, size_t size
         t.iboBase = iboBase;
         out->iboBase = iboBase;
     }
-    if (!compileVariant(t, PassOrder::kGraphics, why, false, rotation)) return nullptr;
+    if (!compileVariant(t, PassOrder::kGraphics, why, false, rotation, comp::fbReadSinkEligible(bitcode, size))) return nullptr;
     KernelHome home{out->stage.k, out->words, out->immediates, out->resources, out->name, out->listing};
     if (!fillKernel(t, home, highestSampler, why)) return nullptr;
     if (out->stage.k.numIbos == 0) out->iboBase = 0;

@@ -73,8 +73,8 @@ struct Hash128 {
 // HAKIOS_METAL_CACHE, and the read-only ones HAKIOS_METAL_CACHE_SEED (':' between them) -- stages compiled on an
 
 uint32_t codegenFlags();
-uint32_t stageCodegenFlags();   // (GPU-09) codegenFlags + HM_SCRATCH_PROMOTE + gen3 overrides: the stage cache's key
-bool fbReadSinkOn();            // (GPU-17) HM_FBREAD_SINK=1: per-bitcode discard_fragment cache salt
+uint32_t stageCodegenFlags();   // (GPU-09/GPU-17) codegenFlags + HM_SCRATCH_PROMOTE + HM_SCALAR_ALU: the stage cache's key
+bool fbReadSinkEligible(const void* bitcode, size_t size);   // (GPU-17) HM_FBREAD_SINK=1: per-bitcode eligibility + cache salt
 const std::vector<LinkedFunction>& currentLinkedFunctions();
 const char* cacheKeyText();
 std::string stageCacheName(const void* bitcode, size_t size, const FunctionConstants& constants, uint32_t iboBase,

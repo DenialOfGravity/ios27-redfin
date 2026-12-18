@@ -504,10 +504,8 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
             uint32_t v[2] = {spCsConfig(nibo, k.numSamp, k.numSamp), k.instrlen};   // SP_CS_CONFIG, SP_CS_INSTRLEN
             stream.registers(REG_A6XX_SP_CS_CONFIG, v, 2);
         }
-        const char* epEnv = getenv("HM_EARLY_PREAMBLE");
-        const bool allowEp = chip().hasEarlyPreamble || (epEnv != nullptr && epEnv[0] != 0 && atoi(epEnv) != 0);
         reg(stream, REG_A6XX_SP_CS_CTRL_REG0,
-            spCsCtrlReg0(uint32_t(k.maxReg + 1), uint32_t(k.maxHalfReg + 1), k.branchstackHw, threadsize, k.mergedRegs, k.earlyPreamble && allowEp));
+            spCsCtrlReg0(uint32_t(k.maxReg + 1), uint32_t(k.maxHalfReg + 1), k.branchstackHw, threadsize, k.mergedRegs, k.earlyPreamble && chip().hasEarlyPreamble));
         // the shared memory and constant split, in both the SP's and (gen4's) the HLSQ's copy, the same value: Gallium gives
         // the HLSQ the real size where computerator writes 1, and the one that is right when they disagree is not measured
         uint32_t ctrl1 = spCsCtrlReg1(shared, k.constlen);
