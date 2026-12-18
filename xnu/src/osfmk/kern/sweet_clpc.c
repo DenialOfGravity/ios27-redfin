@@ -27,6 +27,8 @@
  * kern.sweet_clpc_dump 1 prints the work interval table and the UI groups.
  */
 #include <pexpert/arm64/board_config.h>
+#include <kern/sched.h>         /* CONFIG_SCHED_EDGE (from __AMP__) */
+#include <kern/thread_group.h>
 
 #if defined(SWEET_AMP) && SWEET_AMP && CONFIG_SCHED_EDGE && CONFIG_THREAD_GROUPS
 
