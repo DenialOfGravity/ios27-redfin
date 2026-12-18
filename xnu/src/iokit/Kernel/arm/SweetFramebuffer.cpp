@@ -453,6 +453,9 @@ public:
 	static IOReturn vidleResumeAction(OSObject *target, void *arg0, void *arg1, void *arg2, void *arg3);
 	static IOReturn vsyncIrqAction(OSObject *target, void *arg0, void *arg1, void *arg2, void *arg3);   /* DSP-08 */
 	uint64_t      vsyncPeriodAbs(void) const { return fVsyncAbs; }
+	void          refreshFromPeriod(uint64_t p, uint32_t frames, uint64_t t);   /* DSP-08 */
+	void          irqRefresh(void);
+	uint64_t      fcPeriodNs(void) const { uint64_t ns = 0; absolutetime_to_nanoseconds(fFcPeriod, &ns); return ns; }
 	IOWorkLoop    *vsyncWorkLoop(void) const { return fWorkLoop; }
 	void          vidleKick(void);        /* 1310: restart the ticks if fVsyncIdle (without the fLock held) */
 	bool          fWantGPU;       /* sweetgpu=1 boot-arg parsed at start */
@@ -624,6 +627,11 @@ static void sweet_pt_tick(uint64_t now, bool on);       /* 1114 */
 static void sweet_pt_wait(IOReturn ret);
 static void sweet_virq_tick(uint64_t now, uint64_t period, bool panelOn);  /* DSP-08 */
 static void sweet_virq_line(bool powerOff);
+static volatile uint64_t sweet_virq_last;
+static volatile uint32_t sweet_virq_last_fc;
+static uint64_t sweet_virq_ch_t, sweet_virq_chords;
+static uint32_t sweet_virq_ch_fc;
+static bool sweet_virq_in_irq;
 extern "C" uint32_t sweet_vsync_irq;
 
 static AppleCLCD *sweet_fb_instance;    /* 0943: for the poke commands (p fc, p hz) */
@@ -2401,7 +2409,11 @@ AppleCLCD::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
 		fb->fNextVsync = fb->vsyncPhaseNext(now);	/* 1049: US before CA's grid, not on the panel's edges */
 	} else if ((sweet_fbx & SWEET_FBX_SWAPQ) || sweet_vlock) {
 		fb->fPhasePeriodAbs = 0;
-		fb->phaseTick(now);	/* 0944/1321: the next tick just after a TE */
+		if (sweet_virq_in_irq) {
+			fb->irqRefresh();       /* DSP-08: the IRQ places the ticks; the period from its edges */
+		} else {
+			fb->phaseTick(now);	/* 0944/1321: the next tick just after a TE */
+		}
 	} else {
 		fb->fPhasePeriodAbs = 0;
 	}
@@ -3850,7 +3862,7 @@ extern "C" void sweet_spi_mask(uint32_t intid, bool masked);
 extern "C" uint32_t sweet_vsync_irq;
 uint32_t sweet_vsync_irq;
 static bool sweet_virq_attached, sweet_virq_any;
-static volatile uint64_t sweet_virq_n, sweet_virq_empty, sweet_virq_stuck, sweet_virq_last;
+static volatile uint64_t sweet_virq_n, sweet_virq_empty, sweet_virq_stuck;
 static volatile uint32_t sweet_virq_empty_run;
 static volatile uint64_t sweet_virq_iv_sum, sweet_virq_iv_min = ~0ULL, sweet_virq_iv_max, sweet_virq_iv_n;
 static uint64_t sweet_virq_base_n, sweet_virq_win_n;   /* at enable, at the last 5 s line */
@@ -3860,7 +3872,7 @@ extern "C" uint32_t sweet_vsync_irq_lead;
 uint32_t sweet_vsync_irq_lead = 500;    /* us before TE (kern.sweet_vsync_irq_lead) */
 static uint32_t sweet_virq_thresh;      /* RD_PTR_IRQ mode 1 programmed, 0 = not ours */
 static volatile uint32_t sweet_virq_posted, sweet_virq_taken;
-static bool sweet_virq_thread_on, sweet_virq_in_irq, sweet_virq_masked;
+static bool sweet_virq_thread_on, sweet_virq_masked;
 static uint32_t sweet_virq_masks;
 static uint64_t sweet_virq_iv_cap;
 static uint64_t sweet_virq_last_tick, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip;
@@ -3905,6 +3917,7 @@ sweet_virq_handler(__unused void *arg)
 			sweet_virq_iv_max = iv;
 		}
 	}
+	sweet_virq_last_fc = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);   /* stable here: it moved ~1.5 ms ago */
 	sweet_virq_last = now;
 	sweet_virq_n++;
 	if (sweet_vsync_irq == 1) {
@@ -4035,6 +4048,8 @@ sweet_fb_vsync_irq(int mode)
 	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = 0;
 	sweet_virq_te_reset = 0;
 	sweet_virq_te_hold = false;
+	sweet_virq_ch_t = 0;
+	sweet_virq_chords = 0;
 	sweet_virq_masked = false;
 	sweet_virq_masks = 0;
 	if (mode != 0) {
@@ -4133,7 +4148,10 @@ sweet_virq_line(bool powerOff)
 		}
 		rdl = sweet_virq_thresh;
 	}
-	uint64_t avg = 0, mn = 0, mx = 0, tka = 0, tkm = 0;
+	uint64_t avg = 0, mn = 0, mx = 0, tka = 0, tkm = 0, fper = 0;
+	if (sweet_fb_instance != NULL) {
+		fper = sweet_fb_instance->fcPeriodNs();
+	}
 	absolutetime_to_nanoseconds(ivn ? sweet_virq_iv_sum / ivn : 0, &avg);
 	absolutetime_to_nanoseconds(ivn ? sweet_virq_iv_min : 0, &mn);
 	absolutetime_to_nanoseconds(sweet_virq_iv_max, &mx);
@@ -4141,12 +4159,14 @@ sweet_virq_line(bool powerOff)
 	absolutetime_to_nanoseconds(sweet_virq_tk_max, &tkm);
 	IOLog("SWEET VIRQ 5s: mode %u | irq +%llu fc +%u | since on: irq %llu fc %u diff %lld | interval avg %llu.%03llu "
 	    "min %llu.%03llu max %llu.%03llu ms | tick after edge avg %llu max %llu us (%llu ticks, %llu far) | ticks irq %llu "
-	    "timer %llu skip %llu | line %u lead %u us te-reset %u masks %u | empty %llu stuck %llu reenabled %u\n", sweet_vsync_irq,
+	    "timer %llu skip %llu | line %u lead %u us te-reset %u masks %u | chords %llu period %llu ns | empty %llu stuck %llu "
+	    "reenabled %u\n", sweet_vsync_irq,
 	    n - sweet_virq_win_n, fc - sweet_virq_win_fc, n - sweet_virq_base_n,
 	    fc - sweet_virq_base_fc, (long long)(n - sweet_virq_base_n) - (long long)(uint32_t)(fc - sweet_virq_base_fc),
 	    avg / 1000000, avg / 1000 % 1000, mn / 1000000, mn / 1000 % 1000, mx / 1000000, mx / 1000 % 1000, tka / 1000,
 	    tkm / 1000, sweet_virq_tk_n, sweet_virq_tk_far, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip, rdl,
-	    sweet_vsync_irq_lead, sweet_virq_te_reset, sweet_virq_masks, sweet_virq_empty, sweet_virq_stuck, sweet_virq_reen);
+	    sweet_vsync_irq_lead, sweet_virq_te_reset, sweet_virq_masks, sweet_virq_chords, fper, sweet_virq_empty,
+	    sweet_virq_stuck, sweet_virq_reen);
 	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = 0;
 	sweet_virq_win_n = n;
 	sweet_virq_win_fc = fc;
@@ -11282,6 +11302,71 @@ AppleCLCD::presentCPU(const uint8_t *rec)
  * Between, ticks go 0.5 ms after the predicted edges, with the period measured between two edges. Three edges
  * not found: free-running ticks.
  */
+/*
+ * 0995 / DSP-02 / DSP-07: smooth >=16-frame chords with 7/8 EWMA to filter IODelay(20) jitter, and republish
+ * TimingElements/IOMFBDisplayRefresh when the warm panel drifts > 0.025 % (~2.8 us) from fRefreshNs (10 s cooldown).
+ * p: the chord's period (abs units), frames: its length, t: its end.
+ */
+void
+AppleCLCD::refreshFromPeriod(uint64_t p, uint32_t frames, uint64_t t)
+{
+	if (sweet_fb_refresh != 1) {
+		return;
+	}
+	uint64_t ns;
+	absolutetime_to_nanoseconds(p, &ns);
+	if (frames >= 16) {
+		fFcSmoothNs = fFcSmoothNs ? (fFcSmoothNs * 7 + ns + 4) / 8 : ns;
+	}
+	uint64_t curNs = fFcSmoothNs ? fFcSmoothNs : ns;
+	uint64_t diffNs = curNs > fRefreshNs ? curNs - fRefreshNs : fRefreshNs - curNs;
+	uint64_t coolAbs = 0;
+	nanoseconds_to_absolutetime(10ULL * NSEC_PER_SEC, &coolAbs);
+	if (fRefreshNs == 0 ||
+	    (frames >= 16 && diffNs * 4000 > fRefreshNs &&
+	    (fRefreshPubAbs == 0 || t - fRefreshPubAbs >= coolAbs))) {
+		fRefreshPubAbs = t;
+		if (sweet_fbx & SWEET_FBX_MODES) {
+			publishModes();
+		}
+		publishRefresh(curNs);
+	}
+}
+
+/*
+ * DSP-08: in an IRQ tick, instead of phaseTick (whose every-32nd-tick calibration IODelay-polls for the next
+ * INTF_FRAME_COUNT edge: at the IRQ's phase that held the tick ~9.6 ms, a lost tick a second on r27-140): the panel
+ * period from the IRQ edges themselves, a >= 32-frame chord of interrupt timestamps over INTF_FRAME_COUNT, into the
+ * same fFcPeriod / EWMA / republish as the polled one. Chords over 256 frames (a masked display-off gap, where
+ * mach_absolute_time may also have paused across AP sleep, display L7) only re-anchor.
+ */
+void
+AppleCLCD::irqRefresh(void)
+{
+	uint64_t t = sweet_virq_last;
+	uint32_t fc = sweet_virq_last_fc;
+	if (t == 0) {
+		return;
+	}
+	uint32_t frames = fc - sweet_virq_ch_fc;
+	if (sweet_virq_ch_t == 0 || t <= sweet_virq_ch_t || frames == 0 || frames > 256) {
+		sweet_virq_ch_t = t;
+		sweet_virq_ch_fc = fc;
+		return;
+	}
+	if (frames < 32) {
+		return;
+	}
+	uint64_t p = (t - sweet_virq_ch_t) / frames;
+	sweet_virq_ch_t = t;
+	sweet_virq_ch_fc = fc;
+	if (p > fVsyncAbs * 19 / 20 && p < fVsyncAbs * 21 / 20) {
+		fFcPeriod = p;
+		sweet_virq_chords++;
+		refreshFromPeriod(p, frames, t);
+	}
+}
+
 void
 AppleCLCD::phaseFrameCount(uint64_t now)
 {
@@ -11361,31 +11446,7 @@ AppleCLCD::phaseFrameCount(uint64_t now)
 			if (p > fVsyncAbs * 19 / 20 && p < fVsyncAbs * 21 / 20) {
 				fFcPeriod = p;
 				period = p;
-				if (sweet_fb_refresh == 1) {
-					/*
-					 * 0995 / DSP-02 / DSP-07: smooth >=16-frame chords with 7/8 EWMA to filter
-					 * IODelay(20) jitter, and republish TimingElements/IOMFBDisplayRefresh when
-					 * the warm panel drifts > 0.025 % (~2.8 us) from fRefreshNs (10 s cooldown).
-					 */
-					uint64_t ns;
-					absolutetime_to_nanoseconds(p, &ns);
-					if (frames >= 16) {
-						fFcSmoothNs = fFcSmoothNs ? (fFcSmoothNs * 7 + ns + 4) / 8 : ns;
-					}
-					uint64_t curNs = fFcSmoothNs ? fFcSmoothNs : ns;
-					uint64_t diffNs = curNs > fRefreshNs ? curNs - fRefreshNs : fRefreshNs - curNs;
-					uint64_t coolAbs = 0;
-					nanoseconds_to_absolutetime(10ULL * NSEC_PER_SEC, &coolAbs);
-					if (fRefreshNs == 0 ||
-					    (frames >= 16 && diffNs * 4000 > fRefreshNs &&
-					     (fRefreshPubAbs == 0 || t - fRefreshPubAbs >= coolAbs))) {
-						fRefreshPubAbs = t;
-						if (sweet_fbx & SWEET_FBX_MODES) {
-							publishModes();
-						}
-						publishRefresh(curNs);
-					}
-				}
+				refreshFromPeriod(p, frames, t);        /* DSP-08: shared with the IRQ tick */
 			}
 		}
 		if (fTeLogs < 3) {
