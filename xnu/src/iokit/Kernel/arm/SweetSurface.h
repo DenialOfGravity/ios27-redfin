@@ -66,7 +66,7 @@ public:
 	uint32_t                  gpuWriteFence; /* the newest job that writes it (0: none known) */
 	uint64_t                  gpuHoldAbs;   /* when the hold began or was last moved on */
 	/* 1314 (kern.sweet_surf_coh, SweetSurfaceCoh.cpp): kernel-owned CPU cache coherency */
-	volatile uint32_t         cohWriteFence; /* a flagged GPU job writes it: the next IOSurfaceLock waits + invalidates */
+	volatile uint32_t         cohWriteFence[2]; /* GPU-19: per-ring (0=Ring 0, 1=Ring 1) fence from flagged GPU writes */
 	volatile uint8_t          cohClean;     /* 1: no CPU write since the last clean (0 at creation: clean first) */
 	/* DSP-07 B.1 / DSP-09 B: CICP color metadata from create props / sel 0x1b SetBulkAttachments */
 	volatile uint8_t          ycbcrMatrix;      /* 0=unset, 1=709, 5/6=601, 7=240M, 9=2020 */

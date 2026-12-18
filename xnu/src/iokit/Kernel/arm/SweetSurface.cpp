@@ -1801,7 +1801,8 @@ sweet_surface_set_purgeable(SweetSurface *s, uint32_t newState, uint32_t *oldSta
 			s->memory = NULL;
 			s->kernelMap = NULL;
 			s->pa0 = 0;
-			s->cohWriteFence = 0;
+			s->cohWriteFence[0] = 0;
+			s->cohWriteFence[1] = 0;
 			s->cohClean = 0;
 			IOLockUnlock(sweet_surface_lock);
 
@@ -1837,7 +1838,8 @@ sweet_surface_set_purgeable(SweetSurface *s, uint32_t newState, uint32_t *oldSta
 			IOLockLock(sweet_surface_lock);
 			s->memory = newMem;
 			s->pa0 = newPa;
-			s->cohWriteFence = 0;
+			s->cohWriteFence[0] = 0;
+			s->cohWriteFence[1] = 0;
 			s->cohClean = 0;
 			IOLockUnlock(sweet_surface_lock);
 

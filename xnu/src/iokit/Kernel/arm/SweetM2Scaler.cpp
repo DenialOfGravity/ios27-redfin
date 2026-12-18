@@ -365,12 +365,16 @@ m2_write_cdm_csc(bool enable, enum m2_csc_kind kind)
 static void
 m2_wait_gpu_fence(SweetSurface *s)
 {
-	uint32_t f = __atomic_load_n(&s->cohWriteFence, __ATOMIC_ACQUIRE);
-	if (f != 0 && !sweet_gpu_fence_done(f)) {
-		(void)sweet_gpu_wait_fence_ns(f, 500000000ULL);
+	uint32_t f0 = __atomic_load_n(&s->cohWriteFence[0], __ATOMIC_ACQUIRE);
+	if (f0 != 0 && !sweet_gpu_fence_done(f0)) {
+		(void)sweet_gpu_wait_fence_ns(f0, 500000000ULL);
+	}
+	uint32_t f1 = __atomic_load_n(&s->cohWriteFence[1], __ATOMIC_ACQUIRE);
+	if (f1 != 0 && !sweet_gpu_fence_done(f1)) {
+		(void)sweet_gpu_wait_fence_ns(f1, 500000000ULL);
 	}
 	uint32_t gf = __atomic_load_n(&s->gpuWriteFence, __ATOMIC_ACQUIRE);
-	if (gf != 0 && gf != f && !sweet_gpu_fence_done(gf)) {
+	if (gf != 0 && gf != f0 && gf != f1 && !sweet_gpu_fence_done(gf)) {
 		(void)sweet_gpu_wait_fence_ns(gf, 500000000ULL);
 	}
 }
@@ -1265,7 +1269,8 @@ m2_cpu_fallback(SweetSurface *src, const struct m2_surf_geom *sg,
 		return kIOReturnNoMemory;
 	}
 	/* Flush/invalidate src if written by GPU or non-coherent DMA (Venus/ISP/WB2). */
-	if (__atomic_load_n(&src->cohWriteFence, __ATOMIC_ACQUIRE) != 0 ||
+	if (__atomic_load_n(&src->cohWriteFence[0], __ATOMIC_ACQUIRE) != 0 ||
+	    __atomic_load_n(&src->cohWriteFence[1], __ATOMIC_ACQUIRE) != 0 ||
 	    __atomic_load_n(&src->cohClean, __ATOMIC_ACQUIRE) != 0) {
 		m2_flush_surface_poc(src);
 	}
