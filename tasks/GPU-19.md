@@ -68,3 +68,4 @@ Make dual-ring GPU/surface coherency, preemption stats/submit/recovery, and Haki
 - `isPureNonDerivAlu()` or `render.cpp:4243` UBWC alignment causes unexpected stage-cache invalidation requiring a host seed rebuild.
 
 ## Result log
+- 2026-12-18 23:14 GPU-19/antigravity [r27-141 (4F444580)]: Read learnings: hmetal L24-L28, surface L1-L2, display L1/L3/L9-L11, perf L18-L27. Committed 3 commits on task/GPU-19 (4ab5bd0 cohWriteFence[2], c83ee71 sweet_gpu.c preempt/recovery races, 64bfe77 NativeAdrenoTransport + UBWC GMEM alignment + HM_GMEM_ISOLATE_ML gating + unit tests). Found Mesa 25.0.7 represents all 6 derivative ops as nir_intrinsic_ddx*/ddy* (not ALU), so isPureNonDerivAlu already excludes them. xnu-diff-audit --check PASS; host tests PASS (a620 463/0, transport 18/0, e2e 229/0/20skip). Next: build xnu + HakiosMetal.bundle and verify on phone.
