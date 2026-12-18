@@ -3,7 +3,7 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (1)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
