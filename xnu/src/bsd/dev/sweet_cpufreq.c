@@ -294,6 +294,23 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_ui_bigcore, CTLTYPE_INT | CTLFLAG_RW | CTLFLA
  * kern.sweet_ui_bigcore) on the idle big core choose_processor gave it (soft bind for one enqueue), 2 pull a tagged
  * thread off an A55 when CPU6/7 is about to idle. Line SWEET UI: rebal 5s every 5 s while not 0.
  */
+#if defined(SWEET_AMP) && SWEET_AMP
+/* KRN-07: Edge scheduler without CLPC (osfmk/kern/sched_clutch.c sweet_edge_default_pset) */
+extern int sweet_edge_p_buckets;
+extern int sweet_edge_psets_report(char *buf, size_t len);
+SYSCTL_INT(_kern, OID_AUTO, sweet_edge_p_buckets, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_edge_p_buckets, 0,
+    "KRN-07: sched buckets that prefer the P cluster (bit 0 FIXPRI, 1 FG, 2 IN, 3 DF, 4 UT, 5 BG)");
+static int
+sysctl_sweet_edge_psets SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char s[384];
+	int n = sweet_edge_psets_report(s, sizeof(s));
+	return SYSCTL_OUT(req, s, (size_t)MIN(MAX(n, 0), (int)sizeof(s) - 1) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_edge_psets, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_edge_psets, "A", "KRN-07: scheduler psets (type, cluster, cpus)");
+#endif /* SWEET_AMP */
 extern int sweet_ui_rebal;
 extern int sweet_ui_rebal_set(int value, const char *why);
 static int

@@ -1401,7 +1401,12 @@ sched_clutch_bucket_group_init(
 
 	os_atomic_store(&clutch_bucket_group->scbg_timeshare_tick, 0, relaxed);
 	os_atomic_store(&clutch_bucket_group->scbg_pri_shift, INT8_MAX, relaxed);
+#if defined(ARM64_BOARD_CONFIG_SWEET) && CONFIG_SCHED_EDGE
+	/* KRN-07: no CLPC: resolved per bucket when read (sweet_edge_default_pset) */
+	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, PSET_ID_INVALID, relaxed);
+#else
 	os_atomic_store(&clutch_bucket_group->scbg_preferred_pset, sched_boot_pset->pset_id, relaxed);
+#endif
 	/*
 	 * All thread groups should be initialized to be interactive; this allows the newly launched
 	 * thread groups to fairly compete with already running thread groups.
@@ -1470,10 +1475,57 @@ sched_clutch_destroy(
  * preference stored at the clutch_bucket_group.
  */
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+/*
+ * KRN-07: SWEET has no CLPC (Apple's performance controller), which is what normally tells the Edge scheduler
+ * each thread group's preferred cluster per QoS bucket (sched_perfcontrol_thread_group_preferred_clusters_set).
+ * Without it every bucket group would prefer sched_boot_pset, the E cluster (CPU0 boots), and E -> P is
+ * no_spill, so the P cores would only ever run what is bound there. Stand-in: a bucket whose bit is set in
+ * kern.sweet_edge_p_buckets (boot-arg sweetedgep) prefers the P cluster, the rest the boot (E) cluster.
+ * Default: FIXPRI (UI / render threads above the timeshare range) and SHARE_FG (user-interactive / UI QoS).
+ * Edge's own defaults then apply: P -> E weighted spill (64 us) and steal, E -> P none.
+ * Resolved when read, so a sysctl change takes effect at each thread's next placement.
+ */
+int sweet_edge_p_buckets = (1 << TH_BUCKET_FIXPRI) | (1 << TH_BUCKET_SHARE_FG);
+
+static pset_id_t
+sweet_edge_default_pset(sched_bucket_t bucket)
+{
+	if (bucket < TH_BUCKET_SCHED_MAX && (sweet_edge_p_buckets & (1 << bucket))) {
+		pset_node_t node = pset_node_for_pset_type(PSET_AMP_P);
+		int id = node ? bitmap_first(&node->pset_map, MAX_PSETS) : -1;
+		if (id >= 0) {
+			return (pset_id_t)id;
+		}
+	}
+	return sched_boot_pset->pset_id;
+}
+
+/* KRN-07: "pset N type T cpus 0x.. | ..." for kern.sweet_edge_psets */
+int
+sweet_edge_psets_report(char *buf, size_t len)
+{
+	int n = snprintf(buf, len, "psets %d p_buckets 0x%x |", sched_num_psets, sweet_edge_p_buckets);
+	for (int i = 0; i < sched_num_psets && n > 0 && (size_t)n < len; i++) {
+		processor_set_t pset = pset_for_id((pset_id_t)i);
+		n += snprintf(buf + n, len - (size_t)n, " pset %d type %c cluster %u cpus 0x%llx |", i,
+		    pset->pset_type == PSET_AMP_P ? 'P' : pset->pset_type == PSET_AMP_E ? 'E' : 'S',
+		    pset->cluster_id, (unsigned long long)pset->cpu_bitmask);
+	}
+	return n;
+}
+#endif /* ARM64_BOARD_CONFIG_SWEET */
+
 static pset_id_t
 sched_edge_clutch_bucket_group_preferred_pset(sched_clutch_bucket_group_t clutch_bucket_group)
 {
-	return os_atomic_load(&clutch_bucket_group->scbg_preferred_pset, relaxed);
+	pset_id_t id = os_atomic_load(&clutch_bucket_group->scbg_preferred_pset, relaxed);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (id == PSET_ID_INVALID) {
+		id = sweet_edge_default_pset(clutch_bucket_group->scbg_bucket);
+	}
+#endif
+	return id;
 }
 
 static pset_id_t
@@ -4233,6 +4285,9 @@ sched_edge_init(void)
 	}
 	sched_timeshare_init();
 	sched_clutch_tunables_init();
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	PE_parse_boot_argn("sweetedgep", &sweet_edge_p_buckets, sizeof(sweet_edge_p_buckets));
+#endif
 	assert3s(sched_num_psets, >, 0);
 	assert3s(sched_num_psets, <=, (int)MAX_PSETS);
 }

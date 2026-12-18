@@ -17,8 +17,16 @@
 #define SWEET                     1
 #define CPMU_PMC_COUNT            10 /* placeholder; Apple KPC is disabled */
 
-/* Homogeneous SMP cluster (matches mkadt.py cluster-type=0; avoids AMP recount_track_cpu_kind mismatch). */
 #define SWEET_SMP_MAX_CPUS        8
+/*
+ * KRN-07: asymmetric clusters for the Edge scheduler. SM7250 (lito) is CPU0-5 Cortex-A55 (E) and CPU6 A76 gold +
+ * CPU7 A76 prime (P). The DT keeps cluster-type 0; ml_parse_cpu_topology() types each CPU from its MPIDR Aff1
+ * (reg = core << 8) against SWEET_AMP_FIRST_P. Boot-args: sweetamp=0 one SMP-typed cluster, sweetampp=N first P core.
+ * (KRN-02 had dropped this for a recount_track_cpu_kind zone overflow, fixed in recount.c since FS-05.)
+ */
+#define SWEET_AMP                 1
+#define SWEET_AMP_FIRST_P         6
+#define __ARM_AMP__               1
 
 #define ARM_ARCH_TIMER
 #define __ARM_ARCH__              8
