@@ -124,6 +124,7 @@ extern uint64_t sweet_current_task_main_macho(void);    /* 1156: current task's 
 
 uint32_t sweet_abp_flags;
 int sweet_cc_datacap = 0;               /* TEL-12: default 0 (off); 0x3cb48c is uncalled DataAPNSettings +0x460, not vf438 (0x100b3a82c). Opt-in via sweetccdatacap=1 / kern.sweet_cc_datacap=1 */
+static int sweet_locd_noice = 1;        /* USR-07: default 1 (on); patch locationd isIceModem (0x1882e8) -> 0 */
 uint32_t sweet_abp_bootstage = 2;       /* AppleBasebandPCIControl "bootstage": < 2 = "boot stage down" for ABM */
 
 struct abpb_hdr {
@@ -455,6 +456,7 @@ sweet_abp_init(void)
 	PE_parse_boot_argn("sweetabmfake", &fake, sizeof(fake));
 	PE_parse_boot_argn("sweetabpstage", &sweet_abp_bootstage, sizeof(sweet_abp_bootstage));
 	PE_parse_boot_argn("sweetccdatacap", &sweet_cc_datacap, sizeof(sweet_cc_datacap));       /* 1156 */
+	PE_parse_boot_argn("sweetlocdnoice", &sweet_locd_noice, sizeof(sweet_locd_noice));       /* USR-07 */
 	if (fake) {
 		on |= ABP_BIT_FAKEBOOT;
 	}
@@ -526,6 +528,22 @@ static const uint32_t dsc27_ret0_patch[2] = { 0x52800000u, 0xd65f03c0u };       
 static int sweet_abp_single_sim = 1;
 SYSCTL_INT(_kern, OID_AUTO, sweet_abp_single_sim, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abp_single_sim, 0,
     "TEL-02: 1 (default) = patch CommCenter supportsGemini/supportsDataSubscriptionController=0 for single physical SIM P1 on Mav17");
+
+/* USR-07: locationd (24C69 D421AP) chooses Intel ICE/ARI vs Qualcomm QMI via its own
+ * MGIsDeviceOfType() product-enum helper sub_1001882e8 (isIceModem), not libTelephonyUtilDynamic.
+ * With CommCenter on Mav17/QMI, nobody serves com.apple.commcenter.ari.rt.xpc, so
+ * ice::Client::start -> AriHost::RegisterClient -> AriClientXpc::registerClient blocks forever
+ * on a semaphore, deadlocking locationd's main/XPC queues (hanging Settings -> Date & Time in
+ * CLClientIsLocationServicesEnabled) and occasionally triggering a 99% _pthread_yield_to_enqueuer spin.
+ * Patching sub_1001882e8 -> mov w0, #0; ret makes locationd construct CLGnssUnknownDevice cleanly
+ * (isQmiModem sub_10023d910 is already 0 on D421AP) without touching CommCenter.
+ */
+#define LOCD27_IS_ICE_OFF       0x1882e8ULL
+static const uint32_t locd27_is_ice_expect[6] = {
+	0xd503237f, 0xa9bf7bfd, 0x910003fd, 0x97fb2dd8, 0x370000e0, 0x97fb2d1d
+};
+SYSCTL_INT(_kern, OID_AUTO, sweet_locd_noice, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_locd_noice, 0,
+    "USR-07: 1 (default) = patch locationd isIceModem (0x1882e8) -> 0 so it skips dead com.apple.commcenter.ari.rt.xpc");
 
 static const uint32_t dsc27_shouldboot_expect[6] = {
 	0xf00f2488, 0x91142108, 0x08dffd08, 0x36000088, 0xf00f2488, 0x39514900 /* pacstrip: ldaprb -> ldarb */
@@ -599,13 +617,22 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 {
 	proc_t p = (proc_t)pv;
 	char name[32];
-	if (!(sweet_abp_flags & (ABP_BIT_SERVICES | ABP_BIT_FAKEBOOT)) || cache_start == 0) {
-		return;
-	}
 	proc_selfname(name, (int)sizeof(name));
 	bool is_cc = (strcmp(name, "CommCenter") == 0);
-	bool is_telephony = is_cc || (strcmp(name, "CommCenterMobileHelper") == 0) || (strcmp(name, "locationd") == 0);
+	bool is_locd = (strcmp(name, "locationd") == 0);
+	bool is_telephony = is_cc || (strcmp(name, "CommCenterMobileHelper") == 0) || is_locd;
 	if (!is_telephony) {
+		return;
+	}
+	if (is_locd && sweet_locd_noice) {
+		uint64_t mh = sweet_current_task_main_macho();
+		if (mh != 0) {
+			abp_patch_dsc2(p, name, mh, LOCD27_IS_ICE_OFF, locd27_is_ice_expect, dsc27_ret0_patch, "isIceModem=0");
+		} else {
+			printf("SWEET ABP: locationd pid %d: no main Mach-O base for isIceModem=0: refused\n", proc_selfpid());
+		}
+	}
+	if (!(sweet_abp_flags & (ABP_BIT_SERVICES | ABP_BIT_FAKEBOOT)) || cache_start == 0) {
 		return;
 	}
 	int pid = proc_selfpid();
