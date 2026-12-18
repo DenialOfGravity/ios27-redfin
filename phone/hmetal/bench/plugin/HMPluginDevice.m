@@ -1910,7 +1910,12 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, hakios_metal_linke
 		hakios_metal_constant fc[64];
 		unsigned count = fs != nil ? hm_function_constants(fs, fc, 64) : 0;
 
-		if (state != nil && fsAir != nil) [state hakiosKeepFragment:fsAir constants:fc count:count];
+		if (state != nil && fsAir != nil) {
+			hakios_metal_constant vc[64];
+			unsigned vcount = vs != nil ? hm_function_constants(vs, vc, 64) : 0;
+
+			[state hakiosKeepFragment:fsAir constants:fc count:count vertex:vsAir vsConstants:vc vsCount:vcount];
+		}
 		return state;
 	}
 }

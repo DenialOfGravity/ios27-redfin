@@ -730,14 +730,21 @@ void CommandQueue::checkVsc() {
                        "): hardware binning is off for this queue from now on");
 }
 
-bool CommandQueue::preferGmem(uint64_t key) {
+bool CommandQueue::preferGmem(uint64_t key, bool gmemFirst) {
     std::lock_guard<std::mutex> g(lock_);
     Tune& t = tune_[key];
     t.passes++;
-    // (sysmem first: a kind of pass seen once may not come again, and an untried GMEM pass is the dearer gamble -- 5 ms
-    // against 0.13 for a light one)
-    if (t.runs[0] == 0) return false;
-    if (t.runs[1] == 0) return true;
+    if (gmemFirst) {
+        // (GPU-15) Cold fbRead targets (RGBA16Float / R16Float): trial GMEM on the first pass so one-shot shapes
+        // avoid sysmem fbRead overdraw stalls, then trial sysmem once so auto-tuning converges on whichever is faster.
+        if (t.runs[1] == 0) return true;
+        if (t.runs[0] == 0) return false;
+    } else {
+        // (sysmem first: a kind of pass seen once may not come again, and an untried GMEM pass is the dearer gamble -- 5 ms
+        // against 0.13 for a light one)
+        if (t.runs[0] == 0) return false;
+        if (t.runs[1] == 0) return true;
+    }
     const bool better = t.us[1] < t.us[0];
     // (the other mode again now and then, what a pass costs drifting: every 16th pass, or every 64th when the one is
     // dearer by half -- a light pass of CoreAnimation took 5 ms in GMEM against 0.13 in sysmem)

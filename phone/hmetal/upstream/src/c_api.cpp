@@ -1325,8 +1325,16 @@ hakios_metal_program* hakios_metal_program_new_bitcode_linked(const void* vsBitc
 }
 
 namespace {
+// (GPU-15) HM_VS_SPEC=1 (default): specialize large uber vertex stages (e.g. RenderBox uber_vertex, >= 1024 words)
+// alongside FS specialization using their own control mask. Zero impact on unspecialized VS or FS cache-seed keys.
+bool vsSpecOn() {
+    const char* e = getenv("HM_VS_SPEC");
+    return e == nullptr || e[0] == 0 || atoi(e) != 0;
+}
+
 hakios_metal_program* programSpecializeImpl(hakios_metal_program* base, const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants,
-                                            unsigned fsCount, unsigned binding, const void* bytes, size_t length, bool cacheOnly) {
+                                            unsigned fsCount, unsigned binding, const void* bytes, size_t length, bool cacheOnly,
+                                            bool specializeVs = false, const void* vsBytes = nullptr, size_t vsLength = 0) {
     if (base == nullptr || fsBitcode == nullptr || fsSize == 0 || bytes == nullptr) {
         if (!cacheOnly) failed("a specialisation needs the program, its fragment function's bitcode and the buffer's bytes");
         return nullptr;
@@ -1364,12 +1372,45 @@ hakios_metal_program* programSpecializeImpl(hakios_metal_program* base, const vo
             if (active && hakios::trace::on()) hakios::trace::event("program-specialise", hakios_metal_program_name(base), t0, hakios::trace::nowNs() - t0, length);
         }
     } trSpec{trT0, base, length, !cacheOnly};
-    std::unique_ptr<CompiledStage> fs = compileStage(fsBitcode, fsSize, &why, fc, was.fsIboBase, &known, 0, nullptr, cacheOnly);
+    std::shared_ptr<CompiledStage> vs = base->program->vs;
+    bool didVsSpec = false;
+    KnownBuffer vsKnown;
+    if (specializeVs && vsSpecOn() && vsBytes != nullptr && vsLength > 0 && base->rot != nullptr && !base->rot->vsBitcode.empty() &&
+        base->program->vs != nullptr && base->program->vs->words.size() >= 1024u) {
+        vsKnown.binding = binding;
+        vsKnown.bytes.assign(static_cast<const uint8_t*>(vsBytes), static_cast<const uint8_t*>(vsBytes) + vsLength);
+        if (specCtrlOnly()) {
+            std::vector<uint8_t> vsCtrl;
+            if (cacheOnly) {
+                if (knownControlMaskCached(base->rot->vsBitcode.data(), base->rot->vsBitcode.size(), base->rot->vsConstants, binding, vsLength, &vsCtrl) < 0) {
+                    return nullptr;
+                }
+                vsKnown.fold = std::move(vsCtrl);
+            } else {
+                std::string vsMaskWhy;
+                if (knownControlMask(base->rot->vsBitcode.data(), base->rot->vsBitcode.size(), base->rot->vsConstants, binding, vsLength, &vsCtrl, &vsMaskWhy) >= 0) {
+                    vsKnown.fold = std::move(vsCtrl);
+                }
+            }
+        }
+        std::string vsWhy;
+        std::unique_ptr<CompiledStage> vsSpec = compileStage(base->rot->vsBitcode.data(), base->rot->vsBitcode.size(), &vsWhy,
+                                                             base->rot->vsConstants, 0, &vsKnown, 0, nullptr, cacheOnly);
+        if (vsSpec == nullptr) {
+            if (cacheOnly) return nullptr;
+        } else {
+            vs = std::move(vsSpec);
+            didVsSpec = true;
+        }
+    }
+    // Preserve was.fsIboBase whenever specialized VS needs <= was.fsIboBase IBOs so FS cache-seed keys remain identical.
+    const uint32_t fsIboBase = std::max(was.fsIboBase, vs->stage.k.numIbos);
+    std::unique_ptr<CompiledStage> fs = compileStage(fsBitcode, fsSize, &why, fc, fsIboBase, &known, 0, nullptr, cacheOnly);
     if (fs == nullptr) {
         if (!cacheOnly) failed(why);
         return nullptr;
     }
-    std::unique_ptr<CompiledProgram> p = linkProgram(base->program->vs, std::move(fs), PixelFormat(base->color), &why);
+    std::unique_ptr<CompiledProgram> p = linkProgram(std::move(vs), std::move(fs), PixelFormat(base->color), &why);
     if (p == nullptr) {
         if (!cacheOnly) failed(why);
         return nullptr;
@@ -1391,7 +1432,9 @@ hakios_metal_program* programSpecializeImpl(hakios_metal_program* base, const vo
         rc->linked = base->rot->linked;
         rc->hasKnown = true;
         rc->known = known;
-        rc->fsIboBase = was.fsIboBase;
+        rc->hasVsKnown = didVsSpec;
+        if (didVsSpec) rc->vsKnown = std::move(vsKnown);
+        rc->fsIboBase = fsIboBase;
         r->rot = std::move(rc);
     }
     return r;
@@ -1406,6 +1449,20 @@ hakios_metal_program* hakios_metal_program_specialize(hakios_metal_program* base
 hakios_metal_program* hakios_metal_program_specialize_cached(hakios_metal_program* base, const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants,
                                                             unsigned fsCount, unsigned binding, const void* bytes, size_t length) {
     return programSpecializeImpl(base, fsBitcode, fsSize, fsConstants, fsCount, binding, bytes, length, true);
+}
+
+hakios_metal_program* hakios_metal_program_specialize_vs(hakios_metal_program* base, const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants,
+                                                        unsigned fsCount, unsigned binding, const void* bytes, size_t length,
+                                                        int specializeVs, const void* vsBytes, size_t vsLength) {
+    return programSpecializeImpl(base, fsBitcode, fsSize, fsConstants, fsCount, binding, bytes, length, false,
+                                 specializeVs != 0, vsBytes, vsLength);
+}
+
+hakios_metal_program* hakios_metal_program_specialize_vs_cached(hakios_metal_program* base, const void* fsBitcode, size_t fsSize, const hakios_metal_constant* fsConstants,
+                                                               unsigned fsCount, unsigned binding, const void* bytes, size_t length,
+                                                               int specializeVs, const void* vsBytes, size_t vsLength) {
+    return programSpecializeImpl(base, fsBitcode, fsSize, fsConstants, fsCount, binding, bytes, length, true,
+                                 specializeVs != 0, vsBytes, vsLength);
 }
 
 unsigned long long hakios_metal_fills_dropped(void) { return fillsDropped(); }
@@ -1655,7 +1712,8 @@ static std::shared_ptr<CompiledProgram> programForRotation(hakios_metal_program*
     if (rc.rotated[rot - 1] != nullptr) return rc.rotated[rot - 1];
     std::optional<LinkedScope> scope;
     if (!rc.linked.empty()) scope.emplace(rc.linked);
-    std::shared_ptr<CompiledStage> vs = compileStage(rc.vsBitcode.data(), rc.vsBitcode.size(), why, rc.vsConstants, 0, nullptr, rot);
+    std::shared_ptr<CompiledStage> vs = compileStage(rc.vsBitcode.data(), rc.vsBitcode.size(), why, rc.vsConstants, 0,
+                                                     rc.hasVsKnown ? &rc.vsKnown : nullptr, rot);
     if (vs == nullptr) return nullptr;
     const Stage& baseFs = p->program->fs->stage;
     const bool fsNeedsRot = baseFs.fragCoordRegid != a6xx::kRegidNone || baseFs.needPixlod != 0 || baseFs.needFullQuad != 0;
@@ -1699,7 +1757,8 @@ static std::shared_ptr<CompiledProgram> programForYcbcr(hakios_metal_program* p,
             *why = "rotated YCbCr pass requires vertex bitcode";
             return nullptr;
         }
-        vs = compileStage(rc.vsBitcode.data(), rc.vsBitcode.size(), why, rc.vsConstants, 0, nullptr, rot);
+        vs = compileStage(rc.vsBitcode.data(), rc.vsBitcode.size(), why, rc.vsConstants, 0,
+                          rc.hasVsKnown ? &rc.vsKnown : nullptr, rot);
         if (vs == nullptr) return nullptr;
     }
     const Stage& baseFs = p->program->fs->stage;

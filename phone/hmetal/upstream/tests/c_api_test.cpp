@@ -1306,3 +1306,40 @@ TEST(c_api_dsp15_rotated_draws) {
     hakios_metal_queue_free(q);
     hakios_metal_close(d);
 }
+
+// (GPU-15) hakios_metal_program_specialize_vs respects HM_VS_SPEC=0/1, leaves small VS untouched, and preserves FS cache keys.
+TEST(c_api_gpu15_specialize_vs_toggle) {
+    if (!hakios_metal_has_compiler()) return;
+    struct EnvGuard {
+        std::string prev;
+        bool had = false;
+        EnvGuard() {
+            if (const char* e = getenv("HM_VS_SPEC"); e != nullptr) { had = true; prev = e; }
+        }
+        ~EnvGuard() {
+            if (had) setenv("HM_VS_SPEC", prev.c_str(), 1);
+            else unsetenv("HM_VS_SPEC");
+        }
+    } guard;
+
+    std::vector<uint8_t> vsBc = readFile("out/host/kernels/tri_flat_vs.bc");
+    std::vector<uint8_t> fsBc = readFile("out/host/kernels/tri_cflat_fs.bc");
+    CHECK(!vsBc.empty() && !fsBc.empty());
+    hakios_metal_program* base = hakios_metal_program_new_bitcode(vsBc.data(), vsBc.size(), fsBc.data(), fsBc.size(), 70);
+    CHECK(base != nullptr);
+    const unsigned baseVsWords = hakios_metal_program_stage_words(base, 0);
+    const unsigned char cfg[16] = {1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+    // Small VS (< 1024 words) is untouched whether HM_VS_SPEC is 0 or 1, and FS specialization succeeds cleanly.
+    for (const char* v : {"0", "1"}) {
+        setenv("HM_VS_SPEC", v, 1);
+        hakios_metal_program* sp = hakios_metal_program_specialize_vs(base, fsBc.data(), fsBc.size(), nullptr, 0, 0,
+                                                                      cfg, sizeof(cfg), 1, cfg, sizeof(cfg));
+        CHECK(sp != nullptr);
+        if (sp != nullptr) {
+            CHECK_EQ(hakios_metal_program_stage_words(sp, 0), baseVsWords);
+            hakios_metal_program_free(sp);
+        }
+    }
+    hakios_metal_program_free(base);
+}

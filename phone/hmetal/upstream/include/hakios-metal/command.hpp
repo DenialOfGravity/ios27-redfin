@@ -1029,7 +1029,7 @@ public:
     // read by checkVsc once a buffer with a binned pass has completed)
     bool binningOk() const { return !vscOverflowed_.load(); }
     void checkVsc();
-    bool preferGmem(uint64_t key);
+    bool preferGmem(uint64_t key, bool gmemFirst = false);
     void tuned(uint64_t key, bool gmem, double us);
     // What tells passes into one kind of target apart: the draws the pass at that place in a command buffer (the Nth into
     // this kind of target) had the last time, which preferGmem's key takes in as a class (a frame of CoreAnimation is

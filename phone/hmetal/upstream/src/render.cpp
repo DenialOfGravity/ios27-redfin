@@ -1813,15 +1813,23 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             }
             const bool intFbSmall = program.fs.fbRead != 0 && hasIntColor && pass.color0 != nullptr && !pass.color0->compressed() &&
                                     (plan.tiles() <= 8 || memlessLift) && last >= 2;
+            // (GPU-15) Small/medium non-UBWC RGBA16Float (HM_GMEM_FBREAD) and R16Float (HM_GMEM_R16F) fbRead passes
+            // bypass the cold last<=5 sysmem gate and trial GMEM first so new RenderBox clock-digit shapes avoid
+            // sysmem fbRead overdraw stalls while still letting preferGmem converge if sysmem wins.
+            const bool f16FbSmall = render::gmemFbReadOn() && program.fs.fbRead != 0 && pass.color0 != nullptr && !pass.color0->compressed() &&
+                                    pass.color0->info().fmt6 == a6xx::FMT6_16_16_16_16_FLOAT && (plan.tiles() <= 8 || memlessLift);
+            const bool r16fFbSmall = render::gmemR16fOn() && program.fs.fbRead != 0 && pass.color0 != nullptr && !pass.color0->compressed() &&
+                                     pass.color0->info().fmt6 == a6xx::FMT6_16_FLOAT && (plan.tiles() <= 8 || memlessLift);
+            const bool fbGmemFirst = f16FbSmall || r16fFbSmall;
             if (hasUbwc && ubwcGmem >= 2 && last < 32u) {
                 gmem = false;
                 gmemWhy_ = "ubwc-gmem2: its like weighed " + std::to_string(last) + " last time (<32: sysmem)";
-            } else if (gmemAuto_ && last <= 5 && !intFbSmall) {
+            } else if (gmemAuto_ && last <= 5 && !intFbSmall && !fbGmemFirst) {
                 gmem = false;
                 gmemWhy_ = "auto: its like had " + std::to_string(last) + " draws last time (5 or fewer: sysmem)";
             } else {
                 tuneKey = (kind * 0x100000001b3ull ^ (uint64_t(ordinal) << 8 | cls)) | 1;
-                gmem = queue_.preferGmem(tuneKey);
+                gmem = queue_.preferGmem(tuneKey, fbGmemFirst);
             }
         }
     }
