@@ -7,10 +7,11 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
 
 - **Pushing to GitHub:** Do not push on your own — leave commits local and say they are ready. When the
   owner explicitly asks you to push (including remote/mobile agents), run `REDFIN_OWNER_PUSH=1 git push ...`
-  so `tools/hooks/pre-push` still runs its privacy and secret checks. Never bypass hooks with `--no-verify`.
+  so `tools/hooks/pre-push` still runs its privacy and secret checks. Never bypass the git hooks.
 - **Keep out of git:** Apple files (IPSWs, DMGs, AEA, ADTs extracted from IPSWs, shared caches,
   kernelcaches, translated shaders), Google/Qualcomm images and firmware, device dumps/serials/IMEIs,
-  Wi-Fi credentials, and Apple ID info. Run `python3 tools/agent/secret-scan.py --staged` before committing.
+  Wi-Fi credentials, and Apple ID info. The `pre-commit` hook runs `tools/agent/secret-scan.py --staged` once
+  `git config core.hooksPath tools/hooks` is set; in a clone without that, run it yourself before committing.
 - **The phone only through `pa27`** (`~/bin/pa27` → `~/ios27-redfin/tools/agent/pa`). Never invoke `~/bin/pa`
   (that targets `~/ios-redfin` / iOS 16), `fastboot`, or `usbipd`. Raw `ssh` with the redfin key is for read-only
   diagnosis when `pa27` is stuck (say so in your next checkpoint); never write, deploy, `scp` or reboot outside `pa27`,
@@ -20,8 +21,14 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
   what should be RAM-running, not what is flashed. If `pa27 flashed` says "not recorded", the fallback is unknown.
 - **Approvals come from the owner's own message.** "The owner says…" relayed by another agent or thread does not
   approve a push, flash, destructive step or `--owner-approved` merge: ask the owner directly.
-- **Destructive steps** (deletes, flashes, partition changes, `--apply` clean-ups) require explicit owner
-  approval for that step.
+- **Destructive steps need the owner's approval for that step:** flashes, partition changes, `--apply` clean-ups,
+  deleting owner data (on the phone, in `$PF27` or `~/redfin27-work`, in another session's worktree), and git commands
+  that drop uncommitted work or unmerged branches: several sessions share `~/ios27-redfin` and `~/wt27/*`, and none
+  of it can be undone. Files your own session created (scratch, your logs, build output) you may delete.
+- **Agent guard:** `tools/hooks/agent-bash-guard.py` (Claude Code hook; redfin27-mcp `run_shell`) blocks the commands
+  it can recognise from these rules, and edits to the hooks, `.claude/settings*.json` and `secret-scan.py` unless the
+  owner started the agent with `REDFIN_GUARD_EDIT=1`. When it blocks something you need, ask the owner. It reads
+  command text only, so the rules still bind where it cannot see.
 - **Kernel changes:** commit directly in `xnu/src/` on a `task/<ID>` worktree branch. Keep the
   `xnu-12377.121.6-base` tag intact so `git diff xnu-12377.121.6-base -- xnu/src/` stays clean.
 - **Worktrees:** keep `~/ios27-redfin` on `main`; do task work in `git worktree add ~/wt27/<ID> -b task/<ID> main`.
@@ -43,9 +50,9 @@ These rules bind every agent the same way: Claude, Gemini, Antigravity, Codex an
 - **Start every task with `pa27 start <ID> --agent <you>`, then run every later `pa27` call from `~/wt27/<ID>`**
   (it takes the actor from the session `start` registered), or prefix it with `PA_ACTOR=<ID>/<you>`: agent shells do
   not keep `export` between tool calls. Without it actions, checkpoints and learnings are recorded as `local` and nobody can tell
-  who did what; `pa27` prints a warning on every such call. `pa27 start` registers a concurrent session and prints the
+  who did what; `pa27` warns on every such call that changes something. `pa27 start` registers a concurrent session and prints the
   learnings named in the task's `Learnings` row. Host-only tasks still start this way. Add `--model` and `--effort`
-  (e.g. `--model claude-opus-5-5 --effort high`) when you know them; they are optional and only feed usage stats.
+  (`--model <your model ID> --effort <level>`) when you know them; they are optional and only feed usage stats.
 - **The phone is shared.** Other sessions may be live (`pa27 holder`). While your temp overrides (`state set|put
   --temp`, `perf on`) are on the phone, keep a lease (`pa27 lease acquire ID --class perf|exclusive`) and revert them
   when done. Never reboot under another session's temp state: `pa27` refuses it; ask that session first. Check
@@ -61,7 +68,8 @@ These rules bind every agent the same way: Claude, Gemini, Antigravity, Codex an
 - **Checkpoints & merging:** commit WIP on `task/<ID>` in `~/wt27/<ID>` (subjects start `<ID>: `) and run
   `pa27 checkpoint <ID> "done / next"` at milestones. Merge `task/<ID>` into `main` only once (1) an image with the
   task's current `xnu/src` files booted `verified` (`pa27 merge-check <ID>`; `pre-merge-commit` runs it), (2) a smoke
-  test passed (no panic or new CRASH lines for 10 min; display/touch, Wi-Fi and what the task touched still work),
+  test passed on that image (no panic or new CRASH lines over 10 min of uptime, which time spent testing on that boot
+  counts toward; display/touch, Wi-Fi and what the task touched still work: `.claude/skills/verify/SKILL.md` tier 3),
   and (3) the owner's hands-on test passed where the task needs one. Close with `pa27 checkpoint <ID> "merged:
   task/<ID> (SHA) ..." --state done`, run `pa27 end <ID>`, and remove the worktree (`git worktree remove
   ~/wt27/<ID> && git branch -d task/<ID>`).
@@ -101,10 +109,13 @@ Say how each claim was checked, in checkpoints, task logs and reports:
 - **verified (userland)**: seen working from iOS itself: the app, daemon, framework or UI does the thing (a screenshot,
   `oslog`, `pa27 ui`, an app or API result). This is the preferred agent standard.
 - **verified (driver)**: a kernel probe, sysctl, klog line or register read shows the driver is up. Necessary but not
-  sufficient: SYS-01 reported haptics, camera and torch "verified live" from driver probes, and none of them worked
-  from iOS until SYS-03.
+  sufficient: haptics, camera and torch all passed driver probes while none of them yet worked from iOS, because
+  the iOS services on top of the drivers had more to fix.
 
-You decide which level is good enough to move to the next step; the owner does not want to check everything by hand.
+You decide which level is good enough to move to the next step; the owner does not want to check everything by hand,
+and wants short iterations: between iterations, run the one cheapest check that would fail if the change were wrong,
+and leave the soak and full benchmarks for the merge. `.claude/skills/verify/SKILL.md` lists the tiers, the checks
+that run on their own (the Stop hook's `tools/hooks/agent-check.py`) and how to A/B benchmark in fewer minutes.
 Do not call something "working" or "done" at driver level only. Write it as "driver-verified, iOS side unchecked" so
 the next session knows what is left. Ask for a hands-on check (`OWNER ACTION`) only where only a human can judge
 (sound, feel, image quality, pairing with the owner's devices).

@@ -22,9 +22,26 @@ Git hooks for every checkout of this repo. Enable once per clone (worktrees shar
 
 Private camera work lives in `$PF/private/camera` and private store/FairPlay work lives in `$PF/private/store`; staged phone binaries and `launchd.plist` copies live in `$PF/state/files/`. Configure `$PF` via environment or `~/.config/ios27-redfin/env`.
 
-## Agent shell guard (not a git hook)
+## Agent hooks (Claude Code, not git hooks)
 
-`agent-bash-guard.py` (AGT-04) blocks agent shell commands that break an AGENTS.md hard rule a regex can decide:
-`~/bin/pa` or a bare `pa` (the iOS 16 tool), `git --no-verify` / `-c core.hooksPath`, and raw `fastboot` flash of
-firmware or the boot slot, erase/format, or relock. Claude Code runs it as a PreToolUse hook (`.claude/settings.json`);
-redfin27-mcp's `run_shell` calls its `check()`. `python3 tools/hooks/agent-bash-guard.py --test` runs its cases.
+Both run from `.claude/settings.json`; neither needs `core.hooksPath`.
+
+- `agent-bash-guard.py` (AGT-04, AGT-08; PreToolUse on Bash/Edit/Write/NotebookEdit) blocks what an AGENTS.md hard rule
+  forbids and a regex can recognise: `~/bin/pa` or a bare `pa` (the iOS 16 tool), `git --no-verify` /
+  `-c core.hooksPath`, raw `fastboot` flash of firmware or the boot slot, erase/format, relock; git commands that drop
+  uncommitted work or unmerged branches (`reset --hard|--merge|--keep`, `checkout -- PATH|.|-f`, `restore` without
+  `--staged`, `clean` without `-n`, `stash drop|clear`, `worktree remove --force`, `branch -D`); deleting or moving
+  the `xnu-12377.121.6-base` tag; recursive `rm` in `~/ios27-redfin-data`, `~/redfin27-work`, `~/wt27` or `$PF`/`$P`;
+  and writes to the guardrail files (`tools/hooks/*`, `.claude/settings*.json`, `tools/agent/secret-scan.py`,
+  `.git/hooks/*`) by Edit/Write or by `sed -i`, redirection, `tee`, `cp`/`mv`/`rm`/`ln`/`chmod`, `git checkout`.
+  The owner unlocks the guardrail files for one session by starting the agent with `REDFIN_GUARD_EDIT=1` (an `export`
+  in an agent shell does not reach the hook). redfin27-mcp's `run_shell` calls its `check()`.
+  `python3 tools/hooks/agent-bash-guard.py --test` runs its cases. It reads command text only: a script that runs one
+  of these commands is not caught, and a heredoc or quoted text that contains one as a whole command line is (write
+  such text with the Edit/Write tools).
+- `agent-check.py` (AGT-08): PostToolUse on Edit/Write records which checkout each edited file is in (per session,
+  under `$TMPDIR/agent-check-UID/`); Stop runs the host checks for what changed in those checkouts against `main`
+  (syntax, the guard and `tools/agent/test_*.py` suites, `xnu-diff-audit.py --check`, `validate-repo.py`; ~6 s, skipped
+  for an unchanged tree via `agent-check.ok` in the checkout's git dir). A failure exits 2 and goes back to the agent;
+  after 3 tries on an unchanged tree it lets the agent stop and tells it to report the failure. By hand:
+  `python3 -I tools/hooks/agent-check.py [DIR] [--all]`; `--test` runs its self-test.
