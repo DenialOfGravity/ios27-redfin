@@ -155,6 +155,8 @@ enum {
 	kSweetFBGetMatrix               = 54,   /* 1116: the stored matrix with kern.sweet_cm & 1 */
 	kSweetFBSetMatrix               = 55,   /* 1116: DSPP PCC with kern.sweet_cm & 1 */
 	kSweetFBNotifications           = 72,
+	kSweetFBChangeFrameInfo         = 73,   /* DSP-08: scalars [3, key mask] (IOMobileFramebufferFrameInfo) */
+	kSweetFBSupportedFrameInfo      = 74,   /* DSP-08: scalar key index -> [key count, delivery mode], 64 B key name */
 	kSweetFBGetCurrentAbsoluteTime  = 77,   /* 0943 (sweetfbx & 1) */
 	kSweetFBGetBlock                = 79,   /* 0943 (sweetfbx & 1): block 0x40 = the current mode */
 };
@@ -383,6 +385,7 @@ sweet_swaptrace(char ev, uint32_t arg)
 #define SWEET_FB_LAYERS                 4
 #define SWEET_FB_NOTIFY_TYPES           16
 #define SWEET_FB_NOTIFY_VSYNC           5
+#define SWEET_FB_NOTIFY_FRAMEINFO       3       /* DSP-08: IOMobileFramebufferFrameInfo, delivery mode 0 */
 #define SWEET_FB_VSYNC_US               16667
 #define SWEET_FB_DOT_PITCH              458     /* ppi, as the iPhone X panel */
 /*
@@ -455,6 +458,7 @@ public:
 	uint64_t      vsyncPeriodAbs(void) const { return fVsyncAbs; }
 	void          refreshFromPeriod(uint64_t p, uint32_t frames, uint64_t t);   /* DSP-08 */
 	void          irqRefresh(void);
+	void          frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint64_t now);  /* DSP-08 (fLock) */
 	uint64_t      fcPeriodNs(void) const { uint64_t ns = 0; absolutetime_to_nanoseconds(fFcPeriod, &ns); return ns; }
 	IOWorkLoop    *vsyncWorkLoop(void) const { return fWorkLoop; }
 	void          vidleKick(void);        /* 1310: restart the ticks if fVsyncIdle (without the fLock held) */
@@ -633,6 +637,7 @@ static uint64_t sweet_virq_ch_t, sweet_virq_chords;
 static uint32_t sweet_virq_ch_fc;
 static bool sweet_virq_in_irq;
 extern "C" uint32_t sweet_vsync_irq;
+extern "C" uint32_t sweet_frame_info;      /* DSP-08 step 5 */
 
 static AppleCLCD *sweet_fb_instance;    /* 0943: for the poke commands (p fc, p hz) */
 static volatile bool sweet_scan_auto_armed;     /* 1046: sweetscanout=2 (default): direct on at the first slot swap */
@@ -648,6 +653,7 @@ public:
 	mach_port_t         fPort;
 	io_user_reference_t fFunc[SWEET_FB_NOTIFY_TYPES];
 	io_user_reference_t fRefcon[SWEET_FB_NOTIFY_TYPES];
+	uint64_t            fFrameInfoMask;  /* DSP-08: sel 73's key mask (bits = sweet_fi_keys indexes) */
 
 	bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
@@ -3243,10 +3249,10 @@ AppleCLCD::statLine(uint64_t now)
 		vsyncPhaseLine();       /* 1049 */
 		IOLockLock(fLock);
 	}
-	if (sweet_vsync_irq) {
+	if (sweet_vsync_irq || (sweet_frame_info & 2)) {
 		bool off = fPowerOff;
 		IOLockUnlock(fLock);
-		sweet_virq_line(off);   /* DSP-08 */
+		sweet_virq_line(off);   /* DSP-08 (and the step-5 frame-info line) */
 		IOLockLock(fLock);
 	}
 	fStBlitqAbs = 0;
@@ -3878,6 +3884,25 @@ static uint64_t sweet_virq_iv_cap;
 static uint64_t sweet_virq_last_tick, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip;
 static uint32_t sweet_virq_te_reset;
 static bool sweet_virq_te_hold;
+
+/*
+ * DSP-08 step 5: kern.sweet_frame_info (default 1): IOMobileFramebufferFrameInfo for CoreAnimation. 1 = sel 74 offers
+ * the keys below (read once, when backboardd opens the framebuffer), 2 = each direct-scanout latch sends a type-3
+ * notification [key mask, swap id, Presentation_time]: CA's frame_info_callback hands Presentation_time to
+ * IOMFBDisplay::add_timing, whose shared timings phase-lock CADisplayTimer to the panel (display L10). The key names and
+ * order are CA's own enable_frame_info_tag_list (QuartzCore 24C69 0x1e05ae080); mask bit N = key N.
+ * 4 = the frame's TE is the first TE after the flush (else the TE of frame counter flipFrame + 1).
+ */
+extern "C" uint32_t sweet_frame_info;
+uint32_t sweet_frame_info = 1;  /* sends (2) off: r27-142/143 transition-bench hitch3+ ~28 % with them vs ~23 % */
+extern "C" int32_t sweet_frame_info_shift_us;
+int32_t sweet_frame_info_shift_us;      /* Presentation_time this many us earlier (CA's timer phase follows it) */
+static const char *const sweet_fi_keys[] = {
+	"Presentation_time", "Presentation_delta", "Requested_presentation", "Performance_headroom", "Thermal_throttle",
+	"Min_FrameTime", "Max_FrameTime", "Vbl_FrameTime", "Last_Fence_or_Event_Time",
+};
+#define SWEET_FI_KEYS   (sizeof(sweet_fi_keys) / sizeof(sweet_fi_keys[0]))
+static uint32_t sweet_fi_sent, sweet_fi_irq, sweet_fi_fc, sweet_fi_now, sweet_fi_back, sweet_fi_off;
 extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
     thread_t *new_thread);
 
@@ -4118,6 +4143,11 @@ sweet_virq_tick(uint64_t now, uint64_t period, bool panelOn)
 static void
 sweet_virq_line(bool powerOff)
 {
+	if ((sweet_frame_info & 2) && (sweet_fi_sent | sweet_fi_off) != 0) {   /* step 5: one line (the VIRQ one is full) */
+		IOLog("SWEET FINFO 5s: sent %u (edge irq %u fc %u latch %u, moved back %u) | no client %u\n", sweet_fi_sent,
+		    sweet_fi_irq, sweet_fi_fc, sweet_fi_now, sweet_fi_back, sweet_fi_off);
+		sweet_fi_sent = sweet_fi_irq = sweet_fi_fc = sweet_fi_now = sweet_fi_back = sweet_fi_off = 0;
+	}
 	if (sweet_vsync_irq == 0) {
 		return;
 	}
@@ -9814,6 +9844,7 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		uint64_t l = now - sweet_scan.flipSwapAbs;
 		sweet_scan_frame_latched(fb, now, sweet_scan.flipSwapAbs);    /* 1044 */
 		sweet_tt_latch(sweet_scan.flipSwap, now);       /* 1107 */
+		fb->frameInfo(sweet_scan.flipSwap, sweet_scan.flipFrame, sweet_scan.flipAbs, now);    /* DSP-08 */
 		if (__improbable(sweet_pace_trace)) {
 			uint64_t per = fb->fFcPeriod;   /* 1113: as sweet_scan_frame_latched */
 			if (per == 0) {
@@ -11367,6 +11398,79 @@ AppleCLCD::irqRefresh(void)
 	}
 }
 
+/*
+ * DSP-08 step 5, with the fLock, at a direct-scanout latch: swap swapId (flushed in frame flipFrame) is on screen from
+ * frame flipFrame + 1. Its TE edge: from the newest IRQ (the rd_ptr line, (thresh - init) lines after the TE it
+ * follows, and INTF_FRAME_COUNT moved ~1.5-2 ms before that TE, display L13), else from phaseFrameCount's FC edge grid
+ * (a constant offset before TE), else the latch time. Never in the future: add_timing drops a time past now.
+ */
+void
+AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint64_t now)
+{
+	if (!(sweet_frame_info & 2)) {
+		return;
+	}
+	bool any = false;
+	for (unsigned int i = 0; i < fClients->getCount(); i++) {
+		IOMobileFramebufferUserClient *c = (IOMobileFramebufferUserClient *)fClients->getObject(i);
+		any |= c->fFunc[SWEET_FB_NOTIFY_FRAMEINFO] != 0 && (c->fFrameInfoMask & 1) && c->fPort != MACH_PORT_NULL;
+	}
+	if (!any) {
+		sweet_fi_off++;
+		return;
+	}
+	uint64_t per = fFcPeriod ? fFcPeriod : fVsyncAbs;
+	uint32_t frame = flipFrame + 1;
+	uint64_t t = 0, last = sweet_virq_last;
+	if (sweet_vsync_irq != 0 && last != 0 && per != 0 && now > last && now - last < 64 * per) {
+		uint32_t init = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_INIT_VAL) & 0xffff;
+		uint32_t vc = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC) & 0x7ffff;
+		uint32_t th = sweet_virq_thresh ? sweet_virq_thresh : init + 1;
+		uint64_t dns = (uint64_t)(th > init ? th - init : 0) * vc * 10000 / 192, d;      /* lines * vc / 19.2 MHz */
+		nanoseconds_to_absolutetime(dns, &d);
+		uint64_t te = d < per / 2 ? last - d : last + (per - (d < per ? d : per));     /* TE of sweet_virq_last_fc */
+		if ((sweet_frame_info & 4) && flipAbs != 0) {
+			int64_t k = ((int64_t)(flipAbs - te)) / (int64_t)per;  /* first TE after the flush */
+			t = te + k * (int64_t)per;
+			while (t <= flipAbs) {
+				t += per;
+			}
+			while (t > flipAbs + per) {
+				t -= per;
+			}
+		} else {
+			t = te + (int64_t)(int32_t)(frame - sweet_virq_last_fc) * (int64_t)per;
+		}
+		sweet_fi_irq++;
+	} else if (fFcCal && fFcEdge != 0 && per != 0 && now > fFcEdge && now - fFcEdge < 256 * per) {
+		t = fFcEdge + (int64_t)(int32_t)(frame - fFcFrame) * (int64_t)per;
+		sweet_fi_fc++;
+	} else {
+		t = now;
+		sweet_fi_now++;
+	}
+	if (sweet_frame_info_shift_us != 0) {
+		uint64_t sh;
+		int64_t us = sweet_frame_info_shift_us;
+		nanoseconds_to_absolutetime((uint64_t)(us < 0 ? -us : us) * 1000ULL, &sh);
+		t = us > 0 ? t - sh : t + sh;
+	}
+	if (t > now) {
+		sweet_fi_back++;
+		while (t > now && per != 0) {
+			t -= per;
+		}
+	}
+	uint64_t values[3] = { 1, swapId, t };  /* key mask (bit 0 Presentation_time; bit 31 clear: 64-bit values) */
+	for (unsigned int i = 0; i < fClients->getCount(); i++) {
+		IOMobileFramebufferUserClient *c = (IOMobileFramebufferUserClient *)fClients->getObject(i);
+		if (c->fFrameInfoMask & 1) {
+			c->notify(SWEET_FB_NOTIFY_FRAMEINFO, values, 3);
+		}
+	}
+	sweet_fi_sent++;
+}
+
 void
 AppleCLCD::phaseFrameCount(uint64_t now)
 {
@@ -12440,6 +12544,28 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 			if (!fFB->applyCanvasSize((uint32_t)args->scalarInput[0], (uint32_t)args->scalarInput[1], "IOMFBSetCanvasSize")) {
 				ret = kIOReturnBadArgument;
 			}
+		}
+		break;
+	case kSweetFBSupportedFrameInfo:
+		/* DSP-08: InfoKeyInitialize asks index 0, 1, .. until the count; mode 0 = async notifications (type 3). */
+		if ((sweet_frame_info & 1) && args->scalarInputCount >= 1 && args->scalarInput[0] < SWEET_FI_KEYS &&
+		    args->structureOutputDescriptor == NULL && args->structureOutput != NULL && args->structureOutputSize >= 64) {
+			bzero(args->structureOutput, args->structureOutputSize);
+			strlcpy((char *)args->structureOutput, sweet_fi_keys[args->scalarInput[0]], 64);
+			structDone = true;
+			out[0] = SWEET_FI_KEYS;
+			out[1] = 0;
+			outCount = 2;
+		}
+		break;
+	case kSweetFBChangeFrameInfo:
+		if (args->scalarInputCount >= 2) {
+			IOLockLock(fFB->fLock);
+			fFrameInfoMask = args->scalarInput[1];
+			IOLockUnlock(fFB->fLock);
+			char name[32];
+			proc_selfname(name, sizeof(name));
+			IOLog("SWEET FB: %s frame info [%#llx] mask %#llx\n", name, args->scalarInput[0], args->scalarInput[1]);
 		}
 		break;
 	case kSweetFBNotifications:
