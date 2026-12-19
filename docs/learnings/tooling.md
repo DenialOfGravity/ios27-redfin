@@ -133,3 +133,7 @@ Evidence: r27-154 Page 1 vs Page 2 transition-bench (gpu22-l5e-p1-on 4+v 275/6.8
 ### L33 · 2026-12-19 18:33 · mcp · r27-154 (28B8EC1F) · observed
 Scripted 250 ms swipe benchmarks on warm caches miss real-use frame skipping and black-layer flicker; use realuse-bench.py with 180 Hz continuous triangle drags (no stationary turnaround dups), --cold-cache, active-only 5 s bucket filtering (b>=2), thermal/crash-storm taint detection, SWEET TOUCH h2s/s2l/tot p50/p95, left_out counts, real [SWITCHER] via open_switcher(), and SpringBoard-scoped is_cc() (Settings rows also contain Control Center/Focus strings).
 Evidence: GPU-23 2026-12-19: realuse-bench.py commits 3cc4f8f..1c27e8c + state.py 1c27e8c
+
+### L34 · 2026-12-20 00:40 · GPU-24/antigravity · r27-161 (ADCE4FE3) · observed
+Running tsample at 5 ms intervals (tsample PID N 5 0) on SpringBoard during live UI drags starves SpringBoard because each task_suspend()/task_resume() sample takes ~4.9 ms, collapsing home-full to 1v 11.9% (59 latches) and producing 300+ consecutive identical samples; use the non-intrusive kernel PC sampler (p prof start SpringBoard 1000 8 + pmem-dump + sweet-prof.py) for SpringBoard CPU profiling under motion.
+Evidence: r27-160 sb-gpu24-p1.ts (328-375 identical _stat64 samples, home-full 1v 11.9%) vs sb-kprof.bin (p prof 1000 Hz, 1822 samples, 0 dropped, home-full 1v 85.6%)
