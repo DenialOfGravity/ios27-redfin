@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-21` (worktree `~/wt27/GPU-21`) |
 | Priority | tier 3 of 4 |
@@ -77,3 +77,4 @@ Close M23, clean up ABI/patch/comment drift, tighten `framecap.cpp` trigger pars
 - Rebase onto `task/GPU-19` shows conflicting changes in `native_adreno_transport.cpp` or `render_test.cpp` (wait for `GPU-19` merge first).
 
 ## Result log
+- 2026-12-19 04:51 GPU-21/gemini [r27-152 (3DAA9E6E)]: Read hmetal L11/L19/L21-L30, surface L1-L2, tooling L30-L31. merged: task/GPU-21 (5fb5912) into main. Exported NativeAdrenoAbiMapKernelCoherent/SubmitKernelCoherent/BoMapReply2 with static_asserts in NativeAdrenoABI.h, updated native_adreno_transport.{hpp,cpp} & fake_native_adreno.cpp, tightened framecap.cpp trigger parsing, documented compiler.cpp fbReadSinkEligible(), fixed Turnip timeline_cond CLOCK_MONOTONIC->CLOCK_REALTIME (M23) in turnip-darwin.patch, switched ir3-ra-compress-retry.patch saved_pref to physreg_t + ralloc_free(), cleaned freedreno-darwin.patch, and added >=1024-word VS specialization, GPU-15 RGBA16Float/R16Float pixel readback, and framecap invalid-trigger host tests. Verified (driver): build-mesa.sh host+ios clean (0 warnings in ir3_ra.c), gen-fixtures.sh 59/59 A620 fixtures bit-identical (0 B diff), MESA=1 CHIP=a620 host tests 463/463 pass + redfin transport 18/18 + e2e 229/229 pass (0 failures); host-only task (no phone deploy, live HakiosMetal.bundle and format-8 seed untouched; next hmetal-mesa bundle deploy will need mkseed.sh compile due to MESA_ID hashing *.patch). Not pushed.
