@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-11` (worktree `~/wt27/KRN-11`) |
 | Priority | tier 2 of 4 |
@@ -76,3 +76,4 @@ Fix the verified modem/EFS, QSEE, ABP, voice-proxy/voicedev, passcode, SSR/PDP, 
 
 ## Result log
 - 2026-12-19 04:30 KRN-11/gemini [r27-151 (B039D71A)]: Read cellular L1/L2/L6/L8-L10, audio L1-L3, stability L1-L2, userland L10/L12/L14/L17, ios16/audio L1, ios16/cellular L2. Implemented all 4 KRN-11 commits (2c6e41d, 4e0f01b, 2a24352, 73d5d57); xnu-diff-audit --check passed and builds/xnu/task_KRN-11-73d5d5751c built with 0 new warnings. Next: pa27 cycle r27-152 and run driver/userland smoke checks.
+- 2026-12-19 04:34 KRN-11/gemini [r27-152 (3DAA9E6E)]: merged: task/KRN-11 (2d9a4b8) into main. Fixed sweet_efs TFTP blk-0/peer/len/path bounds (M38) + queue/sysctl minors, sweet_ssr locking/bit-8/retry, sweet_pdp duplicate-mux/trailing-junk/atomics, sweet_qsee unlink-vfd/O_TRUNC/lsnr qbuf reuse/32-bit wrap/minors (M39), sweet_abp publish TOCTOU + W^X restore + ab_read/minors (M43), sweet_passcode monotonic clock/atomic tmp-rename/unlocked PBKDF2/atomics + SweetKeyStore 64-bit len checks (M31/M32), sweet_vproxy stop/undo safety + legacy wait order (M41), sweet_voicedev per-dir locks/dl_tail (M42), and sweet_guard locking; updated state/redfin.toml to r27-152. Verified (driver): builds/xnu/task_KRN-11-73d5d5751c 0 new warnings, xnu-diff-audit --check pass, r27-152 (3DAA9E6E) booted verified, state diff 0 drift, merge-check ok, kern.sweet_efs_stats/ssr_state/pdp_stats/abp_stats/passcode_state/qsee_state healthy (TFTP 4666 TX/2 RX blks intact), negative sysctls (dup/junk pdp_mux, out-of-range blksize/adsp/ssim/imglen) return EINVAL. Verified (userland): 0 panics/CRASH, SpringBoard wake + 22 AX targets, Wi-Fi HTTPS 200, CommCenter/locationd/wifid/audiomxd live, speaker guard processed 147 blocks (0 errors). Not pushed.
