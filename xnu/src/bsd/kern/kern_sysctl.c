@@ -2491,6 +2491,12 @@ SYSCTL_LONG(_kern, OID_AUTO, num_recycledvnodes,
 SYSCTL_COMPAT_INT(_kern, OID_AUTO, free_vnodes,
     CTLFLAG_RD | CTLFLAG_LOCKED,
     &freevnodes, 0, "");
+#if SWEET && !__ARM_RANGE_TLBI__
+extern int sweet_pmap_refmod_range;
+SYSCTL_INT(_kern, OID_AUTO, sweet_pmap_refmod_range,
+    CTLFLAG_RW | CTLFLAG_LOCKED,
+    &sweet_pmap_refmod_range, 0, "Batch pmap_clear_refmod_range_options TLB flushes on SM7250");
+#endif
 
 STATIC int
 sysctl_maxvnodes(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)
