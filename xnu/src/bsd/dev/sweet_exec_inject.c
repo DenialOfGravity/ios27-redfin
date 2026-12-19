@@ -15,8 +15,11 @@
  */
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 
+#include <kern/kalloc.h>
+#include <kern/locks.h>
 #include <kern/thread.h>
 #include <libkern/libkern.h>
+#include <os/atomic_private.h>
 #include <pexpert/pexpert.h>
 #include <sys/imgact.h>
 #include <sys/namei.h>
@@ -30,6 +33,9 @@
 
 static TUNABLE(uint32_t, sweet_no_inject, "sweet_no_inject", 0);
 
+static LCK_GRP_DECLARE(sweet_exec_lck_grp, "sweet_exec_inject");
+static LCK_RW_DECLARE(sweet_exec_rw, &sweet_exec_lck_grp);
+
 static char sweet_exec_inject_conf[4096] =
     "/var/local/lib/ios27-shims/sweet_backlight_shim.dylib SpringBoard; "
     "/var/local/lib/ios27-shims/sweet_cb_barrier.dylib SpringBoard; "
@@ -38,8 +44,30 @@ static char sweet_exec_inject_conf[4096] =
     "/var/local/lib/SweetHaptics.dylib SpringBoard Preferences; "
     "/var/local/lib/SweetFPS.dylib @ui";
 
-SYSCTL_STRING(_kern, OID_AUTO, sweet_exec_inject, CTLFLAG_RW | CTLFLAG_LOCKED,
-    sweet_exec_inject_conf, sizeof(sweet_exec_inject_conf),
+static int
+sysctl_sweet_exec_inject SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char *tmp = kalloc_data(sizeof(sweet_exec_inject_conf), Z_WAITOK | Z_ZERO);
+	if (tmp == NULL) {
+		return ENOMEM;
+	}
+	lck_rw_lock_shared(&sweet_exec_rw);
+	strlcpy(tmp, sweet_exec_inject_conf, sizeof(sweet_exec_inject_conf));
+	lck_rw_unlock_shared(&sweet_exec_rw);
+
+	int err = sysctl_handle_string(oidp, tmp, sizeof(sweet_exec_inject_conf), req);
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		lck_rw_lock_exclusive(&sweet_exec_rw);
+		strlcpy(sweet_exec_inject_conf, tmp, sizeof(sweet_exec_inject_conf));
+		lck_rw_unlock_exclusive(&sweet_exec_rw);
+	}
+	kfree_data(tmp, sizeof(sweet_exec_inject_conf));
+	return err;
+}
+
+SYSCTL_PROC(_kern, OID_AUTO, sweet_exec_inject, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_exec_inject, "A",
     "LIBRARY NAME|@ui... [; LIBRARY NAME|@ui...]: programs started with DYLD_INSERT_LIBRARIES");
 
 static bool
@@ -102,7 +130,8 @@ sweet_exec_dylib_exists(const char *library, size_t liblen)
 bool
 sweet_exec_inject_env(struct image_params *imgp, char *env, size_t size)
 {
-	const char *p = sweet_exec_inject_conf;
+	char *conf = NULL;
+	const char *p;
 	const char *name;
 	size_t namelen;
 	const char *exec_path = NULL;
@@ -110,12 +139,24 @@ sweet_exec_inject_env(struct image_params *imgp, char *env, size_t size)
 	size_t used;
 	bool any = false;
 
-	if (sweet_no_inject || imgp == NULL || imgp->ip_ndp == NULL || *p == '\0' || size < 32) {
+	if (sweet_no_inject || imgp == NULL || imgp->ip_ndp == NULL || size < 32) {
 		return false;
 	}
 	name = imgp->ip_ndp->ni_cnd.cn_nameptr;
 	namelen = imgp->ip_ndp->ni_cnd.cn_namelen;
 	if (name == NULL || namelen == 0 || sweet_exec_has_dyld_insert(imgp)) {
+		return false;
+	}
+	conf = kalloc_data(sizeof(sweet_exec_inject_conf), Z_WAITOK);
+	if (conf == NULL) {
+		return false;
+	}
+	lck_rw_lock_shared(&sweet_exec_rw);
+	strlcpy(conf, sweet_exec_inject_conf, sizeof(sweet_exec_inject_conf));
+	lck_rw_unlock_shared(&sweet_exec_rw);
+	p = conf;
+	if (*p == '\0') {
+		kfree_data(conf, sizeof(sweet_exec_inject_conf));
 		return false;
 	}
 	if (imgp->ip_strings != NULL &&
@@ -163,17 +204,25 @@ sweet_exec_inject_env(struct image_params *imgp, char *env, size_t size)
 				}
 			}
 		}
-		if (matched && liblen != 0 && used + 1 + liblen < size &&
-		    sweet_exec_dylib_exists(library, liblen)) {
-			if (any) {
-				env[used++] = ':';
+		if (matched && liblen != 0) {
+			if (used + 1 + liblen >= size) {
+				static uint32_t _Atomic trunc_logged;
+				if (!os_atomic_cmpxchg(&trunc_logged, 0u, 1u, relaxed)) {
+					printf("SWEET EXEC: DYLD_INSERT_LIBRARIES truncated for %.*s (buffer %zu bytes)\n",
+					    (int)namelen, name, size);
+				}
+			} else if (sweet_exec_dylib_exists(library, liblen)) {
+				if (any) {
+					env[used++] = ':';
+				}
+				memcpy(env + used, library, liblen);
+				used += liblen;
+				env[used] = '\0';
+				any = true;
 			}
-			memcpy(env + used, library, liblen);
-			used += liblen;
-			env[used] = '\0';
-			any = true;
 		}
 	}
+	kfree_data(conf, sizeof(sweet_exec_inject_conf));
 	return any;
 }
 

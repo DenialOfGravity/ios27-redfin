@@ -40,6 +40,7 @@
  * and random_buf use the kernel PRNG (read_random: the HMAC-SHA256 DRBG of 0014).
  * SplitMix64: Sebastiano Vigna, 2015, public domain, https://prng.di.unimi.it/splitmix64.c
  */
+#include <limits.h>
 extern void read_random(void *buffer, unsigned int numBytes);	/* bsd/sys/random.h */
 extern uint64_t early_random(void);	/* osfmk/kern/misc_protos.h */
 
@@ -59,7 +60,13 @@ sweet_kmem_random64(struct sweet_kmem_rng *rng)
 int
 cc_rand_generate(void *out, size_t outlen)
 {
-	read_random(out, (unsigned int)outlen);
+	uint8_t *p = out;
+	while (outlen > 0) {
+		unsigned int chunk = outlen > (size_t)UINT_MAX ? UINT_MAX : (unsigned int)outlen;
+		read_random(p, chunk);
+		p += chunk;
+		outlen -= chunk;
+	}
 	return 0;
 }
 

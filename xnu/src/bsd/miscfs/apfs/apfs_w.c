@@ -470,9 +470,10 @@ bit_set(uint8_t *bm, uint64_t i, bool on)
 
 /* Blocks ADDR..+COUNT marked used (ON) or free in the main device's bitmaps, the counts kept */
 static int
-mark_main(struct apfs_w *w, uint64_t addr, uint64_t count, bool on)
+mark_main(struct apfs_w *w, uint64_t addr, uint64_t count, bool on, uint64_t *done_out)
 {
 	uint32_t bpc = SM(w)->sm_blocks_per_chunk;
+	uint64_t done = 0;
 
 	for (uint64_t a = addr; a < addr + count; a++) {
 		uint64_t chunk = a / bpc;
@@ -482,12 +483,21 @@ mark_main(struct apfs_w *w, uint64_t addr, uint64_t count, bool on)
 		int err;
 
 		if (ci == NULL) {
+			if (done_out != NULL) {
+				*done_out = done;
+			}
 			return fail(w, EIO, "a block past the chunks");
 		}
 		if ((err = chunk_bitmap(w, chunk, &bm)) != 0) {
+			if (done_out != NULL) {
+				*done_out = done;
+			}
 			return err;
 		}
 		if (bit_get(bm->data, a % bpc) == on) {
+			if (done_out != NULL) {
+				*done_out = done;
+			}
 			return fail(w, EIO, on ? "a block allocated twice" : "a block freed twice");
 		}
 		bit_set(bm->data, a % bpc, on);
@@ -496,6 +506,10 @@ mark_main(struct apfs_w *w, uint64_t addr, uint64_t count, bool on)
 		ci->ci_xid = w->xid;
 		cib->dirty = true;
 		MAIN(w)->sm_free_count += on ? (uint64_t)-1 : 1;
+		done++;
+	}
+	if (done_out != NULL) {
+		*done_out = done;
 	}
 	return 0;
 }
@@ -557,12 +571,32 @@ fq_flush(struct apfs_w *w, int which)
 		if (which == APFS_SFQ_IP) {
 			for (uint64_t a = e->paddr; a < e->paddr + e->count; a++) {
 				if (!in_ip(w, a)) {
+					/* Keep this entry and any remaining ones, dropping already-flushed entries. */
+					q->ent[kept++] = *e;
+					for (uint32_t j = i + 1; j < q->count; j++) {
+						q->ent[kept++] = q->ent[j];
+					}
+					q->count = kept;
 					return fail(w, EIO, "the internal pool's free queue holds a block outside it");
 				}
 				bit_set(w->ipbm, a - (uint64_t)SM(w)->sm_ip_base, false);
 			}
-		} else if ((err = mark_main(w, e->paddr, e->count, false)) != 0) {
-			return err;
+		} else {
+			uint64_t done = 0;
+
+			if ((err = mark_main(w, e->paddr, e->count, false, &done)) != 0) {
+				/* Advance past blocks already freed so a retry never double-frees them. */
+				if (done < e->count) {
+					e->paddr += done;
+					e->count -= done;
+					q->ent[kept++] = *e;
+				}
+				for (uint32_t j = i + 1; j < q->count; j++) {
+					q->ent[kept++] = q->ent[j];
+				}
+				q->count = kept;
+				return err;
+			}
 		}
 	}
 	q->count = kept;
@@ -884,7 +918,7 @@ apfs_w_alloc_run(struct apfs_w *w, uint64_t count, uint64_t *addr)
 			continue;
 		}
 		*addr = (uint64_t)ci->ci_addr + (uint64_t)at;
-		if ((err = mark_main(w, *addr, count, true)) != 0) {
+		if ((err = mark_main(w, *addr, count, true, NULL)) != 0) {
 			return err;
 		}
 		w->hint = *addr + count;
@@ -948,7 +982,7 @@ apfs_w_free(struct apfs_w *w, uint64_t addr, uint64_t count)
 		if (w->account != NULL) {
 			*w->account -= 1;
 		}
-		return mark_main(w, addr, 1, false);
+		return mark_main(w, addr, 1, false, NULL);
 	}
 	/* a block of metadata made over: the copy held of what it was is of no use to anybody any more */
 	for (uint64_t a = addr; count <= 16 && a < addr + count; a++) {
@@ -1345,9 +1379,11 @@ apfs_w_io_write(const struct apfs_dev *dev, uint32_t bs, const struct apfs_wioli
 	return err;
 }
 
-void
+int
 apfs_w_io_done(struct apfs_w *w, struct apfs_wiolist *l, int err)
 {
+	int fq_err = 0;
+
 	if (l != NULL && err == 0 && l->xid > w->durable) {
 		w->durable = l->xid;
 		/*
@@ -1357,10 +1393,13 @@ apfs_w_io_done(struct apfs_w *w, struct apfs_wiolist *l, int err)
 		 * not coexist in APFS_SFQ_IP (sfq_tree_node_limit=1) during the next fq_build(),
 		 * and so dirty_bitmaps(w) immediately reflects freed main-pool chunks.
 		 */
-		(void)fq_flush(w, APFS_SFQ_IP);
-		(void)fq_flush(w, APFS_SFQ_MAIN);
+		fq_err = fq_flush(w, APFS_SFQ_IP);
+		if (fq_err == 0) {
+			fq_err = fq_flush(w, APFS_SFQ_MAIN);
+		}
 	}
 	io_free(l, w->bs);
+	return fq_err;
 }
 
 int
@@ -1604,9 +1643,8 @@ apfs_w_commit(struct apfs_w *w)
 		b->fresh = false;
 	}
 	w->allocated = w->freed = 0;
-	err = 0;
-	if (fq_flush(w, APFS_SFQ_IP) != 0 || fq_flush(w, APFS_SFQ_MAIN) != 0) {
-		err = EIO;
+	if ((err = fq_flush(w, APFS_SFQ_IP)) == 0) {
+		err = fq_flush(w, APFS_SFQ_MAIN);
 	}
 out:
 	for (uint32_t e = 0; e < el.n; e++) {

@@ -19,6 +19,7 @@
 #include <kern/ipc_tt.h>
 #include <kern/thread.h>
 #include <kern/ledger.h>
+#include <kern/kalloc.h>
 #include <kern/misc_protos.h>
 #include <arm/thread.h>
 #include <vm/vm_map_xnu.h>
@@ -115,14 +116,24 @@ sweet_surf_task_alive(task_t t)
 	return (t != TASK_NULL && t != kernel_task && t->active && !t->halting && !task_is_a_corpse(t)) ? 1 : 0;
 }
 
+struct sweet_sample_frame {
+	uint64_t pc;
+	uint64_t lr;
+	uint64_t sp;
+	uint64_t fp;
+};
+
+#define SWEET_SAMPLE_MAX_THREADS 128u
+
 void
 sweet_sample_task(const char *name, int pid, task_t task)
 {
-	vm_map_t map = get_task_map(task);
+	vm_map_t map;
 	uint64_t slide = 0;
-	int tn = 0;
+	uint32_t count = 0;
 	thread_t thread;
 	vm_shared_region_t sr = vm_shared_region_get(task);
+	struct sweet_sample_frame *frames;
 
 	if (sr != NULL) {
 		slide = sr->sr_slide;
@@ -130,33 +141,63 @@ sweet_sample_task(const char *name, int pid, task_t task)
 	}
 	printf("SMP %s[%d] slide 0x%llx mh 0x%llx\n", name, pid, slide, (uint64_t)task->mach_header_vm_address);
 
+	frames = kalloc_type(struct sweet_sample_frame, SWEET_SAMPLE_MAX_THREADS, Z_WAITOK | Z_ZERO);
+	if (frames == NULL) {
+		return;
+	}
+
 	task_lock(task);
+	map = get_task_map(task);
+	if (map != VM_MAP_NULL) {
+		vm_map_reference(map);
+	}
 	queue_iterate(&task->threads, thread, thread_t, task_threads) {
 		arm_saved_state_t *ss = find_user_regs(thread);
-		char line[400];
-		int n;
-		uint64_t fp;
 
 		if (ss == NULL || !is_saved_state64(ss)) {
 			continue;
 		}
-		fp = get_saved_state_fp(ss);
-		n = snprintf(line, sizeof(line), "SMP %s t%d pc 0x%llx lr 0x%llx sp 0x%llx bt", name, tn++,
-		    get_saved_state_pc(ss), get_saved_state_lr(ss), get_saved_state_sp(ss));
-		for (int i = 0; i < 16 && fp != 0 && (fp & 7) == 0 && n < (int)sizeof(line) - 20; i++) {
-			uint64_t frame[2];
-			if (vm_map_read_user(map, fp, frame, sizeof(frame)) != KERN_SUCCESS) {
-				break;
+		if (count >= SWEET_SAMPLE_MAX_THREADS) {
+			break;
+		}
+		frames[count].pc = get_saved_state_pc(ss);
+		frames[count].lr = get_saved_state_lr(ss);
+		frames[count].sp = get_saved_state_sp(ss);
+		frames[count].fp = get_saved_state_fp(ss);
+		count++;
+	}
+	task_unlock(task);
+
+	for (uint32_t t = 0; t < count; t++) {
+		char line[400];
+		int n;
+		uint64_t fp = frames[t].fp;
+
+		n = snprintf(line, sizeof(line), "SMP %s t%u pc 0x%llx lr 0x%llx sp 0x%llx bt", name, t,
+		    frames[t].pc, frames[t].lr, frames[t].sp);
+		if (map != VM_MAP_NULL && n > 0) {
+			for (int i = 0; i < 16 && fp != 0 && (fp & 7) == 0 && n < (int)sizeof(line) - 20; i++) {
+				uint64_t frame[2];
+				if (vm_map_read_user(map, fp, frame, sizeof(frame)) != KERN_SUCCESS) {
+					break;
+				}
+				int w = snprintf(line + n, sizeof(line) - (size_t)n, " 0x%llx", frame[1]);
+				if (w < 0 || (size_t)n + (size_t)w >= sizeof(line)) {
+					break;
+				}
+				n += w;
+				if (frame[0] <= fp) {
+					break;
+				}
+				fp = frame[0];
 			}
-			n += snprintf(line + n, sizeof(line) - n, " 0x%llx", frame[1]);
-			if (frame[0] <= fp) {
-				break;
-			}
-			fp = frame[0];
 		}
 		printf("%s\n", line);
 	}
-	task_unlock(task);
+	if (map != VM_MAP_NULL) {
+		vm_map_deallocate(map);
+	}
+	kfree_type(struct sweet_sample_frame, SWEET_SAMPLE_MAX_THREADS, frames);
 }
 
 /*

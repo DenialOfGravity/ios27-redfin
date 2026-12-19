@@ -142,7 +142,7 @@ clpc_p_pset(void)
 static bool
 clpc_policy(struct thread_group *tg, pset_id_t want[TH_BUCKET_SCHED_MAX])
 {
-	int m = clpc_mask;
+	int m = os_atomic_load(&clpc_mask, relaxed);
 	pset_id_t e = sched_boot_pset->pset_id, p = clpc_p_pset();
 	bool ui = false;
 	for (sched_bucket_t b = TH_BUCKET_FIXPRI; b < TH_BUCKET_SCHED_MAX; b++) {
@@ -234,7 +234,7 @@ clpc_frame(uint32_t t, uint64_t start, uint64_t finish, uint64_t deadline)
 	if (finish > deadline) {
 		os_atomic_inc(&clpc_c.miss, relaxed);
 	}
-	int m = clpc_mask;
+	int m = os_atomic_load(&clpc_mask, relaxed);
 	if (m <= 0 || !(m & CLPC_FREQ) || !((1u << t) & (uint32_t)clpc_uitypes)) {
 		return;
 	}
@@ -252,12 +252,14 @@ clpc_frame(uint32_t t, uint64_t start, uint64_t finish, uint64_t deadline)
 	}
 	uint64_t now = mach_absolute_time(), hold;
 	nanoseconds_to_absolutetime((uint64_t)clpc_hold_ms * NSEC_PER_MSEC, &hold);
+	lck_spin_lock(&clpc_slk);
 	for (unsigned d = dom ? 1 : 0; d <= (dom ? 2u : 0u); d++) {
 		uint32_t old = now < clpc_until[d] ? clpc_need[d] : 0;
 		uint32_t nw = need >= old ? (uint32_t)need : old - (old - (uint32_t)need) / 4;
 		clpc_need[d] = nw;
 		clpc_until[d] = now + hold;
 	}
+	lck_spin_unlock(&clpc_slk);
 	os_atomic_inc(&clpc_c.gov_req, relaxed);
 	if (need > cur) {
 		os_atomic_inc(&clpc_c.gov_kick, relaxed);
@@ -270,18 +272,24 @@ uint32_t sweet_clpc_need_khz(unsigned dom, uint64_t now);
 uint32_t
 sweet_clpc_need_khz(unsigned dom, uint64_t now)
 {
-	int m = clpc_mask;
-	if (dom >= 3 || m <= 0 || !(m & CLPC_FREQ) || now >= clpc_until[dom]) {
+	int m = os_atomic_load(&clpc_mask, relaxed);
+	if (dom >= 3 || m <= 0 || !(m & CLPC_FREQ)) {
 		return 0;
 	}
-	return clpc_need[dom];
+	uint32_t need = 0;
+	lck_spin_lock(&clpc_slk);
+	if (now < clpc_until[dom]) {
+		need = clpc_need[dom];
+	}
+	lck_spin_unlock(&clpc_slk);
+	return need;
 }
 
 int sweet_clpc_freq_active(void);
 int
 sweet_clpc_freq_active(void)
 {
-	int m = clpc_mask;
+	int m = os_atomic_load(&clpc_mask, relaxed);
 	return m > 0 && (m & CLPC_FREQ);
 }
 
@@ -309,7 +317,8 @@ clpc_cb_tg_init(thread_group_data_t d)
 {
 	os_atomic_inc(&clpc_tg_live, relaxed);
 	/* thread group creation (tg_lock held, no threads yet) or the registration resync */
-	if (clpc_mask > 0 && (clpc_mask & CLPC_PLACE) && d->thread_group_data != NULL) {
+	int m = os_atomic_load(&clpc_mask, acquire);
+	if (m > 0 && (m & CLPC_PLACE) && d->thread_group_data != NULL) {
 		struct thread_group *tg = sweet_thread_group_from_machine_data(d->thread_group_data);
 		if (tg != NULL) {
 			clpc_apply(tg);
@@ -327,14 +336,15 @@ static void
 clpc_cb_tg_flags(thread_group_data_t d)
 {
 	/* flags update lock held: only note it, the thread call re-places */
-	if (clpc_mask <= 0 || d->thread_group_data == NULL || d->thread_group_size < sizeof(uint64_t)) {
+	int m = os_atomic_load(&clpc_mask, acquire);
+	if (m <= 0 || d->thread_group_data == NULL || d->thread_group_size < sizeof(uint64_t)) {
 		return;
 	}
 	bool ui = (d->thread_group_flags & THREAD_GROUP_FLAGS_UI_APP) != 0;
 	bool was = (os_atomic_load((uint64_t *)d->thread_group_data, relaxed) & CLPC_M_UI) != 0;
 	if (ui != was) {
 		os_atomic_inc(&clpc_c.ui_flag_chg, relaxed);
-		if (clpc_mask & CLPC_PLACE) {
+		if (m & CLPC_PLACE) {
 			clpc_kick();
 		}
 	}
@@ -343,7 +353,7 @@ clpc_cb_tg_flags(thread_group_data_t d)
 static void
 clpc_cb_wi_notify(__unused perfcontrol_state_t s, perfcontrol_work_interval_t wi)
 {
-	if (clpc_mask <= 0) {
+	if (os_atomic_load(&clpc_mask, acquire) <= 0) {
 		return;
 	}
 	os_atomic_inc(&clpc_c.notifies, relaxed);
@@ -363,7 +373,7 @@ void sweet_clpc_wi_create(uint32_t create_flags, int pid, struct thread_group *t
 void
 sweet_clpc_wi_create(uint32_t create_flags, int pid, struct thread_group *tg)
 {
-	int m = clpc_mask;
+	int m = os_atomic_load(&clpc_mask, relaxed);
 	if (m <= 0) {
 		return;
 	}
@@ -411,7 +421,7 @@ void sweet_clpc_wi_instance(uint32_t create_flags);
 void
 sweet_clpc_wi_instance(uint32_t create_flags)
 {
-	if (clpc_mask > 0) {
+	if (os_atomic_load(&clpc_mask, relaxed) > 0) {
 		os_atomic_inc(&clpc_c.inst[CLPC_WIT(create_flags)], relaxed);
 	}
 }
@@ -513,7 +523,7 @@ sweet_clpc_report(char *buf, size_t len)
 static void
 clpc_tick(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
-	int m = clpc_mask;
+	int m = os_atomic_load(&clpc_mask, relaxed);
 	if (m > 0 && (m & CLPC_DIAG)) {
 		struct clpc_walk w;
 		bzero(&w, sizeof(w));
@@ -549,7 +559,10 @@ int
 sweet_clpc_get(int which)
 {
 	switch (which) {
-	case 0: return clpc_mask < 0 ? 0 : clpc_mask;
+	case 0: {
+		int m = os_atomic_load(&clpc_mask, relaxed);
+		return m < 0 ? 0 : m;
+	}
 	case 1: return clpc_other;
 	case 2: return clpc_uitypes;
 	case 3: return clpc_ut;
@@ -611,23 +624,25 @@ sweet_clpc_set(int which, int v)
 	if (clpc_tcall == NULL) {
 		return -1;      /* before late init */
 	}
-	int old = clpc_mask < 0 ? 0 : clpc_mask;
-	clpc_mask = v;
+	int cur = os_atomic_load(&clpc_mask, acquire);
+	int old = cur < 0 ? 0 : cur;
 	bool reg = false;
 	if (v && !clpc_registered) {
-		/* thread_group_resync(): clpc_cb_tg_init for every existing group, which places it */
+		/* Register callbacks before publishing non-zero clpc_mask; clpc_kick() places existing groups. */
 		clpc_registered = true;
 		reg = true;
 		sched_perfcontrol_register_callbacks(&clpc_callbacks, 0);
 	}
+	os_atomic_store(&clpc_mask, v, release);
 	if (!(v & CLPC_FREQ)) {
+		lck_spin_lock(&clpc_slk);
 		for (unsigned d = 0; d < 3; d++) {
 			clpc_until[d] = 0;
+			clpc_need[d] = 0;
 		}
+		lck_spin_unlock(&clpc_slk);
 	}
-	if (!reg) {
-		clpc_kick();    /* re-place every group for the new mask */
-	}
+	clpc_kick();    /* re-place every group for the new mask (including initial resync) */
 	printf("SWEET CLPC: mask %d -> %d (KRN-07: diag %d place %d freq %d)%s; other 0x%x uitypes 0x%x\n",
 	    old, v, !!(v & CLPC_DIAG), !!(v & CLPC_PLACE), !!(v & CLPC_FREQ),
 	    reg ? ", perfcontrol callbacks registered" : "", clpc_other, clpc_uitypes);
@@ -641,7 +656,7 @@ clpc_start(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	PE_parse_boot_argn("sweetclpc", &v, sizeof(v));
 	PE_parse_boot_argn("sweetclpcother", &clpc_other, sizeof(clpc_other));
 	PE_parse_boot_argn("sweetclpcui", &clpc_uitypes, sizeof(clpc_uitypes));
-	clpc_mask = 0;
+	os_atomic_store(&clpc_mask, 0, release);
 	if (v) {
 		(void)sweet_clpc_set(0, v);
 	}
