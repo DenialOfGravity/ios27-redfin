@@ -237,11 +237,9 @@ SweetCPU::initCPU(bool boot)
 	}
 
 	ml_broadcast_cpu_event(CPU_BOOTED, getCPUNumber());
-	if (getCPUNumber() != (UInt32)ml_get_boot_cpu_number()) {
-		/* Secondary startup/resume runs with IRQs masked: queue the self-IPI and return; it clears
-		 * SIGPdisabled once this CPU unmasks IRQs. */
-		signalCPU(this);
-	}
+	/* Queue the self-SGI1 unconditionally (boot CPU and secondaries, boot and S2R resume) so
+	 * cpu_signal_handler_internal(FALSE) clears SIGPdisabled once IRQs are unmasked. */
+	signalCPU(this);
 	setCPUState(kIOCPUStateRunning);
 	if (boot) {
 		__atomic_store_n(&initialized, 1, __ATOMIC_RELEASE);
@@ -327,8 +325,8 @@ SweetCPU::quiesceCPU(void)
 void
 SweetCPU::haltCPU(void)
 {
+	/* xnu-12377 IOCPUSleepKernel calls processor_sleep() directly after haltCPU(). */
 	setCPUState(kIOCPUStateStopped);
-	processor_exit(machProcessor);
 }
 
 const OSSymbol *
