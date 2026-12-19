@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [GPU-18](GPU-18.md) | Cut backboardd per-frame CPU cost (CA composition + HakiosMetal encode/PM4 recording) so frames reach the GPU inside the 11.1 ms budget | unassigned | tier 1 of 4 | 5/5 (the largest stage of a hitching frame on iOS 27.3 after KRN-07: what a smoother UI now waits on) / 4/5 | heavy (`pa27 trace`, `tsample` on backboardd, HakiosMetal `HM_TRACE` / `HM_PERF` runs, `transition-bench.py` A/B, hm cache recompiles) | no | nothing |
-
 ## todo (5)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -19,13 +13,14 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [DSP-18](DSP-18.md) | Per-frame timestamps to CoreAnimation: bring back frame info (Presentation_time) once it helps pacing | unassigned | tier 3 of 4 | 3/5 (CoreAnimation's frame clock phase-locked to the panel instead of free-running on the published rate; could cut 2v/3v hitches if CA's pacing stops penalising it) / 3/5 (mostly reverse engineering CA's response, then live A/B; no new kernel plumbing) | heavy (`transition-bench.py` A/B, `pa27 trace --swipe round`) | no (a hands-on feel check before turning sends on by default) | DSP-08 (done: IRQ vsync tick default on; frame-info plumbing merged in main 6fa93b8) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (68)
+## done (69)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [DSP-01](DSP-01.md) | Port display, IOSurface, M2Scaler, and touch/keys to reach backboardd & SpringBoard | unassigned | tier 1 of 4 | 5/5 (first interactive iOS 27.3 UI on Pixel 5: `backboardd` + `SpringBoard` + touch/buttons) / 4/5 | heavy (iterative kernel boots, framebuffer inspection via `fb-shot.py`, live touch & button checks via `pa27`) | no (RAM-only boot via `pa27`; no flash writes) | KRN-02, USR-01 |
 | [FS-02](FS-02.md) | Migrate Pixel 5 iOS 27.3 rootfs / `/private/var` from HFS+ to in-kernel APFS (`FS-01`) | gemini | tier 1 of 4 | 5/5 (native APFS semantics for iOS 27.3 `containermanagerd`/`lsd`/`PosterBoard`/`usermanagerd`, drops HFS+ workarounds and `clonefile` errors) / 3/5 | medium (non-destructive image/volume test first, then owner-approved `sda20` cutover and live boot verification via `pa27`) | yes (explicit approval required before formatting or replacing the live `sda20` `ios27` partition; image-backed / RAM testing needs no approval) | FS-01, USR-03 |
 | [GPU-01](GPU-01.md) | Port Adreno 620 kernel GPU stack & update HakiosMetal for iOS 27 Liquid Glass | antigravity | tier 1 of 4 | 5/5 (hardware-accelerated Adreno 620 Metal & CoreAnimation Liquid Glass on iOS 27.3) / 5/5 | heavy (kernel GPU bring-up, `hakios-metal-probe`, `hmbench`, live `SpringBoard` Liquid Glass visual checks via `pa27`) | no (RAM-only boot + rootfs userland deployment via `pa27`) | DSP-01, USR-02 |
+| [GPU-18](GPU-18.md) | UI smoothness at steady 90 fps (median 11.1 ms, p90 <= 1 vsync, hitch3+ < 5%) | unassigned | tier 1 of 4 | 5/5 (end-to-end 90 fps UI smoothness across GPU time, CA tick timing/pacing, HakiosMetal encode/submit, and kernel GPU/display paths) / 4/5 | heavy (`pa27 trace --swipe round`, `transition-bench.py` A/B, `HM_TRACE` / `HM_PERF` / `pa27 framecap`, kernel & HakiosMetal builds) | no (hands-on feel check before closing once numbers hit target) | nothing |
 | [KRN-03](KRN-03.md) | Enforce minimal Apple-file XNU diff hygiene and automated rebase audit | unassigned | tier 1 of 4 | 4/5 (keeps `xnu/src` cleanly rebaseable to future Apple XNU / iOS 28 releases) / 2/5 | none (desk-only tooling + git diff audit; light boot smoke test only if code is refactored) | no | KRN-01, KRN-02 |
 | [KRN-07](KRN-07.md) | AMP scheduling on SM7250: __AMP__ + Edge scheduler with E (A55) / P (A76) clusters, plus a vsync-interrupt investigation | unassigned | tier 1 of 4 | 5/5 (the scheduler places every thread of every process by its QoS on the right core type, instead of the hand-tagged UI threads only; most of `sweet_ui_sched.c`'s binding/pull rules can then be retired) / 5/5 | heavy (iterative `pa27 cycle` RAM boots of scheduler changes, `transition-bench.py`, `pa27 trace --pace`, `sweet-cpu.py` placement, 10-min soaks) | no | nothing |
 | [KRN-08](KRN-08.md) | Harden APFS R/W free-queue/clonefile safety and fix kernel locking, CLPC, UFS, and diagnostic races | unassigned | tier 1 of 4 | 5/5 (closes an APFS rootfs free-queue non-idempotency / EROFS-latch hazard, a `task_lock()` -> `vm_map_read_user()` deadlock, a panic-time UFS DMA race, and live KRN-07 CLPC / scheduler / sysctl races) / 3/5 | medium (1–2 `pa27 cycle` RAM boots, APFS write/clone churn stress test, `klog` / sysctl smoke checks, 5-min uptime watch) | no | nothing |

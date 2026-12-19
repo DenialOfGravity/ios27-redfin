@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | in_progress |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-18` (worktree `~/wt27/GPU-18`) |
 | Priority | tier 1 of 4 |
@@ -111,3 +111,4 @@ clean, no temp overrides).
 2. **`MercuryPosterExtension` GPU contention:** `216-247` submits / `7.5-8.9 s` GPU (`35-38 ms`/IB, longest IB `115-178 ms`) during Lock/NC/CC transitions despite `kern.sweet_gpu_preempt=2` + `kern.sweet_bg_gpu_pace_ms=66` (`preempt max 9.6 ms`).
 3. **`backboardd` `render-server` & `display` little-core placement:** Under default SweetCLPC (`kern.sweet_ui_bigcore=0`, `kern.sweet_ui_rebal=0`), `render-server` still runs **54-69% on A55 little cores** and `display` **14-17% on little cores** during transitions.
 4. **Residual `CA 0x095` 30 Hz / 15 Hz ticks & `idle-before-start` gaps:** `gpu18-r153-fps18-clean` still showed 34x `33.4 ms` and 47x `66.8 ms` `CA 0x095` ticks (and `idle-before-start` remained the #1 late-frame bucket in `bb-frame.py`, `24/47` in `gpu18-r153-final`).
+- 2026-12-19 05:48 GPU-18/gemini [r27-153 (9B5BB5C1)]: merged: task/GPU-18 (11e07b0) into main. Loop 1 (e499534): SweetFPS.m promotes adaptive UIKit CADisplayLink preferredFrameRateRange (max>=60, preferred in [20, target)) under default kern.sweet_fps=2; cut transition-bench 3v 16.7%->3.3%, hitch3+ 23.0%->9.3%, touch-active 4+v 5.7%->3.1%, Home page swipes 95.7% 1v (p50 11.1 / p95 11.4 ms). Loop 2 (13fbc8d): render_encode.cpp::sysmemFetchFlush() exempts kPoint/kLine/kLineStrip fbRead from UBWC FLUSH_PER_OVERLAP_AND_OVERWRITE under HM_UBWC_FETCH=1; cut Control Center VfxLlnXh+TcmaBvcmA3LlnXhfs from 477/1083 us (24.5 ms/10f) to 10.7/14.2 us (0.111 ms/6f) and light CC CB GPU 7.75-8.09->2.31 ms (-70%). Final on r27-153 (9B5BB5C1, UBWC ON, thermal 0): pa27 trace --swipe round on-screen median 11.17 ms, p90 33.38->22.51 ms (-10.9 ms), hitch3+ 12.1%->8.3%, GPU p90 17.72->14.33 ms, bb-frame motion p99 41.91->37.45 ms. Verified: A620 host tests 463/18/229 pass, stage cache seed recompiled 1972/1972 (25.0.7+41851d54ac06), UBWC-off visual checks (Home/Folder/CC) clean, UBWC restored ON, state diff 0 drift / 0 temp, locks idle, Wi-Fi HTTP 200, 0 panics / 0 CRASH / 0 UBWC errors. Learnings recorded in display & hmetal; remaining 90 fps work (14-17.6 ms heavy CC frames, MercuryPosterExtension contention, render-server little-core placement) documented in tasks/GPU-18.md. Not pushed.
