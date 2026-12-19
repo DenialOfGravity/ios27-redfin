@@ -4,6 +4,7 @@
  *   psx NAME         just those whose name contains NAME
  *   psx -k NAME [SIG]  kill every process named exactly NAME (default SIGTERM)
  */
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,17 +35,30 @@ int main(int argc, char **argv)
 		return perror("sysctl"), 1;
 	len += len / 4;
 	struct kinfo_proc *p = malloc(len);
+	if (!p)
+		return perror("malloc"), 1;
 	if (sysctl(mib, 3, p, &len, NULL, 0) < 0)
-		return perror("sysctl"), 1;
+		return free(p), perror("sysctl"), 1;
 	int n = (int)(len / sizeof(*p)), killed = 0;
 	int kill_mode = argc > 2 && !strcmp(argv[1], "-k");
 	const char *name = kill_mode ? argv[2] : argc > 1 ? argv[1] : NULL;
-	int sig = kill_mode && argc > 3 ? atoi(argv[3]) : SIGTERM;
+	int sig = SIGTERM;
+	if (kill_mode && argc > 3) {
+		char *end = NULL;
+		errno = 0;
+		long sv = strtol(argv[3], &end, 10);
+		if (errno != 0 || end == argv[3] || *end != 0 || sv < 1 || sv >= NSIG) {
+			fprintf(stderr, "psx: invalid signal '%s'\n", argv[3]);
+			free(p);
+			return 2;
+		}
+		sig = (int)sv;
+	}
 	for (int i = 0; i < n; i++) {
 		const char *c = p[i].kp_proc.p_comm;
 		pid_t pid = p[i].kp_proc.p_pid;
 		if (kill_mode) {
-			if (!strcmp(c, name) && kill(pid, sig) == 0) {
+			if (pid > 0 && !strcmp(c, name) && kill(pid, sig) == 0) {
 				printf("killed %d %s\n", pid, c);
 				killed++;
 			}
@@ -52,5 +66,6 @@ int main(int argc, char **argv)
 			printf("%6d %6d %5u %9.2f %s\n", pid, p[i].kp_eproc.e_ppid, p[i].kp_eproc.e_ucred.cr_uid, cpu_seconds(pid), c);
 		}
 	}
+	free(p);
 	return kill_mode && !killed;
 }

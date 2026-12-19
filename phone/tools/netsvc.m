@@ -45,7 +45,15 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		const char *cmd = argc > 1 ? argv[1] : "up";
-		NSString *ifname = argc > 2 ? @(argv[2]) : @"ue0";
+		if (strcmp(cmd, "up") && strcmp(cmd, "down") && strcmp(cmd, "show")) {
+			fprintf(stderr, "usage: netsvc [up [IF ADDR MASK ROUTER DNS [DNS2]] | down [IF] | show [IF]]\n");
+			return 2;
+		}
+		NSString *ifname = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : @"ue0";
+		if (!ifname) {
+			fprintf(stderr, "netsvc: invalid UTF-8 interface\n");
+			return 2;
+		}
 		NSString *addr = @"192.168.7.2", *mask = @"255.255.255.0", *router = @"192.168.7.1";
 		NSArray *servers = @[ @"1.1.1.1", @"8.8.8.8" ];
 		if (!strcmp(cmd, "up") && argc > 2) {
@@ -53,10 +61,16 @@ int main(int argc, char **argv)
 				fprintf(stderr, "usage: netsvc up IF ADDR MASK ROUTER DNS [DNS2]\n");
 				return 2;
 			}
-			addr = @(argv[3]);
-			mask = @(argv[4]);
-			router = @(argv[5]);
-			servers = argc > 7 ? @[ @(argv[6]), @(argv[7]) ] : @[ @(argv[6]) ];
+			addr = [NSString stringWithUTF8String:argv[3]];
+			mask = [NSString stringWithUTF8String:argv[4]];
+			router = [NSString stringWithUTF8String:argv[5]];
+			NSString *dns1 = [NSString stringWithUTF8String:argv[6]];
+			NSString *dns2 = argc > 7 ? [NSString stringWithUTF8String:argv[7]] : nil;
+			if (!addr || !mask || !router || !dns1 || (argc > 7 && !dns2)) {
+				fprintf(stderr, "netsvc: invalid UTF-8 argument\n");
+				return 2;
+			}
+			servers = dns2 ? @[ dns1, dns2 ] : @[ dns1 ];
 		}
 		SCDynamicStoreRef st = SCDynamicStoreCreate(NULL, CFSTR("netsvc"), NULL, NULL);
 		if (!st) {
@@ -69,6 +83,7 @@ int main(int argc, char **argv)
 		NSString *ki = [NSString stringWithFormat:@"State:/Network/Interface/%@/IPv4", ifname];
 		if (!strcmp(cmd, "show")) {
 			show(st, ifname);
+			CFRelease(st);
 			return 0;
 		}
 		if (!strcmp(cmd, "down")) {
@@ -76,6 +91,7 @@ int main(int argc, char **argv)
 			SCDynamicStoreRemoveValue(st, (__bridge CFStringRef)kd);
 			SCDynamicStoreRemoveValue(st, (__bridge CFStringRef)ki);
 			printf("netsvc: %s removed\n", ifname.UTF8String);
+			CFRelease(st);
 			return 0;
 		}
 		NSDictionary *ipv4 = @{
@@ -93,6 +109,7 @@ int main(int argc, char **argv)
 		printf("netsvc: publish %s -> %s\n", ifname.UTF8String, ok ? "ok" : SCErrorString(SCError()));
 		sleep(1);	/* let IPMonitor recompute the primary service */
 		show(st, ifname);
+		CFRelease(st);
 		return ok ? 0 : 1;
 	}
 }

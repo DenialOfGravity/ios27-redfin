@@ -107,11 +107,19 @@ struct jb { char *p; size_t n, cap; };
 
 static void jb_reserve(struct jb *j, size_t more)
 {
-	if (j->n + more + 1 <= j->cap)
+	if (more > SIZE_MAX - j->n - 1)
+		abort();
+	size_t need = j->n + more + 1;
+	if (need <= j->cap)
 		return;
 	size_t c = j->cap ? j->cap : 4096;
-	while (c < j->n + more + 1)
+	while (c < need) {
+		if (c > SIZE_MAX / 2) {
+			c = need;
+			break;
+		}
 		c *= 2;
+	}
 	char *q = realloc(j->p, c);
 	if (q == NULL)
 		abort();
@@ -234,11 +242,21 @@ static int zout_reserve(struct zout *o, size_t more)
 {
 	if (o->err)
 		return -1;
-	if (o->n + more <= o->cap)
+	if (more > SIZE_MAX - o->n) {
+		o->err = 1;
+		return -1;
+	}
+	size_t need = o->n + more;
+	if (need <= o->cap)
 		return 0;
 	size_t c = o->cap ? o->cap : (1u << 20);
-	while (c < o->n + more)
+	while (c < need) {
+		if (c > SIZE_MAX / 2) {
+			c = need;
+			break;
+		}
 		c *= 2;
+	}
 	uint8_t *q = realloc(o->p, c);
 	if (q == NULL) {
 		o->err = 1;
@@ -275,8 +293,11 @@ static int lzf_begin(struct lzf *z, struct zout *o, const atomic_int *cancel)
 	z->o = o;
 	z->cancel = cancel;
 	z->blk = malloc(LZF_BLOCK);
-	if (z->blk == NULL || zout_reserve(o, 7) < 0)
+	if (z->blk == NULL || zout_reserve(o, 7) < 0) {
+		free(z->blk);
+		z->blk = NULL;
 		return -1;
+	}
 	uint8_t *h = o->p + o->n;
 	wr32(h, 0x184D2204u);
 	h[4] = 0x60;            /* version 01, blocks independent, no checksums, no content size */
@@ -501,7 +522,7 @@ static int in_set(const uint64_t *set, size_t n, uint64_t v)
 
 static uint64_t swt_reduce(kd_buf *e, uint64_t n, const struct swt_thread *t, uint32_t nt, const char *procs, uint32_t *nfocus)
 {
-	uint64_t *focus = malloc((nt + 1) * sizeof(uint64_t));
+	uint64_t *focus = malloc(((size_t)nt + 1) * sizeof(uint64_t));
 	size_t nf = 0;
 	char *list = strdup(procs);
 	for (uint32_t k = 0; focus != NULL && list != NULL && k < nt; k++) {
@@ -528,7 +549,10 @@ static uint64_t swt_reduce(kd_buf *e, uint64_t n, const struct swt_thread *t, ui
 			focus[u++] = focus[k];
 	nf = u;
 	*nfocus = (uint32_t)nf;
-	swt_sort(e, n);
+	if (swt_sort(e, n) < 0) {
+		free(focus);
+		return n;
+	}
 	enum { NCPU_MAX = 4096 };
 	static uint64_t cpu_cur[NCPU_MAX];
 	static uint8_t cpu_has[NCPU_MAX];
@@ -885,6 +909,7 @@ static int kd_info(kbufinfo_t *bi)
 struct qbuf { struct qbuf *next; size_t len, off; uint8_t d[]; };
 struct conn {
 	int fd, authed, bad;
+	uint32_t peer_ip;
 	uint64_t since_ms;
 	uint8_t rx[CMD_MAX + 8];
 	size_t rxn;
@@ -893,6 +918,8 @@ struct conn {
 	int dead;
 	char peer[48];
 };
+struct auth_slot { uint32_t ip; unsigned fails; uint64_t block_until_ms; uint64_t last_ms; };
+static struct auth_slot auth_slots[16];
 static struct conn conns[NCONN];
 static struct conn *cl;                 /* the active (authenticated) client */
 static uint64_t tx_bytes, k_bytes, dropped_frames;
@@ -1018,9 +1045,24 @@ static struct { int on; uint64_t pa, pos, total, next_ms; } kl;
 
 static int klog_total(uint64_t *t) { return pmem_read(kl.pa, t, 8); }
 
+static int parse_u64_strict(const char *s, uint64_t *out)
+{
+	if (s == NULL || *s == 0 || *s == '-')
+		return -1;
+	char *e = NULL;
+	errno = 0;
+	unsigned long long v = strtoull(s, &e, 0);
+	if (errno != 0 || e == s || *e != 0)
+		return -1;
+	*out = (uint64_t)v;
+	return 0;
+}
+
 static int ring_read(uint64_t pos, uint8_t *buf, size_t n)
 {
 	uint64_t off = pos % KLOG_RING;
+	if (kl.pa > UINT64_MAX - 8 - KLOG_RING)
+		return -1;
 	size_t a = KLOG_RING - off < n ? (size_t)(KLOG_RING - off) : n;
 	if (pmem_read(kl.pa + 8 + off, buf, a) < 0)
 		return -1;
@@ -1061,7 +1103,8 @@ static void klog_pump(void)
 			n -= skip;
 		}
 		memcpy(kbuf, &kl.pos, 8);
-		send_frame(cl, 'K', kbuf, 8 + (size_t)n, NULL, 0, 0);
+		if (send_frame(cl, 'K', kbuf, 8 + (size_t)n, NULL, 0, 0) < 0)
+			return;
 		k_bytes += n;
 		kl.pos += n;
 	}
@@ -1070,7 +1113,7 @@ static void klog_pump(void)
 static void klog_poll(void)
 {
 	uint64_t t;
-	if (kl.on && klog_total(&t) == 0 && t <= (1ull << 40))
+	if (kl.on && klog_total(&t) == 0 && t >= kl.total && t <= (1ull << 40))
 		kl.total = t;
 }
 
@@ -1484,23 +1527,31 @@ static int drain(void)
 			keep = job.maxev > nev ? job.maxev - nev : 0;
 			dropped_ev += got - keep;
 		}
-		if (nev + keep > capev) {
+		if (keep > 0 && nev + keep > capev) {
+			uint64_t need = nev + keep;
 			uint64_t c = capev ? capev : 262144;
-			while (c < nev + keep)
+			while (c < need && c <= job.maxev / 2)
 				c *= 2;
-			if (c > job.maxev)
+			if (c < need || c > job.maxev)
 				c = job.maxev;
-			kd_buf *n = realloc(ev, c * sizeof(kd_buf));
-			if (n == NULL) {
+			if (c > SIZE_MAX / sizeof(kd_buf)) {
 				dropped_ev += keep;
 				keep = 0;
 			} else {
-				ev = n;
-				capev = c;
+				kd_buf *n = realloc(ev, (size_t)c * sizeof(kd_buf));
+				if (n == NULL) {
+					dropped_ev += keep;
+					keep = 0;
+				} else {
+					ev = n;
+					capev = c;
+				}
 			}
 		}
-		memcpy(ev + nev, chunk, keep * sizeof(kd_buf));
-		nev += keep;
+		if (keep > 0) {
+			memcpy(ev + nev, chunk, (size_t)keep * sizeof(kd_buf));
+			nev += keep;
+		}
 		if (read_n < chunk_n)
 			return 0;
 	}
@@ -1573,11 +1624,14 @@ static void *kdebug_worker(void *arg)
 			char *s = strdup(job.classes), *save = NULL;
 			for (char *t = s ? strtok_r(s, ",", &save) : NULL; t; t = strtok_r(NULL, ",", &save)) {
 				char *sl = strchr(t, '/');
-				unsigned c = (unsigned)strtoul(t, NULL, 0);
-				int sub = sl ? (int)strtoul(sl + 1, NULL, 0) : -1;
-				if (c < 256 && sub < 256) {
-					tf_allow(tf, c, sub);
-					tf_allow(swt_whole, c, sub);
+				if (sl)
+					*sl = 0;
+				uint64_t c = 0, u = 0;
+				int sub = -1;
+				if (parse_u64_strict(t, &c) == 0 && c < 256 &&
+				    (sl == NULL || (parse_u64_strict(sl + 1, &u) == 0 && u < 256 && ((sub = (int)u), 1)))) {
+					tf_allow(tf, (unsigned)c, sub);
+					tf_allow(swt_whole, (unsigned)c, sub);
 				}
 			}
 			free(s);
@@ -1886,10 +1940,32 @@ static void hello(struct conn *c)
 static int tok_eq(const char *a, const char *b)
 {
 	size_t la = strlen(a), lb = strlen(b);
-	unsigned d = la != lb;
-	for (size_t i = 0; i < la && i < lb; i++)
-		d |= (unsigned char)a[i] ^ (unsigned char)b[i];
+	size_t n = la > lb ? la : lb;
+	unsigned d = (la != lb);
+	for (size_t i = 0; i < n; i++) {
+		unsigned char ca = i < la ? (unsigned char)a[i] : 0;
+		unsigned char cb = i < lb ? (unsigned char)b[i] : 0;
+		d |= ca ^ cb;
+	}
 	return d == 0;
+}
+
+static struct auth_slot *auth_slot_for(uint32_t ip, uint64_t now)
+{
+	struct auth_slot *empty = NULL, *oldest = &auth_slots[0];
+	for (size_t i = 0; i < sizeof(auth_slots) / sizeof(auth_slots[0]); i++) {
+		if (auth_slots[i].ip == ip && auth_slots[i].last_ms != 0)
+			return &auth_slots[i];
+		if (auth_slots[i].last_ms == 0 && empty == NULL)
+			empty = &auth_slots[i];
+		if (auth_slots[i].last_ms < oldest->last_ms)
+			oldest = &auth_slots[i];
+	}
+	struct auth_slot *s = empty ? empty : oldest;
+	memset(s, 0, sizeof(*s));
+	s->ip = ip;
+	s->last_ms = now;
+	return s;
 }
 
 static void conn_close(struct conn *c);
@@ -1914,12 +1990,11 @@ static void cmd_trace(struct conn *c, char **av, int ac)
 	if (strcmp(av[1], "abort") == 0) {
 		snprintf(ex, sizeof(ex), ",\"id\":%u", job.id);
 		int had = job.state != J_IDLE;
-		if (job.reply_pending) {
+		int was_pending = job.reply_pending;
+		if (was_pending)
 			job.reply_pending = 0;
-			reply(c, "trace", 0, ex, "aborted before start");
-		}
 		job_abort();
-		reply(c, "trace", had, ex, had ? "aborted" : "no trace");
+		reply(c, "trace", had, ex, was_pending ? "aborted before start" : (had ? "aborted" : "no trace"));
 		return;
 	}
 	if (strcmp(av[1], "start") != 0 || ac < 3 || strcmp(av[2], "kdebug") != 0) {
@@ -1942,9 +2017,14 @@ static void cmd_trace(struct conn *c, char **av, int ac)
 		}
 		*eq = 0;
 		const char *k = av[i], *v = eq + 1;
-		if (strcmp(k, "secs") == 0)
-			secs = (unsigned)strtoul(v, NULL, 0);
-		else if (strcmp(k, "mode") == 0) {
+		if (strcmp(k, "secs") == 0) {
+			uint64_t val = 0;
+			if (parse_u64_strict(v, &val) < 0 || val > 600) {
+				reply(c, "trace", 0, NULL, "bad secs %s", v);
+				return;
+			}
+			secs = (unsigned)val;
+		} else if (strcmp(k, "mode") == 0) {
 			if (strcmp(v, "buffer") != 0) {
 				reply(c, "trace", 0, NULL, "mode=%s: only mode=buffer in v1", v);
 				return;
@@ -1957,11 +2037,21 @@ static void cmd_trace(struct conn *c, char **av, int ac)
 			sysc = atoi(v) != 0;
 		else if (strcmp(k, "intr") == 0)
 			nointr = atoi(v) == 0;
-		else if (strcmp(k, "kbuf") == 0)
-			kbufs = (unsigned)strtoul(v, NULL, 0);
-		else if (strcmp(k, "max_mb") == 0)
-			max_mb = (unsigned)strtoul(v, NULL, 0);
-		else if (strcmp(k, "quiet") == 0)
+		else if (strcmp(k, "kbuf") == 0) {
+			uint64_t val = 0;
+			if (parse_u64_strict(v, &val) < 0 || val < 65536 || val > (16u << 20)) {
+				reply(c, "trace", 0, NULL, "bad kbuf %s", v);
+				return;
+			}
+			kbufs = (unsigned)val;
+		} else if (strcmp(k, "max_mb") == 0) {
+			uint64_t val = 0;
+			if (parse_u64_strict(v, &val) < 0 || val < 1 || val > 1024) {
+				reply(c, "trace", 0, NULL, "bad max_mb %s", v);
+				return;
+			}
+			max_mb = (unsigned)val;
+		} else if (strcmp(k, "quiet") == 0)
 			quiet = atoi(v) != 0;
 		else {
 			reply(c, "trace", 0, NULL, "unknown option %s", k);
@@ -2023,9 +2113,13 @@ static void cmd_pmem(struct conn *c, char **av, int ac)
 		reply(c, "pmem", 0, NULL, "busy: trace or pmem %u running", job.id);
 		return;
 	}
-	uint64_t pa = strtoull(av[1], NULL, 0), len = strtoull(av[2], NULL, 0);
-	if (len == 0 || len > (64ull << 20)) {
-		reply(c, "pmem", 0, NULL, "LEN must be 1..64 MiB");
+	uint64_t pa = 0, len = 0;
+	if (parse_u64_strict(av[1], &pa) < 0 || parse_u64_strict(av[2], &len) < 0) {
+		reply(c, "pmem", 0, NULL, "bad PA or LEN");
+		return;
+	}
+	if (len == 0 || len > (64ull << 20) || pa > UINT64_MAX - len) {
+		reply(c, "pmem", 0, NULL, "LEN must be 1..64 MiB and PA+LEN must not wrap");
 		return;
 	}
 	if (pmem_open() < 0) {
@@ -2058,6 +2152,8 @@ static void cmd_klog(struct conn *c, char **av, int ac)
 	}
 	if (strcmp(av[1], "off") == 0) {
 		kl.on = 0;
+		free(kbuf);
+		kbuf = NULL;
 		reply(c, "klog", 1, NULL, "off");
 		return;
 	}
@@ -2066,7 +2162,11 @@ static void cmd_klog(struct conn *c, char **av, int ac)
 			reply(c, "klog", 0, NULL, kl.on ? "usage: klog from POS" : "klog is off");
 			return;
 		}
-		uint64_t p = strtoull(av[2], NULL, 0);
+		uint64_t p = 0;
+		if (parse_u64_strict(av[2], &p) < 0) {
+			reply(c, "klog", 0, NULL, "bad POS %s", av[2]);
+			return;
+		}
 		klog_poll();
 		snprintf(ex, sizeof(ex), ",\"pos\":%llu,\"total\":%llu", (unsigned long long)p, (unsigned long long)kl.total);
 		if (p > kl.total || kl.total - p > KLOG_RING) {
@@ -2077,8 +2177,8 @@ static void cmd_klog(struct conn *c, char **av, int ac)
 		reply(c, "klog", 1, ex, "resending");
 		return;
 	}
-	uint64_t pa = strtoull(av[1], NULL, 0);
-	if (pa == 0) {
+	uint64_t pa = 0;
+	if (parse_u64_strict(av[1], &pa) < 0 || pa == 0 || pa > UINT64_MAX - 8 - KLOG_RING) {
 		reply(c, "klog", 0, NULL, "bad PA %s", av[1]);
 		return;
 	}
@@ -2174,11 +2274,31 @@ static void command(struct conn *c, char *line)
 	}
 	const char *cmd = av[0];
 	if (strcmp(cmd, "auth") == 0) {
+		uint64_t now = now_ms();
+		struct auth_slot *as = auth_slot_for(c->peer_ip, now);
+		as->last_ms = now;
+		if (token != NULL && now < as->block_until_ms) {
+			reply(c, "auth", 0, NULL, "auth throttled");
+			c->dead = 1;
+			return;
+		}
 		if (token == NULL || (ac > 1 && tok_eq(av[1], token))) {
+			as->fails = 0;
+			as->block_until_ms = 0;
 			reply(c, "auth", 1, NULL, "ok");
 			if (cl != c)
 				activate(c);
 		} else {
+			as->fails++;
+			if (as->fails >= 3) {
+				unsigned shift = as->fails - 3;
+				if (shift > 6)
+					shift = 6;
+				uint64_t delay = 1000ull << shift;
+				if (delay > 60000ull)
+					delay = 60000ull;
+				as->block_until_ms = now + delay;
+			}
 			reply(c, "auth", 0, NULL, "bad token");
 			if (++c->bad >= 3)
 				c->dead = 1;
@@ -2343,6 +2463,8 @@ static void on_signal(int s)
 static int set_nb(int fd)
 {
 	int f = fcntl(fd, F_GETFL);
+	if (f < 0)
+		return -1;
 	fcntl(fd, F_SETFD, FD_CLOEXEC);
 	return fcntl(fd, F_SETFL, f | O_NONBLOCK);
 }
@@ -2398,15 +2520,32 @@ static void daemonize(void)
 }
 
 static char keybuf[256];
-static const char *read_key(void)
+static const char *read_key(const char *path)
 {
-	FILE *f = fopen(KEYFILE, "r");
-	if (f == NULL)
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
 		return NULL;
-	char *r = fgets(keybuf, sizeof(keybuf), f);
-	fclose(f);
-	if (r == NULL)
+	struct stat st;
+	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+		close(fd);
 		return NULL;
+	}
+	if ((geteuid() == 0 && st.st_uid != 0) || (st.st_mode & 0077) != 0) {
+		fprintf(stderr, "sweetmon: refusing %s (must be root-owned mode 0600)\n", path);
+		close(fd);
+		return NULL;
+	}
+	ssize_t nr = read(fd, keybuf, sizeof(keybuf));
+	close(fd);
+	if (nr <= 0 || (size_t)nr >= sizeof(keybuf)) {
+		if ((size_t)nr >= sizeof(keybuf))
+			fprintf(stderr, "sweetmon: %s exceeds %zu bytes\n", path, sizeof(keybuf) - 1);
+		return NULL;
+	}
+	keybuf[nr] = 0;
+	char *nl = strchr(keybuf, '\n');
+	if (nl != NULL)
+		*nl = 0;
 	size_t n = strlen(keybuf);
 	while (n > 0 && (keybuf[n - 1] == '\n' || keybuf[n - 1] == '\r' || keybuf[n - 1] == ' ' || keybuf[n - 1] == '\t'))
 		keybuf[--n] = 0;
@@ -2417,11 +2556,27 @@ int main(int argc, char **argv)
 {
 	int port = 5150, daemon_mode = 0, noauth = 0, o;
 	const char *logpath = NULL;
+	const char *bind_addr = getenv("SWEETMON_BIND");
+	const char *keyfile = getenv("SWEETMON_KEYFILE");
+	if (keyfile == NULL || !*keyfile)
+		keyfile = KEYFILE;
+	/* Accept --bind ADDR as an alias for -b ADDR before getopt. */
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--bind") == 0)
+			argv[i] = (char *)"-b";
+	}
 	mach_timebase_info(&tb);
-	while ((o = getopt(argc, argv, "Dp:k:Kl:vZ")) != -1) {
+	while ((o = getopt(argc, argv, "Dp:b:k:Kl:vZ")) != -1) {
 		switch (o) {
 		case 'D': daemon_mode = 1; break;
-		case 'p': port = atoi(optarg); break;
+		case 'p': {
+			uint64_t pv = 0;
+			if (parse_u64_strict(optarg, &pv) < 0 || pv < 1 || pv > 65535)
+				return fprintf(stderr, "sweetmon: bad port '%s' (1..65535)\n", optarg), 2;
+			port = (int)pv;
+			break;
+		}
+		case 'b': bind_addr = optarg; break;
 		case 'k': token = optarg; break;
 		case 'K': noauth = 1; break;
 		case 'l': logpath = optarg; break;
@@ -2431,7 +2586,7 @@ int main(int argc, char **argv)
 				return fprintf(stderr, "usage: sweetmon -Z IN OUT\n"), 2;
 			return lz4_file(argv[optind], argv[optind + 1]);
 		default:
-			fprintf(stderr, "usage: sweetmon [-D] [-p PORT] [-k TOKEN | -K] [-l LOGFILE] [-v] | sweetmon -Z IN OUT\n");
+			fprintf(stderr, "usage: sweetmon [-D] [-b ADDR] [-p PORT] [-k TOKEN | -K] [-l LOGFILE] [-v] | sweetmon -Z IN OUT\n");
 			return 2;
 		}
 	}
@@ -2441,8 +2596,8 @@ int main(int argc, char **argv)
 #endif
 	if (noauth)
 		token = NULL;
-	else if (token == NULL && (token = read_key()) == NULL) {
-		fprintf(stderr, "sweetmon: no token: %s missing or empty (or use -k TOKEN, -K for tests)\n", KEYFILE);
+	else if (token == NULL && (token = read_key(keyfile)) == NULL) {
+		fprintf(stderr, "sweetmon: no token: %s missing, empty, or unsafe permissions (or use -k TOKEN, -K for tests)\n", keyfile);
 		return 1;
 	}
 	int ls = socket(AF_INET, SOCK_STREAM, 0);
@@ -2451,17 +2606,48 @@ int main(int argc, char **argv)
 	memset(&sa, 0, sizeof(sa));
 	sa.sin_family = AF_INET;
 	sa.sin_port = htons((uint16_t)port);
-	sa.sin_addr.s_addr = htonl(INADDR_ANY);
-	if (ls < 0 || setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) < 0 ||
-	    bind(ls, (struct sockaddr *)&sa, sizeof(sa)) < 0 || listen(ls, 4) < 0) {
-		fprintf(stderr, "sweetmon: port %d: %s\n", port, strerror(errno));
+	const char *want_bind = (bind_addr != NULL && *bind_addr) ? bind_addr :
+#ifdef __APPLE__
+	    "192.168.7.2";
+#else
+	    "127.0.0.1";
+#endif
+	if (inet_pton(AF_INET, want_bind, &sa.sin_addr) != 1) {
+		fprintf(stderr, "sweetmon: bad bind address '%s'\n", want_bind);
+		return 2;
+	}
+	if (ls < 0 || setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) < 0) {
+		fprintf(stderr, "sweetmon: socket %s:%d: %s\n", want_bind, port, strerror(errno));
+		return 1;
+	}
+	if (bind(ls, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+		if ((bind_addr == NULL || !*bind_addr) && errno == EADDRNOTAVAIL && strcmp(want_bind, "127.0.0.1") != 0) {
+			want_bind = "127.0.0.1";
+			inet_pton(AF_INET, want_bind, &sa.sin_addr);
+			if (bind(ls, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+				fprintf(stderr, "sweetmon: bind %s:%d: %s\n", want_bind, port, strerror(errno));
+				return 1;
+			}
+		} else {
+			fprintf(stderr, "sweetmon: bind %s:%d: %s\n", want_bind, port, strerror(errno));
+			return 1;
+		}
+	}
+	if (listen(ls, 4) < 0) {
+		fprintf(stderr, "sweetmon: listen %s:%d: %s\n", want_bind, port, strerror(errno));
 		return 1;
 	}
 	set_nb(ls);
+	if (logpath != NULL) {
+		int lfd = open(logpath, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+		if (lfd < 0 || (dlogf = fdopen(lfd, "a")) == NULL) {
+			fprintf(stderr, "sweetmon: warning: log file %s: %s\n", logpath, strerror(errno));
+			if (lfd >= 0)
+				close(lfd);
+		}
+	}
 	if (daemon_mode)
 		daemonize();
-	if (logpath != NULL)
-		dlogf = fopen(logpath, "a");
 	if (nice(10) == -1 && errno != 0)
 		dbg("nice: %s", strerror(errno));
 	signal(SIGPIPE, SIG_IGN);
@@ -2585,6 +2771,7 @@ int main(int argc, char **argv)
 					setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sb, sizeof(sb));
 					memset(slot, 0, sizeof(*slot));
 					slot->fd = fd;
+					slot->peer_ip = ca.sin_addr.s_addr;
 					slot->since_ms = now_ms();
 					char a[INET_ADDRSTRLEN] = "?";
 					inet_ntop(AF_INET, &ca.sin_addr, a, sizeof(a));

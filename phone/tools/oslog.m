@@ -47,23 +47,43 @@ int main(int argc, char **argv)
 	@autoreleasepool {
 		int secs = 0, levels = 0, first = 1;
 		for (; first < argc && argv[first][0] == '-'; first++) {
-			if (!strcmp(argv[first], "-t") && first + 1 < argc)
+			if (!strcmp(argv[first], "-t") && first + 1 < argc) {
 				secs = atoi(argv[++first]);
-			else if (!strcmp(argv[first], "-l"))
+				if (secs < 0) {
+					fprintf(stderr, "oslog: -t SECS must be >= 0\n");
+					return 2;
+				}
+			} else if (!strcmp(argv[first], "-l")) {
 				levels = 1;
+			} else {
+				fprintf(stderr, "usage: oslog [-t SECS] [-l] [PROCESS...]\n");
+				return 2;
+			}
 		}
 		NSMutableArray *procs = [NSMutableArray array];
-		for (int i = first; i < argc; i++)
-			[procs addObject:@(argv[i])];
+		for (int i = first; i < argc; i++) {
+			NSString *ps = [NSString stringWithUTF8String:argv[i]];
+			if (ps)
+				[procs addObject:ps];
+		}
 		setvbuf(stdout, NULL, _IOLBF, 0);
-		dlopen("/System/Library/PrivateFrameworks/LoggingSupport.framework/LoggingSupport", RTLD_NOW);
+		if (!dlopen("/System/Library/PrivateFrameworks/LoggingSupport.framework/LoggingSupport", RTLD_NOW)) {
+			fprintf(stderr, "oslog: LoggingSupport: %s\n", dlerror());
+			return 1;
+		}
+		Class storeCls = NSClassFromString(@"OSLogEventLiveStore");
+		Class streamCls = NSClassFromString(@"OSLogEventLiveStream");
+		if (!storeCls || !streamCls) {
+			fprintf(stderr, "oslog: missing LoggingSupport classes\n");
+			return 1;
+		}
 		__block OSLogEventLiveStream *stream = nil;
-		[[NSClassFromString(@"OSLogEventLiveStore") liveLocalStore] prepareWithCompletionHandler:^(id source, NSError *err) {
+		[[storeCls liveLocalStore] prepareWithCompletionHandler:^(id source, NSError *err) {
 			if (!source) {
 				printf("oslog: no live source: %s\n", err.description.UTF8String);
 				exit(1);
 			}
-			stream = [[NSClassFromString(@"OSLogEventLiveStream") alloc] initWithLiveSource:source];
+			stream = [[streamCls alloc] initWithLiveSource:source];
 			[stream setFlags:levels ? 0x1 | 0x2 | 0x4 : 0];	/* info, debug */
 			[stream setEventHandler:^(OSLogEventProxy *e) {
 				NSString *p = e.process ?: @"?";

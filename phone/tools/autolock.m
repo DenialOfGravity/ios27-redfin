@@ -6,6 +6,7 @@
  */
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,10 +33,17 @@ int main(int argc, char **argv)
 		}
 		id before = [mc effectiveValueForSetting:@"maxInactivity"];
 		if (argc > 1 && strcmp(argv[1], "get")) {
-			long v = !strcmp(argv[1], "never") ? INT_MAX : strtol(argv[1], NULL, 10);
-			if (v <= 0) {
-				fprintf(stderr, "usage: autolock [get | never | SECONDS]\n");
-				return 2;
+			long v = 0;
+			if (!strcmp(argv[1], "never")) {
+				v = INT_MAX;
+			} else {
+				char *end = NULL;
+				errno = 0;
+				v = strtol(argv[1], &end, 10);
+				if (errno != 0 || end == argv[1] || *end != 0 || v <= 0 || v > INT_MAX) {
+					fprintf(stderr, "usage: autolock [get | never | SECONDS]\n");
+					return 2;
+				}
 			}
 			[mc setValue:@(v) forSetting:@"maxInactivity"];
 			[NSThread sleepForTimeInterval:0.5];

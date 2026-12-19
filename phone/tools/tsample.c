@@ -37,8 +37,10 @@ find_pid(const char *arg)
 		return -1;
 	len += 64 * sizeof(struct kinfo_proc);
 	struct kinfo_proc *kp = malloc(len);
-	if (!kp || sysctl(mib, 3, kp, &len, NULL, 0) != 0)
+	if (!kp || sysctl(mib, 3, kp, &len, NULL, 0) != 0) {
+		free(kp);
 		return -1;
+	}
 	int pid = -1;
 	for (size_t i = 0; i < len / sizeof(*kp); i++)
 		if (strncmp(kp[i].kp_proc.p_comm, arg, MAXCOMLEN) == 0) {
@@ -57,6 +59,12 @@ main(int argc, char **argv)
 		return 2;
 	}
 	int pid = find_pid(argv[1]), samples = argc > 2 ? atoi(argv[2]) : 500, us = argc > 3 ? atoi(argv[3]) : 4000;
+	if (samples < 1)
+		samples = 1;
+	if (us < 0)
+		us = 0;
+	if (us > 10000000)
+		us = 10000000;
 	/* 2026-11-16: no "P" line for a name that matches nothing: a caller that took the pid from it ran kill -9 -1 */
 	if (pid <= 0) {
 		fprintf(stderr, "no process %s\n", argv[1]);
@@ -158,7 +166,8 @@ main(int argc, char **argv)
 		vm_size_t n = 0;
 		if (vm_read_overwrite(task, di.all_image_info_addr, sizeof(all), (vm_address_t)&all, &n) == KERN_SUCCESS) {
 			printf("C %llx\n", (unsigned long long)all.sharedCacheSlide);
-			for (uint32_t i = 0; i < all.infoArrayCount; i++) {
+			uint32_t icount = all.infoArrayCount > 8192u ? 8192u : all.infoArrayCount;
+			for (uint32_t i = 0; i < icount; i++) {
 				struct dyld_image_info ii;
 				if (vm_read_overwrite(task, (vm_address_t)all.infoArray + i * sizeof(ii), sizeof(ii),
 				    (vm_address_t)&ii, &n) != KERN_SUCCESS)

@@ -1,15 +1,12 @@
 # Pinned prebuilt bootstrap binaries for the iOS 27.3 rootfs (/var/local/bin), imported by
 # `build.sh ios27-userland` into builds/ios27-userland/<ref>-<sha>/ (no rebuild: their sources live in the
-# iOS 16 ios-redfin repo's userland.yml; phone/tools is in this repo since SYS-03 and rebuilds sctl bit-identically).
+# iOS 16 ios-redfin repo's userland.yml; phone/tools is in this repo since SYS-03 and builds lsreg, oslog,
+# prefs, psx, sctl, etc. directly from source).
 # Format: SHA256  NAME  ORIGIN (path under $HOME; override the base with IOS27_BOOTSTRAP_HOME). The import
 # refuses any file whose sha differs. Binaries stay outside git.
 65fcd654d27ca3f961ab5195d871686c7fcf2e4043e722b0631b2f39bf9e89da  dash           redfin-work/userland/dash
 ed448e730eaffdf5ef1323b10a1b7e68c68c2524c126fd66c5ae2c34bcf35d90  dropbearmulti  redfin-work/userland/dropbearmulti
-af3f5837ef8fe7f3f603dd76aaac04a5d5a149a4a4de2567dd92b8c05ab51c77  lsreg          redfin-work/userland/lsreg
-c4fc04699e1b86e7e554298c1d6004d9f05e0c5da3471e952ae0ab5ae65eb081  oslog          redfin-work/userland/oslog
-10a99f3039aa7c79cdcc9b0de8bcf00f6205447231757659a56975b429090e82  prefs          redfin-work/userland/prefs
 d2475f15f483914aae9adf06090a64b5808a1fd06963b59a7e4f44c6d251311d  pstack         redfin-work/userland/pstack
-e63ab6343e0cda4a4dfbb3fb2f864da56d1beed41690734e94493c38baad5034  psx            redfin-work/userland/psx
 ef41ae0e891f508283ae281ff190f8a8e6f198d72696d9ed44af6454a45b5fa9  toybox         redfin-work/userland/toybox
 4f0342c3c049ea0992e32e45efacbef4b7c087d07b71a6bf3e928fd5ffd5ce40  sctl           redfin-build/work/userland/repo/phone/tools/out/sctl
 f386d7abfc3999d4e671b1c6ea7a5ef39f2cf29de01c07895dfd6e7b3710bf4c  pmem-dump      ios27-redfin-data/scratch/pmem-dump

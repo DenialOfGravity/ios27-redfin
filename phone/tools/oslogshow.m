@@ -48,20 +48,32 @@ int main(int argc, char **argv)
 			printf("usage: oslogshow FROM_EPOCH TO_EPOCH [-l] [PROCESS...]\n");
 			return 2;
 		}
-		double from = atof(argv[1]), to = atof(argv[2]);
+		char *e1 = NULL, *e2 = NULL;
+		double from = strtod(argv[1], &e1), to = strtod(argv[2], &e2);
+		if (e1 == argv[1] || *e1 != 0 || e2 == argv[2] || *e2 != 0 || !isfinite(from) || !isfinite(to) || to < from) {
+			fprintf(stderr, "oslogshow: invalid FROM_EPOCH / TO_EPOCH\n");
+			return 2;
+		}
 		int levels = 0, first = 3;
 		if (first < argc && !strcmp(argv[first], "-l")) {
 			levels = 1;
 			first++;
 		}
 		NSMutableArray *procs = [NSMutableArray array];
-		for (int i = first; i < argc; i++)
-			[procs addObject:@(argv[i])];
+		for (int i = first; i < argc; i++) {
+			NSString *ps = [NSString stringWithUTF8String:argv[i]];
+			if (ps)
+				[procs addObject:ps];
+		}
 		setvbuf(stdout, NULL, _IOLBF, 0);
-		dlopen("/System/Library/PrivateFrameworks/LoggingSupport.framework/LoggingSupport", RTLD_NOW);
+		if (!dlopen("/System/Library/PrivateFrameworks/LoggingSupport.framework/LoggingSupport", RTLD_NOW)) {
+			fprintf(stderr, "oslogshow: LoggingSupport: %s\n", dlerror());
+			return 1;
+		}
 		Class storeClass = NSClassFromString(@"OSLogEventLocalStore");
-		if (!storeClass) {
-			printf("oslogshow: no OSLogEventLocalStore\n");
+		Class streamClass = NSClassFromString(@"OSLogEventStream");
+		if (!storeClass || !streamClass) {
+			printf("oslogshow: no OSLogEventLocalStore/OSLogEventStream\n");
 			return 1;
 		}
 		__block OSLogEventStream *stream = nil;
@@ -70,7 +82,11 @@ int main(int argc, char **argv)
 				printf("oslogshow: no source: %s\n", err.description.UTF8String);
 				exit(1);
 			}
-			stream = [[NSClassFromString(@"OSLogEventStream") alloc] initWithSource:source];
+			stream = [[streamClass alloc] initWithSource:source];
+			if (!stream) {
+				printf("oslogshow: initWithSource failed\n");
+				exit(1);
+			}
 			[stream setFlags:levels ? 0x1 | 0x2 | 0x4 : 0];
 			[stream setEventHandler:^(OSLogEventProxy *e) {
 				NSString *p = e.process ?: @"?";
@@ -100,6 +116,6 @@ int main(int argc, char **argv)
 		}];
 		[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:170]];
 		printf("oslogshow: timeout\n");
+		return 1;
 	}
-	return 0;
 }

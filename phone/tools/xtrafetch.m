@@ -86,7 +86,8 @@ static int atomic_write_file(const void *buf, size_t len)
 		log_msg("mkdir %s failed: %s", XTRA_DIR, strerror(errno));
 		return -1;
 	}
-	int fd = open(XTRA_TMP_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	unlink(XTRA_TMP_PATH);
+	int fd = open(XTRA_TMP_PATH, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
 	if (fd < 0) {
 		log_msg("open %s failed: %s", XTRA_TMP_PATH, strerror(errno));
 		return -1;
