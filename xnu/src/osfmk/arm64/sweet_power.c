@@ -79,7 +79,6 @@
 
 extern uint64_t wake_abstime;
 extern vm_address_t start_cpu_paddr;
-extern void arm_init_cpu(cpu_data_t *cpu_data_ptr);
 extern void sweet_secondary_entry(void);
 extern void sweet_syssleep_psci_resume_entry(void);
 extern int64_t sweet_syssleep_psci_suspend(uint32_t state, uint64_t entry_pa,
@@ -1007,7 +1006,7 @@ sweet_boot_cpu_sleep(void)
 	sweet_wdt_pet_nosleep();
 
 	/* Return through XNU's standard S2R warm-wake path (updates timebase, GIC, timers, slave_main). */
-	arm_init_cpu(cdp);
+	arm_init_cpu(cdp, 0);
 	__builtin_unreachable();
 }
 

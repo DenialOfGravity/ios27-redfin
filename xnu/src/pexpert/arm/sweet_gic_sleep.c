@@ -16,6 +16,7 @@
 #if defined(ARM64_BOARD_CONFIG_SWEET) && HAS_GIC_V3
 
 #include <mach/vm_types.h>
+#include <arm64/proc_reg.h>
 
 #define GICD_IPRIORITYR(n)      (0x0400 + (n))
 #define GICD_IROUTER(n)         (0x6000 + 8 * (n))
