@@ -186,19 +186,13 @@ bool displaySurfaceSizeEnv(const char* first, uint32_t* w, uint32_t* h) {
 }
 
 // (redfin xnu 1314) kernel-owned IOSurface cache coherency. kern.sweet_surf_coh = 1 (read once per process; absent on
-// older kernels: off) and HM_KCOH not 0: BoMap asks for the 16-byte reply; an import the kernel answers with
-// kMapKernelCoherent (an IOSurface's, the same id as ours) is "kcoh": in a submission flagged kSubmitKernelCoherent (sent
-// with the BO list only) the kernel cleans it when a CPU wrote it and the next IOSurfaceLock (any process) waits for the
-// job and invalidates it. We then do no dc civac for it: no clean before, no invalidate after the fence (the display
-// surface's 0.85-1.9 ms); a CPU access of ours (kHakiosCpuAccess) is an IOSurfaceLock/Unlock read-only round trip
-// instead. Userptr imports, unmatched imports and every submission without the list: our own dc civac, as before.
-constexpr uint32_t kSubmitKernelCoherent = 4u;   // NativeAdrenoAbiSubmitKernelCoherent (xnu 1314)
-constexpr uint32_t kMapKernelCoherent = 1u;      // NativeAdrenoAbiMapKernelCoherent
-struct BoMapReply2 {                             // NativeAdrenoAbiBoMapReply2
-    uint64_t iova;
-    uint32_t surface_id;
-    uint32_t flags;
-};
+// older kernels: off) and HM_KCOH not 0: BoMap asks for the 16-byte NativeAdrenoAbiBoMapReply2; an import the kernel
+// answers with NativeAdrenoAbiMapKernelCoherent (an IOSurface's, the same id as ours) is "kcoh": in a submission
+// flagged NativeAdrenoAbiSubmitKernelCoherent (sent with the BO list only) the kernel cleans it when a CPU wrote it
+// and the next IOSurfaceLock (any process) waits for the job and invalidates it. We then do no dc civac for it: no
+// clean before, no invalidate after the fence (the display surface's 0.85-1.9 ms); a CPU access of ours
+// (kHakiosCpuAccess) is an IOSurfaceLock/Unlock read-only round trip instead. Userptr imports, unmatched imports and
+// every submission without the list: our own dc civac, as before.
 bool kernelCoherentProbe() {   // (once per device: NativeAdrenoTransport::kernelCoherent)
     const char* e = getenv("HM_KCOH");
     if (e != nullptr && atoi(e) == 0) return false;
@@ -500,8 +494,8 @@ private:
         }
         // read|write (or read-only for GPU-25 RO userptr), normal non-coherent (writeback 0), outer shareable (2)
         NativeAdrenoAbiBoMap m{kernelHandle, va, bo.readOnly ? 1u : 3u, 0, 2, 0};
-        BoMapReply2 r{};   // (xnu 1314) the 8-byte NativeAdrenoAbiBoMapReply, + surface_id/flags when kernelCoherent()
-        const size_t rsize = bo.imported && bo.surface != nullptr && kernelCoherent() ? sizeof(BoMapReply2) : sizeof(NativeAdrenoAbiBoMapReply);
+        NativeAdrenoAbiBoMapReply2 r{};   // (xnu 1314) the 8-byte NativeAdrenoAbiBoMapReply, + surface_id/flags when kernelCoherent()
+        const size_t rsize = bo.imported && bo.surface != nullptr && kernelCoherent() ? sizeof(NativeAdrenoAbiBoMapReply2) : sizeof(NativeAdrenoAbiBoMapReply);
         if (kern_return_t k = method(NativeAdrenoMethodBoMap, &m, sizeof(m), &r, rsize)) {
             vaGive(va, bytes);
             NativeAdrenoAbiBoFree f{kernelHandle};
@@ -511,7 +505,7 @@ private:
         bo.handle = kernelHandle;
         bo.bytes = bytes;
         bo.iova = r.iova != 0 ? r.iova : va;
-        bo.kcoh = rsize == sizeof(BoMapReply2) && (r.flags & kMapKernelCoherent) && r.surface_id == bo.surfaceId;
+        bo.kcoh = rsize == sizeof(NativeAdrenoAbiBoMapReply2) && (r.flags & NativeAdrenoAbiMapKernelCoherent) && r.surface_id == bo.surfaceId;
         if (bo.kcoh && kcohBos_++ == 0) fprintf(stderr, "hakios-metal: kernel-coherent import (IOSurface %u, %llu KB)\n", bo.surfaceId, (unsigned long long)(bytes >> 10));
         bo.vaBytes = bytes;
         const uint32_t h = nextHandle_++;
@@ -918,7 +912,7 @@ private:
         {
             prof::Scope t(prof::kIoSubmit);
             if (nl != UINT32_MAX) {
-                q.flags |= NativeAdrenoAbiSubmitBoListFlag | (kc ? kSubmitKernelCoherent : 0u);
+                q.flags |= NativeAdrenoAbiSubmitBoListFlag | (kc ? NativeAdrenoAbiSubmitKernelCoherent : 0u);
                 m.list.count = nl;
                 k = method(NativeAdrenoMethodSubmit, &m, sizeof(q) + sizeof(m.list) + nl * sizeof(NativeAdrenoAbiSubmitBo), &r, sizeof(r));
                 if (k == kIOReturnBadArgument && kc) {
@@ -933,7 +927,7 @@ private:
                         b->invalPending = false;
                         b->seedKnown = false;
                     }
-                    q.flags &= ~kSubmitKernelCoherent;
+                    q.flags &= ~NativeAdrenoAbiSubmitKernelCoherent;
                     k = method(NativeAdrenoMethodSubmit, &m, sizeof(q) + sizeof(m.list) + nl * sizeof(NativeAdrenoAbiSubmitBo), &r, sizeof(r));
                 }
                 if (k == kIOReturnBadArgument) {

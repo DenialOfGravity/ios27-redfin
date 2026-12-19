@@ -10620,6 +10620,7 @@ TEST(gpu15_cold_rgba16f_fbread_and_r16float_gmem_toggles) {
         std::string why;
         auto rt = Texture::make(*r.gpu, d, &why);
         CHECK(rt != nullptr);
+        fillCoords(*rt, 0x1515u);
         RenderPass pass{};
         pass.color0 = rt.get();
         pass.load = LoadAction::kLoad;
@@ -10637,6 +10638,7 @@ TEST(gpu15_cold_rgba16f_fbread_and_r16float_gmem_toggles) {
         CHECK(cb->status() == CommandBuffer::kCompleted);
         CHECK_EQ(r.fake->stats().faults, 0u);
         CHECK_EQ(cb->counts().gmemPasses, on ? 1u : 0u);
+        CHECK_EQ(coordsWrong(*rt, 0x1515u), 0u);
     }
 
     // 2. 2-byte linear R16Float (FMT6_16_FLOAT) GMEM plan, clear words, and cold fbRead GMEM under HM_GMEM_R16F=0 vs 1.
@@ -10667,6 +10669,9 @@ TEST(gpu15_cold_rgba16f_fbread_and_r16float_gmem_toggles) {
         CHECK(render::gmemClearWords(rt->info(), pass.clearColor, cw));
         CHECK_EQ(cw[0], render::halfBitsOf(0.5f));
 
+        // Poison backing memory before GMEM clear+store and verify every 2-byte pixel reads back 0.5h.
+        std::memset(rt->contents(), 0xcd, rt->buffer()->length());
+
         // Cold R16Float fbRead pass enters GMEM on first round even with HM_GMEM_FBREAD=0.
         auto cb = r.queue->commandBuffer();
         cb->setGmemTuned(true);
@@ -10682,6 +10687,52 @@ TEST(gpu15_cold_rgba16f_fbread_and_r16float_gmem_toggles) {
         CHECK_EQ(cb->counts().gmemPasses, 1u);
         CHECK(r.fake->stats().tileClears >= 1u);
         CHECK(r.fake->stats().tileStores >= 1u);
+        {
+            const uint16_t want = uint16_t(render::halfBitsOf(0.5f));
+            const auto* base = static_cast<const uint8_t*>(rt->contents());
+            uint32_t bad = 0;
+            for (uint32_t y = 0; y < rt->height(); y++) {
+                const auto* row = reinterpret_cast<const uint16_t*>(base + y * rt->bytesPerRow());
+                for (uint32_t x = 0; x < rt->width(); x++) {
+                    if (row[x] != want) bad++;
+                }
+            }
+            CHECK_EQ(bad, 0u);
+        }
+
+        // Load+Store pixel round-trip on 2-byte R16Float GMEM (unique per-pixel 16-bit coordinates).
+        {
+            auto* base = static_cast<uint8_t*>(rt->contents());
+            for (uint32_t y = 0; y < rt->height(); y++) {
+                auto* row = reinterpret_cast<uint16_t*>(base + y * rt->bytesPerRow());
+                for (uint32_t x = 0; x < rt->width(); x++) {
+                    row[x] = uint16_t(((y * 131u) ^ x ^ 0x5a5au) & 0xffffu);
+                }
+            }
+            RenderPass loadPass = pass;
+            loadPass.load = LoadAction::kLoad;
+            render::Options gmemO;
+            gmemO.gmem = true;
+            gmemO.gmemBinning = true;
+            auto cb2 = r.queue->commandBuffer();
+            cb2->setGmemBinning(true);
+            CHECK(cb2->draw(fb, loadPass, wholeDraw(3, 128, 268), Bindings{}, Bindings{}, gmemO));
+            cb2->encoderEnd();
+            cb2->commit();
+            cb2->waitUntilCompleted();
+            CHECK(cb2->status() == CommandBuffer::kCompleted);
+            CHECK_EQ(r.fake->stats().faults, 0u);
+            CHECK_EQ(cb2->counts().gmemPasses, 1u);
+            uint32_t bad = 0;
+            for (uint32_t y = 0; y < rt->height(); y++) {
+                const auto* row = reinterpret_cast<const uint16_t*>(base + y * rt->bytesPerRow());
+                for (uint32_t x = 0; x < rt->width(); x++) {
+                    const uint16_t want = uint16_t(((y * 131u) ^ x ^ 0x5a5au) & 0xffffu);
+                    if (row[x] != want) bad++;
+                }
+            }
+            CHECK_EQ(bad, 0u);
+        }
     }
 }
 

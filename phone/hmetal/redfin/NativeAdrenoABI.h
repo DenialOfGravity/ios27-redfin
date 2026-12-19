@@ -69,6 +69,15 @@ struct NativeAdrenoAbiBoMap {
 struct NativeAdrenoAbiBoMapReply {
     uint64_t iova;
 };
+/* redfin xnu 1314: extended 16-byte reply when kernel-owned IOSurface cache coherency is probed */
+enum {
+    NativeAdrenoAbiMapKernelCoherent = 1u
+};
+struct NativeAdrenoAbiBoMapReply2 {
+    uint64_t iova;
+    uint32_t surface_id;
+    uint32_t flags;               /* NativeAdrenoAbiMapKernelCoherent */
+};
 struct NativeAdrenoAbiBoFree {
     uint64_t handle;
 };
@@ -91,7 +100,8 @@ struct NativeAdrenoAbiSubmit {
 /*
  * redfin xnu 1104: flags bit 0 = this submission writes a display (swap-chain) surface (the scanout gate holds only
  * these once a process has flagged one). 1105: bits 8..31 (with bit 0, optional) = that surface's IOSurface id; gate 3
- * holds the submission only while that surface is on screen or queued for a latch. Bits 1..7 must be zero.
+ * holds the submission only while that surface is on screen or queued for a latch. Bits 1..2 are defined below
+ * (BoListFlag=2, KernelCoherent=4); bits 3..7 must be zero.
  */
 #define NativeAdrenoAbiSubmitWritesDisplay 1u
 #define NativeAdrenoAbiSubmitSurfaceShift  8
@@ -101,8 +111,10 @@ struct NativeAdrenoAbiSubmit {
  * NativeAdrenoAbiSubmitBo entries follow the buffers; the whole record (with the 8-byte tunnel header) must stay
  * within 4096 bytes. With kern.sweet_surf_inuse on, the IOSurfaces behind the named imports read in use
  * (IOSurfaceIsInUse) until the submission's fence lands. Kernels before 1258 refuse the bit.
+ * redfin xnu 1314: flags bit 2 (with bit 1): kernel-owned IOSurface cache coherency for kcoh imports.
  */
 #define NativeAdrenoAbiSubmitBoListFlag    2u
+#define NativeAdrenoAbiSubmitKernelCoherent 4u
 #define NativeAdrenoAbiSubmitBoWrite       1u
 struct NativeAdrenoAbiSubmitBoList {
     uint32_t count;
@@ -177,6 +189,8 @@ static_assert(sizeof(NativeAdrenoAbiDeviceInfo) == 64, "ABI device info layout")
 static_assert(sizeof(NativeAdrenoAbiParams) == 24, "ABI params layout");
 static_assert(sizeof(NativeAdrenoAbiBoAlloc) == 16, "ABI alloc layout");
 static_assert(sizeof(NativeAdrenoAbiBoMap) == 32, "ABI map layout");
+static_assert(sizeof(NativeAdrenoAbiBoMapReply) == 8, "ABI map reply layout");
+static_assert(sizeof(NativeAdrenoAbiBoMapReply2) == 16, "ABI map reply 2 layout");
 static_assert(sizeof(NativeAdrenoAbiBoImport) == 16, "ABI import layout");
 static_assert(sizeof(NativeAdrenoAbiSubmitBuffer) == 24, "ABI buffer layout");
 static_assert(sizeof(NativeAdrenoAbiSubmit) == 416, "ABI submit layout");

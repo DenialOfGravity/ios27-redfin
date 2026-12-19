@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -416,8 +417,14 @@ bool parseTriggerContent(const std::string& content, const std::string& proc, ui
     if (framesStr == "commit") {
         if (outFrameOnCommit != nullptr) *outFrameOnCommit = true;
     } else if (!framesStr.empty()) {
-        const long v = strtol(framesStr.c_str(), nullptr, 10);
-        if (v > 0 && v <= 128) *outFrames = uint32_t(v);
+        char* stop = nullptr;
+        errno = 0;
+        const long v = strtol(framesStr.c_str(), &stop, 10);
+        if (errno != 0 || stop == framesStr.c_str() || *stop != '\0' || v <= 0 || v > 128) {
+            fprintf(stderr, "hakios-metal: framecap: ignoring invalid trigger frame count '%s'\n", framesStr.c_str());
+            return false;
+        }
+        *outFrames = uint32_t(v);
     }
     for (size_t i = 2; i < parts.size(); i++) {
         if (parts[i] == "commit") {

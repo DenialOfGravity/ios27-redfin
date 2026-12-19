@@ -287,6 +287,36 @@ index 27916d0..569b1d6 100644
     }
  
     TU_RMV(bo_destroy, dev, bo);
+@@ -344,11 +348,29 @@ tu_timeline_sync_wait(struct vk_device *vk_device,
+          if (now_pending == pending) {
++#ifdef __APPLE__
++            /* os_time_get_nano() is monotonic; Darwin condvars wait on CLOCK_REALTIME. */
++            ASSERTED int ret;
++            if (abs_timeout_ns == UINT64_MAX) {
++               ret = pthread_cond_wait(&dev->timeline_cond, &dev->submit_mutex);
++            } else {
++               struct timespec abstime;
++               uint64_t now = os_time_get_nano();
++               uint64_t relative = abs_timeout_ns > now ? abs_timeout_ns - now : 0;
++               clock_gettime(CLOCK_REALTIME, &abstime);
++               uint64_t nsec = (uint64_t)abstime.tv_nsec + (relative % NSEC_PER_SEC);
++               abstime.tv_sec += (time_t)(relative / NSEC_PER_SEC + nsec / NSEC_PER_SEC);
++               abstime.tv_nsec = (long)(nsec % NSEC_PER_SEC);
++               ret = pthread_cond_timedwait(&dev->timeline_cond,
++                                            &dev->submit_mutex, &abstime);
++            }
++#else
+             struct timespec abstime = {
+                .tv_sec = abs_timeout_ns / NSEC_PER_SEC,
+                .tv_nsec = abs_timeout_ns % NSEC_PER_SEC,
+             };
+ 
+             ASSERTED int ret;
+             ret = pthread_cond_timedwait(&dev->timeline_cond,
+                                          &dev->submit_mutex, &abstime);
++#endif
+             assert(ret != EINVAL);
+             if (os_time_get_nano() >= abs_timeout_ns) {
 diff --git a/src/freedreno/vulkan/tu_knl_drm_msm.cc b/src/freedreno/vulkan/tu_knl_drm_msm.cc
 index 08831e7..d2a7d07 100644
 --- a/src/freedreno/vulkan/tu_knl_drm_msm.cc

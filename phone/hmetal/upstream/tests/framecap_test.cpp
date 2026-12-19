@@ -461,6 +461,22 @@ TEST(framecap_late_env_and_commit_trigger) {
         CHECK_EQ(readU32(&hdr[32]), 2u);
     }
 
+    // 3) (GPU-21) Multi-part trigger rejects non-numeric or out-of-range frame counts instead of falling back.
+    {
+        EnvGuard e1("HM_FRAMECAP", "1");
+        EnvGuard e2("HM_FRAMECAP_TRIGGER", trigPath.c_str());
+        EnvGuard e3("HM_FRAMECAP_OUT", out2.c_str());
+        for (const char* badTrig : {"*:bogus:n1", "*:2abc:n2", "*:0:n3", "*:129:n4"}) {
+            framecap::reloadEnvForTesting();
+            FILE* tf = fopen(trigPath.c_str(), "w");
+            CHECK(tf != nullptr);
+            fprintf(tf, "%s\n", badTrig);
+            fclose(tf);
+            framecap::pollTriggerOnCommit();
+            CHECK(!framecap::active());
+        }
+    }
+
     unlink(trigPath.c_str());
     unlink(out1.c_str());
     unlink(out2.c_str());
