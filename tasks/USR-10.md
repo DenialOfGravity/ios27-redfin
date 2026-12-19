@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/USR-10` (worktree `~/wt27/USR-10`) |
 | Priority | tier 2 of 4 |
@@ -76,4 +76,4 @@ Close the format-string, exposure/validation, hardcoded-offset, stack/section-ov
 - `lsreg -p` is relied upon by an active plugin workflow needing an iOS 27-specific symbol lookup.
 
 ## Result log
-
+- 2026-12-19 04:14 USR-10/gemini [r27-151 (B039D71A)]: merged: task/USR-10 (8fb413b) into main. Fixed sweettrace -s format string (M24), hardened sweetmon default USB bind/keyfile/auth-backoff/PA validation (M25) + collector.py Wi-Fi --bind opt-in, removed lsreg -p iOS 16 BL jump (M26), bounded membw (M27) and imgdump grep (M29), fixed Pass 2A phone/tools minors, synced Knobs.json ranges/defaults (M30), enabled -Werror in sweetctl/build.sh, removed rebuilt tools from ios27-bootstrap.sha256, and updated state/redfin.toml (21 tools). Verified (driver): phone/tools & sweetctl build clean with 0 new warnings; ios27-userland f04d6d7f56 built; e2e-test.sh 49/50 pass (1 pre-existing speed/ping timing race); state apply & diff 0 drift, 0 cs_invalid_page. Verified (userland): live phone checks on r27-151 confirmed sweettrace -s rejects %s/%n and accepts %03u, membw rejects 0/65, sweetmon rejects bad-perm/symlink keyfiles + invalid/wrapping PA/klog strings and refuses Wi-Fi:5150 while USB:5150 serves pa27 snap/trace/ui (22 targets), imgdump grep, lsreg -l, live sysctls match Knobs.json, 0 CRASH/panic. Not pushed.
