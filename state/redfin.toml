@@ -388,14 +388,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-23-d0606b7ccc/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-23-e8c67abec3/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
 ref = "task/GPU-23"
-sha = "d0606b7ccc"
+sha = "e8c67abec3"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "49e5f05b0a90d853ac2073d7051c94954d348c429828e18a6745a18ac966ff39", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "2518211b68dd7f9722314c419d57f125ccf3ca752a56032b0f9e05f1f5237e6f", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.
@@ -627,6 +627,7 @@ backboardd:HM_FETCH_ORDER=3
 backboardd:HM_BARRIER_LIGHT=1
 backboardd:HM_CLEAR_DCE=2
 backboardd:HM_CULL=3
+backboardd:CA_BACKDROP_SCALE=2
 
 # Safari / WebKit.GPU (never set HM_CA_B3A8=0 here)
 com.apple.WebKit.GPU:HM_RT_CACHE=24
