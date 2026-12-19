@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/TEL-03` (worktree `~/wt27/TEL-03`) |
 | Priority | tier 2 of 4 |
@@ -54,3 +54,4 @@ Bring live cellular mobile data (`pdp_ip0`) online end-to-end on iOS 27.3 (`D421
 
 ## Result log
 - 2026-12-19 01:59 TEL-03/gemini [r27-146 (276152D0)]: Read learnings cellular L1-L8, ios16/cellular L1-L5, ios16/sim-pin L1, userland L15-L17. Phone on r27-146 (276152D0) with P1 SIM active and PIN1-locked (state=2, pin1=1). Checking CommCenter oslog/prefs and requesting owner SIM PIN unlock to capture live DataServiceController/WDS/DSD/bbreset trace.
+- 2026-12-19 03:03 TEL-03/gemini [r27-148 (5B97438C)]: merged: task/TEL-03 (e304620, merge 1284cfd) on r27-148 (5B97438C, 1209 s uptime, 0 panics, 0 CRASH, 0 bbresets): defaulted kern.sweet_qmi_republish=5 and fixed repub_poll vs split_poll ordering in sweet_qmux.c (635a328, 0d56bd1); added kPostponementTicket={} in /var/wireless/Library/Preferences/com.apple.commcenter.device_specific_nobackup.plist clearing DataConnection id=-2 ('context is not assigned'); applied pdptest.c socket/ICMP audit fixes and marked cellular works in devices/redfin/device.conf. Verified (driver+userland): WDS 0x0020 starts ok 1, pdp_ip0 inet + default route, IPA dp stage 2 (rx 452 / tx 483, err 0), nettest HTTP 200 (247 ms) with Wi-Fi off. Human-verified: owner confirmed Safari loads cleanly over cellular data with Wi-Fi off and registration speed is good.
