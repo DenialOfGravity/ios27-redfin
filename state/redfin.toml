@@ -54,6 +54,8 @@ volatile = [
   "/var/local/hmetal/intent/*",
   "/var/local/hmetal/trips/*",
   "/var/local/sweetctl/changes.log",
+  "/var/local/sweetctl/boot.mark",
+  "/var/local/sweetctl/corners.mark",
   "/var/local/modem-profiles-*.bak",
   "/var/local/ipa-ulflt.bin",
   "/var/local/sensd-probe.log",
@@ -275,10 +277,13 @@ owner = "0:0"
 
 [[file]]
 path = "/var/local/lib/ios27-shims/sweet_cb_barrier.dylib"
-source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/lib/ios27-shims/sweet_cb_barrier.dylib"
-sha256 = "16c6d68d7fa1d21e7078001b63efe63806018f38b33fc7d103c4e1e2b2be2754"
+source = "builds/ios27-userland/task_USR-09-3c45beb263/var/local/lib/ios27-shims/sweet_cb_barrier.dylib"
+sha256 = "a58a33fea5e5951a98027ef334bb326fc34bda1b83c777bbf863c3f90d6e57b0"
 mode = "755"
 owner = "0:0"
+target = "ios27-userland"
+ref = "task/USR-09"
+sha = "3c45beb263"
 
 [[file]]
 path = "/var/local/lib/ios27-shims/sweet_mad_shim.dylib"
@@ -289,10 +294,13 @@ owner = "0:0"
 
 [[file]]
 path = "/var/local/lib/ios27-shims/sweet_poster_shim.dylib"
-source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/lib/ios27-shims/sweet_poster_shim.dylib"
-sha256 = "9f203ea00d6e7fe6fdde4cec2ff798aa938e3786d9a93452a649232df1aa5213"
+source = "builds/ios27-userland/task_USR-09-3c45beb263/var/local/lib/ios27-shims/sweet_poster_shim.dylib"
+sha256 = "1bb3159369d8d60979d050dad00796b7c85a8e87ac134930769cb1c82f9e58f2"
 mode = "755"
 owner = "0:0"
+target = "ios27-userland"
+ref = "task/USR-09"
+sha = "3c45beb263"
 
 [[file]]
 path = "/var/local/bin/bluetool"
@@ -306,24 +314,24 @@ sha = "6db4dbe54c"
 
 [[file]]
 path = "/var/local/lib/SweetHaptics.dylib"
-source = "builds/ios27-userland/task_SYS-03-4e57ac67cf/var/local/lib/SweetHaptics.dylib"
-sha256 = "4c483a70632da891ba423e1c2a01be0dc2111602e53d39bfe3e66f160b39270d"
+source = "builds/ios27-userland/task_USR-09-3c45beb263/var/local/lib/SweetHaptics.dylib"
+sha256 = "134e9b9ed5fd47b74ae4cbc1f7e86095686b4ccbb4c12a6168973716242998bd"
 mode = "644"
 owner = "0:0"
 target = "ios27-userland"
-ref = "task/SYS-03"
-sha = "4e57ac67cf"
+ref = "task/USR-09"
+sha = "3c45beb263"
 restart = "SpringBoard"
 
 [[file]]
 path = "/var/local/lib/SweetFPS.dylib"
-source = "builds/ios27-userland/task_DSP-02-2944af76d6/var/local/lib/SweetFPS.dylib"
-sha256 = "77412802b7160d640690fb2017fdb76096d9eb7b1b145fbd8ba712b2b2d42a32"
+source = "builds/ios27-userland/task_USR-09-3c45beb263/var/local/lib/SweetFPS.dylib"
+sha256 = "cc0b1277585560c2e06b462700825e362df3477f5d2b1fef7cfa32084f606f5a"
 mode = "755"
 owner = "0:0"
 target = "ios27-userland"
-ref = "task/DSP-02"
-sha = "2944af76d6"
+ref = "task/USR-09"
+sha = "3c45beb263"
 restart = "SpringBoard"
 
 
@@ -344,14 +352,14 @@ note = "copied from the phone's own vendor/firmware partitions: never in git, ne
 
 [[bundle]]
 path = "/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver"
-source = "builds/ios27-userland/task_SYS-03-4e0f9bbb54/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver"
+source = "builds/ios27-userland/task_USR-09-3c45beb263/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver"
 target = "ios27-userland"
-ref = "task/SYS-03"
-sha = "4e0f9bbb54"
+ref = "task/USR-09"
+sha = "3c45beb263"
 restart = "audiomxd"
 CFBundleIdentifier = "com.redwood.audio"
 CFBundleVersion = "1"
-files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5524a08d6fd", RedwoodAudio = "1e8cf22a516182836ceb4f79644358c1db06f800a197b152613769fe9edd71b0" }
+files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5524a08d6fd", RedwoodAudio = "9f49efbd092d79b251beabc522405812a984f9a5614154dae748be04215c57ca" }
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
@@ -762,23 +770,23 @@ sha = "6db4dbe54c"
 
 [[file]]
 path = "/var/local/bin/pmemsnap"
-source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/pmemsnap"
-sha256 = "9be762d9a457f5ce26736ee21f764789bef9e746cdd1a0cb497517511edd3fbb"
+source = "builds/ios27-userland/task_USR-09-3c45beb263/var/local/bin/pmemsnap"
+sha256 = "b3bfba506b8cc4b4b4358686ab93f348509bfe0e3bffb21f5a810936a6665d9a"
 mode = "755"
 owner = "0:0"
 target = "ios27-userland"
-ref = "task/SYS-03"
-sha = "6db4dbe54c"
+ref = "task/USR-09"
+sha = "3c45beb263"
 
 [[file]]
 path = "/var/local/bin/pvm"
-source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/pvm"
-sha256 = "305b43c5dc4ab7785d16519d486da1fe1ae7fdee11766396c1cc240735134b3a"
+source = "builds/ios27-userland/task_USR-09-3c45beb263/var/local/bin/pvm"
+sha256 = "db82b9663e89b1057a85120e8dfcebed74197bf96c792e04fc2ab6720bf492f4"
 mode = "755"
 owner = "0:0"
 target = "ios27-userland"
-ref = "task/SYS-03"
-sha = "6db4dbe54c"
+ref = "task/USR-09"
+sha = "3c45beb263"
 
 [[file]]
 path = "/var/local/bin/surfinuse"
@@ -792,13 +800,13 @@ sha = "6db4dbe54c"
 
 [[file]]
 path = "/var/local/bin/sweetctl"
-source = "builds/ios27-userland/task_SYS-03-6db4dbe54c/var/local/bin/sweetctl"
-sha256 = "300f47f3184f72a6790567e59101cb6d59aa5850588b500babfb30fb0fdd1ef2"
+source = "builds/ios27-userland/task_USR-09-3c45beb263/var/local/bin/sweetctl"
+sha256 = "cd78bff4d708363bfeb6c07625f13abe1649f3217e7d03c54c9e41d08de60384"
 mode = "4755"
 owner = "0:0"
 target = "ios27-userland"
-ref = "task/SYS-03"
-sha = "6db4dbe54c"
+ref = "task/USR-09"
+sha = "3c45beb263"
 
 [[file]]
 path = "/var/local/bin/sweetmon"

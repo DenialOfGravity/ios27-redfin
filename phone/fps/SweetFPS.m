@@ -126,6 +126,31 @@ sf_rewrites(float rate, float target)
 	return rate >= sf_min && rate < target;
 }
 
+static bool
+sf_types_match(Method m, const char *expected, bool range_arg)
+{
+	const char *t = m ? method_getTypeEncoding(m) : NULL;
+	char norm[64];
+	size_t n = 0;
+
+	if (t == NULL) {
+		return false;
+	}
+	for (; *t != '\0' && n + 1 < sizeof(norm); t++) {
+		if ((*t < '0' || *t > '9') && strchr("rnNoORV", *t) == NULL) {
+			norm[n++] = *t;
+		}
+	}
+	norm[n] = '\0';
+	if (range_arg) {
+		/* Allow struct tag variations such as {CAFrameRateRange=fff} or {?=fff}. */
+		size_t suf = strlen("=fff}");
+		return strncmp(norm, "v@:{", 4) == 0 && n > 4 + suf &&
+		    strcmp(norm + n - suf, "=fff}") == 0;
+	}
+	return strcmp(norm, expected) == 0;
+}
+
 static void
 sf_hook(void)
 {
@@ -136,8 +161,8 @@ sf_hook(void)
 
 	SEL s1 = sel_registerName("setPreferredFramesPerSecond:");
 	Method m1 = class_getInstanceMethod(c, s1);
-	if (m1 != NULL) {
-		__block void (*orig)(id, SEL, NSInteger) = NULL;
+	if (m1 != NULL && sf_types_match(m1, "v@:q", false)) {
+		void (*orig)(id, SEL, NSInteger) = (void (*)(id, SEL, NSInteger))method_getImplementation(m1);
 		IMP n = imp_implementationWithBlock(^(id self, NSInteger fps) {
 			float target = sf_active_target();
 			NSInteger v = fps;
@@ -153,13 +178,15 @@ sf_hook(void)
 				sf_log([NSString stringWithFormat:@"%p after: %@", self, sf_state(self)]);
 			}
 		});
-		orig = (void (*)(id, SEL, NSInteger))method_setImplementation(m1, n);
+		(void)method_setImplementation(m1, n);
+	} else if (m1 != NULL) {
+		NSLog(@"SweetFPS: skipping setPreferredFramesPerSecond: unexpected encoding '%s'", method_getTypeEncoding(m1));
 	}
 
 	SEL s2 = sel_registerName("setPreferredFrameRateRange:");
 	Method m2 = class_getInstanceMethod(c, s2);
-	if (m2 != NULL) {
-		__block void (*orig)(id, SEL, CAFrameRateRange) = NULL;
+	if (m2 != NULL && sf_types_match(m2, NULL, true)) {
+		void (*orig)(id, SEL, CAFrameRateRange) = (void (*)(id, SEL, CAFrameRateRange))method_getImplementation(m2);
 		IMP n = imp_implementationWithBlock(^(id self, CAFrameRateRange r) {
 			float target = sf_active_target();
 			CAFrameRateRange v = r;
@@ -178,26 +205,31 @@ sf_hook(void)
 				sf_log([NSString stringWithFormat:@"%p after: %@", self, sf_state(self)]);
 			}
 		});
-		orig = (void (*)(id, SEL, CAFrameRateRange))method_setImplementation(m2, n);
+		(void)method_setImplementation(m2, n);
+	} else if (m2 != NULL) {
+		NSLog(@"SweetFPS: skipping setPreferredFrameRateRange: unexpected encoding '%s'", method_getTypeEncoding(m2));
 	}
 
 	SEL s3 = sel_registerName("setFrameInterval:");
 	Method m3 = class_getInstanceMethod(c, s3);
-	if (m3 != NULL) {
-		__block void (*orig)(id, SEL, NSInteger) = NULL;
+	if (m3 != NULL && sf_types_match(m3, "v@:q", false)) {
+		void (*orig)(id, SEL, NSInteger) = (void (*)(id, SEL, NSInteger))method_getImplementation(m3);
 		IMP n = imp_implementationWithBlock(^(id self, NSInteger k) {
 			if (sf_mode & 1) {
 				sf_log([NSString stringWithFormat:@"%p setFrameInterval:%ld from%@", self, (long)k, sf_caller()]);
 			}
 			orig(self, s3, k);
 		});
-		orig = (void (*)(id, SEL, NSInteger))method_setImplementation(m3, n);
+		(void)method_setImplementation(m3, n);
+	} else if (m3 != NULL) {
+		NSLog(@"SweetFPS: skipping setFrameInterval: unexpected encoding '%s'", method_getTypeEncoding(m3));
 	}
 
 	SEL s4 = sel_registerName("addToRunLoop:forMode:");
 	Method m4 = class_getInstanceMethod(c, s4);
-	if (m4 != NULL) {
-		__block void (*orig)(id, SEL, NSRunLoop *, NSRunLoopMode) = NULL;
+	if (m4 != NULL && sf_types_match(m4, "v@:@@", false)) {
+		void (*orig)(id, SEL, NSRunLoop *, NSRunLoopMode) =
+		    (void (*)(id, SEL, NSRunLoop *, NSRunLoopMode))method_getImplementation(m4);
 		IMP n = imp_implementationWithBlock(^(CADisplayLink *self, NSRunLoop *rl, NSRunLoopMode mode) {
 			if (sf_mode & 1) {
 				CAFrameRateRange r = self.preferredFrameRateRange;
@@ -217,7 +249,9 @@ sf_hook(void)
 				});
 			}
 		});
-		orig = (void (*)(id, SEL, NSRunLoop *, NSRunLoopMode))method_setImplementation(m4, n);
+		(void)method_setImplementation(m4, n);
+	} else if (m4 != NULL) {
+		NSLog(@"SweetFPS: skipping addToRunLoop:forMode: unexpected encoding '%s'", method_getTypeEncoding(m4));
 	}
 }
 

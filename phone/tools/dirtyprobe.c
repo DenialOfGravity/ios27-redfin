@@ -31,6 +31,10 @@ count(const char *what, void *p, size_t len)
 {
 	size_t n = len / pg, in = 0, mod = 0;
 	char *v = malloc(n);
+	if (v == NULL) {
+		printf("%-34s out of memory\n", what);
+		return;
+	}
 	if (mincore(p, len, v) != 0) {
 		printf("%-34s mincore: %s\n", what, strerror(errno));
 		free(v);
@@ -62,8 +66,17 @@ main(int argc, char **argv)
 		return 2;
 	}
 	pg = (size_t)getpagesize();
-	size_t len = (size_t)(argc > 2 ? atoi(argv[2]) : 8) << 20;
+	int mb = argc > 2 ? atoi(argv[2]) : 8;
+	if (mb <= 0 || mb > 1024) {
+		fprintf(stderr, "invalid MB: %d\n", mb);
+		return 2;
+	}
+	size_t len = (size_t)mb << 20;
 	char path[1024], *buf = malloc(len);
+	if (buf == NULL) {
+		perror("malloc");
+		return 1;
+	}
 	memset(buf, 0x5a, len);
 
 	/* A: write() + fsync, then a read-only mapping */

@@ -20,7 +20,14 @@ main(int argc, char **argv)
 		fprintf(stderr, "usage: pvm PID [TOP]\n");
 		return 2;
 	}
-	int pid = atoi(argv[1]), top = argc > 2 ? atoi(argv[2]) : 12;
+	int pid = atoi(argv[1]);
+	long top_l = argc > 2 ? strtol(argv[2], NULL, 0) : 12;
+	if (top_l < 0) {
+		top_l = 0;
+	} else if (top_l > 100000) {
+		top_l = 100000;
+	}
+	int top = (int)top_l;
 	mach_port_t t;
 	if (task_for_pid(mach_task_self(), pid, &t) != KERN_SUCCESS) {
 		fprintf(stderr, "task_for_pid failed\n");
@@ -33,7 +40,11 @@ main(int argc, char **argv)
 		    vi.virtual_size >> 20, vi.resident_size >> 20, vi.phys_footprint >> 20, vi.compressed >> 20, vi.internal >> 20,
 		    vi.external >> 20, vi.purgeable_volatile_virtual >> 20);
 	static struct sum s[256];
-	struct big *b = calloc(top + 1, sizeof(*b));
+	struct big *b = calloc((size_t)top + 1, sizeof(*b));
+	if (b == NULL) {
+		fprintf(stderr, "out of memory\n");
+		return 1;
+	}
 	int nb = 0;
 	vm_address_t a = 0;
 	natural_t depth = 0;
@@ -77,5 +88,6 @@ main(int argc, char **argv)
 	for (int i = 0; i < nb; i++)
 		printf("0x%llx %6lluM tag %u prot %u share %u resM %lu swpM %lu dirtyM %lu\n", (unsigned long long)b[i].a, (unsigned long long)b[i].s >> 20, b[i].tag, b[i].prot,
 		    b[i].share, (b[i].res * pg) >> 20, (b[i].swapped * pg) >> 20, (b[i].dirty * pg) >> 20);
+	free(b);
 	return 0;
 }

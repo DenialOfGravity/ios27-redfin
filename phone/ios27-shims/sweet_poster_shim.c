@@ -21,10 +21,12 @@
  */
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -48,10 +50,23 @@ static descriptor_fn original_static_descriptor;
 static descriptor_fn original_dynamic_descriptor;
 static create_descriptor_fn original_create_descriptor;
 
-static bool setting_up;
+static pthread_mutex_t poster_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned setting_up_depth;
+static pthread_t setting_up_thread;
 static bool replacing;
 static id mercury_descriptor;
 static id default_wallpaper;
+
+static bool
+is_setting_up_on_this_thread(void)
+{
+	bool active;
+
+	pthread_mutex_lock(&poster_lock);
+	active = setting_up_depth > 0 && pthread_equal(setting_up_thread, pthread_self());
+	pthread_mutex_unlock(&poster_lock);
+	return active;
+}
 
 static void
 say(const char *text)
@@ -143,26 +158,46 @@ static id
 hooked_initial_posters(id self, SEL selector, id provider, id role)
 {
 	id result;
+	bool entered = false;
 
-	setting_up = true;
+	pthread_mutex_lock(&poster_lock);
+	if (setting_up_depth == 0) {
+		setting_up_thread = pthread_self();
+		setting_up_depth = 1;
+		replacing = false;
+		entered = true;
+	} else if (pthread_equal(setting_up_thread, pthread_self())) {
+		setting_up_depth++;
+		entered = true;
+	}
+	pthread_mutex_unlock(&poster_lock);
+
 	result = original_initial(self, selector, provider, role);
-	setting_up = false;
-	replacing = false;
+
+	if (entered) {
+		pthread_mutex_lock(&poster_lock);
+		if (setting_up_depth > 0 && --setting_up_depth == 0) {
+			replacing = false;
+		}
+		pthread_mutex_unlock(&poster_lock);
+	}
 	return result;
 }
 
 static id
 hooked_coordinator_for(id self, SEL selector, id extension, id *error)
 {
-	if (setting_up && same_cf(extension, MERCURY_EXT)) {
+	if (is_setting_up_on_this_thread() && same_cf(extension, MERCURY_EXT)) {
 		id bridge = safe_send0((id)objc_getClass("PBFWallpaperKitBridge"), "defaultBridge");
 		id wallpaper = bridge ? safe_send0(bridge, "defaultWallpaperIdentifier") : nil;
 
 		if (wallpaper != nil) {
+			pthread_mutex_lock(&poster_lock);
 			if (default_wallpaper == nil) {
 				default_wallpaper = (id)CFRetain((CFTypeRef)wallpaper);
 			}
 			replacing = true;
+			pthread_mutex_unlock(&poster_lock);
 			extension = (id)COLLECTIONS_EXT;
 			say("sweet: poster: substituting CollectionsPoster default wallpaper for MercuryPoster\n");
 		} else {
@@ -175,13 +210,23 @@ hooked_coordinator_for(id self, SEL selector, id extension, id *error)
 static id
 replaced_descriptor(id descriptor)
 {
-	if (!replacing || descriptor == nil || same_cf(descriptor, (CFTypeRef)default_wallpaper)) {
-		return descriptor;
+	id out = descriptor;
+
+	if (descriptor == nil) {
+		return nil;
 	}
-	if (mercury_descriptor == nil) {
-		mercury_descriptor = (id)CFRetain((CFTypeRef)descriptor);
+	pthread_mutex_lock(&poster_lock);
+	if (replacing && setting_up_depth > 0 && pthread_equal(setting_up_thread, pthread_self()) &&
+	    default_wallpaper != nil && !same_cf(descriptor, (CFTypeRef)default_wallpaper)) {
+		if (mercury_descriptor == nil) {
+			mercury_descriptor = (id)CFRetain((CFTypeRef)descriptor);
+		}
+		if (same_cf(descriptor, (CFTypeRef)mercury_descriptor)) {
+			out = default_wallpaper;
+		}
 	}
-	return same_cf(descriptor, (CFTypeRef)mercury_descriptor) ? default_wallpaper : descriptor;
+	pthread_mutex_unlock(&poster_lock);
+	return out;
 }
 
 static id
@@ -205,19 +250,35 @@ hooked_create_descriptor(id self, SEL selector, id descriptor, id role, id *erro
 static id
 hooked_incoming_poster(id self, SEL selector, id role, id template_path, id user_info)
 {
-	CFStringRef *key = (CFStringRef *)dlsym(RTLD_DEFAULT,
-	    "PBFWallpaperKitBridgeWallpaperRepresentingIdentifierUserInfoKey");
+	static dispatch_once_t key_once;
+	static CFStringRef *key;
+	id merc;
+	id def;
 
-	if (mercury_descriptor != nil && key != NULL && *key != NULL && user_info != nil &&
+	dispatch_once(&key_once, ^{
+		key = (CFStringRef *)dlsym(RTLD_DEFAULT,
+		    "PBFWallpaperKitBridgeWallpaperRepresentingIdentifierUserInfoKey");
+	});
+
+	pthread_mutex_lock(&poster_lock);
+	merc = mercury_descriptor;
+	def = default_wallpaper;
+	pthread_mutex_unlock(&poster_lock);
+
+	if (merc != nil && def != nil && key != NULL && *key != NULL && user_info != nil &&
 	    CFGetTypeID((CFTypeRef)user_info) == CFDictionaryGetTypeID() &&
-	    same_cf((id)CFDictionaryGetValue((CFDictionaryRef)user_info, *key), (CFTypeRef)mercury_descriptor)) {
+	    same_cf((id)CFDictionaryGetValue((CFDictionaryRef)user_info, *key), (CFTypeRef)merc)) {
 		CFMutableDictionaryRef info = CFDictionaryCreateMutableCopy(NULL, 0, (CFDictionaryRef)user_info);
-		id result;
 
-		CFDictionarySetValue(info, *key, (CFTypeRef)default_wallpaper);
-		result = original_incoming(self, selector, role, template_path, (id)info);
-		CFRelease(info);
-		return result;
+		if (info != NULL) {
+			id result;
+
+			CFDictionarySetValue(info, *key, (CFTypeRef)def);
+			result = original_incoming(self, selector, role, template_path, (id)info);
+			CFRelease(info);
+			return result;
+		}
+		say("sweet: poster: CFDictionaryCreateMutableCopy failed; passing userInfo unchanged\n");
 	}
 	return original_incoming(self, selector, role, template_path, user_info);
 }
@@ -288,11 +349,17 @@ sweet_poster_init(void)
 		return;
 	}
 
-	original_initial = (passthrough_fn)method_setImplementation(initial, (IMP)hooked_initial_posters);
-	original_incoming = (incoming_fn)method_setImplementation(incoming, (IMP)hooked_incoming_poster);
-	original_coordinator = (coordinator_fn)method_setImplementation(coordinator, (IMP)hooked_coordinator_for);
-	original_static_descriptor = (descriptor_fn)method_setImplementation(static_d, (IMP)hooked_static_descriptor);
-	original_dynamic_descriptor = (descriptor_fn)method_setImplementation(dynamic_d, (IMP)hooked_dynamic_descriptor);
-	original_create_descriptor = (create_descriptor_fn)method_setImplementation(create_d, (IMP)hooked_create_descriptor);
+	original_initial = (passthrough_fn)method_getImplementation(initial);
+	original_incoming = (incoming_fn)method_getImplementation(incoming);
+	original_coordinator = (coordinator_fn)method_getImplementation(coordinator);
+	original_static_descriptor = (descriptor_fn)method_getImplementation(static_d);
+	original_dynamic_descriptor = (descriptor_fn)method_getImplementation(dynamic_d);
+	original_create_descriptor = (create_descriptor_fn)method_getImplementation(create_d);
+	(void)method_setImplementation(initial, (IMP)hooked_initial_posters);
+	(void)method_setImplementation(incoming, (IMP)hooked_incoming_poster);
+	(void)method_setImplementation(coordinator, (IMP)hooked_coordinator_for);
+	(void)method_setImplementation(static_d, (IMP)hooked_static_descriptor);
+	(void)method_setImplementation(dynamic_d, (IMP)hooked_dynamic_descriptor);
+	(void)method_setImplementation(create_d, (IMP)hooked_create_descriptor);
 	say("sweet: poster: MercuryPoster -> CollectionsPoster fallback armed (no Metal active)\n");
 }
