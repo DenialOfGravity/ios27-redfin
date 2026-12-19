@@ -3,11 +3,16 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## todo (5)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
-| [PWR-01](PWR-01.md) | Port SM7250 CPU idle (PSCI), AOSS system sleep, and normal display auto-lock to iOS 27.3 | unassigned | tier 2 of 4 | 5/5 (replaces 13 silent weak power/sleep stubs with working PSCI CPU idle, AOSS suspend, and normal auto-lock; cuts idle heat and enables real unplugged battery life) / 4/5 | heavy (iterative RAM-boot sleep/wake cycles, `SWEET THERMAL` / `SWEET BATTERY` unplugged drain checks, rotation-after-sleep visual check via `pa27`) | yes (hands-on unplugged battery soak and sleep/wake check) | KRN-04, DSP-02 |
+| [PWR-01](PWR-01.md) | Port SM7250 CPU idle (PSCI), AOSS system sleep, and normal display auto-lock to iOS 27.3 | PWR-01/gemini | tier 2 of 4 | 5/5 (replaces 13 silent weak power/sleep stubs with working PSCI CPU idle, AOSS suspend, and normal auto-lock; cuts idle heat and enables real unplugged battery life) / 4/5 | heavy (iterative RAM-boot sleep/wake cycles, `SWEET THERMAL` / `SWEET BATTERY` unplugged drain checks, rotation-after-sleep visual check via `pa27`) | yes (hands-on unplugged battery soak and sleep/wake check) | KRN-04, DSP-02 |
+
+## todo (4)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [USR-08](USR-08.md) | Deep analysis of SpringBoard stalls, hangs, CPU/GPU/I/O overhead, and IPC blockers | unassigned | tier 2 of 4 | 5/5 (SpringBoard is now the dominant remaining source of freezes, 60 s Control Center hangs, `app_rate` hitches, background I/O/CPU churn, and 50 ms GPU spikes across multiple subsystems) / 4/5 | heavy (`tsample` + `ipsw dyld a2s`, `/var/local/bin/oslog`, `pa27 trace --pace`, `sweet-cpu.py`, `hm-passes.py --proc SpringBoard`, Control Center / NC / Home / App-switcher repros) | yes (repro confirmation for Control Center 60 s freeze & hands-on smoothness/responsiveness check) | DSP-06, DSP-07 |
 | [DSP-18](DSP-18.md) | Per-frame timestamps to CoreAnimation: bring back frame info (Presentation_time) once it helps pacing | unassigned | tier 3 of 4 | 3/5 (CoreAnimation's frame clock phase-locked to the panel instead of free-running on the published rate; could cut 2v/3v hitches if CA's pacing stops penalising it) / 3/5 (mostly reverse engineering CA's response, then live A/B; no new kernel plumbing) | heavy (`transition-bench.py` A/B, `pa27 trace --swipe round`) | no (a hands-on feel check before turning sends on by default) | DSP-08 (done: IRQ vsync tick default on; frame-info plumbing merged in main 6fa93b8) |

@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | PWR-01/gemini |
 | Branch | `task/PWR-01` (worktree `~/wt27/PWR-01`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 5/5 (replaces 13 silent weak power/sleep stubs with working PSCI CPU idle, AOSS suspend, and normal auto-lock; cuts idle heat and enables real unplugged battery life) / 4/5 |
@@ -43,3 +43,4 @@ Port `ios-redfin`'s proven SM7250 CPU idle (PSCI) and AOSS system sleep stack on
 - System sleep causes persistent CPU wedges (`ios16/stability L2`) or breaks USB/Wi-Fi recovery.
 
 ## Result log
+- 2026-12-19 21:36 PWR-01/gemini [r27-156 (3E090C02)]: starting: read learnings power (L1), ios16/power (L1-L11), stability (L3-L5), ios16/stability (L1-L4), display (L16-L19), perf (L37-L39). Audited ios-redfin PWR-09..14 vs ios27-redfin: SweetFramebuffer (PWR-12 sweet_vsync_cont + sweet_pm_notify_display_changed), SweetPlatformExpert (PWR-13 WDT-in-sleep + RTC alarms), sweet_bb (PWR-14 ADSP/MPSS IPCC isolation), sweet_keys (sweet_keys_consume_rd_wake), sweet_rpmh, and sweet_cpufreq sysctls are already ported. Remaining work: (1) extract PSCI CPU idle + AOSS syssleep into new SWEET-owned files osfmk/arm64/sweet_power.c, osfmk/arm64/sweet_power_asm.s, and pexpert/arm/sweet_gic_sleep.c (keeping Apple stock cpu.c/start.s/pe_fiq.c within xnu-diff-audit headroom); (2) port IOPMrootDomain.cpp idle-sleep + sweet_display_off guards; (3) delete bsd/dev/sweet_krn04_stubs.c; (4) test PSCI idle & syssleep Modes 1-3 + rotation visual check + sb_idle_normal=1 auto-lock.
