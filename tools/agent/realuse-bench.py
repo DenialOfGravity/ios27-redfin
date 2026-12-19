@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """realuse-bench.py: 180 Hz owner-style continuous-gesture benchmark (GPU-23).
 
-    realuse-bench.py LABEL [--cases LIST] [--dur S] [--out-dir DIR]
+    realuse-bench.py LABEL [--cases LIST] [--dur S] [--cold-cache] [--spec-async 0|1] [--task TASK]
     realuse-bench.py LABEL --no-run --klog FILE
 
 Drives continuous, finger-down 180 Hz drags through the kernel's priority-92 touch
@@ -14,17 +14,14 @@ miss:
   settings-top    Settings scrolled to top (Apple Account + large title) vertical wiggle
   settings-bottom Settings scrolled to bottom (Sounds & Haptics) vertical wiggle
   switcher        App Switcher entry + continuous horizontal drag (x 200<->880)
+  return-home     Repeatedly open Settings and swipe back to Home with widgets (x3)
 
-For every case, captures the exact klog slice and reports:
-  - Existing scanout histogram metrics: latches, 1v%, 2v%, hitch3+%, 4+v, max_ms, pauses
-  - Fence & swap->latch latency (median / max)
-  - Staged touch latency (SWEET TOUCH: 5s stages): hid->submit, swapend->latch, total p50/p95
-  - GPU load & contention: submits, busy ms (%), longest single IB, top processes
-    (backboardd, WidgetRenderer_Default, MercuryPosterExtension)
-  - HakiosMetal runtime specialisation impact: cold compiles (count & total ms),
-    cached loads, and skipped draws (`blame: ... left out`)
+--cold-cache isolates backboardd's writable shader cache to a fresh temp directory
+(/var/local/scratch/realuse-cold-cache) via `pa27 overlay set` (leaving /var/local/hmetal/cache
+untouched and keeping /var/local/hmetal/cache-seed as shipped), restarts backboardd,
+runs the cases, and restores the overlay + cleans up the temp dir in a finally block.
 
-Appends one TSV row per case (plus an ALL summary row) to $PF27/logs/realuse-bench.tsv.
+Appends one TSV row per case to $PF27/logs/realuse-bench.tsv.
 """
 import argparse, datetime, importlib.util, math, os, re, statistics, subprocess, sys, time
 
@@ -40,10 +37,10 @@ spec = importlib.util.spec_from_file_location('tr', os.path.join(HERE, 'touch-re
 tr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tr)
 
-ALL_CASES = ['home-today', 'home-1icon', 'home-full', 'settings-top', 'settings-bottom', 'switcher']
+ALL_CASES = ['home-today', 'home-1icon', 'home-full', 'settings-top', 'settings-bottom', 'switcher', 'return-home']
 
 
-def pa(*args, timeout=60):
+def pa(*args, timeout=90):
     r = subprocess.run([PA, *args], capture_output=True, text=True, timeout=timeout,
                        env=dict(os.environ, PA_CAP_SKIP='1'))
     return (r.stdout + r.stderr).strip()
@@ -116,7 +113,8 @@ def parse_klog(lines):
     gpu_sub = gpu_busy = gpu_long = gpu_win = 0
     gpu_procs = {}
     spec_cold = spec_cached = left_out_lines = 0
-    spec_cold_ms = 0.0
+    spec_cold_ms = spec_max_ms = 0.0
+    spec_sync_max_ms = 0.0
     lo_first = lo_last = None
 
     for ln in lines:
@@ -156,14 +154,21 @@ def parse_klog(lines):
                 p[0] += int(cnt)
                 p[1] += int(ms)
             continue
-        if 'HakiosMetal' in ln:
+        if 'HakiosMetal[backboardd' in ln:
             if 'specialise (cached' in ln:
                 spec_cached += 1
             elif 'specialise:' in ln or 'specialise (waited' in ln:
-                spec_cold += 1
+                is_cache_hit = '(from the cache' in ln or '(from a seed' in ln or '(from the memo' in ln
                 mm = re.search(r'in ([\d.]+) ms', ln)
-                if mm:
-                    spec_cold_ms += float(mm.group(1))
+                ms = float(mm.group(1)) if mm else 0.0
+                if is_cache_hit:
+                    spec_cached += 1
+                else:
+                    spec_cold += 1
+                    spec_cold_ms += ms
+                    spec_max_ms = max(spec_max_ms, ms)
+                    if 'specialise (waited' in ln:
+                        spec_sync_max_ms = max(spec_sync_max_ms, ms)
             elif 'left out' in ln:
                 left_out_lines += 1
                 mm = re_lo.search(ln)
@@ -189,7 +194,8 @@ def parse_klog(lines):
         tot50=med(tt_tot50), tot95=med(tt_tot95),
         gpu_sub=gpu_sub, gpu_busy=gpu_busy, gpu_long_ms=gpu_long / 1000,
         gpu_pct=100.0 * gpu_busy / max(gpu_win * 5000, 1), procs=procs,
-        spec_cold=spec_cold, spec_cold_ms=spec_cold_ms, spec_cached=spec_cached, left_out=left_out
+        spec_cold=spec_cold, spec_cold_ms=spec_cold_ms, spec_max_ms=spec_max_ms,
+        spec_sync_max_ms=spec_sync_max_ms, spec_cached=spec_cached, left_out=left_out
     )
 
 
@@ -200,7 +206,6 @@ def go_home():
     if 'com.apple.springboard' not in ui:
         pa('swipe', '540', '2320', '540', '900', '200')
         time.sleep(1.2)
-    # Ensure Home Page 1 (if on Page 2, swipe right once)
     ui = pa('ui')
     if 'Page 2 of' in ui:
         pa('swipe', '180', '1200', '900', '1200', '220')
@@ -216,7 +221,6 @@ def open_settings_top():
     else:
         pa('tap', '413', '1669')
     time.sleep(2.0)
-    # Scroll up to top until Apple Account is visible
     for _ in range(5):
         ui = pa('ui')
         if 'Apple Account' in ui:
@@ -234,10 +238,10 @@ def scroll_settings_bottom():
 
 
 def run_replay_case(name, tsv_path, out_dir):
-    time.sleep(5.5)  # flush previous 5 s telemetry bucket
+    time.sleep(5.5)
     kl = tr.Klog()
     tr.upload(tsv_path, kl)
-    kl.lines()  # drain upload chatter
+    kl.lines()
 
     all_lines = []
     tr.send('replay go 500')
@@ -261,6 +265,26 @@ def run_replay_case(name, tsv_path, out_dir):
     return parse_klog(all_lines), got_done
 
 
+def run_return_home_case(out_dir):
+    go_home()
+    time.sleep(5.5)
+    kl = tr.Klog()
+    all_lines = []
+    for _ in range(3):
+        pa('tap', '413', '1669')  # Settings
+        time.sleep(1.5)
+        pa('swipe', '540', '2320', '540', '900', '200')  # return Home with widgets
+        time.sleep(1.8)
+        all_lines.extend(kl.lines())
+    end_t = time.time() + 5.5
+    while time.time() < end_t:
+        all_lines.extend(kl.lines())
+        time.sleep(0.2)
+    with open(os.path.join(out_dir, 'klog_return-home.txt'), 'w') as f:
+        f.write('\n'.join(all_lines) + '\n')
+    return parse_klog(all_lines), True
+
+
 def fmt_row(label, case, s):
     return (
         f"{label}\t{case}\t{datetime.datetime.now():%m-%d %H:%M}\t"
@@ -270,7 +294,8 @@ def fmt_row(label, case, s):
         f"touch(n={s['tt_n']}) h2s {s['h2s50']:.1f}/{s['h2s95']:.1f} "
         f"s2l {s['ts2l50']:.1f}/{s['ts2l95']:.1f} tot {s['tot50']:.1f}/{s['tot95']:.1f}ms\t"
         f"gpu {s['gpu_busy']}ms longIB {s['gpu_long_ms']:.1f}ms\t"
-        f"spec cold {s['spec_cold']}({s['spec_cold_ms']:.0f}ms) cached {s['spec_cached']} left_out {s['left_out']}\t"
+        f"spec cold {s['spec_cold']}({s['spec_cold_ms']:.0f}ms,max={s['spec_max_ms']:.0f}ms,syncMax={s['spec_sync_max_ms']:.0f}ms) "
+        f"cached {s['spec_cached']} left_out {s['left_out']}\t"
         f"{s['procs']}"
     )
 
@@ -281,6 +306,9 @@ def main():
     ap.add_argument('--cases', default=','.join(ALL_CASES))
     ap.add_argument('--dur', type=float, default=10.0)
     ap.add_argument('--out-dir')
+    ap.add_argument('--cold-cache', action='store_true')
+    ap.add_argument('--spec-async', choices=['keep', '0', '1'], default='keep')
+    ap.add_argument('--task', default='GPU-23')
     ap.add_argument('--no-run', action='store_true')
     ap.add_argument('--klog')
     a = ap.parse_args()
@@ -297,50 +325,76 @@ def main():
     out_dir = a.out_dir or os.path.join(PF, 'logs', 'realuse-bench', f"{a.label}-{datetime.datetime.now():%m%d-%H%M%S}")
     os.makedirs(out_dir, exist_ok=True)
 
-    pa('wake')
-    tsvs = {
-        'home-today': write_tsv(os.path.join(out_dir, 'home-today.tsv'), gen_sine_drag(430, 650, 1200, 1200, 2.0, a.dur)),
-        'home-1icon': write_tsv(os.path.join(out_dir, 'home-1icon.tsv'), gen_sine_drag(600, 380, 1200, 1200, 2.0, a.dur)),
-        'home-full': write_tsv(os.path.join(out_dir, 'home-full.tsv'), gen_sine_drag(950, 130, 1200, 1200, 2.0, a.dur)),
-        'settings-top': write_tsv(os.path.join(out_dir, 'settings-top.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
-        'settings-bottom': write_tsv(os.path.join(out_dir, 'settings-bottom.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
-        'switcher': write_tsv(os.path.join(out_dir, 'switcher.tsv'), gen_switcher_drag(a.dur)),
-    }
+    cold_dir = '/var/local/scratch/realuse-cold-cache'
+    used_overlay = False
+    try:
+        if a.cold_cache or a.spec_async != 'keep':
+            used_overlay = True
+            if a.cold_cache:
+                pa('sh', f'rm -rf {cold_dir} && mkdir -p {cold_dir} && chmod 1777 {cold_dir}')
+                pa('overlay', 'set', '--no-restart', a.task,
+                   '/var/local/hmetal/env:backboardd:HAKIOS_METAL_CACHE', cold_dir)
+            if a.spec_async != 'keep':
+                pa('overlay', 'set', '--no-restart', a.task,
+                   '/var/local/hmetal/env:backboardd:HM_SPEC_ASYNC', a.spec_async)
+            pa('sh', '/var/local/bin/psx -k backboardd')
+            time.sleep(8.0)  # allow backboardd + SpringBoard to respawn cleanly
 
-    tsv_log = os.path.join(PF, 'logs', 'realuse-bench.tsv')
-    in_settings = False
-    print(f"# realuse-bench {a.label} -> {out_dir}", flush=True)
-    for c in cases:
-        if c not in tsvs:
-            print(f"unknown case: {c}", file=sys.stderr)
-            continue
-        if c.startswith('home-'):
-            go_home()
-            in_settings = False
-        elif c == 'settings-top':
-            ok = open_settings_top()
-            if not ok:
-                print("WARNING: Apple Account not visible at Settings top", file=sys.stderr)
-            in_settings = True
-        elif c == 'settings-bottom':
-            if not in_settings:
-                open_settings_top()
-                in_settings = True
-            scroll_settings_bottom()
-        elif c == 'switcher':
-            go_home()
-            in_settings = False
+        pa('wake')
+        time.sleep(1.5)
+        tsvs = {
+            'home-today': write_tsv(os.path.join(out_dir, 'home-today.tsv'), gen_sine_drag(430, 650, 1200, 1200, 2.0, a.dur)),
+            'home-1icon': write_tsv(os.path.join(out_dir, 'home-1icon.tsv'), gen_sine_drag(600, 380, 1200, 1200, 2.0, a.dur)),
+            'home-full': write_tsv(os.path.join(out_dir, 'home-full.tsv'), gen_sine_drag(950, 130, 1200, 1200, 2.0, a.dur)),
+            'settings-top': write_tsv(os.path.join(out_dir, 'settings-top.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
+            'settings-bottom': write_tsv(os.path.join(out_dir, 'settings-bottom.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
+            'switcher': write_tsv(os.path.join(out_dir, 'switcher.tsv'), gen_switcher_drag(a.dur)),
+        }
 
-        s, done = run_replay_case(c, tsvs[c], out_dir)
-        row = fmt_row(a.label, c, s)
-        print(row, flush=True)
-        with open(tsv_log, 'a') as f:
-            f.write(row + '\n')
+        tsv_log = os.path.join(PF, 'logs', 'realuse-bench.tsv')
+        in_settings = False
+        print(f"# realuse-bench {a.label} (cold={a.cold_cache}, spec_async={a.spec_async}) -> {out_dir}", flush=True)
+        for c in cases:
+            if c == 'return-home':
+                s, done = run_return_home_case(out_dir)
+                in_settings = False
+            elif c in tsvs:
+                if c.startswith('home-'):
+                    go_home()
+                    in_settings = False
+                elif c == 'settings-top':
+                    ok = open_settings_top()
+                    if not ok:
+                        print("WARNING: Apple Account not visible at Settings top", file=sys.stderr)
+                    in_settings = True
+                elif c == 'settings-bottom':
+                    if not in_settings:
+                        open_settings_top()
+                        in_settings = True
+                    scroll_settings_bottom()
+                elif c == 'switcher':
+                    go_home()
+                    in_settings = False
+                s, done = run_replay_case(c, tsvs[c], out_dir)
+                if c == 'switcher':
+                    pa('tap', '540', '200')
+                    time.sleep(0.8)
+                    go_home()
+            else:
+                print(f"unknown case: {c}", file=sys.stderr)
+                continue
 
-        if c == 'switcher':
-            pa('tap', '540', '200')
-            time.sleep(0.8)
-            go_home()
+            row = fmt_row(a.label, c, s)
+            print(row, flush=True)
+            with open(tsv_log, 'a') as f:
+                f.write(row + '\n')
+    finally:
+        if used_overlay:
+            pa('overlay', 'drop', a.task)
+            if a.cold_cache:
+                pa('sh', f'rm -rf {cold_dir}')
+            pa('sh', '/var/local/bin/psx -k backboardd')
+            time.sleep(5.0)
 
 
 if __name__ == '__main__':
