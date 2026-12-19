@@ -18,15 +18,24 @@
 #include <arm64/proc_reg.h>
 #include <arm64/machine_machdep.h>
 #include <kern/clock.h>
+#include <kern/exception.h>
 #include <mach/vm_types.h>
 #include <mach/machine/thread_status.h>
 #include <pexpert/pexpert.h>
 
 extern int sweet_tb24;  /* osfmk/arm64/machine_routines.c */
-static unsigned sweet_tb24_logged;
 
 bool sweet_tb24_mrs(arm_saved_state_t *state, uint64_t esr);
 bool sweet_emulate_user(arm_context_t *context);
+
+static void __attribute__((noreturn))
+sweet_emulate_bad_access(arm_saved_state_t *state, user_addr_t addr)
+{
+	mach_exception_data_type_t codes[2] = { KERN_INVALID_ADDRESS, (mach_exception_data_type_t)addr };
+	saved_state64(state)->far = addr;
+	exception_triage(EXC_BAD_ACCESS, codes, 2);
+	__builtin_unreachable();
+}
 
 /*
  * Emulate EL0 MRS of CNTFRQ_EL0 / CNTPCT(SS)_EL0 / CNTVCT(SS)_EL0 in 24 MHz units
@@ -60,9 +69,6 @@ sweet_tb24_mrs(arm_saved_state_t *state, uint64_t esr)
 		saved_state64(state)->x[rt] = v;
 	}
 	add_saved_state_pc(state, 4);
-	if (sweet_tb24_logged < 8) {
-		sweet_tb24_logged++;
-	}
 	return true;
 }
 
@@ -110,6 +116,11 @@ sweet_user_load(user_addr_t addr, unsigned bytes, uint64_t *v)
 		}
 		return err;
 	}
+	/*
+	 * Aligned 2/4/8-byte loads use single-copy atomic helpers above; 1-byte loads
+	 * are single-copy atomic on ARM64, while unaligned 2/4/8-byte LDAPUR falls back
+	 * to non-atomic copyin() (matching ARMv8 unaligned non-single-copy-atomic semantics).
+	 */
 	return copyin(addr, v, bytes);
 }
 
@@ -122,6 +133,7 @@ sweet_user_store(user_addr_t addr, unsigned bytes, uint64_t v)
 	if (bytes == 4 && (addr & 3) == 0) {
 		return copyout_atomic32((uint32_t)v, addr);
 	}
+	/* 1-byte, 2-byte, and unaligned 4/8-byte STLUR fall back to copyout(). */
 	return copyout(&v, addr, bytes);
 }
 
@@ -195,7 +207,11 @@ sweet_emulate_user(arm_context_t *context)
 		saved_state64(state)->pc = target;
 		return true;
 	}
-	/* FEAT_PAuth: PAC*, AUT*, XPACI/XPACD (register forms) */
+	/*
+	 * FEAT_PAuth: PAC*, AUT*, XPACI/XPACD (register forms).
+	 * Unsigned/non-PAC userland on SM7250 never inserts PAC bits, so PAC/AUT/XPAC are NOPs
+	 * (TBI top-byte tags, if any, remain untouched).
+	 */
 	if (((instr & 0xffffc000U) == 0xdac10000U && ((instr & (1U << 13)) == 0 || rn == 31)) ||
 	    (instr & 0xfffffbe0U) == 0xdac143e0U) {
 		saved_state64(state)->pc = pc + 4;
@@ -213,7 +229,7 @@ sweet_emulate_user(arm_context_t *context)
 		user_addr_t addr = (user_addr_t)(sweet_xreg(state, rn, true) + (uint64_t)offset);
 		uint64_t v = 0;
 		if (sweet_user_load(addr, 8, &v) != 0) {
-			return false;
+			sweet_emulate_bad_access(state, addr);
 		}
 		if (instr & (1U << 11)) {
 			sweet_set_xreg(state, rn, addr, true);
@@ -228,7 +244,7 @@ sweet_emulate_user(arm_context_t *context)
 		user_addr_t addr = (user_addr_t)sweet_xreg(state, rn, true);
 		uint64_t v = 0;
 		if (sweet_user_load(addr, bytes, &v) != 0) {
-			return false;
+			sweet_emulate_bad_access(state, addr);
 		}
 		__builtin_arm_dmb(DMB_ISHLD);
 		sweet_set_xreg(state, rd, v, false);
@@ -247,14 +263,14 @@ sweet_emulate_user(arm_context_t *context)
 			v = sweet_xreg(state, rd, false);
 			__builtin_arm_dmb(DMB_ISH);
 			if (sweet_user_store(addr, bytes, v) != 0) {
-				return false;
+				sweet_emulate_bad_access(state, addr);
 			}
 		} else {
 			if ((opc == 2 && size == 3) || (opc == 3 && size >= 2)) {
 				return false;
 			}
 			if (sweet_user_load(addr, bytes, &v) != 0) {
-				return false;
+				sweet_emulate_bad_access(state, addr);
 			}
 			__builtin_arm_dmb(DMB_ISHLD);
 			if (opc >= 2 && bytes < 8) {

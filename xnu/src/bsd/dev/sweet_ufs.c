@@ -3272,7 +3272,7 @@ sweet_log_mirror_start(void)
  * Concurrent writers can interleave mid-line, as on the console itself.
  */
 void sweet_log_append(const char *c, int size);
-static bool sweet_log_sol = true;
+static int _Atomic sweet_log_sol = 1;
 
 void
 sweet_log_append(const char *c, int size)
@@ -3282,7 +3282,7 @@ sweet_log_append(const char *c, int size)
 	}
 	int start = 0;
 	for (int i = 0; i < size; i++) {
-		if (sweet_log_sol) {
+		if (os_atomic_load(&sweet_log_sol, relaxed) && os_atomic_xchg(&sweet_log_sol, 0, acq_rel)) {
 			if (i > start) {
 				sweet_log_put(c + start, i - start);
 			}
@@ -3291,10 +3291,9 @@ sweet_log_append(const char *c, int size)
 			int n = snprintf(ts, sizeof(ts), "[%4llu.%03llu] ", ms / 1000, ms % 1000);
 			sweet_log_put(ts, n);
 			start = i;
-			sweet_log_sol = false;
 		}
 		if (c[i] == '\n') {
-			sweet_log_sol = true;
+			os_atomic_store(&sweet_log_sol, 1, release);
 		}
 	}
 	if (size > start) {

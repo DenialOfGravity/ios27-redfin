@@ -844,16 +844,16 @@ fbcon_probe(void)
 	    SecureDTGetProperty(entry, "reg", (void const **)&reg, &size) != kSuccess || size < 16) {
 		return;
 	}
-	if (SecureDTGetProperty(entry, "width", (void const **)&val, &size) == kSuccess) {
+	if (SecureDTGetProperty(entry, "width", (void const **)&val, &size) == kSuccess && size >= sizeof(uint32_t)) {
 		fbcon_width = *val;
 	}
-	if (SecureDTGetProperty(entry, "height", (void const **)&val, &size) == kSuccess) {
+	if (SecureDTGetProperty(entry, "height", (void const **)&val, &size) == kSuccess && size >= sizeof(uint32_t)) {
 		fbcon_height = *val;
 	}
-	if (SecureDTGetProperty(entry, "stride", (void const **)&val, &size) == kSuccess) {
+	if (SecureDTGetProperty(entry, "stride", (void const **)&val, &size) == kSuccess && size >= sizeof(uint32_t)) {
 		fbcon_stride = *val;
 	}
-	if (!fbcon_width || !fbcon_height || fbcon_stride < fbcon_width * 4) {
+	if (fbcon_width < 8 * FBCON_SCALE || fbcon_height < 16 * FBCON_SCALE || fbcon_stride < (uint64_t)fbcon_width * 4 || (uint64_t)fbcon_height * fbcon_stride > reg[1]) {
 		return;
 	}
 	sweet_early_mark(17, "fbcon config read; mapping");

@@ -1503,7 +1503,7 @@ sweet_edge_default_pset_for(struct thread_group *tg, sched_bucket_t bucket)
 	    (thread_group_get_flags(tg) & THREAD_GROUP_FLAGS_EFFICIENT))) {
 		return sched_boot_pset->pset_id;
 	}
-	if (bucket < TH_BUCKET_SCHED_MAX && (sweet_edge_p_buckets & (1 << bucket))) {
+	if (bucket < TH_BUCKET_SCHED_MAX && (__atomic_load_n(&sweet_edge_p_buckets, __ATOMIC_RELAXED) & (1 << bucket))) {
 		pset_node_t node = pset_node_for_pset_type(PSET_AMP_P);
 		int id = node ? bitmap_first(&node->pset_map, MAX_PSETS) : -1;
 		if (id >= 0) {
@@ -1525,7 +1525,7 @@ sweet_edge_default_pset(sched_clutch_bucket_group_t cbg)
 int
 sweet_edge_psets_report(char *buf, size_t len)
 {
-	int n = snprintf(buf, len, "psets %d p_buckets 0x%x |", sched_num_psets, sweet_edge_p_buckets);
+	int n = snprintf(buf, len, "psets %d p_buckets 0x%x |", sched_num_psets, __atomic_load_n(&sweet_edge_p_buckets, __ATOMIC_RELAXED));
 	for (int i = 0; i < sched_num_psets && n > 0 && (size_t)n < len; i++) {
 		processor_set_t pset = pset_for_id((pset_id_t)i);
 		n += snprintf(buf + n, len - (size_t)n, " pset %d type %c cluster %u cpus 0x%llx |", i,
@@ -4307,6 +4307,7 @@ sched_edge_init(void)
 	sched_clutch_tunables_init();
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 	PE_parse_boot_argn("sweetedgep", &sweet_edge_p_buckets, sizeof(sweet_edge_p_buckets));
+	sweet_edge_p_buckets &= 0x3f;
 #endif
 	assert3s(sched_num_psets, >, 0);
 	assert3s(sched_num_psets, <=, (int)MAX_PSETS);
