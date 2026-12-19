@@ -141,6 +141,9 @@
 #   pa27 trace NAME SECS [--swipe pages|cc|round|none] [--procs LIST] [--app NAME]
 #                             wake the display, record sweettrace (+ Core Animation and hakios-metal events) while
 #                             swiping, pull, analyse -> logs/traces/NAME-*/ report.txt, summary.json, perfetto.json
+#   pa27 handtrace start [LABEL] [--max-secs 120] | stop [--perfetto] | status
+#                             interactive start/stop real hand-swipe trace (tools/agent/hand-trace.py): zero injected
+#                             touches, captures kdebug + klog + all 5 GPU-24 blind-spot metrics on stop
 #   pa27 framecap NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC]
 #                             arm HakiosMetal per-call frame capture via /var/tmp/hm-framecap-go, enable a6xx
 #                             hardware counters, pull LZ4-compressed .hmcap, analyse -> logs/framecap/NAME-*/
@@ -1215,6 +1218,7 @@ case $act in
 		python3 -I "$T/bench-pace.py" --summary "$P/logs/bench-pace.tsv" "$@";;
 	perf) pa_perf "$@";;
 	trace) pa_trace "$@";;
+	handtrace) python3 -I "$T/hand-trace.py" "$@";;
 	framecap) pa_framecap "$@";;
 	session) exec bash "$T/pa-session.sh" "$@";;
 	session-stop) touch /tmp/pa-session.stop; echo "stop requested (the session stops its current chunk, pulls and analyses)";;

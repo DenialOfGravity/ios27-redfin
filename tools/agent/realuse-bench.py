@@ -37,7 +37,7 @@ spec = importlib.util.spec_from_file_location('tr', os.path.join(HERE, 'touch-re
 tr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tr)
 
-ALL_CASES = ['home-today', 'home-1icon', 'home-full', 'settings-top', 'settings-bottom', 'switcher', 'cc', 'return-home']
+ALL_CASES = ['home-flicks', 'home-today', 'home-1icon', 'home-full', 'settings-top', 'settings-bottom', 'switcher', 'cc', 'return-home']
 
 
 def pa(*args, timeout=90):
@@ -87,6 +87,30 @@ def gen_sine_drag(x0, x1, y0, y1, period_s=2.0, dur_s=12.0, t_start=0, waveform=
         prev_xy = (x, y)
     last = rows[-1]
     rows.append((last[0] + STEP_US, 0, 0, last[3], last[4]))
+    return rows
+
+
+def gen_home_flicks(n_flicks=10, flick_ms=175, pause_ms=750):
+    """Generate bursty human-style Home flicks with lift-off spring deceleration and idle pauses.
+
+    Alternates Page 1 -> Page 2 and Page 2 -> Page 1 with an ease-out velocity curve and
+    pause_ms between flicks so CPU/GPU DVFS actually scales down between gestures (BS4).
+    """
+    rows = []
+    t = 0
+    n_step = max(2, int(flick_ms * 1000 / STEP_US))
+    for k in range(n_flicks):
+        x0, x1 = (920, 140) if (k % 2 == 0) else (140, 920)
+        y = 1200 + ((k % 3) - 1) * 40
+        for i in range(n_step):
+            u = i / (n_step - 1)
+            # Natural human flick acceleration (slightly faster near lift-off)
+            frac = 0.25 * u + 0.75 * (u * u)
+            x = int(round(x0 + (x1 - x0) * frac))
+            rows.append((t, 0, 1, x, y))
+            t += STEP_US
+        rows.append((t, 0, 0, x1, y))
+        t += pause_ms * 1000
     return rows
 
 
@@ -149,6 +173,13 @@ def _active_window(lines):
         spans.append((cur_dn, last_ts))
 
     if replay_start is not None and spans:
+        # Multi-flick replay (e.g. home-flicks: >= 3 short discrete flicks): cover full flick sequence + decel tail
+        if len(spans) >= 3 and max(s[1] - s[0] for s in spans) < 1.5:
+            act_start = spans[0][0]
+            act_end = spans[-1][1] + 0.8
+            env_start = replay_start
+            env_end = (replay_end if replay_end is not None else act_end) + 1.0
+            return act_start, act_end, env_start, env_end, 'gestures'
         # Longest continuous finger-down span is the measured drag
         act_start, act_end = max(spans, key=lambda s: s[1] - s[0])
         env_start = replay_start
@@ -166,6 +197,7 @@ def parse_klog(lines):
         r'SWEET SCANOUT: 5s frames: latches (\d+) \| vsyncs 1:(\d+) 2:(\d+) 3:(\d+) 4\+:(\d+) \| '
         r'p50 ([\d.]+) p95 ([\d.]+) max ([\d.]+) ms \| jitter (\d+) us \| repeats>=3 (\d+) \| pauses (\d+)'
     )
+    re_fr_ext = re.compile(r'stalls>=100ms (\d+) max ([\d.]+) ms \| judder (\d+)')
     re_s2l = re.compile(r'SWEET SCANOUT: 5s: frames (\d+) .*fence (\d+) us swap->latch (\d+) us max (\d+) us')
     re_tt = re.compile(
         r'SWEET TOUCH: 5s stages n (\d+) abandoned (\d+) \| p50/p95 ms: irq->hid ([\d.]+)/([\d.]+) \| '
@@ -210,8 +242,8 @@ def parse_klog(lines):
     bucket_ok = bucket_strict_ok if use_strict else bucket_fallback_ok
 
     v = [0, 0, 0, 0]
-    latches = pauses = 0
-    max_ms = 0.0
+    latches = pauses = stalls100 = judder = 0
+    max_ms = max_stall_ms = 0.0
     p95s, f_us, s2l_us, s2l_max = [], [], [], 0
     tt_n = 0
     tt_h2s50, tt_h2s95, tt_s2l50, tt_s2l95, tt_tot50, tt_tot95 = [], [], [], [], [], []
@@ -230,7 +262,12 @@ def parse_klog(lines):
     min_silver_mhz = 1804
     min_gold_mhz = 2208
     min_prime_mhz = 2400
+    act_gold_mhz = []
+    act_prime_mhz = []
     saw_cpufreq = False
+    gov_boosts = 0
+    gov_holds = 0
+    re_gov = re.compile(r'SWEET GOV: 5s: boosts (\d+) capped (\d+) hold (\d+)')
     crashes = 0
     poster_crashes = 0
     poster_spawns = 0
@@ -257,9 +294,17 @@ def parse_klog(lines):
             mc = re_cpufreq_busy.search(ln)
             if mc:
                 saw_cpufreq = True
+                gm, pm = int(mc.group(2)), int(mc.group(3))
                 min_silver_mhz = min(min_silver_mhz, int(mc.group(1)))
-                min_gold_mhz = min(min_gold_mhz, int(mc.group(2)))
-                min_prime_mhz = min(min_prime_mhz, int(mc.group(3)))
+                min_gold_mhz = min(min_gold_mhz, gm)
+                min_prime_mhz = min(min_prime_mhz, pm)
+                if bucket_ok(ts):
+                    act_gold_mhz.append(gm)
+                    act_prime_mhz.append(pm)
+            mgov = re_gov.search(ln)
+            if mgov and bucket_ok(ts):
+                gov_boosts += int(mgov.group(1))
+                gov_holds += int(mgov.group(3))
             mc2 = re_cpufreq_set.search(ln)
             if mc2:
                 saw_cpufreq = True
@@ -294,6 +339,11 @@ def parse_klog(lines):
                 p95s.append(float(m.group(7)))
                 max_ms = max(max_ms, float(m.group(8)))
                 pauses += int(m.group(11))
+                me = re_fr_ext.search(ln)
+                if me:
+                    stalls100 += int(me.group(1))
+                    max_stall_ms = max(max_stall_ms, float(me.group(2)))
+                    judder += int(me.group(3))
             continue
         m = re_s2l.search(ln)
         if m and int(m.group(1)) > 0:
@@ -349,19 +399,24 @@ def parse_klog(lines):
                         lo_first = val
                     lo_last = val
 
-    # Infer thermal level from observed CPU clocks even if the upshift happened before the case started
-    if min_gold_mhz <= 1200 or min_prime_mhz <= 1200:
+    # Only infer thermal throttling from actual thermal temps/events (not normal DVFS idle scaling!)
+    if max_temp_c >= 85.0:
         max_therm_lvl = max(max_therm_lvl, 3)
-    elif min_gold_mhz <= 1850 or min_prime_mhz <= 1850:
+    elif max_temp_c >= 80.0:
         max_therm_lvl = max(max_therm_lvl, 2)
-    elif min_gold_mhz < 2208 or min_prime_mhz < 2400:
+    elif max_temp_c >= 75.0:
         max_therm_lvl = max(max_therm_lvl, 1)
+
+    act_min_gold = min(act_gold_mhz) if act_gold_mhz else min_gold_mhz
+    act_min_prime = min(act_prime_mhz) if act_prime_mhz else min_prime_mhz
 
     taint = []
     if max_therm_lvl >= 2:
         taint.append(f'THROTTLED_L{max_therm_lvl}')
     elif max_therm_lvl == 1:
         taint.append('THROTTLED_L1')
+    if act_gold_mhz and latches >= 50 and (act_min_gold < 1400 or act_min_prime < 1400) and max_therm_lvl == 0:
+        taint.append('DVFS_LOW')
     if poster_crashes >= 2 or poster_spawns >= 3 or crashes >= 3:
         taint.append('CRASH_STORM')
     elif crashes > 0:
@@ -379,6 +434,8 @@ def parse_klog(lines):
         latches=latches, v=v, v1_pct=100 * v[0] / n, v2_pct=100 * v[1] / n,
         late2_pct=100 * late2 / n, h3_pct=100 * h3 / n, v4=v[3],
         max_ms=max_ms, p95_med=med(p95s), pauses=pauses,
+        stalls100=stalls100, max_stall_ms=max_stall_ms,
+        judder=judder, judder_pct=100.0 * judder / n,
         fence_ms=med(f_us) / 1000, s2l_ms=med(s2l_us) / 1000, s2l_max_ms=s2l_max / 1000,
         tt_n=tt_n, h2s50=med(tt_h2s50), h2s95=med(tt_h2s95),
         ts2l50=med(tt_s2l50), ts2l95=med(tt_s2l95),
@@ -389,7 +446,8 @@ def parse_klog(lines):
         spec_sync_max_ms=spec_sync_max_ms, spec_cached=spec_cached, left_out=left_out,
         buckets_used=buckets_used, buckets_total=buckets_total, strict_win=use_strict,
         max_temp_c=max_temp_c, max_therm_lvl=max_therm_lvl,
-        min_gold_mhz=min_gold_mhz, min_prime_mhz=min_prime_mhz, saw_cpufreq=saw_cpufreq,
+        min_gold_mhz=act_min_gold, min_prime_mhz=act_min_prime, saw_cpufreq=saw_cpufreq,
+        gov_boosts=gov_boosts, gov_holds=gov_holds,
         crashes=crashes, poster_crashes=poster_crashes, poster_spawns=poster_spawns,
         taint=taint, env_status=('TAINTED(' + ','.join(taint) + ')') if taint else 'CLEAN',
     )
@@ -666,14 +724,17 @@ def wait_clean_env(max_wait_s=90.0, max_temp_c=72.0, quiet_s=8.0):
 def fmt_row(label, case, s):
     win_tag = f"b={s['buckets_used']}/{s['buckets_total']}" + ("" if s['strict_win'] else "!")
     clk_tag = f"clk={s['min_gold_mhz']}/{s['min_prime_mhz']}" if s['saw_cpufreq'] else "clk=?"
+    gov_tag = f"gov={s.get('gov_boosts', 0)}/{s.get('gov_holds', 0)}"
     env_tag = (
         f"env={s['env_status']} Tmax={s['max_temp_c']:.1f}C L{s['max_therm_lvl']} "
-        f"{clk_tag} crash={s['crashes']}(p={s['poster_crashes']},sp={s['poster_spawns']})"
+        f"{clk_tag} {gov_tag} crash={s['crashes']}(p={s['poster_crashes']},sp={s['poster_spawns']})"
     )
+    stall_tag = f"stalls100={s.get('stalls100', 0)}({s.get('max_stall_ms', 0.0):.0f}ms)"
+    jud_tag = f"judder={s.get('judder_pct', 0.0):.1f}%"
     return (
         f"{label}\t{case}\t{datetime.datetime.now():%m-%d %H:%M}\t"
-        f"{win_tag}\tlatches {s['latches']}\t1v {s['v1_pct']:.1f}%\tlate>=2v {s['late2_pct']:.1f}%\t"
-        f"hitch3+ {s['h3_pct']:.1f}%\t4+v {s['v4']}\tmax {s['max_ms']:.1f}ms\tpauses {s['pauses']}\t"
+        f"{win_tag}\tlatches {s['latches']}\t1v {s['v1_pct']:.1f}%\t2v {s['v2_pct']:.1f}%\tlate>=2v {s['late2_pct']:.1f}%\t"
+        f"hitch3+ {s['h3_pct']:.1f}%\t4+v {s['v4']}\t{stall_tag}\t{jud_tag}\tmax {s['max_ms']:.1f}ms\tpauses {s['pauses']}\t"
         f"s2l {s['s2l_ms']:.1f}/{s['s2l_max_ms']:.1f}ms\t"
         f"touch(n={s['tt_n']}) h2s {s['h2s50']:.1f}/{s['h2s95']:.1f} "
         f"s2l {s['ts2l50']:.1f}/{s['ts2l95']:.1f} tot {s['tot50']:.1f}/{s['tot95']:.1f}ms\t"
@@ -736,6 +797,7 @@ def main():
         time.sleep(1.5)
         wf, allow_st = a.waveform, a.allow_stationary
         tsvs = {
+            'home-flicks': write_tsv(os.path.join(out_dir, 'home-flicks.tsv'), gen_home_flicks()),
             'home-today': write_tsv(os.path.join(out_dir, 'home-today.tsv'), gen_sine_drag(430, 650, 1200, 1200, 2.0, a.dur, waveform=wf, allow_stationary=allow_st)),
             'home-1icon': write_tsv(os.path.join(out_dir, 'home-1icon.tsv'), gen_sine_drag(600, 380, 1200, 1200, 2.0, a.dur, waveform=wf, allow_stationary=allow_st)),
             'home-full': write_tsv(os.path.join(out_dir, 'home-full.tsv'), gen_sine_drag(950, 130, 1200, 1200, 2.0, a.dur, waveform=wf, allow_stationary=allow_st)),
