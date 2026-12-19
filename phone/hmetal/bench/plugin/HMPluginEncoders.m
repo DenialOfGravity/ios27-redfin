@@ -984,6 +984,9 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 		_hmHooks = (hm_tracing() || hm_skip_word() != NULL ? 2 : 0) | (hm_dump_cfg_on() ? 4 : 0) |
 			   (hm_timeline_on() ? 8 : 0);
 	}
+	_hmOffscreenRT = (texture != nil && ([texture iosurface] == NULL ||
+					     (unsigned long long)[texture width] * [texture height] < 2000000ULL ||
+					     !hm_frame_target(texture)));
 	return self;
 }
 
@@ -1903,7 +1906,9 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 	}
 	const double specT0 = __builtin_expect(hakios_metal_framecap_active(), 0) ? hm_now() : 0.0;
 	hakios_metal_program *program = [_pipeline hakiosProgramFor:fs offsets:_fsOffsets count:_fsHighest
-							  vsBuffers:vs vsOffsets:_vsOffsets vsCount:_vsHighest];
+							  vsBuffers:vs vsOffsets:_vsOffsets vsCount:_vsHighest
+							offscreenRT:_hmOffscreenRT
+							 syncUsedMs:(_commandBuffer != nil ? &_commandBuffer->_hmSpecSyncMs : NULL)];
 	if (__builtin_expect(specT0 != 0.0 && program != NULL, 0)) {
 		const double dtNs = (hm_now() - specT0) * 1e9;
 		if (program != [_pipeline hakiosProgram]) {

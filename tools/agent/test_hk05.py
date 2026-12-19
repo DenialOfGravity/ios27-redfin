@@ -341,6 +341,39 @@ mode = "644"
         self.assertEqual(open(os.path.join(self.phone_root, 'var/local/bin/wland'), 'rb').read(), b_wland2)
         self.assertIn('HM_BAR=20', open(os.path.join(self.phone_root, 'var/local/hmetal/env')).read())
 
+    def test_temp_vm_and_debug_sysctls_record_orig_and_revert(self):
+        # Seed vm.* and mixed-case debug.* sysctls not present in manifest
+        sc_path = os.path.join(self.phone_root, '.mock-sysctls.json')
+        sc = json.load(open(sc_path))
+        sc['vm.madvise_free_debug_sometimes'] = 1
+        sc['debug.MMIOtrace'] = 1
+        json.dump(sc, open(sc_path, 'w'))
+
+        r1 = self.run_tool('state.py', 'set', 'vm.madvise_free_debug_sometimes', '0', '--temp', '--by', 'GPU-23/test')
+        self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        r2 = self.run_tool('state.py', 'set', 'debug.MMIOtrace', '0', '--temp', '--by', 'GPU-23/test')
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        # Re-setting a temp override must preserve the original live value (1), not overwrite it with 0
+        r3 = self.run_tool('state.py', 'set', 'debug.MMIOtrace', '2', '--temp', '--by', 'GPU-23/test')
+        self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+
+        tmp = json.load(open(os.path.join(self.pf, 'state', 'temp-overrides.json')))
+        self.assertEqual(tmp['vm.madvise_free_debug_sometimes']['value'], '0')
+        self.assertEqual(tmp['vm.madvise_free_debug_sometimes']['orig'], 1)
+        self.assertEqual(tmp['debug.MMIOtrace']['value'], '2')
+        self.assertEqual(tmp['debug.MMIOtrace']['orig'], 1)
+        sc_live = json.load(open(sc_path))
+        self.assertEqual(sc_live['vm.madvise_free_debug_sometimes'], 0)
+        self.assertEqual(sc_live['debug.MMIOtrace'], 2)
+
+        # Revert all restores both non-manifest sysctls back to their recorded originals
+        r_rev = self.run_tool('state.py', 'revert', 'all')
+        self.assertEqual(r_rev.returncode, 0, r_rev.stdout + r_rev.stderr)
+        sc_after = json.load(open(sc_path))
+        self.assertEqual(sc_after['vm.madvise_free_debug_sometimes'], 1)
+        self.assertEqual(sc_after['debug.MMIOtrace'], 1)
+        self.assertEqual(json.load(open(os.path.join(self.pf, 'state', 'temp-overrides.json'))), {})
+
 
 class Phase3TrainAndTestRunnerTests(unittest.TestCase, SandboxMixin):
     def setUp(self):

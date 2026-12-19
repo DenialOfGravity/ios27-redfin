@@ -782,7 +782,7 @@ hm_v7_left_out(hakios_metal_program *program, const char *why)
 {
 	static unsigned n;
 
-	if (n++ < 20 || n % 100 == 0) {
+	if (n++ < 50 || n % 10 == 0) {
 		hm_print("blame: a draw of %s left out (%u so far): %s\n", hakios_metal_program_name(program), n, why);
 	}
 }

@@ -213,6 +213,12 @@ done
 # sysctls and processes
 if [ -x $HELPER ]; then
 	$HELPER -S kern.sweet_ -P -M backboardd,SpringBoard,audiomxd,CommCenter,PosterBoard
+	for n in $NAMES; do
+		case $n in kern.sweet_*) continue;; esac
+		v=$(sctl "$n" 2>/dev/null) || continue
+		set -f; o=$IFS; IFS=$(printf '\n\t'); set -- ${v#*: }; IFS=' '; v="$*"; IFS=$o; set +f
+		echo "S${TAB}$n${TAB}$v"
+	done
 else
 	# plus every name the boot conf sets
 	[ -f /var/local/sweet-sysctl.conf ] && while read -r n v || [ -n "$n" ]; do

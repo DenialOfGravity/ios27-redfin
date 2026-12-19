@@ -519,7 +519,8 @@ hm_dump_cfg_on(void)
 - (void)hakiosKeepFragment:(NSData *)air constants:(const hakios_metal_constant *)constants count:(unsigned)count
 		    vertex:(NSData *)vsAir vsConstants:(const hakios_metal_constant *)vsConstants vsCount:(unsigned)vsCount;
 - (hakios_metal_program *)hakiosProgramFor:(hakios_metal_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
-				 vsBuffers:(hakios_metal_buffer *const *)vsBuffers vsOffsets:(const uint64_t *)vsOffsets vsCount:(unsigned)vsCount;
+				 vsBuffers:(hakios_metal_buffer *const *)vsBuffers vsOffsets:(const uint64_t *)vsOffsets vsCount:(unsigned)vsCount
+			       offscreenRT:(BOOL)offscreenRT syncUsedMs:(int32_t *)syncUsedMs;
 @end
 
 @interface HakiosMetalCommandQueue : _MTLCommandQueue {
@@ -566,6 +567,7 @@ hm_dump_cfg_on(void)
 	BOOL _hmDeferred;                        /* (ws-hm-defer) recorded by its queue's deferred thread */
 	int _hmDone, _hmWbDone;                  /* (ws-hm-defer) its completed handlers / write-backs taken (atomic) */
 	int64_t _hmCallerNs;                     /* (ws-hm-defer) hm's time on the caller's thread for it (HM_PROF>=2, atomic) */
+	int32_t _hmSpecSyncMs;                   /* (GPU-23) atomic ms spent in offscreen-RT sync specialisations in this CB */
 }
 - (instancetype)initWithHakiosQueue:(HakiosMetalCommandQueue *)queue;
 - (HakiosMetalBuffer *)hakiosArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;
@@ -661,6 +663,7 @@ hm_dump_cfg_on(void)
 	hakios_metal_sampler *_hmVsSampH[HM_MAX_SAMPLERS], *_hmFsSampH[HM_MAX_SAMPLERS];
 	int _hmFast, _hmHooks;
 	BOOL _hmPipeLuma, _vsTexSent;   /* (GPU-36) _vsTexSent tracks non-empty VS tex/sampler state */
+	BOOL _hmOffscreenRT;            /* (GPU-23) YES when colour attachment 0 is an offscreen cached RT, not display swapchain */
 }
 - (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
 			       colorTexture:(HakiosMetalTexture *)texture;
@@ -833,6 +836,10 @@ int
 hm_shadow_wait(void);
 int
 hm_spec_async(void);
+int
+hm_spec_offscreen_budget_ms(void);
+int
+hm_spec_wait_ms(void);
 int
 hm_spec_mask_on(void);
 int

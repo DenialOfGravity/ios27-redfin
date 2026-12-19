@@ -2216,8 +2216,9 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 #define HM_SPEC_QUEUES 3
 - (hakios_metal_program *)hakiosProgramFor:(hakios_metal_buffer *const *)buffers offsets:(const uint64_t *)offsets count:(unsigned)count
 				 vsBuffers:(hakios_metal_buffer *const *)vsBuffers vsOffsets:(const uint64_t *)vsOffsets vsCount:(unsigned)vsCount
+			       offscreenRT:(BOOL)offscreenRT syncUsedMs:(int32_t *)syncUsedMs
 {
-	static dispatch_queue_t compiling[HM_SPEC_QUEUES];
+	static dispatch_queue_t compiling[HM_SPEC_QUEUES], urgentCompiling[HM_SPEC_QUEUES];
 	static unsigned turn;
 	static dispatch_once_t once;
 
@@ -2354,11 +2355,52 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 			         (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6);
 			return cp;
 		}
-		mine = NO;
-		start = YES;
-		hm_v7_left_out(_program, "its specialisation for this configuration is being compiled (HM_SPEC_ASYNC)");
+		const int offBudget = hm_spec_offscreen_budget_ms();
+		const int32_t usedMs = syncUsedMs != NULL ? __atomic_load_n(syncUsedMs, __ATOMIC_RELAXED) : 0;
+		/* (GPU-23) Allow at most one sync compile per CB under the default 90 ms budget (no stacking);
+		 * larger explicit budgets allow another only if remaining headroom >= 100 ms. */
+		const BOOL syncOffscreen = offscreenRT && offBudget > 0 &&
+					   (usedMs == 0 || usedMs + 100 <= offBudget);
+		if (!syncOffscreen) {
+			mine = NO;
+			start = YES;
+			hm_v7_left_out(_program, offscreenRT
+				? "its specialisation for this configuration is being compiled [offscreen, budget-exceeded] (HM_SPEC_ASYNC)"
+				: "its specialisation for this configuration is being compiled [display, first-miss] (HM_SPEC_ASYNC)");
+		}
 	} else if (wait && found == NULL && !mine && hm_spec_async()) {
-		hm_v7_left_out(_program, "its specialisation for this configuration is being compiled or failed (HM_SPEC_ASYNC)");
+		/* (GPU-23) Bounded wait (HM_SPEC_WAIT_MS, default 12 ms = ~1 frame at 90 Hz) so a nearly-finished
+		 * high-QoS async compile lands without dropping the draw. */
+		const int waitMs = hm_spec_wait_ms();
+		for (int i = 0; i < waitMs && found == NULL; i++) {
+			id have;
+
+			@synchronized(self) {
+				have = [dict objectForKey:key];
+			}
+			if ([have isKindOfClass:[NSValue class]]) {
+				found = (hakios_metal_program *)[have pointerValue];
+				break;
+			}
+			if (![have isKindOfClass:[NSNull class]]) break;
+			usleep(1000);
+		}
+		if (found != NULL) {
+			if (hm_plug_fast() && _specLength <= sizeof(_hmFastTbl[0].key)) {
+				os_unfair_lock_lock(&_hmFastLock);
+				struct hm_fast_prog *e = &_hmFastTbl[hmFastSlot];
+				memcpy(e->key, hmKeyPtr, _specLength);
+				e->masked = (uint8_t)hmMasked;
+				e->len = (uint16_t)_specLength;
+				e->prog = found;
+				e->valid = 1;
+				os_unfair_lock_unlock(&_hmFastLock);
+			}
+			return found;
+		}
+		hm_v7_left_out(_program, offscreenRT
+			? "its specialisation for this configuration is being compiled or failed [offscreen, wait-expired] (HM_SPEC_ASYNC)"
+			: "its specialisation for this configuration is being compiled or failed [display, wait-expired] (HM_SPEC_ASYNC)");
 		return NULL;
 	}
 	if (wait && found == NULL && !mine && !start) {
@@ -2387,8 +2429,11 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 									     useVs ? 1 : 0, useVs ? [key bytes] : NULL, useVs ? [key length] : 0);
 		clock_gettime(CLOCK_MONOTONIC, &t1);
 		hm_compile_snap(cb);
-		hm_tr_event("specialise (waited for) %s: %.0f ms", hakios_metal_program_name(_program),
-			    (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6);   /* (redfin hmv8) */
+		const double elapsedMs = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+		if (syncUsedMs != NULL) {
+			__atomic_add_fetch(syncUsedMs, (int32_t)(elapsedMs + 0.5), __ATOMIC_RELAXED);
+		}
+		hm_tr_event("specialise (waited for) %s: %.0f ms", hakios_metal_program_name(_program), elapsedMs);   /* (redfin hmv8) */
 		{   /* (redfin hm-cache) where the stage came from, the CPU time, and the configuration's bytes */
 			char hex[2 * 256 + 1] = "";
 			const unsigned char *kb = [key bytes];
@@ -2412,6 +2457,16 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 		@synchronized(self) {
 			[dict setObject:p != NULL ? (id)[NSValue valueWithPointer:p] : (id)@"failed" forKey:key];
 		}
+		if (p != NULL && hm_plug_fast() && _specLength <= sizeof(_hmFastTbl[0].key)) {
+			os_unfair_lock_lock(&_hmFastLock);
+			struct hm_fast_prog *e = &_hmFastTbl[hmFastSlot];
+			memcpy(e->key, hmKeyPtr, _specLength);
+			e->masked = (uint8_t)hmMasked;
+			e->len = (uint16_t)_specLength;
+			e->prog = p;
+			e->valid = 1;
+			os_unfair_lock_unlock(&_hmFastLock);
+		}
 		if (p == NULL) hm_v7_left_out(_program, "its specialisation for this configuration failed");
 		return p;
 	}
@@ -2419,10 +2474,15 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 		dispatch_once(&once, ^{
 			dispatch_queue_attr_t attr = hm_spec_qos_on() ?   /* (redfin hm-cache) HM_SPEC_QOS */
 				dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0) : DISPATCH_QUEUE_SERIAL;
-			for (unsigned qi = 0; qi < HM_SPEC_QUEUES; qi++) compiling[qi] = dispatch_queue_create("hakios.metal.specialise", attr);
+			dispatch_queue_attr_t uattr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+			for (unsigned qi = 0; qi < HM_SPEC_QUEUES; qi++) {
+				compiling[qi] = dispatch_queue_create("hakios.metal.specialise", attr);
+				urgentCompiling[qi] = dispatch_queue_create("hakios.metal.specialise.urgent", uattr);
+			}
 		});
+		const BOOL urgent = wait != 0;
 		[self retain];
-		dispatch_async(compiling[__atomic_fetch_add(&turn, 1, __ATOMIC_RELAXED) % HM_SPEC_QUEUES], ^{
+		dispatch_async((urgent ? urgentCompiling : compiling)[__atomic_fetch_add(&turn, 1, __ATOMIC_RELAXED) % HM_SPEC_QUEUES], ^{
 			struct timespec t0, t1;
 
 			if (hm_spec_steal_on() && !wait) {   /* (redfin hm-int5) taken over by a waiting thread (not wait==1 HM_SPEC_ASYNC which stores NSNull) */
@@ -2439,11 +2499,11 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 				}
 			}
 			clock_gettime(CLOCK_MONOTONIC, &t0);
-			if (hm_spec_qos_on()) hakios_metal_compile_background(1);   /* (redfin hm-cache) the background compiler */
+			if (!urgent && hm_spec_qos_on()) hakios_metal_compile_background(1);   /* (GPU-23) urgent denied uber compiles run unthrottled */
 			hakios_metal_program *p = hakios_metal_program_specialize_vs(_program, [_fsAir bytes], [_fsAir length], _fsConstants, _fsConstantCount,
 										     (unsigned)_specBinding, [key bytes], [key length],
 										     useVs ? 1 : 0, useVs ? [key bytes] : NULL, useVs ? [key length] : 0);
-			hakios_metal_compile_background(0);   /* (a GCD worker: nothing kept for its next block) */
+			if (!urgent) hakios_metal_compile_background(0);   /* (a GCD worker: nothing kept for its next block) */
 			clock_gettime(CLOCK_MONOTONIC, &t1);
 			if (p == NULL) {
 				hm_print("specialise: %s for its buffer %d: %s; its own program goes on\n", hakios_metal_program_name(_program), _specBinding,

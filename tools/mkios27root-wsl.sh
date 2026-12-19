@@ -560,6 +560,9 @@ if mf:
         f.writelines(m_lines)
 print(f'hmetal cache-seed installed: {len(m_lines)} entries')
 PYEOF
+	if [ -f "${HMETAL_SEED_TGZ%.tgz}.key" ]; then
+		inst_file 0 0 0644 "${HMETAL_SEED_TGZ%.tgz}.key" "$R/private/var/local/hmetal/cache-seed.key"
+	fi
 fi
 ln -sfn /usr/share/zoneinfo.default "$db/timezone/zoneinfo"
 ln -sfn zoneinfo/UTC "$db/timezone/localtime"
