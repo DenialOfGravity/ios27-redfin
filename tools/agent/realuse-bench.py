@@ -412,7 +412,10 @@ def gen_cc_drag(dur_s=10.0):
 
 
 def is_cc(ui):
-    return any(k in ui for k in ('Control Center', 'Connectivity', 'Screen Mirroring', 'Orientation Lock', 'Focus'))
+    return (
+        'com.apple.springboard' in ui
+        and any(k in ui for k in ('Control Center', 'Connectivity', 'Screen Mirroring', 'Orientation Lock', 'Focus'))
+    )
 
 
 def ui_summary(ui):

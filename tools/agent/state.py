@@ -341,6 +341,32 @@ class Agent:
         return rc
 
 
+SYSCTL_PREFIXES = ('kern.', 'vm.', 'debug.')
+SYSCTL_KEY_RE = re.compile(r'(?:kern|vm|debug)\.[A-Za-z0-9_.]+')
+
+
+def is_sysctl_key(key):
+    return isinstance(key, str) and bool(SYSCTL_KEY_RE.fullmatch(key))
+
+
+def parse_sctl_value(key, out):
+    """Parse `key: VALUE` (or `key: OLD -> NEW`) from sctl output; return int if integer else str or None."""
+    for ln in (out or '').splitlines():
+        s = ln.strip()
+        if not s.startswith(key + ':'):
+            continue
+        val = s.split(':', 1)[1].strip()
+        if '->' in val:
+            val = val.split('->', 1)[0].strip()
+        if re.fullmatch(r'-?(0x)?[0-9a-fA-F]+', val):
+            try:
+                return int(val, 0)
+            except ValueError:
+                return val
+        return val or None
+    return None
+
+
 class MockTransport:
     """Host-sandboxed filesystem transport (STATE_MOCK_ROOT) for deterministic Phase 2/3 unit testing without SSH."""
     name = 'mock'
@@ -359,13 +385,15 @@ class MockTransport:
 
     def sh(self, cmd, stdin=None, timeout=60):
         # Intercept `/var/local/bin/sctl` calls in mock mode
-        m_set = re.fullmatch(r'/var/local/bin/sctl\s+(kern\.[a-z0-9_.]+)\s+(-?(?:0x)?[0-9a-fA-F]+)', cmd.strip())
+        m_set = re.fullmatch(r'/var/local/bin/sctl\s+((?:kern|vm|debug)\.[A-Za-z0-9_.]+)\s+(-?(?:0x)?[0-9a-fA-F]+)', cmd.strip())
         if m_set:
             sc = self._sysctls()
+            old = sc.get(m_set.group(1))
             sc[m_set.group(1)] = int(m_set.group(2), 0)
             palock.atomic_save_json(self.sctl_file, sc)
-            return 0, f"{m_set.group(1)}: -> {sc[m_set.group(1)]}\n"
-        m_get = re.fullmatch(r'/var/local/bin/sctl\s+(kern\.[a-z0-9_.]+)', cmd.strip())
+            old_s = f'{old} -> ' if old is not None else '-> '
+            return 0, f"{m_set.group(1)}: {old_s}{sc[m_set.group(1)]}\n"
+        m_get = re.fullmatch(r'/var/local/bin/sctl\s+((?:kern|vm|debug)\.[A-Za-z0-9_.]+)', cmd.strip())
         if m_get:
             sc = self._sysctls()
             k = m_get.group(1)
@@ -446,6 +474,9 @@ def sweetstate_script(m):
 
 def sysctl_names(m):
     names = set((m or {}).get('sysctl', {})) | set((m or {}).get('sysctl_expect', {}))
+    for k in load_temp():
+        if is_sysctl_key(k):
+            names.add(k)
     f = os.path.join(STATE, 'sysctl-names.txt')  # kern.sweet_* from xnu/patches (state.py names)
     if os.path.exists(f):
         names |= {x.strip() for x in open(f) if x.strip()}
@@ -871,7 +902,7 @@ def compute_diff(m, d):
                 dr.add('sysctl', k, f'running {got} != {v} ({sec})', fix='sctl')
     # temp overrides
     for k, t in temp.items():
-        if k.startswith('kern.'):
+        if is_sysctl_key(k):
             got = d.sysctl.get(k)
             if got is not None and str(got) != str(t['value']):
                 dr.add('temp-lost', k, f"temp {t['value']} but running {got} (reboot?) - `state revert {k}`")
@@ -1155,7 +1186,7 @@ def cmd_apply(m, tp, a):
             r, o = tp.sh(f"{T} ln -sfn {shlex.quote(e['target'])} {shlex.quote(p)}")
             failed += r != 0
         elif op == 'sctl':
-            if not re.fullmatch(r'kern\.[a-z0-9_.]+', p) or not re.fullmatch(r'-?(0x)?[0-9a-fA-F]+', str(e)):
+            if not is_sysctl_key(p) or not re.fullmatch(r'-?(0x)?[0-9a-fA-F]+', str(e)):
                 print(f'  sctl {p} {e}: bad name/value, skipped')
                 continue
             r, o = tp.sh(f'/var/local/bin/sctl {p} {e}')
@@ -1625,19 +1656,27 @@ def known_good_baseline(path):
 
 def cmd_set(m, tp, key, value, by):
     temp = load_temp()
-    if key.startswith('kern.'):
-        if not re.fullmatch(r'kern\.[a-z0-9_.]+', key) or not re.fullmatch(r'-?(0x)?[0-9a-fA-F]+', value):
-            die('KEY kern.NAME, VALUE an integer')
+    if key.startswith(SYSCTL_PREFIXES):
+        if not is_sysctl_key(key) or not re.fullmatch(r'-?(0x)?[0-9a-fA-F]+', value):
+            die('KEY (kern|vm|debug).NAME, VALUE an integer')
         orig = m.get('sysctl', {}).get(key, m.get('sysctl_expect', {}).get(key))
+        if orig is None and key in temp and temp[key].get('orig') is not None:
+            orig = temp[key]['orig']
+        if orig is None:
+            r0, o0 = tp.sh(f'/var/local/bin/sctl {key}')
+            if r0 == 0:
+                orig = parse_sctl_value(key, o0)
         r, o = tp.sh(f'/var/local/bin/sctl {key} {value}')
         print(o.strip())
         if r:
             return r
+        if orig is None:
+            orig = parse_sctl_value(key, o)
     else:
         path, _, var = key.partition(':')
         f = next((x for x in m.get('flag', []) if x['path'] == path), None)
         if not f or 'content' not in f or not var:
-            die('KEY: kern.NAME or /var/local/FLAGFILE:VAR (a KEY=VALUE line of a flag file in the manifest)')
+            die('KEY: (kern|vm|debug).NAME or /var/local/FLAGFILE:VAR (a KEY=VALUE line of a flag file in the manifest)')
         check_writable(m, path)
         orig = None
         for tok in f['content'].split():
@@ -1731,7 +1770,7 @@ def cmd_revert(m, tp, keys):
         if t is None:
             print(f'{k}: no temp override')
             continue
-        if k.startswith('kern.'):
+        if is_sysctl_key(k):
             v = m.get('sysctl', {}).get(k, m.get('sysctl_expect', {}).get(k, t.get('orig')))
             if v is None:
                 print(f'{k}: no manifest value and no recorded original: left at {t["value"]}')
@@ -1770,7 +1809,7 @@ def cmd_promote(spec, keys):
         if t is None:
             print(f'{k}: no temp override')
             continue
-        if k.startswith('kern.'):
+        if is_sysctl_key(k):
             sec = 'sysctl_expect' if k in m.get('sysctl_expect', {}) else 'sysctl'
             m.setdefault(sec, {})[k] = int(t['value'], 0)
         elif k.startswith('file:'):
@@ -2447,7 +2486,7 @@ def cmd_overlay(argv):
                 }
             elif a.sub == 'set':
                 rst = [x.strip() for x in a.restart.split(',') if x.strip()] if a.restart else []
-                if a.key.startswith('kern.'):
+                if is_sysctl_key(a.key):
                     if a.key in base_m.get('sysctl_expect', {}):
                         delta.setdefault('sysctl_expects', {})[a.key] = int(a.value, 0)
                     else:
@@ -2459,7 +2498,7 @@ def cmd_overlay(argv):
                         die(f'{var}: secret-class key refused')
                     delta.setdefault('flags_kv', {})[a.key] = {'value': a.value, 'restart': rst}
                 else:
-                    die('KEY must be kern.NAME or /var/local/FLAG:VAR')
+                    die('KEY must be (kern|vm|debug).NAME or /var/local/FLAG:VAR')
 
         with palock.broker_lock():
             others = load_all_overlays(include_suspended=False)
