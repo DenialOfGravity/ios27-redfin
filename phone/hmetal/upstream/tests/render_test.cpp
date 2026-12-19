@@ -3505,6 +3505,23 @@ TEST(ubwc2_a_fetch_from_a_small_odd_sized_compressed_intermediate_flushes_per_ov
         setUbwcRules(on);
         Encoded plain(r, flatProgram(), sp, wholeDraw(6, 75, 38), sysmem);
         CHECK_EQ((plain.reg(REG_A6XX_GRAS_SC_CNTL) & A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE__MASK) >> A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE__SHIFT, uint32_t(NO_FLUSH));
+        // (GPU-18) point/line fbRead draws on a compressed target use NO_FLUSH under HM_UBWC_FETCH=1 (avoiding
+        // ~900 cyc/primitive CCU/UBWC stalls on VfxLlnXh), while HM_UBWC_FETCH=2 still forces flush on all primitives
+        for (Primitive p : {Primitive::kPoint, Primitive::kLine, Primitive::kLineStrip}) {
+            Draw pd = wholeDraw(6, 75, 38);
+            pd.primitive = p;
+            setUbwcRules(on);
+            Encoded ep1(r, fb, again, pd, sysmem);
+            CHECK(ep1.ok);
+            CHECK_EQ((ep1.reg(REG_A6XX_GRAS_SC_CNTL) & A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE__MASK) >> A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE__SHIFT,
+                     uint32_t(NO_FLUSH));
+            setUbwcRules(all);
+            Encoded ep2(r, fb, again, pd, sysmem);
+            CHECK(ep2.ok);
+            CHECK_EQ((ep2.reg(REG_A6XX_GRAS_SC_CNTL) & A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE__MASK) >> A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE__SHIFT,
+                     uint32_t(FLUSH_PER_OVERLAP_AND_OVERWRITE));
+        }
+        setUbwcRules(on);
     }
     // int6's encoding (HM_UBWC_FETCH=0): the model names the out-of-step fetches
     UbwcRules off = saved;
