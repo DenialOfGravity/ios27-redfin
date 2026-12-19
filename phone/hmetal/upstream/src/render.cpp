@@ -1347,7 +1347,8 @@ void ubwcDrawLog(const Program& program, const RenderPass& pass, const Draw& d) 
         }
         if (program.fs.fbRead) {
             std::snprintf(line, sizeof line, "fetch from UBWC %ux%u (attachment %u, %s pass, %s): sysmem SINGLE_PRIM_MODE %s", W, H, index, loadName(load),
-                          program.name != nullptr ? program.name : "?", render::sysmemFetchFlush(true, pass) ? "FLUSH_PER_OVERLAP_AND_OVERWRITE" : "NO_FLUSH (HM_UBWC_FETCH=0)");
+                          program.name != nullptr ? program.name : "?",
+                          render::sysmemFetchFlush(true, pass, d.primitive) ? "FLUSH_PER_OVERLAP_AND_OVERWRITE" : "NO_FLUSH (HM_UBWC_FETCH=0)");
             ubwcLog(line);
         }
         const bool scissorPart = d.scissor.width != 0 && (d.scissor.x != 0 || d.scissor.y != 0 || d.scissor.width < W || d.scissor.height < H);

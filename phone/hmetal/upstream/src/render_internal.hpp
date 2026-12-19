@@ -31,7 +31,7 @@ struct Attachment {
 Attachment attachmentOf(const RenderPass& p, uint32_t i);
 std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass);
 void tableStart(uint8_t* tableCpu);
-bool sysmemFetchFlush(bool sysmemFetch, const RenderPass& pass);
+bool sysmemFetchFlush(bool sysmemFetch, const RenderPass& pass, Primitive prim = Primitive::kTriangle);
 bool zeroUnboundOn();
 void fetchGranuleOut(int32_t* gx, int32_t* gy);
 int gmemUbwcMode();

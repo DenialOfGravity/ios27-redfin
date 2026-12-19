@@ -1649,13 +1649,17 @@ namespace {
 // encodeBegin opened (the draw's state and the draw alone: TABLE is then the draw's own, holding only its descriptors;
 // the pass's table, which the batch start pointed the border colours at and the tail writes, is the pass's)
 // (ws-hm-ubwc2) whether a fetching draw in sysmem (SYSMEM_FETCH) into PASS runs FLUSH_PER_OVERLAP_AND_OVERWRITE
-// (HM_UBWC_FETCH: 0 never, 1 with a compressed colour target, 2 always)
+// (HM_UBWC_FETCH: 0 never, 1 with a compressed colour target on area primitives, 2 always)
+// (GPU-18) 1-px point/line fbRead draws (e.g. CoreAnimation VfxLlnXh antialiased border strokes) stall Adreno 620
+// ~900 cycles/primitive under FLUSH_PER_OVERLAP_AND_OVERWRITE (~24.5 ms across 10 Control Center frames). Under
+// HM_UBWC_FETCH=1, keep FLUSH_PER_OVERLAP_AND_OVERWRITE on triangles/strips and exempt kPoint/kLine/kLineStrip.
 }  // namespace
-bool sysmemFetchFlush(bool sysmemFetch, const RenderPass& pass) {
+bool sysmemFetchFlush(bool sysmemFetch, const RenderPass& pass, Primitive prim) {
     if (!sysmemFetch) return false;
     const int mode = ubwcRules().fetch;
     if (mode <= 0) return false;
     if (mode >= 2) return true;
+    if (prim == Primitive::kPoint || prim == Primitive::kLine || prim == Primitive::kLineStrip) return false;
     if (pass.color0 != nullptr && pass.color0->compressed()) return true;
     for (const ColorAttachment& a : pass.more) {
         if (a.texture != nullptr && a.texture->compressed()) return true;
@@ -2855,7 +2859,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             ordered && gmem == nullptr   // (ws-hm-sbar) HM_FETCH_ORDER in sysmem
                 ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE)
             : ordered ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP)
-            : sysmemFetchFlush(fs.fbRead != 0 && gmem == nullptr, pass)
+            : sysmemFetchFlush(fs.fbRead != 0 && gmem == nullptr, pass, draw.primitive)
                 ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE)
                 : grasScCntlSysmem(),
             draw.indexBuffer != nullptr ? A6XX_PC_PRIMITIVE_CNTL_0_PRIMITIVE_RESTART : 0u};
