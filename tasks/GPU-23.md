@@ -201,3 +201,4 @@ one compiled.** This is the prime suspect for cases 2, 3 and 4.
 - The phone shows a panic, new CRASH lines or display/touch loss on a test image.
 
 ## Result log
+- 2026-12-19 14:06 GPU-23/gemini [r27-154 (28B8EC1F)]: Step 2 done: audited all counters (touch->latch in SWEET SCANOUT is a post-lift artifact, real latency is in SWEET TOUCH 5s stages showing hid->submit p50 8-25ms / p95 20-125ms and swapend->latch p50 10-34ms; repeats>=3 is vsyncs 3+4+; pauses>=100ms excluded from hist; dropped=0 with depth-3 queue; late=0 unless >200ms; GPU missed=ring overflow; CLPC frames/miss=0 because iOS 27 CA uses wi_instance not wi_notify; sweet_ubwc_mdss=0 means auto/ON). Learnings read: hmetal L1/L8/L12-18/L21/L23-24/L32-34 (ios16 L4/L6/L7), perf L1-2/L5/L23/L26-29/L34-37, display L5-6/L11-12/L16-18, tooling L1/L6/L14/L16/L30-32, surface L1-2, hid L1-2, stability L2-4. Next: Step 3 owner-style 180Hz touch-replay repro + klog/framecap on r27-154.
