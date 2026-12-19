@@ -776,6 +776,12 @@ arm_init_cpu(
 	 * drivers use mach_absolute_time() to implement rate control
 	 */
 	cpu_timebase_init(FALSE);
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (cpu_data_ptr == &BootCpuData) {
+		extern void sweet_bc_resync_offset(void);
+		sweet_bc_resync_offset();
+	}
+#endif
 
 #if KPERF
 	/* kptimer_curcpu_up() must be called after cpu_timebase_init */
@@ -883,5 +889,11 @@ arm_init_idle_cpu(
 
 	fiq_context_init(FALSE);
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		extern void sweet_idle_resume(cpu_data_t *cdp);
+		sweet_idle_resume(cpu_data_ptr);
+	}
+#endif
 	cpu_idle_exit(TRUE);
 }

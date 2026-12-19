@@ -186,7 +186,14 @@ Lfound_cpu_data_entry:
 	adrp	x2, EXT(start_cpu)@page
 	add		x2, x2, EXT(start_cpu)@pageoff
 	cmp		x0, x2
-	bne		Lskip_cpu_reset_handler
+	beq		1f
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	adrp	x2, EXT(sweet_syssleep_psci_resume_entry)@page
+	add		x2, x2, EXT(sweet_syssleep_psci_resume_entry)@pageoff
+	cmp		x0, x2
+	beq		1f
+#endif
+	b		Lskip_cpu_reset_handler
 1:
 
 #if HAS_BP_RET
@@ -353,6 +360,15 @@ LEXT(start_cpu)
 	adrp	lr, EXT(arm_init_cpu)@page
 	add		lr, lr, EXT(arm_init_cpu)@pageoff
 	b		start_cpu
+
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	.align 2
+	.globl EXT(sweet_syssleep_psci_resume_entry)
+LEXT(sweet_syssleep_psci_resume_entry)
+	adrp	lr, EXT(sweet_syssleep_psci_resume_asm)@page
+	add		lr, lr, EXT(sweet_syssleep_psci_resume_asm)@pageoff
+	b		start_cpu
+#endif /* ARM64_BOARD_CONFIG_SWEET */
 
 	.align 2
 start_cpu:

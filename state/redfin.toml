@@ -9,14 +9,14 @@ note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-156"
+image = "r27-159"
 base = "r27-131"
-kernel_dir = "builds/xnu/task_PWR-02-876e7433b4"
-kernel_branch = "task/PWR-02"
-kernel_sha = "876e7433b41377966548787513918706e62e6a15"
-kernel_uuid = "3E090C02-3C0D-3A37-9DB3-18821A8A9142"
-cmdline_file = "cmdlines/r27-pwr02.cmdline"
-bootargs = "debug=0xc serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=2 sweetgov=4060 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1"
+kernel_dir = "builds/xnu/task_PWR-01-d05fbddc5f"
+kernel_branch = "task/PWR-01"
+kernel_sha = "d05fbddc5fec64b61b08fc1323e76ac1b446a8de"
+kernel_uuid = "3A74D2B3-CD1C-3DF1-87E3-54513DFB217D"
+cmdline_file = "cmdlines/r27-pwr01.cmdline"
+bootargs = "debug=0xc serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=2 sweetgov=4060 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1 sb_idle_normal=1"
 
 # Paths state.py may write (roots) and how the dump is read. Outside roots or under firmware: apply refuses.
 [managed]
@@ -118,6 +118,8 @@ scratch = "/var/local/scratch"
 "kern.sweet_ubwc_disp" = 1
 "kern.sweet_clpc" = 7
 "kern.sweet_gpu_dcvs_floor" = 275
+"kern.sweet_idle" = 2
+"kern.sweet_syssleep" = 3
 "kern.sweet_sensors_demand" = 1
 "kern.sweet_edge_p_pin" = 3
 "kern.sweet_gpu_preempt" = 3
