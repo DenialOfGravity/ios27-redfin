@@ -2356,12 +2356,17 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 			return cp;
 		}
 		const int offBudget = hm_spec_offscreen_budget_ms();
+		const int32_t usedMs = syncUsedMs != NULL ? __atomic_load_n(syncUsedMs, __ATOMIC_RELAXED) : 0;
+		/* (GPU-23) Allow at most one sync compile per CB under the default 90 ms budget (no stacking);
+		 * larger explicit budgets allow another only if remaining headroom >= 100 ms. */
 		const BOOL syncOffscreen = offscreenRT && offBudget > 0 &&
-					   (syncUsedMs == NULL || __atomic_load_n(syncUsedMs, __ATOMIC_RELAXED) < offBudget);
+					   (usedMs == 0 || usedMs + 100 <= offBudget);
 		if (!syncOffscreen) {
 			mine = NO;
 			start = YES;
-			hm_v7_left_out(_program, "its specialisation for this configuration is being compiled (HM_SPEC_ASYNC)");
+			hm_v7_left_out(_program, offscreenRT
+				? "its specialisation for this configuration is being compiled [offscreen, budget-exceeded] (HM_SPEC_ASYNC)"
+				: "its specialisation for this configuration is being compiled [display, first-miss] (HM_SPEC_ASYNC)");
 		}
 	} else if (wait && found == NULL && !mine && hm_spec_async()) {
 		/* (GPU-23) Bounded wait (HM_SPEC_WAIT_MS, default 12 ms = ~1 frame at 90 Hz) so a nearly-finished
@@ -2393,7 +2398,9 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 			}
 			return found;
 		}
-		hm_v7_left_out(_program, "its specialisation for this configuration is being compiled or failed (HM_SPEC_ASYNC)");
+		hm_v7_left_out(_program, offscreenRT
+			? "its specialisation for this configuration is being compiled or failed [offscreen, wait-expired] (HM_SPEC_ASYNC)"
+			: "its specialisation for this configuration is being compiled or failed [display, wait-expired] (HM_SPEC_ASYNC)");
 		return NULL;
 	}
 	if (wait && found == NULL && !mine && !start) {

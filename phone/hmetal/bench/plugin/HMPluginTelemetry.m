@@ -1688,7 +1688,7 @@ hm_spec_async(void)
 
 /* (GPU-23) HM_SPEC_OFFSCREEN_BUDGET_MS: per-command-buffer sync-compile budget (ms) for offscreen RT cold misses
  * under HM_SPEC_ASYNC=1, so cached offscreen textures (wallpaper, switcher backdrop, widget cards) never bake black
- * while preventing multi-variant bursts from stacking into >1 s whole-UI freezes (default 160 ms; 0 = off). */
+ * while capping to one sync compile per CB by default (default 90 ms; 0 = off). */
 int
 hm_spec_offscreen_budget_ms(void)
 {
@@ -1696,7 +1696,7 @@ hm_spec_offscreen_budget_ms(void)
 
 	if (ms < 0) {
 		const char *e = getenv("HM_SPEC_OFFSCREEN_BUDGET_MS");
-		ms = (e != NULL && e[0] != '\0') ? atoi(e) : 160;
+		ms = (e != NULL && e[0] != '\0') ? atoi(e) : 90;
 		if (ms < 0) ms = 0;
 	}
 	return ms;
