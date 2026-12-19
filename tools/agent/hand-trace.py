@@ -245,10 +245,11 @@ def cmd_stop(a):
         if r_tr.stderr:
             f.write('\n--- STDERR ---\n' + r_tr.stderr)
 
+    perf_json = os.path.join(out_dir, 'perfetto.json')
     if a.perfetto:
         subprocess.run([
             sys.executable, os.path.join(HERE, 'sweet-trace.py'), local_swtr,
-            '--perfetto', os.path.join(out_dir, 'perfetto.json'), '--procs', a.procs,
+            '--perfetto', perf_json, '--procs', a.procs,
         ], capture_output=True, text=True, timeout=180)
 
     cpu_script = os.path.join(HERE, 'sweet-cpu.py')
@@ -258,8 +259,8 @@ def cmd_stop(a):
             f.write(rcpu.stdout + rcpu.stderr)
 
     bb_script = os.path.join(HERE, 'prof', 'bb-frame.py')
-    if os.path.exists(bb_script):
-        rbb = subprocess.run([sys.executable, bb_script, local_swtr], capture_output=True, text=True, timeout=120)
+    if os.path.exists(bb_script) and os.path.exists(perf_json):
+        rbb = subprocess.run([sys.executable, bb_script, perf_json], capture_output=True, text=True, timeout=120)
         with open(os.path.join(out_dir, 'bb-frame.txt'), 'w') as f:
             f.write(rbb.stdout + rbb.stderr)
 
