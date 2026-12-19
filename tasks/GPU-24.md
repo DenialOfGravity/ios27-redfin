@@ -3,34 +3,56 @@
 | | |
 |---|---|
 | State | todo |
-| Owner | unassigned |
+| Owner | GPU-24/antigravity |
 | Branch | `task/GPU-24` (worktree `~/wt27/GPU-24`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task GPU-24` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/GPU-24` in `xnu/src` |
+| Priority | tier 1 of 4 |
+| Value / complexity | 5/5 (fixes live PWR-02 CPU DVFS boost suppression causing 652/806 MHz big cores mid-swipe, validates pmap TLB-shootdown batching for SpringBoard's ~15% madvise overhead, eliminates five trace/benchmark blind spots, and captures real owner hand-swipe telemetry) / 4/5 |
+| Phone use | heavy (RAM-boot kernel via `pa27 cycle`, live DVFS/pmap A/B, bursty `realuse-bench.py`, and owner-driven interactive hand-swipe kdebug trace) |
+| Owner needed | yes (interactive start/stop real hand-swipe trace and hands-on smoothness confirmation) |
+| Depends on | GPU-23, PWR-02, PWR-01 |
+| Related | GPU-23, USR-08, DSP-18, PWR-02 |
+| Learnings | `perf`, `power`, `display`, `hmetal`, `tooling`, `stability` |
+| Visual check | no |
+| Kernel changes | commits on `task/GPU-24` in `xnu/src` (`osfmk/kern/sweet_clpc.c`, `osfmk/arm/pmap/pmap.c`, `bsd/kern/kern_sysctl.c`, `iokit/Kernel/arm/hid/SweetHID.cpp`, `iokit/Kernel/arm/SweetFramebuffer.cpp`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+After `GPU-23`, `PWR-02`, and `PWR-01` merged (`r27-159`), the owner still sees substantial UI stutter during homescreen swipes and reports that existing traces do not capture what they feel. Inspection of live `r27-159` telemetry (`netlog-20261219-230549.txt`) and kernel/tooling code uncovered:
+
+1. **Live CPU DVFS boost regression from `PWR-02` (`8ad525d`):** `PWR-02` enabled `flamecpufreq=2 sweetgov=4060` and raised `kern.sweet_clpc` default from `3` to `7` (`CLPC_FREQ`). In `bsd/dev/sweet_cpufreq.c`, `sweet_clpc_freq_active()` unconditionally disables both CPU touch boost (`1800 MHz / 200 ms`) and SwapEnd framehold (`65% / 300 ms`). Because iOS 27.3 CoreAnimation never calls `WORK_INTERVAL_OPERATION_NOTIFY` (`perf L32`), `SWEET CLPC` permanently reports `notify 0 frames 0 need 0 MHz`, and Gold/Prime drop to `652/806 MHz` mid-swipe at 50–64% load (`1v` 72–79%, `hid->submit p95` 60–119 ms).
+2. **Untested `pmap_clear_refmod_range_options` batching patch (`tasks/GPU-23-pmap-refmod-range.patch`):** `SpringBoard` spends ~15% of its main thread in `_posix_madvise(MADV_FREE_REUSABLE)` doing per-16KB 8-core synchronous TLB shootdowns (`perf L38`); the batching patch was saved untested when `GPU-23` closed.
+3. **Five trace & benchmark blind spots hiding real homescreen swipe stutter:**
+   - **BS1 — Active gaps ≥ 100 ms dropped into `pauses`:** `SweetFramebuffer.cpp` excludes all latch gaps `>= 100 ms` from `1v/2v/3v/4+v`/`p95`/`max` even while a finger is down, and `sweet-trace.py` drops `dn > 30` gaps as idle.
+   - **BS2 — Heavy `2v` (45 Hz) judder hidden by `hitch3+`:** active swipes hit 20–65% `2v` frames with alternating `1v↔2v` cadence flips while `hitch3+` looks low (1.8–4.9%).
+   - **BS3 — Latches measured instead of `SpringBoard`/app content updates:** `backboardd` can latch at 90 Hz while `SpringBoard` misses commits (duplicate/stale latches or coalesced commits during active drag).
+   - **BS4 — Continuous synthetic drags mask bursty human flicks & lift-off deceleration:** `realuse-bench.py` runs 12 s continuous triangle drags on warmed clocks, hiding cold-from-idle flick DVFS/GPU ramp penalties and spring deceleration.
+   - **BS5 — Single-slot `SWEET TOUCH` decimation + CA phase drift + no interactive start/stop hand-swipe trace:** `sweet_tt` has only 1 in-flight slot (dropping ~80% of 180 Hz drag samples), CA-to-VSYNC phase drift isn't summarized, and `pa27 trace` requires a fixed duration and holds a blocking flow instead of interactive start/stop recording.
 
 ## Goal
 
+1. Restore CPU touch boost and SwapEnd framehold (`kern.sweet_clpc=3` default + guard `sweet_clpc_freq_active()` on real CLPC notifications) without regressing idle cooling.
+2. Boot, stability-test, and A/B-benchmark `tasks/GPU-23-pmap-refmod-range.patch` (`kern.sweet_pmap_refmod_range`).
+3. Close all five trace/benchmark blind spots across kernel telemetry (`SweetHID.cpp`, `SweetFramebuffer.cpp`) and host analysis tools (`sweet-trace.py`, `realuse-bench.py`).
+4. Ship an interactive start/stop real hand-swipe trace workflow (`tools/agent/hand-trace.py` + `pa27 handtrace start|stop`) and capture + analyze a live owner hand-swipe trace.
+
 ## Steps
 
-1. 
+1. Restore CPU touch boost & SwapEnd framehold (`sweet_clpc.c`, `state/redfin.toml`) and apply `tasks/GPU-23-pmap-refmod-range.patch` (`pmap.c`, `kern_sysctl.c`) on `task/GPU-24`.
+2. Implement kernel telemetry upgrades (`SweetHID.cpp` finger-down state, `SweetFramebuffer.cpp` active `stalls>=100ms` + `judder` cadence flips + 8-slot `sweet_tt` touch ring).
+3. Implement host blind-spot fixes in `tools/agent/sweet-trace.py` (active stalls ≥100 ms, `2v%`/`late>=2v%`/`judder`, app-commit vs latch cadence + stale-latch & coalesced-commit detection, CA phase-drift summary) and `tools/agent/realuse-bench.py` (`home-flicks` bursty flick-pause-flick case, `stalls>=100ms`/`2v%`/`judder`, and `DVFS_LOW` big-core frequency reporting).
+4. Add interactive `tools/agent/hand-trace.py` + `pa27 handtrace start|stop|status` workflow.
+5. Build, RAM-boot via `pa27 cycle`, verify stability (0 panics/CRASHes), verify CPU touch boost & idle temps, same-boot A/B test `kern.sweet_pmap_refmod_range` (0 vs 1), and run `realuse-bench.py` (including `home-flicks`).
+6. Notify owner that real hand-swipe trace is ready, record owner's start/stop homescreen swipe session, analyze the root causes of any remaining stutter, and iterate or close out cleanly.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- **verified (driver):** `kern.sweet_clpc=3` active by default, `SWEET GOV: 5s` confirms touch boost & SwapEnd framehold fire during swipes while idle settles back to 300/652/806 MHz; `kern.sweet_pmap_refmod_range=1` RAM-boots cleanly with 0 panics/faults and same-boot A/B results recorded; `SWEET SCANOUT` reports `stalls>=100ms` and `judder`, and 8-slot `SWEET TOUCH` captures drag samples without single-slot decimation; `tools/xnu-diff-audit.py --check` and `pa27 merge-check GPU-24` pass.
+- **verified (userland):** All 5 blind spots verified on live traces (`sweet-trace.py`, `realuse-bench.py --cases home-flicks,home-full,home-today`, and `pa27 handtrace start|stop`); real owner hand-swipe trace captured and analyzed.
+- **human-verified:** Owner confirms real hand-swipe trace captures their felt stutter and confirms smoothness after fixes.
 
 ## Stop and report if
 
-## Result log
+- `pmap_clear_refmod_range_options` causes any kernel panic, data corruption, or APFS/VM fault (revert or disable `kern.sweet_pmap_refmod_range` immediately and record learning).
+- Restoring `kern.sweet_clpc=3` breaks idle cooling (`>50 °C` settled idle).
 
+## Result log
