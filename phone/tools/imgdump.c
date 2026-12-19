@@ -18,6 +18,7 @@
  * they are the same in every process and boot.
  */
 #include <dlfcn.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
@@ -44,20 +45,37 @@ slide(void)
 {
 	const void *(*range)(size_t *) = (const void *(*)(size_t *))dlsym(RTLD_DEFAULT, "_dyld_get_shared_cache_range");
 	size_t length = 0;
+	const void *base = range ? range(&length) : NULL;
 
-	return range ? (uintptr_t)range(&length) - CACHE_BASE : 0;
+	return (base != NULL && (uintptr_t)base >= CACHE_BASE) ? (uintptr_t)base - CACHE_BASE : 0;
 }
 
 static int
 write_out(const char *path, const void *p, size_t n)
 {
 	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-
-	if (fd < 0 || write(fd, p, n) != (ssize_t)n) {
+	if (fd < 0) {
 		perror(path);
 		return 1;
 	}
-	close(fd);
+	const uint8_t *cur = (const uint8_t *)p;
+	size_t rem = n;
+	while (rem > 0) {
+		ssize_t w = write(fd, cur, rem);
+		if (w < 0) {
+			if (errno == EINTR)
+				continue;
+			perror(path);
+			close(fd);
+			return 1;
+		}
+		cur += w;
+		rem -= (size_t)w;
+	}
+	if (close(fd) != 0) {
+		perror(path);
+		return 1;
+	}
 	return 0;
 }
 
@@ -239,8 +257,13 @@ main(int argc, char **argv)
 						while (b > p && b[-1] != 0) {
 							b--;
 						}
-						printf("%s %s: %#lx \"%.120s\"\n", _dyld_get_image_name(i), sect[k].sectname, (uintptr_t)b - s, b);
-						q = b + strlen(b);
+						size_t slen = strnlen(b, (size_t)(end - b));
+						int plen = slen > 120 ? 120 : (int)slen;
+						printf("%s %s: %#lx \"%.*s\"\n", _dyld_get_image_name(i), sect[k].sectname, (uintptr_t)b - s, plen, b);
+						q = b + slen;
+						if (q >= end) {
+							break;
+						}
 					}
 				}
 			}

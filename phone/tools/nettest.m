@@ -13,7 +13,16 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		const char *host = argc > 1 ? argv[1] : "apple.com";
-		NSString *url = argc > 2 ? @(argv[2]) : @"https://www.apple.com/library/test/success.html";
+		NSString *url = argc > 2 ? [NSString stringWithUTF8String:argv[2]] : @"https://www.apple.com/library/test/success.html";
+		if (!url) {
+			fprintf(stderr, "nettest: invalid UTF-8 URL\n");
+			return 2;
+		}
+		NSURL *nsurl = [NSURL URLWithString:url];
+		if (!nsurl) {
+			fprintf(stderr, "nettest: invalid URL '%s'\n", argv[2]);
+			return 2;
+		}
 		setvbuf(stdout, NULL, _IONBF, 0);
 
 		struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_STREAM }, *res = NULL;
@@ -26,33 +35,39 @@ int main(int argc, char **argv)
 			inet_ntop(AF_INET, &((struct sockaddr_in *)res->ai_addr)->sin_addr, a, sizeof(a));
 			printf("dns %s: %s (%.0f ms)\n", host, a, -t0.timeIntervalSinceNow * 1000);
 			int s = socket(AF_INET, SOCK_STREAM, 0);
-			struct timeval tv = { 5, 0 };
-			setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-			t0 = [NSDate date];
-			int c = connect(s, res->ai_addr, res->ai_addrlen);
-			printf("tcp %s:80: %s (%.0f ms)\n", a, c ? strerror(errno) : "connected", -t0.timeIntervalSinceNow * 1000);
-			close(s);
+			if (s < 0) {
+				printf("tcp %s:80: socket: %s\n", a, strerror(errno));
+			} else {
+				struct timeval tv = { 5, 0 };
+				setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+				t0 = [NSDate date];
+				int c = connect(s, res->ai_addr, res->ai_addrlen);
+				printf("tcp %s:80: %s (%.0f ms)\n", a, c ? strerror(errno) : "connected", -t0.timeIntervalSinceNow * 1000);
+				close(s);
+			}
 			freeaddrinfo(res);
 		}
 
-		__block BOOL done = NO;
+		dispatch_semaphore_t sem = dispatch_semaphore_create(0);
 		t0 = [NSDate date];
 		NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
 		cfg.timeoutIntervalForRequest = 15;
-		[[[NSURLSession sessionWithConfiguration:cfg] dataTaskWithURL:[NSURL URLWithString:url]
+		NSURLSession *sess = [NSURLSession sessionWithConfiguration:cfg];
+		[[sess dataTaskWithURL:nsurl
 				completionHandler:^(NSData *d, NSURLResponse *r, NSError *err) {
 			if (err)
 				printf("https: %s\n", err.description.UTF8String);
-			else
-				printf("https: HTTP %ld, %lu bytes (%.0f ms): %.80s\n", (long)((NSHTTPURLResponse *)r).statusCode,
+			else {
+				long code = [r isKindOfClass:[NSHTTPURLResponse class]] ? (long)((NSHTTPURLResponse *)r).statusCode : -1;
+				printf("https: HTTP %ld, %lu bytes (%.0f ms): %.80s\n", code,
 				       (unsigned long)d.length, -t0.timeIntervalSinceNow * 1000,
 				       [[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] UTF8String] ?: "");
-			done = YES;
+			}
+			dispatch_semaphore_signal(sem);
 		}] resume];
-		for (int i = 0; i < 200 && !done; i++)
-			[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
-		if (!done)
+		if (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) != 0)
 			printf("https: no answer in 20 s\n");
+		[sess invalidateAndCancel];
 	}
 	return 0;
 }

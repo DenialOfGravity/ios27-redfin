@@ -32,9 +32,20 @@ int main(int argc, char **argv)
 		}
 		dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices", RTLD_NOW);
 		NSString *bid = [NSString stringWithUTF8String:argv[1]];
+		if (!bid) {
+			fprintf(stderr, "openapp: invalid UTF-8 bundle id\n");
+			return 2;
+		}
 		NSMutableDictionary *opts = [@{ @"__UnlockDevice": @YES, @"__ActivateSuspended": @NO } mutableCopy];
-		if (argc > 2)
-			opts[@"__PayloadURL"] = [NSURL URLWithString:[NSString stringWithUTF8String:argv[2]]];
+		if (argc > 2) {
+			NSString *urlStr = [NSString stringWithUTF8String:argv[2]];
+			NSURL *u = urlStr ? [NSURL URLWithString:urlStr] : nil;
+			if (!u) {
+				fprintf(stderr, "openapp: invalid URL '%s'\n", argv[2]);
+				return 2;
+			}
+			opts[@"__PayloadURL"] = u;
+		}
 		dispatch_semaphore_t done = dispatch_semaphore_create(0);
 		__block int rc = 1;
 
@@ -52,7 +63,13 @@ int main(int argc, char **argv)
 					dispatch_semaphore_signal(done);
 				}];
 		} else {
-			[[NSClassFromString(@"FBSSystemService") sharedService] openApplication:bid options:opts
+			Class sys = NSClassFromString(@"FBSSystemService");
+			id shared = sys ? [sys sharedService] : nil;
+			if (!shared) {
+				fprintf(stderr, "openapp: neither FBSOpenApplicationService nor FBSSystemService available\n");
+				return 1;
+			}
+			[shared openApplication:bid options:opts
 				withResult:^(NSError *error) {
 					printf("open %s (FBSSystemService): %s\n", argv[1],
 					       error ? error.description.UTF8String : "ok");

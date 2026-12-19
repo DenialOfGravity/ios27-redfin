@@ -222,13 +222,20 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--sample-ms") && i + 1 < argc) {
             sample_ms = atoi(argv[++i]);
+            if (sample_ms < 0) sample_ms = 0;
+            if (sample_ms > 60000) sample_ms = 60000;
         } else if (!strcmp(argv[i], "--wait-idle")) {
             wait_idle_ms = 2000;
             if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
                 wait_idle_ms = atoi(argv[++i]);
+                if (wait_idle_ms > 600000) wait_idle_ms = 600000;
             }
         } else if (!strcmp(argv[i], "--find") && i + 1 < argc) {
             find_query = [NSString stringWithUTF8String:argv[++i]];
+            if (!find_query) {
+                fprintf(stderr, "uiprobe: invalid UTF-8 for --find\n");
+                return 2;
+            }
         } else if (!strcmp(argv[i], "--index") && i + 1 < argc) {
             pick_index = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--coords")) {

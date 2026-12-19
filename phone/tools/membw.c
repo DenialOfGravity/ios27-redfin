@@ -3,12 +3,24 @@
  * clock sits (RPMh BCM MC0/SH0 votes).
  *   membw [THREADS] [MB]     default 8 threads, 32 MB each; best of 6 rounds, all threads at once
  */
+#include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <mach/mach_time.h>
+
+static int parse_range(const char *s, long lo, long hi, long *out)
+{
+	char *e = NULL;
+	errno = 0;
+	long v = strtol(s, &e, 10);
+	if (errno != 0 || e == s || *e != 0 || v < lo || v > hi)
+		return -1;
+	*out = v;
+	return 0;
+}
 
 static size_t n;
 static volatile uint64_t sink;
@@ -36,9 +48,9 @@ static void *worker(void *arg)
 		__asm__ volatile("" ::: "memory");
 		double t2 = now_s();
 		sink += s + j->b[r];
-		if (r && (double)n / (t1 - t0) > j->rd)
+		if (r && t1 > t0 && (double)n / (t1 - t0) > j->rd)
 			j->rd = (double)n / (t1 - t0);
-		if (r && 2.0 * n / (t2 - t1) > j->cp)
+		if (r && t2 > t1 && 2.0 * n / (t2 - t1) > j->cp)
 			j->cp = 2.0 * n / (t2 - t1);
 	}
 	return NULL;
@@ -46,27 +58,60 @@ static void *worker(void *arg)
 
 int main(int argc, char **argv)
 {
-	int threads = argc > 1 ? atoi(argv[1]) : 8;
-	n = (size_t)(argc > 2 ? atoi(argv[2]) : 32) << 20;
+	long threads_l = 8, mb_l = 32;
+	if (argc > 1 && parse_range(argv[1], 1, 64, &threads_l) < 0) {
+		fprintf(stderr, "membw: THREADS must be 1..64\n");
+		return 2;
+	}
+	if (argc > 2 && parse_range(argv[2], 1, 4096, &mb_l) < 0) {
+		fprintf(stderr, "membw: MB must be 1..4096\n");
+		return 2;
+	}
+	int threads = (int)threads_l;
+	n = (size_t)mb_l << 20;
 	pthread_t t[64];
 	struct job j[64];
+	memset(j, 0, sizeof(j));
 	for (int i = 0; i < threads; i++) {
 		j[i].a = malloc(n);
 		j[i].b = malloc(n);
+		if (j[i].a == NULL || j[i].b == NULL) {
+			fprintf(stderr, "membw: malloc(%zu) failed for thread %d\n", n, i);
+			for (int k = 0; k <= i; k++) {
+				free(j[k].a);
+				free(j[k].b);
+			}
+			return 1;
+		}
 		memset(j[i].a, i + 1, n);
 		memset(j[i].b, 0, n);
 		j[i].rd = j[i].cp = 0;
 	}
 	double t0 = now_s();
-	for (int i = 0; i < threads; i++)
-		pthread_create(&t[i], NULL, worker, &j[i]);
+	int started = 0;
+	for (int i = 0; i < threads; i++) {
+		if (pthread_create(&t[i], NULL, worker, &j[i]) != 0) {
+			perror("membw: pthread_create");
+			for (int k = 0; k < started; k++)
+				pthread_join(t[k], NULL);
+			for (int k = 0; k < threads; k++) {
+				free(j[k].a);
+				free(j[k].b);
+			}
+			return 1;
+		}
+		started++;
+	}
 	double rd = 0, cp = 0;
 	for (int i = 0; i < threads; i++) {
 		pthread_join(t[i], NULL);
 		rd += j[i].rd;
 		cp += j[i].cp;
+		free(j[i].a);
+		free(j[i].b);
 	}
-	double total = 6.0 * threads * 3.0 * n / (now_s() - t0) / 1e9;
+	double dt = now_s() - t0;
+	double total = dt > 0 ? 6.0 * threads * 3.0 * n / dt / 1e9 : 0.0;
 	printf("membw: %d threads x %zu MB: read %.2f GB/s, memcpy %.2f GB/s (sum of per-thread bests), overall %.2f GB/s\n",
 	       threads, n >> 20, rd / 1e9, cp / 1e9, total);
 	return 0;

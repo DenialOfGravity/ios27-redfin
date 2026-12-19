@@ -18,7 +18,11 @@
 
 static NSString *fourcc(FourCharCode c)
 {
-	return [NSString stringWithFormat:@"%c%c%c%c", (char)(c >> 24), (char)(c >> 16), (char)(c >> 8), (char)c];
+	char s[5] = { (char)(c >> 24), (char)(c >> 16), (char)(c >> 8), (char)c, 0 };
+	for (int i = 0; i < 4; i++)
+		if ((unsigned char)s[i] < 0x20 || (unsigned char)s[i] >= 0x7f)
+			s[i] = '?';
+	return [NSString stringWithUTF8String:s];
 }
 
 int main(int argc, char **argv)
@@ -28,8 +32,20 @@ int main(int argc, char **argv)
 			fprintf(stderr, "usage: avplay FILE|URL [SECONDS]\n");
 			return 2;
 		}
-		double secs = argc > 2 ? atof(argv[2]) : 10;
+		double secs = 10.0;
+		if (argc > 2) {
+			char *end = NULL;
+			secs = strtod(argv[2], &end);
+			if (end == argv[2] || *end != 0 || !isfinite(secs) || secs <= 0.0 || secs > 86400.0) {
+				fprintf(stderr, "avplay: invalid SECONDS '%s'\n", argv[2]);
+				return 2;
+			}
+		}
 		NSString *a = [NSString stringWithUTF8String:argv[1]];
+		if (!a) {
+			fprintf(stderr, "avplay: invalid UTF-8 path/URL\n");
+			return 2;
+		}
 		NSURL *url = [a hasPrefix:@"http"] ? [NSURL URLWithString:a] : [NSURL fileURLWithPath:a];
 		AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
 		NSArray *vt = [asset tracksWithMediaType:AVMediaTypeVideo];

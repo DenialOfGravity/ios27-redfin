@@ -67,11 +67,12 @@ static void boottime(void)
 static void print_oid(const char *name, int *oid, size_t n)
 {
 	int fq[2 + CTL_MAXNAME] = { 0, 4 };
-	unsigned char fmt[256];
+	unsigned char fmt[256] = { 0 };
 	size_t fl = sizeof(fmt);
 	unsigned kind = 0;
 	memcpy(fq + 2, oid, n * sizeof(int));
-	if (sysctl(fq, (u_int)(n + 2), fmt, &fl, NULL, 0) == 0 && fl >= sizeof(unsigned))
+	int got_fmt = (sysctl(fq, (u_int)(n + 2), fmt, &fl, NULL, 0) == 0 && fl >= sizeof(unsigned));
+	if (got_fmt)
 		memcpy(&kind, fmt, sizeof(kind));
 	kind &= 0xf;	/* CTLTYPE */
 	if (kind == 1)	/* CTLTYPE_NODE */
@@ -81,6 +82,8 @@ static void print_oid(const char *name, int *oid, size_t n)
 		printf("E\t%s: %s\n", name, strerror(errno));
 		return;
 	}
+	if (l > SIZE_MAX - 65)
+		return;
 	l += 64;
 	unsigned char *buf = malloc(l + 1);
 	if (!buf)
@@ -98,7 +101,7 @@ static void print_oid(const char *name, int *oid, size_t n)
 	} else if (kind == 2 && l == 4) {	/* int */
 		int v;
 		memcpy(&v, buf, 4);
-		if (f[0] == 'I' && f[1] == 'U')
+		if (got_fmt && fl >= sizeof(unsigned) + 2 && f[0] == 'I' && f[1] == 'U')
 			printf("S\t%s\t%u\n", name, (unsigned)v);
 		else
 			printf("S\t%s\t%d\n", name, v);
@@ -120,11 +123,13 @@ static int sysctls(const char *prefix)
 	/* start at the node of the prefix's first component ("kern" -> {1}) */
 	int cur[CTL_MAXNAME];
 	size_t cn = CTL_MAXNAME;
-	char top[64];
-	snprintf(top, sizeof(top), "%s", prefix);
-	char *dot = strchr(top, '.');
-	if (dot)
-		*dot = 0;
+	char top[256];
+	const char *dot = strchr(prefix, '.');
+	size_t tlen = dot ? (size_t)(dot - prefix) : strlen(prefix);
+	if (tlen == 0 || tlen >= sizeof(top))
+		return printf("E\tsysctl prefix too long: %s\n", prefix), 1;
+	memcpy(top, prefix, tlen);
+	top[tlen] = 0;
 	if (sysctlnametomib(top, cur, &cn) != 0)
 		return printf("E\tsysctl %s: %s\n", top, strerror(errno)), 1;
 	int found = 0;
@@ -161,6 +166,8 @@ static struct kinfo_proc *procs(int *n)
 	size_t len = 0;
 	if (sysctl(mib, 3, NULL, &len, NULL, 0) < 0)
 		return NULL;
+	if (len > SIZE_MAX - len / 4)
+		return NULL;
 	len += len / 4;
 	struct kinfo_proc *p = malloc(len);
 	if (!p || sysctl(mib, 3, p, &len, NULL, 0) < 0)
@@ -179,6 +186,8 @@ static void maps(struct kinfo_proc *p, int n, const char *names)
 	for (int i = 0; i < n; i++) {
 		const char *c = p[i].kp_proc.p_comm;
 		size_t cl = strlen(c);
+		if (cl == 0)
+			continue;
 		const char *s = names;
 		int want = 0;
 		while ((s = strstr(s, c)) != NULL) {

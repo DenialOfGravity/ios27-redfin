@@ -25,12 +25,19 @@ main(int argc, char **argv)
 	}
 	for (int i = 1; i < argc; i++) {
 		CFStringRef k = CFStringCreateWithCString(NULL, argv[i], kCFStringEncodingUTF8);
+		if (!k) {
+			fprintf(stderr, "mgask: invalid UTF-8 key\n");
+			return 2;
+		}
 		CFTypeRef v = ask(k, NULL);
 		char buf[4096] = "(null)";
 		if (v) {
 			CFStringRef d = CFCopyDescription(v);
-			CFStringGetCString(d, buf, sizeof(buf), kCFStringEncodingUTF8);
-			CFRelease(d);
+			if (d) {
+				if (!CFStringGetCString(d, buf, sizeof(buf), kCFStringEncodingUTF8))
+					snprintf(buf, sizeof(buf), "(unprintable)");
+				CFRelease(d);
+			}
 			CFRelease(v);
 		}
 		printf("%s = %s\n", argv[i], buf);

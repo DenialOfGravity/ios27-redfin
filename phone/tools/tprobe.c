@@ -133,8 +133,10 @@ static int find_pid(const char *arg)
 		return -1;
 	len += 64 * sizeof(struct kinfo_proc);
 	struct kinfo_proc *kp = malloc(len);
-	if (!kp || sysctl(mib, 3, kp, &len, NULL, 0) != 0)
+	if (!kp || sysctl(mib, 3, kp, &len, NULL, 0) != 0) {
+		free(kp);
 		return -1;
+	}
 	int pid = -1;
 	for (size_t i = 0; i < len / sizeof(*kp); i++)
 		if (strncmp(kp[i].kp_proc.p_comm, arg, MAXCOMLEN) == 0) {
@@ -155,8 +157,10 @@ static int threads(const char *arg)
 	}
 	thread_act_array_t th;
 	mach_msg_type_number_t n;
-	if (task_threads(task, &th, &n) != KERN_SUCCESS)
+	if (task_threads(task, &th, &n) != KERN_SUCCESS) {
+		mach_port_deallocate(mach_task_self(), task);
 		return 1;
+	}
 	printf("%s pid %d: %u threads\n", arg, pid, n);
 	printf("  #  policy base cur max  RT(period/comp/constr us, preempt)  cpu%%  name\n");
 	for (unsigned i = 0; i < n; i++) {
@@ -165,21 +169,23 @@ static int threads(const char *arg)
 		thread_extended_info_data_t ei;
 		mach_msg_type_number_t ce = THREAD_EXTENDED_INFO_COUNT;
 		memset(&ei, 0, sizeof(ei));
-		if (thread_info(th[i], THREAD_BASIC_INFO, (thread_info_t)&bi, &c) != KERN_SUCCESS)
-			continue;
-		thread_info(th[i], THREAD_EXTENDED_INFO, (thread_info_t)&ei, &ce);
-		thread_time_constraint_policy_data_t tc;
-		mach_msg_type_number_t ct = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
-		boolean_t def = FALSE;
-		char rt[64] = "-";
-		if (thread_policy_get(th[i], THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&tc, &ct, &def) == KERN_SUCCESS &&
-		    !def)
-			snprintf(rt, sizeof(rt), "%.0f/%.0f/%.0f %u", abs_ns(tc.period) / 1e3, abs_ns(tc.computation) / 1e3,
-			    abs_ns(tc.constraint) / 1e3, tc.preemptible);
-		printf("  %-2u %6d %4d %3d %3d  %-34s %5.1f  %s\n", i, ei.pth_policy ? ei.pth_policy : bi.policy,
-		    ei.pth_priority, ei.pth_curpri, ei.pth_maxpriority, rt, bi.cpu_usage / 10.0, ei.pth_name);
+		if (thread_info(th[i], THREAD_BASIC_INFO, (thread_info_t)&bi, &c) == KERN_SUCCESS) {
+			thread_info(th[i], THREAD_EXTENDED_INFO, (thread_info_t)&ei, &ce);
+			thread_time_constraint_policy_data_t tc;
+			mach_msg_type_number_t ct = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
+			boolean_t def = FALSE;
+			char rt[64] = "-";
+			if (thread_policy_get(th[i], THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&tc, &ct, &def) == KERN_SUCCESS &&
+			    !def)
+				snprintf(rt, sizeof(rt), "%.0f/%.0f/%.0f %u", abs_ns(tc.period) / 1e3, abs_ns(tc.computation) / 1e3,
+				    abs_ns(tc.constraint) / 1e3, tc.preemptible);
+			printf("  %-2u %6d %4d %3d %3d  %-34s %5.1f  %s\n", i, ei.pth_policy ? ei.pth_policy : bi.policy,
+			    ei.pth_priority, ei.pth_curpri, ei.pth_maxpriority, rt, bi.cpu_usage / 10.0, ei.pth_name);
+		}
 		mach_port_deallocate(mach_task_self(), th[i]);
 	}
+	vm_deallocate(mach_task_self(), (vm_address_t)th, n * sizeof(th[0]));
+	mach_port_deallocate(mach_task_self(), task);
 	return 0;
 }
 
@@ -252,7 +258,10 @@ int main(int argc, char **argv)
 
 	waits("plain");
 	pthread_t t;
-	pthread_create(&t, NULL, rt, NULL);
+	if (pthread_create(&t, NULL, rt, NULL) != 0) {
+		perror("tprobe: pthread_create");
+		return 1;
+	}
 	pthread_join(t, NULL);
 	return 0;
 }

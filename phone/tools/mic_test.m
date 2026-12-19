@@ -65,8 +65,9 @@ input(__unused void *ctx, AudioQueueRef q, AudioQueueBufferRef b, __unused const
 	const int16_t *s = b->mAudioData;
 
 	st.callbacks++;
-	if (packets > 0) {
-		fwrite(s, 2, packets, st.file);
+	if (packets > 0 && st.file != NULL) {
+		if (fwrite(s, 2, packets, st.file) != packets)
+			fprintf(stderr, "mic_test: short write to wav\n");
 	}
 	for (UInt32 i = 0; i < packets; i++) {
 		int v = s[i] < 0 ? -s[i] : s[i];
@@ -91,16 +92,19 @@ input(__unused void *ctx, AudioQueueRef q, AudioQueueBufferRef b, __unused const
 	AudioQueueEnqueueBuffer(q, b, 0, NULL);
 }
 
-static void
+static int
 wav_header(FILE *f, uint32_t bytes)
 {
 	uint32_t h[11] = { 0x46464952, 36 + bytes, 0x45564157, 0x20746d66, 16, 0x00010001, RATE, RATE * 2, 0x00100002, 0x61746164, bytes };
 
-	fwrite(h, 4, 11, f);   /* RIFF WAVE fmt  PCM mono 48000 16-bit data (little endian) */
+	return fwrite(h, 4, 11, f) == 11 ? 0 : -1;   /* RIFF WAVE fmt  PCM mono 48000 16-bit data (little endian) */
 }
 
 #define CHECK(call) do { OSStatus e_ = (call); if (e_ != noErr) { char b_[32]; \
-	printf("mic_test: %s failed: OSStatus %s\n", #call, fourcc(e_, b_)); return 2; } } while (0)
+	printf("mic_test: %s failed: OSStatus %s\n", #call, fourcc(e_, b_)); \
+	if (q) AudioQueueDispose(q, true); \
+	if (st.file) { fclose(st.file); st.file = NULL; unlink(path); } \
+	return 2; } } while (0)
 
 int
 main(int argc, char **argv)
@@ -139,7 +143,7 @@ main(int argc, char **argv)
 
 		AudioStreamBasicDescription fmt = { RATE, kAudioFormatLinearPCM,
 			kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked, 2, 1, 2, 1, 16, 0 };
-		AudioQueueRef q;
+		AudioQueueRef q = NULL;
 		AudioQueueBufferRef bufs[BUFFERS];
 
 		st.file = fopen(path, "wb");
@@ -147,7 +151,13 @@ main(int argc, char **argv)
 			perror(path);
 			return 3;
 		}
-		wav_header(st.file, 0);
+		if (wav_header(st.file, 0) != 0) {
+			perror(path);
+			fclose(st.file);
+			st.file = NULL;
+			unlink(path);
+			return 3;
+		}
 		CHECK(AudioQueueNewInput(&fmt, input, NULL, NULL, NULL, 0, &q));
 		for (int i = 0; i < BUFFERS; i++) {
 			CHECK(AudioQueueAllocateBuffer(q, BUFFER_FRAMES * 2, &bufs[i]));
@@ -184,9 +194,14 @@ main(int argc, char **argv)
 			printf("mic_test: NO SAMPLES arrived (%d callbacks): check the kernel (mic=1, sndgpio=1, adsp=1), "
 			       "RedwoodAudio.driver and the TCC permission above\n", st.callbacks);
 		}
-		fseek(st.file, 0, SEEK_SET);
-		wav_header(st.file, (uint32_t)(total * 2));
-		fclose(st.file);
+		int write_err = (fseek(st.file, 0, SEEK_SET) != 0 || wav_header(st.file, (uint32_t)(total * 2)) != 0);
+		if (fclose(st.file) != 0)
+			write_err = 1;
+		st.file = NULL;
+		if (write_err) {
+			fprintf(stderr, "mic_test: failed writing wav header to %s\n", path);
+			return 3;
+		}
 		printf("mic_test: %llu frames (%.2f s) in %d callbacks\n", (unsigned long long)total, total / (double)RATE, st.callbacks);
 		report("total:   ", st.sum, total, st.peak);
 		if (total > 0 && st.peak == 0) {

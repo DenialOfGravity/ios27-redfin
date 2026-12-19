@@ -8,6 +8,8 @@
  * Signed with com.apple.migrationpluginwrapper's entitlements.
  */
 #import <Foundation/Foundation.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <dlfcn.h>
@@ -32,13 +34,23 @@
 int main(int argc, char **argv)
 {
 	@autoreleasepool {
-		if (getenv("LSREG_UID")) {	/* e.g. 501 = mobile, whose database SpringBoard uses */
-			setgid(atoi(getenv("LSREG_UID")));
-			setuid(atoi(getenv("LSREG_UID")));
+		const char *uid_env = getenv("LSREG_UID");
+		if (uid_env) {	/* e.g. 501 = mobile, whose database SpringBoard uses */
+			char *end = NULL;
+			errno = 0;
+			long uid = strtol(uid_env, &end, 10);
+			if (errno != 0 || end == uid_env || *end != 0 || uid < 0 || uid > INT_MAX) {
+				fprintf(stderr, "lsreg: invalid LSREG_UID '%s'\n", uid_env);
+				return 2;
+			}
+			if (setgid((gid_t)uid) != 0 || setuid((uid_t)uid) != 0) {
+				perror("lsreg: setgid/setuid");
+				return 1;
+			}
 		}
 		LSApplicationWorkspace *ws = [NSClassFromString(@"LSApplicationWorkspace") defaultWorkspace];
 		if (argc < 2) {
-			fprintf(stderr, "usage: lsreg [-u] APP... | -r | -l\n");
+			fprintf(stderr, "usage: lsreg [-u] APP... | -p APPEX... | -r | -l\n");
 			return 2;
 		}
 		if (!strcmp(argv[1], "-r")) {
@@ -55,26 +67,27 @@ int main(int argc, char **argv)
 		if (!strcmp(argv[1], "-p")) {
 			int bad = 0;
 			for (int i = 2; i < argc; i++) {
-				/* what -registerPlugin: does, keeping the status it throws away */
-				NSURL *u = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[i]]];
-				/* not exported: -registerPlugin: calls it with bl at +0x28, target = start + 0x334 (20H392) */
-				IMP imp = [ws methodForSelector:@selector(registerPlugin:)];
-				printf("registerPlugin: at %p\n", (void *)imp);
-				if (!imp)
-					return 1;
-				uint32_t bl = *(uint32_t *)((char *)imp + 0x28);
-				int (*reg)(NSURL *, NSDictionary *) = (bl >> 26) == 0x25 ?
-					(void *)((char *)imp + 0x28 + ((int32_t)(bl << 6) >> 4)) : NULL;
-				int st = reg ? reg(u, nil) : -1;
-				printf("register plugin %s -> %d\n", argv[i], st);
-				bad += st != 0;
+				NSString *path = [NSString stringWithUTF8String:argv[i]];
+				if (!path) {
+					fprintf(stderr, "lsreg: invalid UTF-8 path\n");
+					return 2;
+				}
+				NSURL *u = [NSURL fileURLWithPath:path];
+				BOOL ok = [ws registerPlugin:u];
+				printf("register plugin %s -> %d\n", argv[i], ok);
+				bad += !ok;
 			}
 			return bad != 0;
 		}
 		BOOL un = !strcmp(argv[1], "-u");
 		int bad = 0;
 		for (int i = un ? 2 : 1; i < argc; i++) {
-			NSURL *u = [NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[i]]];
+			NSString *path = [NSString stringWithUTF8String:argv[i]];
+			if (!path) {
+				fprintf(stderr, "lsreg: invalid UTF-8 path\n");
+				return 2;
+			}
+			NSURL *u = [NSURL fileURLWithPath:path];
 			BOOL ok = un ? [ws unregisterApplication:u] : [ws registerApplication:u];
 			printf("%s %s -> %d\n", un ? "unregister" : "register", argv[i], ok);
 			bad += !ok;
