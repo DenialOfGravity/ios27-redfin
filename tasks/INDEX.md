@@ -3,7 +3,13 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## todo (6)
+## doing (1)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
+| [GPU-22](GPU-22.md) | 90 Hz UI frame-to-frame consistency: zero >3v late frames and 50% late-frame reduction vs GPU-18 | GPU-22/gemini | tier 1 of 4 | 5/5 (closes the remaining 90 Hz frame-time consistency gaps after GPU-18: heavy Control Center blur/glass frames, MercuryPosterExtension GPU contention, backboardd/render-server little-core placement, and residual 30/15 Hz CA ticks) / 4/5 | heavy (`pa27 trace --swipe round`, `transition-bench.py` A/B, `pa27 framecap`, `tsample`, kernel & HakiosMetal builds) | no (hands-on feel check optional once both targets are met) | GPU-18 (done) |
+
+## todo (5)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -12,7 +18,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [USR-08](USR-08.md) | Deep analysis of SpringBoard stalls, hangs, CPU/GPU/I/O overhead, and IPC blockers | unassigned | tier 2 of 4 | 5/5 (SpringBoard is now the dominant remaining source of freezes, 60 s Control Center hangs, `app_rate` hitches, background I/O/CPU churn, and 50 ms GPU spikes across multiple subsystems) / 4/5 | heavy (`tsample` + `ipsw dyld a2s`, `/var/local/bin/oslog`, `pa27 trace --pace`, `sweet-cpu.py`, `hm-passes.py --proc SpringBoard`, Control Center / NC / Home / App-switcher repros) | yes (repro confirmation for Control Center 60 s freeze & hands-on smoothness/responsiveness check) | DSP-06, DSP-07 |
 | [DSP-18](DSP-18.md) | Per-frame timestamps to CoreAnimation: bring back frame info (Presentation_time) once it helps pacing | unassigned | tier 3 of 4 | 3/5 (CoreAnimation's frame clock phase-locked to the panel instead of free-running on the published rate; could cut 2v/3v hitches if CA's pacing stops penalising it) / 3/5 (mostly reverse engineering CA's response, then live A/B; no new kernel plumbing) | heavy (`transition-bench.py` A/B, `pa27 trace --swipe round`) | no (a hands-on feel check before turning sends on by default) | DSP-08 (done: IRQ vsync tick default on; frame-info plumbing merged in main 6fa93b8) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
-| [GPU-22](GPU-22.md) | 90 Hz UI frame-to-frame consistency: zero >3v late frames and 50% late-frame reduction vs GPU-18 | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (69)
 

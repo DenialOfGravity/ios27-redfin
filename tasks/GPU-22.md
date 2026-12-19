@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | GPU-22/gemini |
 | Branch | `task/GPU-22` (worktree `~/wt27/GPU-22`) |
 | Priority | tier 1 of 4 |
 | Value / complexity | 5/5 (closes the remaining 90 Hz frame-time consistency gaps after GPU-18: heavy Control Center blur/glass frames, MercuryPosterExtension GPU contention, backboardd/render-server little-core placement, and residual 30/15 Hz CA ticks) / 4/5 |
@@ -56,3 +56,4 @@ Achieve consistent 90 Hz UI frame pacing on live hardware (UBWC scanout ON, `ker
 - All actionable kernel/HakiosMetal/Mesa/userland levers are exhausted without meeting one of the targets (report exact symbolicated/trace breakdown of every remaining late frame).
 
 ## Result log
+- 2026-12-19 11:16 GPU-22/gemini [r27-153 (9B5BB5C1)]: starting: created tasks/GPU-22.md & ~/wt27/GPU-22 (task/GPU-22). Read perf L30-36, display L1-18, hmetal L1-32. Re-measuring clean baseline on r27-153 (9B5BB5C1, UBWC ON, thermal 0) with --swipe round and transition-bench --rounds 3 before profiling.
