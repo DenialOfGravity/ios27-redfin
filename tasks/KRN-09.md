@@ -75,3 +75,4 @@ Fix `fbcon_probe()` bounds checks, `sweet_emulate.c` user-fault signaling, and t
 - `sweet_surface_purge_pressure()` has an unexpected pressure-level contract requiring coordination with `GPU-23`.
 
 ## Result log
+- 2026-12-19 04:56 KRN-09/gemini [r27-152 (3DAA9E6E)]: Read stability L1-L2, display L10/L15-L17, perf L16/L34-L36, tooling L29-L31, apfs L3. Implemented all 3 KRN-09 commits (fbcon_probe DT bounds M11 + pmap.c panic text, sweet_emulate.c EXC_BAD_ACCESS fault mapping M14 + dead counter removal, sweet_mem atomics/purge bounds + atomic sweet_log_sol + masked sweet_edge_p_buckets + atomic SweetFramebuffer fFcSmoothNs). Next: build kernel, pa27 cycle, and run driver + userland checks including emulated LDAPR/LDAPUR fault test.
