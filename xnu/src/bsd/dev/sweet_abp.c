@@ -137,6 +137,8 @@ struct abpb_hdr {
 
 static LCK_GRP_DECLARE(abp_grp, "sweet-abp");
 static LCK_MTX_DECLARE(abp_lock, &abp_grp);
+static LCK_MTX_DECLARE(abp_pub_lock, &abp_grp);
+static LCK_MTX_DECLARE(abp_rd_lock, &abp_grp);
 
 static struct {
 	uint8_t buf[ABPB_RING];
@@ -243,6 +245,24 @@ ab_open(__unused dev_t dev, __unused int flags, __unused int devtype, __unused p
 	return 0;
 }
 
+static void
+abp_sync_publish(const char *why)
+{
+	if (!(sweet_abp_flags & ABP_BIT_DEFER)) {
+		return;
+	}
+	lck_mtx_lock(&abp_pub_lock);
+	lck_mtx_lock(&abp_lock);
+	bool want = ab.ready;
+	lck_mtx_unlock(&abp_lock);
+	if (want) {
+		SweetABPPublish(true, why);
+	} else if (sweet_abp_flags & ABP_BIT_UNPUB_ON_CLOSE) {
+		SweetABPPublish(false, why);
+	}
+	lck_mtx_unlock(&abp_pub_lock);
+}
+
 static int
 ab_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unused proc_t p)
 {
@@ -255,8 +275,8 @@ ab_close(__unused dev_t dev, __unused int flags, __unused int devtype, __unused 
 	selwakeup(&ab.sel);
 	lck_mtx_unlock(&abp_lock);
 	printf("SWEET ABP: /dev/abpbridge closed%s\n", was_ready ? " (was ready: now not ready)" : "");
-	if (was_ready && (sweet_abp_flags & ABP_BIT_DEFER) && (sweet_abp_flags & ABP_BIT_UNPUB_ON_CLOSE)) {
-		SweetABPPublish(false, "bridge closed, sweetabp & 0x20");
+	if (was_ready) {
+		abp_sync_publish("bridge closed, sweetabp & 0x20");
 	}
 	return 0;
 }
@@ -274,14 +294,7 @@ sweet_abp_set_ready(bool v, const char *why)
 	}
 	lck_mtx_unlock(&abp_lock);
 	printf("SWEET ABP: %s says %s (was %s)\n", why, v ? "READY" : "not ready", was ? "ready" : "not ready");
-	if (!(sweet_abp_flags & ABP_BIT_DEFER)) {
-		return;                 /* published at boot already: nothing to do */
-	}
-	if (v) {
-		SweetABPPublish(true, why);
-	} else if (sweet_abp_flags & ABP_BIT_UNPUB_ON_CLOSE) {
-		SweetABPPublish(false, "not ready, sweetabp & 0x20");
-	}
+	abp_sync_publish(v ? why : "not ready, sweetabp & 0x20");
 }
 
 static int
@@ -299,15 +312,18 @@ ab_read(__unused dev_t dev, struct uio *uio, int ioflag)
 {
 	int e = 0, moved = 0;
 	uint8_t *tmp = NULL;
+	lck_mtx_lock(&abp_rd_lock);
 	lck_mtx_lock(&abp_lock);
 	while (ab_used() == 0) {
 		if (ioflag & IO_NDELAY) {
 			lck_mtx_unlock(&abp_lock);
+			lck_mtx_unlock(&abp_rd_lock);
 			return EWOULDBLOCK;
 		}
 		e = msleep(&ab, &abp_lock, PZERO | PCATCH, "abpbrd", NULL);
 		if (e) {
 			lck_mtx_unlock(&abp_lock);
+			lck_mtx_unlock(&abp_rd_lock);
 			return e;
 		}
 	}
@@ -329,17 +345,18 @@ ab_read(__unused dev_t dev, struct uio *uio, int ioflag)
 			}
 		}
 		ab_peek(tmp, ab.tail, rec);
-		ab.tail += rec;
-		ab.records--;
 		lck_mtx_unlock(&abp_lock);
 		e = uiomove((caddr_t)tmp, (int)rec, uio);
 		lck_mtx_lock(&abp_lock);
 		if (e) {
 			break;
 		}
+		ab.tail += rec;
+		ab.records--;
 		moved++;
 	}
 	lck_mtx_unlock(&abp_lock);
+	lck_mtx_unlock(&abp_rd_lock);
 	if (tmp) {
 		kfree_data(tmp, sizeof(struct abpb_hdr) + ABPB_MAXFRAME);
 	}
@@ -427,11 +444,17 @@ static const struct cdevsw ab_cdevsw = {
 static void
 sweet_abp_apply(uint32_t bits)
 {
+	bool do_init = false;
+	lck_mtx_lock(&abp_lock);
 	sweet_abp_flags |= bits;
-	if (!(sweet_abp_flags & ABP_BIT_SERVICES) || ab.node) {
+	if ((sweet_abp_flags & ABP_BIT_SERVICES) && !ab.node) {
+		ab.node = true;
+		do_init = true;
+	}
+	lck_mtx_unlock(&abp_lock);
+	if (!do_init) {
 		return;
 	}
-	ab.node = true;
 	int major = cdevsw_add(-1, &ab_cdevsw);
 	void *n = major < 0 ? NULL : devfs_make_node(makedev(major, 0), DEVFS_CHAR, UID_ROOT, GID_WHEEL, 0600, "abpbridge");
 	printf("SWEET ABP: /dev/abpbridge %s (major %d)\n", n ? "made" : "FAILED", major);
@@ -439,7 +462,9 @@ sweet_abp_apply(uint32_t bits)
 	if (sweet_abp_flags & ABP_BIT_DEFER) {
 		printf("SWEET ABP: deferred publish (sweetabp & 8): the services appear when wland says ready\n");
 	} else {
+		lck_mtx_lock(&abp_pub_lock);
 		SweetABPPublish(true, "boot");
+		lck_mtx_unlock(&abp_pub_lock);
 	}
 }
 
@@ -525,8 +550,32 @@ static const uint32_t dsc27_datasub_expect[6] = {
 };
 static const uint32_t dsc27_ret0_patch[2] = { 0x52800000u, 0xd65f03c0u };       /* mov w0, #0; ret */
 
+static int
+sysctl_abp_bool(struct sysctl_req *req, int *var)
+{
+	int v = os_atomic_load(var, relaxed), changed = 0;
+	int e = sysctl_io_number(req, v, sizeof(v), &v, &changed);
+	if (e == 0 && changed) {
+		if (proc_suser(req->p) != 0) {
+			return EPERM;
+		}
+		if (v != 0 && v != 1) {
+			return EINVAL;
+		}
+		os_atomic_store(var, v, relaxed);
+	}
+	return e;
+}
+
 static int sweet_abp_single_sim = 1;
-SYSCTL_INT(_kern, OID_AUTO, sweet_abp_single_sim, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abp_single_sim, 0,
+static int
+sysctl_abp_single_sim SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	return sysctl_abp_bool(req, &sweet_abp_single_sim);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_abp_single_sim, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_abp_single_sim, "I",
     "TEL-02: 1 (default) = patch CommCenter supportsGemini/supportsDataSubscriptionController=0 for single physical SIM P1 on Mav17");
 
 /* USR-07: locationd (24C69 D421AP) chooses Intel ICE/ARI vs Qualcomm QMI via its own
@@ -542,7 +591,14 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_abp_single_sim, CTLFLAG_RW | CTLFLAG_LOCKED, &
 static const uint32_t locd27_is_ice_expect[6] = {
 	0xd503237f, 0xa9bf7bfd, 0x910003fd, 0x97fb2dd8, 0x370000e0, 0x97fb2d1d
 };
-SYSCTL_INT(_kern, OID_AUTO, sweet_locd_noice, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_locd_noice, 0,
+static int
+sysctl_locd_noice SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	return sysctl_abp_bool(req, &sweet_locd_noice);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_locd_noice, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_locd_noice, "I",
     "USR-07: 1 (default) = patch locationd isIceModem (0x1882e8) -> 0 so it skips dead com.apple.commcenter.ari.rt.xpc");
 
 static const uint32_t dsc27_shouldboot_expect[6] = {
@@ -597,8 +653,17 @@ abp_patch_dsc2(proc_t p, const char *who, uint64_t slide, uint64_t unslid_va,
 	}
 	int ce = copyout(patch, (user_addr_t)fn, 8);
 	kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
-	if (ce || kr != KERN_SUCCESS) {
-		printf("SWEET ABP: %s pid %d: %s write %d / vm_protect(r-x) %d failed\n", who, pid, label, ce, kr);
+	if (kr != KERN_SUCCESS) {
+		kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+	}
+	if (kr != KERN_SUCCESS) {
+		kern_return_t kr_ro = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ);
+		printf("SWEET ABP: CRITICAL %s pid %d: %s W^X restore r-x failed (%d, ro fallback %d) at 0x%llx\n",
+		    who, pid, label, kr, kr_ro, pg);
+		return -7;
+	}
+	if (ce) {
+		printf("SWEET ABP: %s pid %d: %s write %d failed\n", who, pid, label, ce);
 		return -7;
 	}
 	vm_machine_attribute_val_t v = MATTR_VAL_CACHE_SYNC;
@@ -654,6 +719,10 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 			abm_state = -2;
 			abm_pid = pid;
 		}
+		return;
+	}
+	if (cache_start < map0) {
+		printf("SWEET ABP: %s pid %d: cache_start 0x%llx < map0 0x%llx: refused\n", name, pid, cache_start, map0);
 		return;
 	}
 	uint64_t slide = cache_start - map0;
@@ -742,8 +811,17 @@ sweet_cc_datacap_hook(void *pv)
 	uint32_t v = CC_INSN_MOVW0_1;
 	int ce = copyout(&v, (user_addr_t)fn, sizeof(v));
 	kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
-	if (ce || kr != KERN_SUCCESS) {
-		printf("SWEET CC: data-capable: pid %d: write %d / vm_protect(r-x) %d failed\n", pid, ce, kr);
+	if (kr != KERN_SUCCESS) {
+		kr = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+	}
+	if (kr != KERN_SUCCESS) {
+		kern_return_t kr_ro = vm_map_protect(map, pg, pend, FALSE, VM_PROT_READ);
+		printf("SWEET CC: CRITICAL data-capable pid %d: W^X restore r-x failed (%d, ro fallback %d) at 0x%llx\n",
+		    pid, kr, kr_ro, pg);
+		return;
+	}
+	if (ce) {
+		printf("SWEET CC: data-capable: pid %d: write %d failed\n", pid, ce);
 		return;
 	}
 	vm_machine_attribute_val_t mv = MATTR_VAL_CACHE_SYNC;
@@ -801,10 +879,15 @@ sysctl_abp_publish(__unused struct sysctl_oid *oidp, __unused void *arg1, __unus
 		if (proc_suser(req->p) != 0) {
 			return EPERM;
 		}
-		if (!ab.node) {
+		lck_mtx_lock(&abp_lock);
+		bool has_node = ab.node;
+		lck_mtx_unlock(&abp_lock);
+		if (!has_node) {
 			return ENXIO;
 		}
+		lck_mtx_lock(&abp_pub_lock);
 		e = SweetABPPublish(v != 0, v ? "kern.sweet_abp_publish=1" : "kern.sweet_abp_publish=0");
+		lck_mtx_unlock(&abp_pub_lock);
 		if (e == EALREADY) {
 			e = 0;
 		}
@@ -904,6 +987,11 @@ sysctl_abp_stats(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 		return ENOMEM;
 	}
 	int n = SweetABPStats(s, 2048);
+	if (n < 0) {
+		n = 0;
+	} else if ((size_t)n >= 2048) {
+		n = 2047;
+	}
 	lck_mtx_lock(&abp_lock);
 	snprintf(s + n, 2048 - (size_t)n, " | bridge %s %s (ready %u x) queued %u B/%u rec, dropped %u (%u B), to wland %llu B, from wland %llu B"
 	    " | fakeboot state %d pid %d calls %u", ab.open ? "open" : "closed", ab.ready ? "READY" : "not ready", ab.readies, ab_used(), ab.records, ab.dropped,
@@ -917,11 +1005,29 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_abp_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLF
     "redfin 1061: AppleBasebandPCI stand-in counters");
 /* ---- 1071: real ABM boot (sweetbb & 0x40) knobs ---- */
 
+static int
+sysctl_abm_imglen SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	uint32_t v = os_atomic_load(&sweet_abm_imglen, relaxed);
+	int e = sysctl_handle_int(oidp, &v, 0, req);
+	if (e == 0 && req->newptr != USER_ADDR_NULL) {
+		if (proc_suser(req->p) != 0) {
+			return EPERM;
+		}
+		if (v < 1u || v > 0x1000u) {
+			return EINVAL;
+		}
+		os_atomic_store(&sweet_abm_imglen, v, relaxed);
+	}
+	return e;
+}
+
 SYSCTL_UINT(_kern, OID_AUTO, sweet_abm_upwait_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_upwait_ms, 0,
     "redfin 1071: ms AppleBaseband power-on waits for kern.sweet_mdm_up == 2 under sweetbb & 0x40 (0 = no wait)");
 SYSCTL_UINT(_kern, OID_AUTO, sweet_abm_img, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_img, 0,
     "redfin 1071: Sahara image id the emulated target asks for (default 0x17 = RPM)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_abm_imglen, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_imglen, 0,
+SYSCTL_PROC(_kern, OID_AUTO, sweet_abm_imglen, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abm_imglen, "IU",
     "redfin 1071: bytes the emulated Sahara target asks for (counted, dropped; 1..0x1000)");
 SYSCTL_UINT(_kern, OID_AUTO, sweet_abm_chipid, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_chipid, 0,
     "redfin 1071: chip id in the emulated BHI MSM HW ID register");
@@ -936,6 +1042,11 @@ sysctl_abm_stats(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 		return ENOMEM;
 	}
 	int n = SweetABMStats(s, 1024);
+	if (n < 0) {
+		n = 0;
+	} else if ((size_t)n >= 1024) {
+		n = 1023;
+	}
 	snprintf(s + n, 1024 - (size_t)n, " | shouldBoot patch state %d (3 = skipped for real boot)", abm_state);
 	int e = SYSCTL_OUT(req, s, strlen(s) + 1);
 	kfree_data(s, 1024);

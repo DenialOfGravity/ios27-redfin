@@ -34,6 +34,7 @@
 #include <pexpert/pexpert.h>
 
 extern int sweet_vfs_mkdir(const char *path, int mode);
+extern int sweet_vfs_rename(const char *from, const char *to);
 extern void sweet_acm_publish(void);            /* SweetACM.cpp */
 extern void sweet_aks_notify(void);             /* SweetKeyStore.cpp (1196) */
 extern void sweet_mesa_lockstate_changed(void); /* SweetMesa.cpp (1225): 0xe3ff800a push, kern.sweet_mesa_lockout */
@@ -54,6 +55,7 @@ extern int sweet_acm_resolve_secret(uint8_t *buf, uint32_t *len, uint32_t cap, i
 #define SAY(fmt, ...)   printf("SWEET PASSCODE: " fmt, ##__VA_ARGS__)
 #define PC_DIR          "/var/local/keystore"
 #define PC_FILE         PC_DIR "/passcode.v1"
+#define PC_FILE_TMP     PC_DIR "/passcode.v1.tmp"
 #define PC_ITER         100000
 #define PC_ITER_MIN     1000
 #define PC_ITER_MAX     10000000
@@ -66,17 +68,20 @@ extern int sweet_acm_resolve_secret(uint8_t *buf, uint32_t *len, uint32_t cap, i
 enum { ST_UNKNOWN = 0, ST_NONE, ST_SET, ST_BAD };
 
 static LCK_GRP_DECLARE(sweet_pc_grp, "sweet_passcode");
+static LCK_MTX_DECLARE(sweet_pc_io_lck, &sweet_pc_grp); /* serializes VFS writes outside sweet_pc_lck */
 static LCK_MTX_DECLARE(sweet_pc_lck, &sweet_pc_grp);
 
-static int pc_inited, pc_mode, pc_pinned;
+static int _Atomic pc_inited;
+static int _Atomic pc_mode;
+static int pc_pinned;
 static int pc_stored = ST_UNKNOWN;
+static uint64_t pc_gen;
 static uint32_t pc_iter;
 static uint8_t pc_salt[PC_SALT], pc_dk[PC_DK];
 static int pc_locked, pc_lock_at_load = 1;      /* mode 3: the first load after boot starts locked */
 static uint32_t pc_fails;
 static clock_sec_t pc_last_try, pc_backoff_until;
 static uint32_t pc_n_ok, pc_n_bad, pc_n_busy;
-static int pc_unlocked_event;                 /* 1196: set under the lock, sent after it */
 /* 1198: Touch ID unlock rules (as iOS): a passcode since boot, at most 48 h ago, fewer than 5 failed matches */
 #define PC_BIO_TTL_S            (48 * 3600)
 #define PC_BIO_MAX_FAILS        5
@@ -107,21 +112,21 @@ static int pc_biostate;
 static clock_sec_t pc_bio_pending_at;
 static uint32_t pc_n_bio_confirm, pc_n_bio_expired, pc_n_bio_nil_refused;
 
+/* Monotonic uptime seconds (>= 1 so 0 always means "unset"), immune to wall-clock jumps from timed/NTP. */
 static clock_sec_t
 pc_now(void)
 {
-	clock_sec_t s;
-	clock_usec_t us;
-	clock_get_system_microtime(&s, &us);
-	return s;
+	uint64_t ns = 0;
+	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+	return (clock_sec_t)(ns / NSEC_PER_SEC) + 1;
 }
 
 /* 1196: tell MobileKeyBag clients (SpringBoard) that the keybag state changed. Never with the lock held. */
-static uint32_t pc_n_notify;
+static uint32_t _Atomic pc_n_notify;
 static void
 pc_notify(const char *why)
 {
-	pc_n_notify++;
+	os_atomic_inc(&pc_n_notify, relaxed);
 	SAY("keybag status event (%s)\n", why);
 	sweet_aks_notify();
 	sweet_mesa_lockstate_changed();        /* 1225: no-op unless kern.sweet_mesa_lockout bit 3 */
@@ -130,7 +135,7 @@ pc_notify(const char *why)
 static void
 pc_init(void)
 {
-	if (pc_inited) {
+	if (os_atomic_load(&pc_inited, acquire)) {
 		return;
 	}
 	int v = 0;
@@ -138,11 +143,11 @@ pc_init(void)
 		if (v < 0 || v > 3) {
 			v = 0;
 		}
-		pc_mode = v;
+		os_atomic_store(&pc_mode, v, release);
 		pc_pinned = (v == 0);
 	}
-	pc_inited = 1;
-	SAY("mode %d%s (boot)\n", pc_mode, pc_pinned ? " pinned by boot-arg sweetpasscode=0" : "");
+	os_atomic_store(&pc_inited, 1, release);
+	SAY("mode %d%s (boot)\n", os_atomic_load(&pc_mode, relaxed), pc_pinned ? " pinned by boot-arg sweetpasscode=0" : "");
 }
 
 /* ---- SHA-256 / HMAC / PBKDF2 (self-contained: no corecrypto on SWEET) ---- */
@@ -442,9 +447,14 @@ pc_load(void)
 	if (pc_unhex(p, pc_dk, PC_DK)) {
 		goto bad;
 	}
+	char tail = p[2 * PC_DK];
+	if (tail != '\0' && tail != '\n' && tail != '\r' && tail != ' ') {
+		goto bad;
+	}
 	pc_iter = it;
 	pc_stored = ST_SET;
-	if (pc_lock_at_load && pc_mode == 3) {
+	pc_gen++;
+	if (pc_lock_at_load && os_atomic_load(&pc_mode, relaxed) == 3) {
 		pc_locked = 1;
 	}
 	pc_lock_at_load = 0;
@@ -455,23 +465,25 @@ bad:
 	SAY("verifier file unparsable: treated as no passcode (BAD; kern.sweet_passcode_reset=1 rewrites it)\n");
 }
 
-/* lock held. set = 0: store "none". */
+/* Called under sweet_pc_io_lck (NOT sweet_pc_lck). Atomic write to .tmp + rename. set = 0: store "none". */
 static int
-pc_store(int set)
+pc_store_file(int set, uint32_t iter, const uint8_t salt[PC_SALT], const uint8_t dk[PC_DK])
 {
 	vfs_context_t ctx = vfs_context_kernel();
 	vnode_t vp = NULLVP;
 	char line[160];
 	if (set) {
 		char sh[2 * PC_SALT + 1], dh[2 * PC_DK + 1];
-		pc_hex(sh, pc_salt, PC_SALT);
-		pc_hex(dh, pc_dk, PC_DK);
-		snprintf(line, sizeof(line), "SWPC1 %u %s %s\n", pc_iter, sh, dh);
+		pc_hex(sh, salt, PC_SALT);
+		pc_hex(dh, dk, PC_DK);
+		snprintf(line, sizeof(line), "SWPC1 %u %s %s\n", iter, sh, dh);
+		bzero(sh, sizeof(sh));
+		bzero(dh, sizeof(dh));
 	} else {
 		snprintf(line, sizeof(line), "SWPC1 none\n");
 	}
 	(void)sweet_vfs_mkdir(PC_DIR, 0700);
-	int err = vnode_open(PC_FILE, O_CREAT | FWRITE, 0600, 0, &vp, ctx);
+	int err = vnode_open(PC_FILE_TMP, O_CREAT | O_TRUNC | O_NOFOLLOW | FWRITE, 0600, 0, &vp, ctx);
 	if (!err) {
 		err = vnode_setsize(vp, 0, 0, ctx);
 	}
@@ -490,7 +502,11 @@ pc_store(int set)
 		VATTR_SET(&va, va_uid, 0);
 		VATTR_SET(&va, va_gid, 0);
 		(void)vnode_setattr(vp, &va, ctx);
+		(void)VNOP_FSYNC(vp, MNT_WAIT, ctx);
 		vnode_close(vp, FWRITE, ctx);
+	}
+	if (!err) {
+		err = sweet_vfs_rename(PC_FILE_TMP, PC_FILE);
 	}
 	bzero(line, sizeof(line));
 	return err;
@@ -500,12 +516,12 @@ pc_store(int set)
 int
 sweet_pc_mode(void)
 {
-	if (!pc_inited) {
+	if (!os_atomic_load(&pc_inited, acquire)) {
 		lck_mtx_lock(&sweet_pc_lck);
 		pc_init();
 		lck_mtx_unlock(&sweet_pc_lck);
 	}
-	return pc_mode;
+	return os_atomic_load(&pc_mode, acquire);
 }
 
 int
@@ -524,7 +540,15 @@ sweet_pc_is_set(void)
 int
 sweet_pc_locked(void)
 {
-	return sweet_pc_mode() != 0 && sweet_pc_mode() != 2 && sweet_pc_is_set() && pc_locked;
+	int m = sweet_pc_mode();
+	if (m == 0 || m == 2) {
+		return 0;
+	}
+	lck_mtx_lock(&sweet_pc_lck);
+	pc_load();
+	int r = (pc_stored == ST_SET && pc_locked) ? 1 : 0;
+	lck_mtx_unlock(&sweet_pc_lck);
+	return r;
 }
 
 static uint32_t
@@ -538,57 +562,106 @@ pc_backoff_left(void)
 void
 sweet_pc_aks_state(uint32_t *ss, uint32_t *sls, uint32_t *sfa, uint32_t *sb)
 {
-	int set = sweet_pc_is_set(), locked = sweet_pc_locked();
+	int m = sweet_pc_mode();
+	lck_mtx_lock(&sweet_pc_lck);
+	if (m != 0) {
+		pc_load();
+	}
+	int set = (m != 0 && pc_stored == ST_SET);
+	int locked = (set && m != 2 && pc_locked);
 	*ss = set ? (locked ? 0x5 : 0x4) : 0x6;
 	*sls = set ? (locked ? 1 : 0) : 3;
-	lck_mtx_lock(&sweet_pc_lck);
 	*sfa = pc_fails;
 	*sb = pc_backoff_left();
 	lck_mtx_unlock(&sweet_pc_lck);
 }
 
-/* lock held. 0 ok, EAUTH wrong, EBUSY backoff. No passcode stored: ok for any input. */
+/*
+ * Verify pw against the stored verifier without holding sweet_pc_lck during PBKDF2.
+ * Returns 0 ok, EAUTH wrong, EBUSY backoff. No passcode stored: ok for any input.
+ */
 static int
-pc_check_locked(const uint8_t *pw, uint32_t len, int unlock)
+pc_check_unlocked(const uint8_t *pw, uint32_t len, int unlock, uint32_t *fails_out, int *ev_out)
 {
-	pc_load();
-	if (pc_stored != ST_SET) {
-		return 0;
-	}
-	if (pc_backoff_left() > 0) {
-		pc_n_busy++;
-		return EBUSY;
-	}
-	uint8_t dk[PC_DK];
-	pc_pbkdf2(pw, len, pc_salt, PC_SALT, pc_iter, dk);
-	int ok = pc_ct_equal(dk, pc_dk, PC_DK);
-	bzero(dk, sizeof(dk));
-	if (ok) {
-		pc_fails = 0;
-		pc_backoff_until = 0;
-		pc_n_ok++;
-		pc_pass_ok_at = pc_now();       /* 1198 */
-		pc_bio_fails = 0;
-		pc_bio_pending_at = 0;          /* 1214 */
-		if (unlock && pc_locked) {
-			pc_locked = 0;
-			pc_unlocked_event = 1;
+	*ev_out = 0;
+	for (int attempt = 0; attempt < 2; attempt++) {
+		uint8_t salt[PC_SALT], want_dk[PC_DK];
+		uint32_t iter;
+		uint64_t gen;
+
+		lck_mtx_lock(&sweet_pc_lck);
+		pc_load();
+		if (pc_stored != ST_SET) {
+			*fails_out = pc_fails;
+			lck_mtx_unlock(&sweet_pc_lck);
+			return 0;
 		}
-		return 0;
-	}
-	pc_fails++;
-	pc_n_bad++;
-	if (pc_fails >= PC_FREE_FAILS) {
-		uint32_t n = pc_fails - PC_FREE_FAILS, d = 60;
-		while (n-- > 0 && d < PC_BACKOFF_MAX) {
-			d *= 2;
+		if (pc_backoff_left() > 0) {
+			pc_n_busy++;
+			*fails_out = pc_fails;
+			lck_mtx_unlock(&sweet_pc_lck);
+			return EBUSY;
 		}
-		if (d > PC_BACKOFF_MAX) {
-			d = PC_BACKOFF_MAX;
+		memcpy(salt, pc_salt, PC_SALT);
+		memcpy(want_dk, pc_dk, PC_DK);
+		iter = pc_iter;
+		gen = pc_gen;
+		lck_mtx_unlock(&sweet_pc_lck);
+
+		uint8_t dk[PC_DK];
+		pc_pbkdf2(pw, len, salt, PC_SALT, iter, dk);
+		int ok = pc_ct_equal(dk, want_dk, PC_DK);
+		bzero(dk, sizeof(dk));
+		bzero(want_dk, sizeof(want_dk));
+
+		lck_mtx_lock(&sweet_pc_lck);
+		if (pc_gen != gen) {
+			lck_mtx_unlock(&sweet_pc_lck);
+			continue;
 		}
-		pc_backoff_until = pc_now() + d;
+		if (pc_stored != ST_SET) {
+			*fails_out = pc_fails;
+			lck_mtx_unlock(&sweet_pc_lck);
+			return 0;
+		}
+		if (pc_backoff_left() > 0) {
+			pc_n_busy++;
+			*fails_out = pc_fails;
+			lck_mtx_unlock(&sweet_pc_lck);
+			return EBUSY;
+		}
+		if (ok) {
+			pc_fails = 0;
+			pc_backoff_until = 0;
+			pc_n_ok++;
+			pc_pass_ok_at = pc_now();       /* 1198 */
+			pc_bio_fails = 0;
+			pc_bio_pending_at = 0;          /* 1214 */
+			if (unlock && pc_locked) {
+				pc_locked = 0;
+				*ev_out = 1;
+			}
+			*fails_out = pc_fails;
+			lck_mtx_unlock(&sweet_pc_lck);
+			return 0;
+		}
+		pc_fails++;
+		pc_n_bad++;
+		if (pc_fails >= PC_FREE_FAILS) {
+			uint32_t n = pc_fails - PC_FREE_FAILS, d = 60;
+			while (n-- > 0 && d < PC_BACKOFF_MAX) {
+				d *= 2;
+			}
+			if (d > PC_BACKOFF_MAX) {
+				d = PC_BACKOFF_MAX;
+			}
+			pc_backoff_until = pc_now() + d;
+		}
+		*fails_out = pc_fails;
+		lck_mtx_unlock(&sweet_pc_lck);
+		return EAUTH;
 	}
-	return EAUTH;
+	return EBUSY;
 }
 
 int
@@ -600,12 +673,9 @@ sweet_pc_check_kbuf(const uint8_t *pw, uint32_t len, int unlock)
 	if (len > PC_MAXLEN) {
 		return EINVAL;
 	}
-	lck_mtx_lock(&sweet_pc_lck);
-	int r = pc_check_locked(pw, len, unlock);
-	uint32_t f = pc_fails;
-	int ev = pc_unlocked_event;
-	pc_unlocked_event = 0;
-	lck_mtx_unlock(&sweet_pc_lck);
+	uint32_t f = 0;
+	int ev = 0;
+	int r = pc_check_unlocked(pw, len, unlock, &f, &ev);
 	SAY("check (len %u%s) -> %s, fails %u\n", len, unlock ? ", unlock" : "",
 	    r == 0 ? "ok" : r == EBUSY ? "backoff" : "WRONG", f);
 	if (ev) {
@@ -689,6 +759,7 @@ int
 sweet_pc_change_user(uint64_t old_ua, uint32_t old_len, uint64_t new_ua, uint32_t new_len)
 {
 	uint8_t o[PC_MAXLEN], n[PC_MAXLEN];
+	uint8_t salt[PC_SALT] = { 0 }, dk[PC_DK] = { 0 };
 	int e;
 	if (sweet_pc_mode() == 0) {
 		return EPERM;
@@ -696,40 +767,55 @@ sweet_pc_change_user(uint64_t old_ua, uint32_t old_len, uint64_t new_ua, uint32_
 	if ((e = pc_copyin(old_ua, old_len, o)) != 0 || (e = pc_copyin(new_ua, new_len, n)) != 0) {
 		goto out;
 	}
-	lck_mtx_lock(&sweet_pc_lck);
-	e = pc_check_locked(o, old_len, 0);
+	lck_mtx_lock(&sweet_pc_io_lck);
+	uint32_t f = 0;
+	int ev = 0;
+	e = pc_check_unlocked(o, old_len, 0, &f, &ev);
 	if (e == 0) {
 		if (new_len == 0) {
-			e = pc_store(0);
+			e = pc_store_file(0, 0, salt, dk);
 			if (e == 0) {
+				lck_mtx_lock(&sweet_pc_lck);
 				pc_stored = ST_NONE;
+				pc_gen++;
 				pc_locked = 0;
+				pc_fails = 0;
+				pc_backoff_until = 0;
+				pc_bio_fails = 0;
+				pc_bio_pending_at = 0;
+				pc_pass_ok_at = 0;
+				bzero(pc_salt, sizeof(pc_salt));
+				bzero(pc_dk, sizeof(pc_dk));
+				pc_iter = 0;
+				lck_mtx_unlock(&sweet_pc_lck);
 			}
 		} else {
-			uint8_t salt[PC_SALT], dk[PC_DK];
 			read_random(salt, PC_SALT);
 			pc_pbkdf2(n, new_len, salt, PC_SALT, PC_ITER, dk);
-			uint8_t os[PC_SALT], od[PC_DK];
-			uint32_t oi = pc_iter;
-			memcpy(os, pc_salt, PC_SALT);
-			memcpy(od, pc_dk, PC_DK);
-			memcpy(pc_salt, salt, PC_SALT);
-			memcpy(pc_dk, dk, PC_DK);
-			pc_iter = PC_ITER;
-			e = pc_store(1);
+			e = pc_store_file(1, PC_ITER, salt, dk);
 			if (e == 0) {
+				lck_mtx_lock(&sweet_pc_lck);
+				int prev_stored = pc_stored;
+				memcpy(pc_salt, salt, PC_SALT);
+				memcpy(pc_dk, dk, PC_DK);
+				pc_iter = PC_ITER;
 				pc_stored = ST_SET;
+				pc_gen++;
 				pc_locked = 0;
-			} else {                /* keep the old verifier in memory */
-				memcpy(pc_salt, os, PC_SALT);
-				memcpy(pc_dk, od, PC_DK);
-				pc_iter = oi;
+				pc_fails = 0;
+				pc_backoff_until = 0;
+				pc_bio_fails = 0;
+				pc_bio_pending_at = 0;
+				if (prev_stored != ST_SET || pc_pass_ok_at == 0) {
+					pc_pass_ok_at = pc_now();
+				}
+				lck_mtx_unlock(&sweet_pc_lck);
 			}
 			bzero(dk, sizeof(dk));
-			bzero(od, sizeof(od));
+			bzero(salt, sizeof(salt));
 		}
 	}
-	lck_mtx_unlock(&sweet_pc_lck);
+	lck_mtx_unlock(&sweet_pc_io_lck);
 	SAY("change (old len %u, new len %u) -> %d%s\n", old_len, new_len, e,
 	    e == 0 ? (new_len ? ": verifier stored" : ": passcode removed") : e == EAUTH ? ": old passcode WRONG" : "");
 	if (e == 0) {
@@ -953,10 +1039,14 @@ sweet_pc_bio_confirm(int *was_pending)
 {
 	*was_pending = 0;
 	int m = sweet_pc_mode();
-	if (!pc_biostate || m == 0 || m == 2 || !sweet_pc_is_set()) {
+	if (m == 0 || m == 2 || !sweet_pc_is_set()) {
 		return ENOTSUP;
 	}
 	lck_mtx_lock(&sweet_pc_lck);
+	if (!pc_biostate) {
+		lck_mtx_unlock(&sweet_pc_lck);
+		return ENOTSUP;
+	}
 	*was_pending = pc_bio_pending_at != 0;
 	pc_bio_pending_at = 0;
 	int locked = pc_locked;
@@ -982,7 +1072,9 @@ sweet_passcode_bio_buzz_kset(int v)
 	if (v < 0 || (v & 0xffff) > 2000 || ((v >> 16) & 0xff) > 127 || (v >> 24) != 0) {
 		return EINVAL;
 	}
+	lck_mtx_lock(&sweet_pc_lck);
 	pc_bio_buzz = v;
+	lck_mtx_unlock(&sweet_pc_lck);
 	SAY("kern.sweet_passcode_bio_buzz=0x%x (non-native Touch ID unlock pulse %s)\n", v, v ? "on" : "off");
 	return 0;
 }
@@ -991,8 +1083,11 @@ static int
 sysctl_sweet_passcode_bio_buzz(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
     struct sysctl_req *req)
 {
-	int v = pc_bio_buzz, changed = 0;
-	int e = sysctl_io_number(req, pc_bio_buzz, sizeof(pc_bio_buzz), &v, &changed);
+	lck_mtx_lock(&sweet_pc_lck);
+	int cur = pc_bio_buzz;
+	lck_mtx_unlock(&sweet_pc_lck);
+	int v = cur, changed = 0;
+	int e = sysctl_io_number(req, cur, sizeof(cur), &v, &changed);
 	if (e || !changed) {
 		return e;
 	}
@@ -1024,8 +1119,11 @@ static int
 sysctl_sweet_passcode_biostate(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
     struct sysctl_req *req)
 {
-	int v = pc_biostate, changed = 0;
-	int e = sysctl_io_number(req, pc_biostate, sizeof(pc_biostate), &v, &changed);
+	lck_mtx_lock(&sweet_pc_lck);
+	int cur = pc_biostate;
+	lck_mtx_unlock(&sweet_pc_lck);
+	int v = cur, changed = 0;
+	int e = sysctl_io_number(req, cur, sizeof(cur), &v, &changed);
 	if (e || !changed) {
 		return e;
 	}
@@ -1068,13 +1166,14 @@ sweet_passcode_kset(int v)
 		return EINVAL;
 	}
 	lck_mtx_lock(&sweet_pc_lck);
-	int was = pc_mode;
-	pc_mode = v;
+	int was = os_atomic_load(&pc_mode, relaxed);
+	os_atomic_store(&pc_mode, v, release);
 	if (v == 0) {
 		pc_locked = 0;
 	}
 	pc_bio_pending_at = 0;          /* 1214 */
 	pc_stored = ST_UNKNOWN;         /* re-read the file when next needed */
+	pc_gen++;
 	pc_last_try = 0;
 	lck_mtx_unlock(&sweet_pc_lck);
 	SAY("kern.sweet_passcode %d -> %d by %s\n", was, v, pn);
@@ -1089,8 +1188,8 @@ static int
 sysctl_sweet_passcode(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
     struct sysctl_req *req)
 {
-	int v = sweet_pc_mode(), changed = 0;
-	int e = sysctl_io_number(req, pc_mode, sizeof(pc_mode), &v, &changed);
+	int cur = sweet_pc_mode(), v = cur, changed = 0;
+	int e = sysctl_io_number(req, cur, sizeof(cur), &v, &changed);
 	if (e || !changed) {
 		return e;
 	}
@@ -1111,18 +1210,26 @@ sysctl_sweet_passcode_reset(__unused struct sysctl_oid *oidp, __unused void *arg
 	}
 	char pn[32];
 	proc_selfname(pn, (int)sizeof(pn));
-	(void)sweet_pc_mode();
+	int m = sweet_pc_mode();
+	uint8_t zero_salt[PC_SALT] = { 0 }, zero_dk[PC_DK] = { 0 };
+	lck_mtx_lock(&sweet_pc_io_lck);
+	e = pc_store_file(0, 0, zero_salt, zero_dk);
 	lck_mtx_lock(&sweet_pc_lck);
-	e = pc_store(0);
 	pc_stored = e ? ST_UNKNOWN : ST_NONE;
+	pc_gen++;
 	pc_locked = 0;
 	pc_fails = 0;
 	pc_backoff_until = 0;
+	pc_bio_fails = 0;
 	pc_bio_pending_at = 0;          /* 1214 */
+	pc_pass_ok_at = 0;
+	bzero(pc_salt, sizeof(pc_salt));
 	bzero(pc_dk, sizeof(pc_dk));
+	pc_iter = 0;
 	lck_mtx_unlock(&sweet_pc_lck);
+	lck_mtx_unlock(&sweet_pc_io_lck);
 	SAY("RESET by %s: verifier -> none (%d)\n", pn, e);
-	if (pc_mode != 0) {
+	if (m != 0) {
 		pc_notify("reset");
 	}
 	return e;
@@ -1172,7 +1279,7 @@ sysctl_sweet_passcode_state(__unused struct sysctl_oid *oidp, __unused void *arg
 	lck_mtx_lock(&sweet_pc_lck);
 	snprintf(b, sizeof(b), "mode=%d pinned=%d stored=%s%s locked=%d fails=%u backoff=%u iter=%u ok=%u bad=%u busy=%u events=%u",
 	    m, pc_pinned, st[pc_stored], m == 0 ? "(ignored)" : "", m != 0 && m != 2 && pc_locked, pc_fails,
-	    pc_backoff_left(), pc_iter, pc_n_ok, pc_n_bad, pc_n_busy, pc_n_notify);
+	    pc_backoff_left(), pc_iter, pc_n_ok, pc_n_bad, pc_n_busy, os_atomic_load(&pc_n_notify, relaxed));
 	lck_mtx_unlock(&sweet_pc_lck);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }

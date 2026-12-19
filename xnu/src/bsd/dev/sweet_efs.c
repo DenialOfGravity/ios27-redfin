@@ -39,10 +39,47 @@ extern void thread_deallocate(thread_t);
 static int pdmap_adsp = -1;             /* default from adsp boot-arg (1 if adsp > 0) */
 static uint32_t tftp_max_blk = SBB_TFTP_MAX_BLKSIZE;
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_pdmap_adsp, CTLFLAG_RW | CTLFLAG_LOCKED, &pdmap_adsp, 0,
+static int
+sysctl_sweet_pdmap_adsp SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = os_atomic_load(&pdmap_adsp, relaxed);
+	int err = sysctl_handle_int(oidp, &val, 0, req);
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		if (proc_suser(req->p) != 0) {
+			return EPERM;
+		}
+		if (val < 0 || val > 1) {
+			return EINVAL;
+		}
+		os_atomic_store(&pdmap_adsp, val, relaxed);
+	}
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_pdmap_adsp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_sweet_pdmap_adsp, "I",
     "redfin Phase 3: pd-mapper includes ADSP/CDSP protection domains (default from adsp boot-arg)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_tftp_blksize, CTLFLAG_RW | CTLFLAG_LOCKED, &tftp_max_blk, 0,
-    "redfin Phase 3: max TFTP blksize offered to modem (clamped 128..8192, default 1024 for reusable GLINK intents)");
+
+static int
+sysctl_sweet_tftp_blksize SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	uint32_t val = os_atomic_load(&tftp_max_blk, relaxed);
+	int err = sysctl_handle_int(oidp, &val, 0, req);
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		if (proc_suser(req->p) != 0) {
+			return EPERM;
+		}
+		if (val < 128u || val > 8192u) {
+			return EINVAL;
+		}
+		os_atomic_store(&tftp_max_blk, val, relaxed);
+	}
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_tftp_blksize, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_sweet_tftp_blksize, "IU",
+    "redfin Phase 3: max TFTP blksize offered to modem (128..8192, default 1024 for reusable GLINK intents)");
 
 /* ---- queue from sweet_bb / local clients ---- */
 struct efs_pkt {
@@ -81,6 +118,24 @@ sweet_efs_enqueue(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 	if (!efs_ready) {
 		return;
 	}
+	/* Pre-check queue bounds before allocating to avoid churn under drop load. */
+	if (n > EFS_Q_MAX_BYTES) {
+		lck_mtx_lock(&efs_lock);
+		efs_q_dropped++;
+		lck_mtx_unlock(&efs_lock);
+		return;
+	}
+	lck_mtx_lock(&efs_lock);
+	if (efs_q_count >= EFS_Q_MAX_COUNT || efs_q_bytes > EFS_Q_MAX_BYTES - n) {
+		uint64_t dropped = ++efs_q_dropped;
+		lck_mtx_unlock(&efs_lock);
+		if (dropped < 10 || dropped % 100 == 0) {
+			EFS_SAY("queue full: dropped type %u dst %#x (%llu dropped)\n", h->type, h->dst_port, dropped);
+		}
+		return;
+	}
+	lck_mtx_unlock(&efs_lock);
+
 	struct efs_pkt *p = kalloc_data(sizeof(*p) + n, Z_WAITOK);
 	if (p == NULL) {
 		lck_mtx_lock(&efs_lock);
@@ -95,7 +150,7 @@ sweet_efs_enqueue(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 		memcpy(p->d, d, n);
 	}
 	lck_mtx_lock(&efs_lock);
-	bool full = efs_q_count >= EFS_Q_MAX_COUNT || efs_q_bytes + n > EFS_Q_MAX_BYTES;
+	bool full = efs_q_count >= EFS_Q_MAX_COUNT || efs_q_bytes > EFS_Q_MAX_BYTES - n;
 	if (!full) {
 		if (efs_last != NULL) {
 			efs_last->next = p;
@@ -498,7 +553,7 @@ rmtfs_iovec(uint32_t caller, uint8_t dir, const uint8_t *v, uint16_t len)
 		rmtfs_vps[caller - 1] = vp;
 	}
 	unsigned hdr = (len % 12 == 1) ? 1u : (len % 12 == 2) ? 2u : 4u;
-	if (len < hdr) {
+	if (len < hdr || (len - hdr) % 12u != 0) {
 		return -1;
 	}
 	unsigned n = (len - hdr) / 12u;
@@ -561,7 +616,9 @@ rmtfs_handle(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 	}
 	uint32_t caller = 0;
 	qmi_start(&qmi_tx, QMI_RESPONSE, m.txn, m.id);
-	(void)qmi_get_u32(&m, 1, &caller);
+	if (m.id != RMTFS_OPEN) {
+		(void)qmi_get_u32(&m, 1, &caller);
+	}
 	switch (m.id) {
 	case RMTFS_OPEN: {
 		uint16_t l = 0;
@@ -791,7 +848,10 @@ tftp_open_path(const char *path, bool write, off_t *sz_out)
 		const char *rest = path + strlen(TFTP_RO_PREFIX);
 		const char *slash = strrchr(rest, '/');
 		const char *base = slash != NULL ? slash + 1 : rest;
-		snprintf(mapped, sizeof(mapped), TFTP_FW_DIR "/%s", base);
+		int mw = snprintf(mapped, sizeof(mapped), TFTP_FW_DIR "/%s", base);
+		if (mw < 0 || (size_t)mw >= sizeof(mapped)) {
+			return NULLVP;
+		}
 		for (char *c = mapped + strlen(TFTP_FW_DIR) + 1; *c; c++) {
 			if (*c >= 'A' && *c <= 'Z') {
 				*c = (char)(*c - 'A' + 'a');
@@ -805,7 +865,10 @@ tftp_open_path(const char *path, bool write, off_t *sz_out)
 		if (rest[0] == 0) {
 			return NULLVP;
 		}
-		snprintf(mapped, sizeof(mapped), TFTP_RW_DIR "/%s", rest);
+		int mw = snprintf(mapped, sizeof(mapped), TFTP_RW_DIR "/%s", rest);
+		if (mw < 0 || (size_t)mw >= sizeof(mapped)) {
+			return NULLVP;
+		}
 		for (char *c = mapped + strlen(TFTP_RW_DIR) + 1; *c; c++) {
 			if (*c == '/') {
 				*c = '_';
@@ -813,12 +876,12 @@ tftp_open_path(const char *path, bool write, off_t *sz_out)
 		}
 		if (write) {
 			(void)sweet_vfs_mkdir(TFTP_RW_DIR, 0755);
-			if (vnode_open(mapped, O_CREAT | O_TRUNC | FWRITE, 0644, 0, &vp, ctx) != 0) {
+			if (vnode_open(mapped, O_CREAT | O_TRUNC | O_NOFOLLOW | FWRITE, 0644, 0, &vp, ctx) != 0) {
 				return NULLVP;
 			}
 			(void)vnode_setsize(vp, 0, 0, ctx);
 		} else {
-			if (vnode_open(mapped, FREAD, 0, 0, &vp, ctx) != 0) {
+			if (vnode_open(mapped, O_NOFOLLOW | FREAD, 0, 0, &vp, ctx) != 0) {
 				return NULLVP;
 			}
 		}
@@ -835,7 +898,11 @@ parse_u64_dec(const char *s)
 {
 	uint64_t v = 0;
 	for (; *s >= '0' && *s <= '9'; s++) {
-		v = v * 10u + (uint64_t)(*s - '0');
+		uint64_t d = (uint64_t)(*s - '0');
+		if (v > (UINT64_MAX - d) / 10u) {
+			return UINT64_MAX;
+		}
+		v = v * 10u + d;
 	}
 	return v;
 }
@@ -960,7 +1027,7 @@ tftp_request(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n, bool wr
 		}
 		o = v + vl + 1;
 	}
-	if (x->rsize != 0 && x->seek + x->rsize > x->size) {
+	if (x->rsize != 0 && (x->seek >= x->size || x->rsize > x->size - x->seek)) {
 		x->rsize = x->size > x->seek ? x->size - x->seek : 0;
 	}
 	if (tftp_st.rrq + tftp_st.wrq <= 40) {
@@ -1000,22 +1067,44 @@ tftp_handle(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 	if (!x->used) {
 		return;
 	}
+	if (h->src_node != x->node || h->src_port != x->port) {
+		tftp_st.errs++;
+		tftp_send_error(SBB_TFTP_XFER_PORT0 + (uint32_t)idx, h->src_node, h->src_port, 5, "unknown transfer ID");
+		return;
+	}
 	x->last_ms = sbb_ms();
 	uint16_t blk = get16(d + 2);
 	if (op == OP_ACK && !x->write) {
 		if (x->done && blk == (uint16_t)x->last_sent) {
 			tftp_xfer_close(idx);
+		} else if (x->last_sent == 0) {
+			if (blk == 0) {
+				x->done = false;
+				tftp_send_window(idx, 0);
+			}
 		} else {
-			uint32_t acked = x->last_sent - (uint16_t)(x->last_sent - blk);
+			uint16_t delta = (uint16_t)(x->last_sent - blk);
+			if (delta > x->wsize || (uint32_t)delta > x->last_sent) {
+				tftp_st.errs++;
+				return;
+			}
+			uint32_t acked = x->last_sent - (uint32_t)delta;
 			x->done = false;
 			tftp_send_window(idx, acked);
 		}
 	} else if (op == OP_DATA && x->write) {
 		uint32_t len = n - 4u;
+		if (blk == 0 || len > x->blksize) {
+			tftp_st.errs++;
+			tftp_send_error(SBB_TFTP_XFER_PORT0 + (uint32_t)idx, x->node, x->port, 4,
+			    blk == 0 ? "illegal block 0" : "block too large");
+			tftp_xfer_close(idx);
+			return;
+		}
 		if (len > 0 && x->vp != NULLVP) {
 			vfs_context_t ctx = vfs_context_kernel();
 			int resid = 0;
-			uint64_t off = (uint64_t)(blk - 1) * x->blksize;
+			uint64_t off = (uint64_t)(blk - 1u) * x->blksize;
 			if (vn_rdwr(UIO_WRITE, x->vp, __DECONST(caddr_t, d + 4), (int)len, (off_t)off, UIO_SYSSPACE, IO_UNIT,
 			    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx)) != 0 || resid != 0) {
 				tftp_st.errs++;
@@ -1046,8 +1135,8 @@ efs_register_servers(bool with_rmtfs)
 	sbb_srv_register_local(TFTP_SVC, TFTP_VERINST, SBB_TFTP_PORT);
 }
 
-static volatile int efs_stopping;
-static volatile int efs_stopped;
+static int _Atomic efs_stopping;
+static int _Atomic efs_stopped;
 
 static void
 efs_thread(__unused void *param, __unused wait_result_t wr)
@@ -1062,10 +1151,10 @@ efs_thread(__unused void *param, __unused wait_result_t wr)
 	uint32_t seen_ups = 0;
 
 	for (;;) {
-		if (efs_stopping) {
+		if (os_atomic_load(&efs_stopping, acquire)) {
 			tftp_reset_all();
 			rmtfs_close_all();
-			efs_stopped = 1;
+			os_atomic_store(&efs_stopped, 1, release);
 			EFS_SAY("shutdown: closed all EFS/TFTP vnodes\n");
 			return;
 		}
@@ -1099,7 +1188,7 @@ efs_thread(__unused void *param, __unused wait_result_t wr)
 		}
 
 		lck_mtx_lock(&efs_lock);
-		if (!efs_stopping && !efs_wake_flag && efs_first == NULL) {
+		if (!os_atomic_load(&efs_stopping, acquire) && !efs_wake_flag && efs_first == NULL) {
 			struct timespec ts = { .tv_sec = 0, .tv_nsec = 200 * 1000 * 1000 };
 			(void)msleep(&efs_wake_flag, &efs_lock, PZERO, "sweetefs", &ts);
 		}
@@ -1131,15 +1220,15 @@ void sweet_efs_shutdown(void);
 void
 sweet_efs_shutdown(void)
 {
-	if (!efs_ready || efs_stopped) {
+	if (!efs_ready || os_atomic_load(&efs_stopped, acquire)) {
 		return;
 	}
 	lck_mtx_lock(&efs_lock);
-	efs_stopping = 1;
+	os_atomic_store(&efs_stopping, 1, release);
 	efs_wake_flag = true;
 	wakeup(&efs_wake_flag);
 	lck_mtx_unlock(&efs_lock);
-	for (int i = 0; i < 40 && !efs_stopped; i++) {
+	for (int i = 0; i < 40 && !os_atomic_load(&efs_stopped, acquire); i++) {
 		delay(50000);
 	}
 }
@@ -1153,9 +1242,16 @@ sysctl_efs_stats SYSCTL_HANDLER_ARGS
 	if (s == NULL) {
 		return ENOMEM;
 	}
+	uint32_t q_count;
+	uint64_t q_in, q_dropped;
+	lck_mtx_lock(&efs_lock);
+	q_count = efs_q_count;
+	q_in = efs_q_in;
+	q_dropped = efs_q_dropped;
+	lck_mtx_unlock(&efs_lock);
 	unsigned active_xf = 0;
 	for (unsigned i = 0; i < SBB_TFTP_XFERS; i++) {
-		if (tftp_xf[i].used) {
+		if (os_atomic_load(&tftp_xf[i].used, relaxed)) {
 			active_xf++;
 		}
 	}
@@ -1163,8 +1259,8 @@ sysctl_efs_stats SYSCTL_HANDLER_ARGS
 	    "efs=%s | q %u in %llu drop %llu | pdmap q %llu pfr %llu err %llu adsp %d | "
 	    "rmtfs hyp %d opens %llu closes %llu r %llu (%llu B) w %llu (%llu B) err %llu | "
 	    "tftp rrq %llu wrq %llu tx %llu blks (%llu B) rx %llu blks (%llu B) active %u err %llu",
-	    (sweet_bb & SBB_SVC) ? "on" : "off", efs_q_count, efs_q_in, efs_q_dropped,
-	    pdm_st.queries, pdm_st.pfrs, pdm_st.errs, pdmap_adsp,
+	    (sweet_bb & SBB_SVC) ? "on" : "off", q_count, q_in, q_dropped,
+	    pdm_st.queries, pdm_st.pfrs, pdm_st.errs, os_atomic_load(&pdmap_adsp, relaxed),
 	    rmtfs_hyp_done ? 1 : 0, rmtfs_st.opens, rmtfs_st.closes, rmtfs_st.reads, rmtfs_st.tx_bytes,
 	    rmtfs_st.writes, rmtfs_st.rx_bytes, rmtfs_st.errs,
 	    tftp_st.rrq, tftp_st.wrq, tftp_st.tx_blks, tftp_st.tx_bytes, tftp_st.rx_blks, tftp_st.rx_bytes,

@@ -53,6 +53,7 @@
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 #include <stdbool.h>
 #include <stdint.h>
+#include <kern/locks.h>
 #include <sys/redwood_audio.h>
 
 #define ONE                     (1ll << 30)
@@ -83,6 +84,9 @@ static const uint32_t eighths[48] = {
 /* the high-pass filter, 200 Hz at 48 kHz, Q = 1/sqrt(2): b0, b1, b2, a1, a2 in Q30 (RBJ's cookbook) */
 static const int64_t hpf_b0 = 1054047540, hpf_b1 = -2108095079, hpf_b2 = 1054047540;
 static const int64_t hpf_a1 = -2107733822, hpf_a2 = 1034714513;
+
+static LCK_GRP_DECLARE(guard_lck_grp, "sweet-guard");
+static LCK_MTX_DECLARE(guard_lock, &guard_lck_grp);
 
 static struct {
 	bool hpf;
@@ -143,9 +147,12 @@ headroom(uint64_t power, uint64_t limit)
 void
 redwood_guard_configure(bool hpf, uint32_t gain)
 {
+	uint64_t g = (1ull << 60) / amplitude(gain > REDWOOD_GUARD_MAX_GAIN ? REDWOOD_GUARD_MAX_GAIN : gain);
+	lck_mtx_lock(&guard_lock);
 	guard.hpf = hpf;
 	/* 10^(gain/160): one over the attenuation by as much */
-	guard.gain = (1ull << 60) / amplitude(gain > REDWOOD_GUARD_MAX_GAIN ? REDWOOD_GUARD_MAX_GAIN : gain);
+	guard.gain = g;
+	lck_mtx_unlock(&guard_lock);
 }
 
 void
@@ -165,7 +172,7 @@ block(int16_t *frames, uint32_t count)
 {
 	uint32_t attenuation = guard.attenuation;
 	struct redwood_guard_report *r = &guard.report;
-	uint64_t to_speaker = attenuation == REDWOOD_GUARD_SILENT ? 0 : amplitude(2 * attenuation);
+	uint64_t to_speaker = (attenuation == REDWOOD_GUARD_SILENT || attenuation > (UINT32_MAX / 2u)) ? 0 : amplitude(2u * attenuation);
 	uint64_t sum[2] = { 0, 0 }, g2 = ONE, g, start = guard.level, ceiling;
 	uint32_t binding = 0;
 
@@ -279,6 +286,7 @@ block(int16_t *frames, uint32_t count)
 void
 redwood_guard_process(int16_t *frames, uint32_t count)
 {
+	lck_mtx_lock(&guard_lock);
 	while (count > 0) {
 		uint32_t n = count < MAX_FRAMES ? count : MAX_FRAMES;
 
@@ -286,14 +294,17 @@ redwood_guard_process(int16_t *frames, uint32_t count)
 		frames += 2 * n;
 		count -= n;
 	}
+	lck_mtx_unlock(&guard_lock);
 }
 
 /* What has happened since the last call (and the averages and the gain as they are now). */
 void
 redwood_guard_take_report(struct redwood_guard_report *report)
 {
+	lck_mtx_lock(&guard_lock);
 	*report = guard.report;
 	guard.report = (struct redwood_guard_report){ .least_gain = ONE, .least_peak_gain = 65536 };
+	lck_mtx_unlock(&guard_lock);
 }
 
 /* 10 log10 of a Q30 ratio, in tenths of a dB (for what is said) */

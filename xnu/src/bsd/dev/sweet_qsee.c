@@ -176,14 +176,17 @@ static inline void put_u64(uint8_t *p, uint64_t v)
 
 static LCK_GRP_DECLARE(qsee_grp, "sweet_qsee");
 static LCK_MTX_DECLARE(qsee_lock, &qsee_grp);
-static uint32_t qsee_stat_smcs, qsee_stat_lsnr, qsee_stat_errs;
+static LCK_MTX_DECLARE(qsee_storm_lock, &qsee_grp);
+static uint32_t _Atomic qsee_stat_smcs;
+static uint32_t _Atomic qsee_stat_lsnr;
+static uint32_t _Atomic qsee_stat_errs;
 
 void
 sweet_qsee_get_stats(uint32_t *smcs, uint32_t *lsnr_served, uint32_t *errors)
 {
-	if (smcs) *smcs = qsee_stat_smcs;
-	if (lsnr_served) *lsnr_served = qsee_stat_lsnr;
-	if (errors) *errors = qsee_stat_errs;
+	if (smcs) *smcs = os_atomic_load(&qsee_stat_smcs, relaxed);
+	if (lsnr_served) *lsnr_served = os_atomic_load(&qsee_stat_lsnr, relaxed);
+	if (errors) *errors = os_atomic_load(&qsee_stat_errs, relaxed);
 }
 
 static int qsee_slp_chan;
@@ -301,7 +304,7 @@ read_file_internal(const char *path, uint8_t **buf_out, size_t *len_out, size_t 
 {
 	vnode_t vp = NULLVP;
 	vfs_context_t ctx = vfs_context_kernel();
-	int err = vnode_open(path, FREAD, 0, 0, &vp, ctx);
+	int err = vnode_open(path, FREAD | O_NOFOLLOW, 0, 0, &vp, ctx);
 	if (err) {
 		return err;
 	}
@@ -698,6 +701,14 @@ static void
 vfs_unlink_idx(int fi)
 {
 	if (!g_vfs_active || fi < 0 || fi >= QSEE_VFS_FILES) return;
+	for (int k = 0; k < VFS_NFD; k++) {
+		if (g_vfd[k].used && g_vfd[k].file == fi) {
+			g_vfd[k].used = 0;
+			g_vfd[k].file = -1;
+			g_vfd[k].wr = 0;
+			g_vfd[k].pos = 0;
+		}
+	}
 	struct qsee_vfile *f = &g_vfs_active->f[fi];
 	if (f->data && f->cap) {
 		bzero(f->data, f->cap);
@@ -911,7 +922,7 @@ serve_fs(uint8_t *b, uint32_t sb_len)
 				if (fi >= 0 && !existed) vfs_unlink_idx(fi);
 				return fs_ret(b, cmd, fs_fail(fi < 0 ? LX_ENOENT : LX_EEXIST));
 			}
-			if (fl & 0x200) g_vfs_active->f[fi].len = 0;
+			if ((fl & 0x200) && (fl & 3) != 0) g_vfs_active->f[fi].len = 0;
 			g_vfd[k].used = 1; g_vfd[k].file = fi; g_vfd[k].wr = (fl & 3) != 0;
 			g_vfd[k].pos = (fl & 0x400) ? g_vfs_active->f[fi].len : 0;
 			g_vfs_active->opens++;
@@ -1024,7 +1035,8 @@ serve_fs(uint8_t *b, uint32_t sb_len)
 			k = fd - RO_FD_BASE;
 			struct vnode_attr va;
 			VATTR_INIT(&va); VATTR_WANTED(&va, va_data_size);
-			if (vnode_getattr(g_rofd[k].vp, &va, vfs_context_kernel()) != 0) return fs_ret(b, cmd, fs_fail(LX_EIO));
+			if (vnode_getattr(g_rofd[k].vp, &va, vfs_context_kernel()) != 0 || !VATTR_IS_SUPPORTED(&va, va_data_size))
+				return fs_ret(b, cmd, fs_fail(LX_EIO));
 			int64_t np = wh == 0 ? off : wh == 1 ? (int64_t)g_rofd[k].pos + off : (int64_t)va.va_data_size + off;
 			if (np < 0 || np > 0x7fffffffLL) return fs_ret(b, cmd, fs_fail(LX_EINVAL));
 			g_rofd[k].pos = (off_t)np;
@@ -1053,7 +1065,8 @@ serve_fs(uint8_t *b, uint32_t sb_len)
 			if (fd >= RO_FD_BASE && fd < RO_FD_BASE + RO_NFD && g_rofd[fd - RO_FD_BASE].used) {
 				struct vnode_attr va;
 				VATTR_INIT(&va); VATTR_WANTED(&va, va_data_size);
-				if (vnode_getattr(g_rofd[fd - RO_FD_BASE].vp, &va, vfs_context_kernel()) == 0) {
+				if (vnode_getattr(g_rofd[fd - RO_FD_BASE].vp, &va, vfs_context_kernel()) == 0 &&
+				    VATTR_IS_SUPPORTED(&va, va_data_size)) {
 					return fs_stat_resp(b, cmd, 0, va.va_data_size);
 				}
 			}
@@ -1182,11 +1195,22 @@ lsnr_up_locked(int want_gpfs)
 {
 	g_gpfs_want = want_gpfs;
 	g_fs_errno = 0;
-	(void)sweet_rpmb_info_kern(&g_rpmb_size_half, &g_rpmb_rwc);
-	if (qbuf_alloc(&g_sgl, PAGE_SIZE, PAGE_SIZE) != 0) return -1;
+	if (sweet_rpmb_info_kern(&g_rpmb_size_half, &g_rpmb_rwc) != 0) {
+		g_rpmb_size_half = 0;
+		g_rpmb_rwc = 0;
+	}
+	if (!g_sgl.va && qbuf_alloc(&g_sgl, PAGE_SIZE, PAGE_SIZE) != 0) return -1;
 	for (unsigned i = 0; i < N_LSNR; i++) {
 		struct qsee_lsnr *l = &g_lsnrs[i];
 		if (l->optional && !g_gpfs_want) continue;
+		if (l->registered) {
+			/* Prior dereg failed and TZ still holds this listener + sb: reuse it cleanly. */
+			if (l->sb.va) {
+				bzero((void *)l->sb.va, l->sb.size);
+				qbuf_sync_to_tz(&l->sb, 0, l->sb.size);
+			}
+			continue;
+		}
 		if (qbuf_alloc(&l->sb, l->sb_len, PAGE_SIZE) != 0) {
 			if (l->optional) continue;
 			lsnr_down_locked();
@@ -1311,6 +1335,8 @@ fpc_send64_locked(uint32_t appid, uint8_t *data, size_t len, const char *what, i
 	qbuf_sync_from_tz(&g_fpc_sb, 0, 0x80);
 	qbuf_sync_from_tz(&g_fpc_bulk, 0, len);
 	memcpy(data, bulk, len);
+	bzero(bulk, PAGE_SIZE);
+	qbuf_sync_to_tz(&g_fpc_bulk, 0, PAGE_SIZE);
 	return 0;
 }
 
@@ -1411,6 +1437,12 @@ static int
 km_send_locked(uint32_t km_id, const uint8_t *req, uint32_t req_len, uint32_t sb_len,
     uint32_t rsp_off, uint32_t tz_rsp_len, uint8_t *resp, uint32_t rsp_len, uint32_t uid)
 {
+	if (req_len < 4 || req_len > sb_len || rsp_off > sb_len ||
+	    tz_rsp_len > sb_len - rsp_off || rsp_len > sb_len - rsp_off) {
+		QSAY("REFUSED km bounds req_len %u rsp_off %u tz_rsp_len %u rsp_len %u sb_len %u",
+		    req_len, rsp_off, tz_rsp_len, rsp_len, sb_len);
+		return -2;
+	}
 	uint32_t cmd = rd_u32(req);
 	if (!(cmd == 0x200 || cmd == 0x205 || (cmd == 0x1002 && uid == QSEE_GK_UID))) {
 		QSAY("REFUSED km cmd %#x uid %#x", cmd, uid);
@@ -1447,7 +1479,7 @@ gk_verify_locked(uint32_t km_id, uint64_t challenge, const char *pw, uint8_t hat
 {
 	uint8_t *handle = NULL;
 	size_t hl = 0;
-	if (sweet_qsee_read_file(QSEE_GK_HANDLE_PATH, &handle, &hl, 512) != 0) {
+	if (read_file_internal(QSEE_GK_HANDLE_PATH, &handle, &hl, 512, 1) != 0) {
 		QSAY("gk VERIFY: cannot read %s", QSEE_GK_HANDLE_PATH);
 		return -1;
 	}
@@ -1487,7 +1519,7 @@ gk_verify_locked(uint32_t km_id, uint64_t challenge, const char *pw, uint8_t hat
 	int32_t kst = (int32_t)rd_u32(rsp);
 	uint32_t hoff = rd_u32(rsp + 4), hlen = rd_u32(rsp + 8);
 	*hat_len = 0;
-	if (!rc && !kst && hlen == QSEE_HAT_LEN && hoff + hlen <= sizeof(rsp)) {
+	if (!rc && !kst && hlen == QSEE_HAT_LEN && hoff <= sizeof(rsp) && hlen <= sizeof(rsp) - hoff) {
 		memcpy(hat, rsp + hoff, QSEE_HAT_LEN);
 		*hat_len = QSEE_HAT_LEN;
 	}
@@ -1529,7 +1561,7 @@ sweet_qsee_fpc_authorize_enrol(uint32_t fpc_appid, int32_t *ta_status)
 	int r = km_send_locked(km, req, 0x40, 0x1000, 0x40, 0x3c0, rsp, sizeof(rsp), 0);
 	int32_t kst = (int32_t)rd_u32(rsp);
 	uint32_t koff = rd_u32(rsp + 4), klen = rd_u32(rsp + 8);
-	if (r || kst || !klen || klen > sizeof(d) - 0x10 || koff + klen > sizeof(rsp)) {
+	if (r || kst || !klen || klen > sizeof(d) - 0x10 || koff > sizeof(rsp) || klen > sizeof(rsp) - koff) {
 		*ta_status = r ? -1 : kst;
 		goto out;
 	}
@@ -1608,18 +1640,25 @@ irq_storm(void)
 {
 	uint32_t v = sweet_fpc_irq_count_kern();
 	uint64_t now = qsee_now_ms();
+	int storm = 0;
+	uint32_t dv = 0;
+	uint64_t dt = 0;
+	lck_mtx_lock(&qsee_storm_lock);
 	if (g_storm_base == 0xffffffffu || now - g_storm_t_ms >= 1000) {
 		g_storm_base = v;
 		g_storm_t_ms = now;
-		return 0;
-	}
-	if (v - g_storm_base > FPC_STORM_IRQS) {
-		QSAY("IRQ storm: +%u in %llu ms", v - g_storm_base, (unsigned long long)(now - g_storm_t_ms));
+	} else if (v - g_storm_base > FPC_STORM_IRQS) {
+		dv = v - g_storm_base;
+		dt = now - g_storm_t_ms;
 		g_storm_base = v;
 		g_storm_t_ms = now;
-		return 1;
+		storm = 1;
 	}
-	return 0;
+	lck_mtx_unlock(&qsee_storm_lock);
+	if (storm) {
+		QSAY("IRQ storm: +%u in %llu ms", dv, (unsigned long long)dt);
+	}
+	return storm;
 }
 
 /*
