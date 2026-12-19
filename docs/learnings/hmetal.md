@@ -118,3 +118,7 @@ Evidence: pf:scratch/GPU-18/ts2.txt (display thread #4) + ts3.txt (defer thread 
 ### L29 · 2026-12-18 23:16 · GPU-19/antigravity · r27-141 (4F444580) · observed
 In Mesa 25.0.7 (src/compiler/nir/nir_intrinsics.h:118-123, nir_builder.h:2047-2052), all 6 derivative ops (ddx, ddy, ddx_fine, ddy_fine, ddx_coarse, ddy_coarse) are nir_instr_type_intrinsic (nir_intrinsic_ddx*), not nir_instr_type_alu (nir_op_fddx* does not exist). Therefore isPureNonDerivAlu() checking ins->type == nir_instr_type_alu in phone/hmetal/upstream/src/compiler.cpp already excludes derivatives from sinkFbReadPastDiscard().
 Evidence: Compile error against Mesa 25.0.7 build-host headers + nir_intrinsics.h:118-123 + nir_opcodes.py grep; gpu19_fbread_sink_rejects_derivative_alu passed in compiler_test.cpp
+
+### L30 · 2026-12-19 01:17 · GPU-19/antigravity · rtr-0008 (1979D8DD) · observed
+On iOS 27.3 Adreno 620 with GMU slumber active (kern.sweet_gpu_slumber_stats: state=slumber cx=0 gx=0), kern.sweet_gpu_preempt_stats (bsd/dev/sweet_gpu.c) must gate GPU MMIO ring RPTR/WPTR reads on GPU awake state; with the guard, reading preempt_stats during slumber returns r/w=0/* with zero SError/MMIO faults and resumes live pointers on wake (cx=1 gx=1).
+Evidence: rtr-0008: pa27 sleep -> state=slumber cx=0 gx=0 -> 150x sctl kern.sweet_gpu_preempt_stats OK -> pa27 wake -> state=awake cx=1 gx=1
