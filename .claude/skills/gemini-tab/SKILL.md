@@ -113,7 +113,9 @@ echo '{"action":"new_chat"}' >> "$D/gemini-commands.jsonl"
 echo '{"action":"new_session"}' >> "$D/gemini-commands.jsonl"
 ```
 
-Write prompts with `json.dumps` rather than `echo`, so quotes and newlines survive. Only send while
+Write prompts with `json.dumps` rather than `echo`, so quotes survive. **Keep a prompt on one line, with no `\n`.** A
+newline acts as Enter in Gemini's composer, so only the text up to the first line break gets sent, and nothing reports
+the cut. To check, compare the length of the last `user` turn in `gemini-state.json` with what you sent. Only send while
 `isGenerating` is false. Then confirm it landed: look for `command_executed` with your command's id in
 `gemini-events.jsonl` (a long typed prompt takes a minute before that appears) and `isGenerating` turning true.
 On `command_failed`, report its `reason`. "Another send_prompt is currently being typed" means wait and resend.
