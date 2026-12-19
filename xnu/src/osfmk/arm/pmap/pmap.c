@@ -4960,7 +4960,7 @@ pmap_page_protect_options_with_flush_range(
 			}
 #endif
 			if (remove && (options & PMAP_OPTIONS_COMPRESSOR)) {
-				panic("pmap_page_protect: attempt to compress ppnum 0x%x owned by iommu %p, pve_p=%p",
+				panic("pmap_page_protect: attempt to compress ppnum 0x%x owned by iommu (pte_p=%p), pve_p=%p",
 				    ppnum, (void *)pte_p, pve_p);
 			}
 			goto protect_skip_pve_pass1;
