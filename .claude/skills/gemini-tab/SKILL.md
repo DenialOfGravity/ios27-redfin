@@ -1,6 +1,6 @@
 ---
 name: gemini-tab
-description: How to pick up, watch and steer the owner's live Gemini browser chat (gemini.google.com, driving ios27-redfin through the Redfin IOS27 MCP) from WSL - finding its mirror folder, reading state, getting woken when Gemini finishes a turn, and sending prompts or clicking its suggested replies. Use when the owner mentions "the Gemini tab", "the Gemini chat" or "the Gemini session", asks you to monitor it, or asks you to tell it what to do next.
+description: How to pick up, watch and steer the owner's live Gemini browser chat (gemini.google.com, driving ios27-redfin through the Redfin IOS27 MCP) from WSL - finding its mirror folder, reading state, getting woken when Gemini finishes a turn, hits a usage limit or switches its model to Auto, and sending prompts, clicking its suggested replies or starting a new chat. Use when the owner mentions "the Gemini tab", "the Gemini chat" or "the Gemini session", asks you to monitor it, or asks you to tell it what to do next.
 ---
 
 # Following the owner's Gemini tab
@@ -39,14 +39,14 @@ means. If two candidates are live, ask which one.
 
 | File | What it holds |
 |---|---|
-| `gemini-state.json` | Live state: `title`, `url`, `isGenerating`, `currentStatus`, `suggestedResponses[]` (`index`, `text`), `activePopups`, `approvedCount`, `turns` |
+| `gemini-state.json` | Live state: `title`, `url`, `isGenerating`, `currentStatus`, `modelLabel` (model picker text, e.g. "Pro" or "Auto"), `limitNotice` (`{source, text}` or null), `suggestedResponses[]` (`index`, `text`), `activePopups`, `approvedCount`, `turns` |
 | `gemini-mirror.md` | Readable transcript of the foreground tab, suggested replies and the last thinking steps. `tail -80` shows the latest turn |
 | `gemini-thinking.md` / `.jsonl` | Gemini's thinking and MCP tool-step headlines, in time order |
-| `gemini-events.jsonl` | Extension events: `thinking_step`, `suggested_responses`, `turn_ready_for_input` (with `seq`), MCP auto-allow clicks, popups, and command results `command_queued` -> `command_started` -> `command_executed` / `command_failed` (with `reason`) |
+| `gemini-events.jsonl` | Extension events: `thinking_step`, `suggested_responses`, `turn_ready_for_input` (with `seq`), MCP auto-allow clicks, popups, and `model_changed` (`from`, `to`, `isAuto`), `limit_notice` (`source`, `text`), and command results `command_queued` -> `command_started` -> `command_executed` / `command_failed` (with `reason`) |
 | `gemini-ready.json` | Rewritten whenever Gemini finishes a turn and waits for input. `seq` increases by one per finished turn |
 | `gemini-commands.jsonl` | Command drop box: append one JSON object per line |
 | `wait-for-gemini.sh` | Blocks with no tokens until `gemini-ready.json`'s `seq` goes above the one given, then prints it |
-| `bridge.mjs`, `gemini-mcp-auto-allow-extension/` | The Windows-side bridge and the Chrome extension. Read only; do not edit |
+| `bridge.mjs`, `gemini-mcp-auto-allow-extension/` | The Windows-side bridge (copies the extension's payload into `gemini-state.json` as is) and the unpacked Chrome extension. Change them only when the owner asks, and keep a dated `.bak` copy. An extension change takes effect only after the owner reloads it in `chrome://extensions` and reloads the Gemini tab. That reload resets Auto-Allow to OFF (re-enable with Alt+Shift+A) and may cut off a running turn, so ask for it between tasks |
 
 Quick look:
 
@@ -57,12 +57,24 @@ grep -o '"seq": *[0-9]*' "$D/gemini-ready.json"
 
 ## Get woken when Gemini finishes a turn
 
-Run the waiter in the background with the **current** seq, so it fires on the next finished turn only:
+Run `tools/agent/gemini-watch.py` in the background. It finds the mirror folder itself, blocks with no tokens and
+prints one JSON line with a `reason` when Gemini needs attention:
+
+- `turn_ready`: `gemini-ready.json`'s seq went above `--seq` (default: the current seq). It also prints the suggested replies.
+- `limit`: a usage-limit or quota notice. That is the extension's `limitNotice` (a banner, or a short last Gemini
+  turn), a `limit_notice` event, or limit wording in the status line or a short last turn. Long task reports that
+  only mention a limit in passing don't count.
+- `model_auto`: the model picker reads "Auto". Tell the owner; they decide whether to switch it back.
 
 ```bash
-SEQ=$(grep -oE '"seq" *: *[0-9]+' "$D/gemini-ready.json" | grep -oE '[0-9]+')
-"$D/wait-for-gemini.sh" "$SEQ"      # Bash tool with run_in_background: true, timeout 7200000
+python3 -I tools/agent/gemini-watch.py --seq "$SEQ"   # Bash tool with run_in_background: true, timeout 7200000
 ```
+
+A limit notice or an Auto label that is already there when the watcher starts fires at once. After you have
+reported one, re-arm with `--ack-limit` / `--ack-auto` so the same notice doesn't fire again; a new notice, or a
+switch back to Auto after leaving it, still fires. `modelLabel` and `limitNotice` come from extension 1.2.0. With
+an older extension loaded they are missing, and only the transcript check for limit wording works.
+(`wait-for-gemini.sh <seq>` in the mirror folder is the older, turn-only waiter.)
 
 In Claude Code under T3, also call `t3_background_wait` with that task id so the thread stays Working. When it
 fires: read `gemini-ready.json`, `tail -80 gemini-mirror.md` and the new thinking steps, report to the owner what
@@ -93,7 +105,11 @@ EOF
 # click suggested reply N (indexes from gemini-state.json suggestedResponses)
 echo '{"action":"click_suggestion","index":0}' >> "$D/gemini-commands.jsonl"
 
-# open a fresh Gemini chat tab (optional "url": a gemini.google.com URL)
+# start a new chat in the SAME tab (extension 1.2.0+). Only on the owner's request: when they call the current
+# chat finished or want a new topic. Refused while Gemini is generating unless you add "force":true
+echo '{"action":"new_chat"}' >> "$D/gemini-commands.jsonl"
+
+# open a fresh Gemini chat in a NEW tab (optional "url": a gemini.google.com URL). Commands then go to whichever tab is in front
 echo '{"action":"new_session"}' >> "$D/gemini-commands.jsonl"
 ```
 
@@ -103,3 +119,8 @@ Write prompts with `json.dumps` rather than `echo`, so quotes and newlines survi
 On `command_failed`, report its `reason`. "Another send_prompt is currently being typed" means wait and resend.
 "Could not find Gemini prompt input box" means the tab is not in the foreground or is on another page: ask the owner.
 Commands go to the foreground Gemini tab; if `title`/`url` changed, the owner switched chats.
+
+`new_chat` clicks Gemini's own "New chat" button (or sends Ctrl+Shift+O), so the page doesn't reload: the
+extension and its Auto-Allow setting stay as they were. It reports `command_executed` once the tab shows an empty `/app` chat,
+with `fromUrl` (the old chat, still listed in Gemini's history). After that, `gemini-ready.json` seq keeps counting
+up. Re-arm the watcher with the current seq and send the owner's first prompt for the new topic.
