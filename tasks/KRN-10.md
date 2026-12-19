@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-10` (worktree `~/wt27/KRN-10`) |
 | Priority | tier 1 of 4 |
@@ -79,3 +79,4 @@ Eliminate unauthenticated non-USB exposure on kernel debug servers, close the re
 
 ## Result log
 - 2026-12-19 01:46 KRN-10/gemini [rtr-0008 (1979D8DD)]: Read learnings usb L1-L4, tooling L3/L6/L7/L11, stability L1-L2, surface L1-L2. Committed 3 hardening commits on task/KRN-10 (sweet_files/sweet_poke, sweet_usb, sweet_pmem/sweet_vmmu/SweetVideoMMU/SweetSurface). Next: build kernel and RAM-boot via pa27 cycle for smoke checks.
+- 2026-12-19 01:56 KRN-10/gemini [r27-146 (276152D0)]: merged: task/KRN-10 (9244839, merge c89db24) verified (driver+userland) on r27-146 (276152D0, 316.5 s uptime, 0 panics, 0 CRASH): TCP 2223 bound to 192.168.7.2 + subnet check + M34 fixes; UDP 5141 IP_RECVIF ue0/lo0 filtering + H11 replay OOB + M35/M36 netlog/TRB/SMMU/key/sysctl fixes; sweet_poke M33; sweet_pmem M37 negative-offset/wrap; sweet_vmmu + SweetVideoMMU/SweetSurface M40 L1/CB2/sync/unpin/pinCount fixes.
