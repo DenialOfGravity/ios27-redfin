@@ -117,3 +117,7 @@ Evidence: logs/traces/dsp08-r141-irq1-* vs dsp08-r141-irq0-* sweet-trace.py --pa
 ### L29 · 2026-12-19 00:53 · DSP-08/claude · r27-145 (8E1E788A) · observed
 pa27 revert all prints 'no manifest value and no recorded original: left at N' with N = the value of the last 'state set --temp', not a fresh read from the phone. After a reboot the kernel default is live again while the message still names the old temp value (r27-144: it said kern.sweet_frame_info 'left at 3' while the live value was the default 1, shown by the next state set printing '1 -> 1' and no SWEET FINFO lines all boot). Read the live value (pa27 state set X SAME --temp shows 'old -> new', or the klog) before trusting the message.
 Evidence: DSP-08 session 2026-12-19 00:33 on r27-144 (2F6F24A6): pa27 revert all / pa27 state set kern.sweet_frame_info 1 --temp output; netlog-20261219-003022 has 0 SWEET FINFO lines
+
+### L30 · 2026-12-19 01:17 · KRN-08/antigravity · rtr-0008 (1979D8DD) · observed
+pa27 train enqueue <ID> --allow-coexist packs a core-exclusive kernel branch (osfmk/ or pexpert/ edits) together with another disjoint kernel branch into a single rtr-XXXX RAM-boot train, and pa27 merge-check validates each branch file-by-file against TRAIN-MANIFEST.json's train_sha so one verified train boot satisfies pre-merge-commit for all included disjoint branches.
+Evidence: rtr-0008 [KRN-08@e8acaa9f+GPU-19@64bfe774] booted verified; both pa27 merge-check KRN-08 and pa27 merge-check GPU-19 passed
