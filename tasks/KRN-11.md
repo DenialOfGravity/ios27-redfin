@@ -75,4 +75,4 @@ Fix the verified modem/EFS, QSEE, ABP, voice-proxy/voicedev, passcode, SSR/PDP, 
 - `TEL-03` has active unmerged changes in `sweet_pdp.c` or `sweet_abp.c`.
 
 ## Result log
-
+- 2026-12-19 04:30 KRN-11/gemini [r27-151 (B039D71A)]: Read cellular L1/L2/L6/L8-L10, audio L1-L3, stability L1-L2, userland L10/L12/L14/L17, ios16/audio L1, ios16/cellular L2. Implemented all 4 KRN-11 commits (2c6e41d, 4e0f01b, 2a24352, 73d5d57); xnu-diff-audit --check passed and builds/xnu/task_KRN-11-73d5d5751c built with 0 new warnings. Next: pa27 cycle r27-152 and run driver/userland smoke checks.
