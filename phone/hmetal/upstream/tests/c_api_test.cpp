@@ -1342,4 +1342,96 @@ TEST(c_api_gpu15_specialize_vs_toggle) {
         }
     }
     hakios_metal_program_free(base);
+
+    // (GPU-21) Large uber-style VS (>= 1024 words) gated on constant buffer[0]:
+    // HM_VS_SPEC=0 keeps the full VS; HM_VS_SPEC=1 folds the dead heavy branch and preserves FS words.
+    std::string ll;
+    ll += "source_filename = \"big_uber_vs\"\n";
+    ll += "target datalayout = \"e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v24:32:32-v32:32:32-v48:64:64-v64:64:64-v96:128:128-v128:128:128-v192:256:256-v256:256:256-v512:512:512-v1024:1024:1024-n8:16:32\"\n";
+    ll += "target triple = \"air64-apple-ios16.5.0\"\n";
+    ll += "define <4 x float> @big_uber_vs(ptr addrspace(2) %cfg, i32 %vid) local_unnamed_addr {\n";
+    ll += "entry:\n";
+    ll += "  %flag = load i32, ptr addrspace(2) %cfg, align 4\n";
+    ll += "  %cond = icmp ne i32 %flag, 0\n";
+    ll += "  br i1 %cond, label %heavy, label %fast\n";
+    ll += "heavy:\n";
+    ll += "  %v0 = xor i32 %vid, 4660\n";
+    for (int i = 0; i < 240; i++) {
+        const uint32_t x = uint32_t(0x9E3779B1u * uint32_t(i + 1));
+        const int32_t sx = int32_t(x ^ 0x5BD1E995u);
+        const int32_t sm = int32_t(x | 1u);
+        const int r = 5 + (i % 23);
+        char buf[256];
+        std::snprintf(buf, sizeof buf,
+                      "  %%a%d = xor i32 %%v%d, %d\n"
+                      "  %%b%d = mul i32 %%a%d, %d\n"
+                      "  %%l%d = shl i32 %%b%d, %d\n"
+                      "  %%h%d = lshr i32 %%b%d, %d\n"
+                      "  %%v%d = or i32 %%l%d, %%h%d\n",
+                      i, i, sx, i, i, sm, i, i, r, i, i, 32 - r, i + 1, i, i);
+        ll += buf;
+    }
+    ll += "  %xf = sitofp i32 %v240 to float\n";
+    ll += "  %p0 = insertelement <4 x float> <float 0.0, float 0.0, float 0.0, float 1.0>, float %xf, i32 0\n";
+    ll += "  ret <4 x float> %p0\n";
+    ll += "fast:\n";
+    ll += "  ret <4 x float> <float 0.0, float 0.0, float 0.0, float 1.0>\n";
+    ll += "}\n";
+    ll += "!air.version = !{!0}\n";
+    ll += "!air.language_version = !{!1}\n";
+    ll += "!air.vertex = !{!2}\n";
+    ll += "!0 = !{i32 2, i32 5, i32 0}\n";
+    ll += "!1 = !{!\"Metal\", i32 3, i32 0, i32 0}\n";
+    ll += "!2 = !{ptr @big_uber_vs, !3, !5}\n";
+    ll += "!3 = !{!4}\n";
+    ll += "!4 = !{!\"air.position\", !\"air.arg_type_name\", !\"float4\"}\n";
+    ll += "!5 = !{!6, !7}\n";
+    ll += "!6 = !{i32 0, !\"air.buffer\", !\"air.buffer_size\", i32 16, !\"air.location_index\", i32 0, i32 1, !\"air.read\", !\"air.address_space\", i32 2, !\"air.arg_type_size\", i32 16, !\"air.arg_type_align_size\", i32 16, !\"air.arg_type_name\", !\"uint4\", !\"air.arg_name\", !\"cfg\"}\n";
+    ll += "!7 = !{i32 1, !\"air.vertex_id\", !\"air.arg_type_name\", !\"uint\", !\"air.arg_name\", !\"vid\"}\n";
+
+    const char* llPath = "/tmp/gpu21_big_uber_vs.ll";
+    const char* bcPath = "/tmp/gpu21_big_uber_vs.bc";
+    if (FILE* f = std::fopen(llPath, "wb")) {
+        std::fwrite(ll.data(), 1, ll.size(), f);
+        std::fclose(f);
+    }
+    char cmd[256];
+    std::snprintf(cmd, sizeof cmd, "llvm-as %s -o %s", llPath, bcPath);
+    if (std::system(cmd) == 0) {
+        std::vector<uint8_t> bigVsBc = readFile(bcPath);
+        std::remove(llPath);
+        std::remove(bcPath);
+        CHECK(!bigVsBc.empty());
+        hakios_metal_program* bigBase =
+            hakios_metal_program_new_bitcode(bigVsBc.data(), bigVsBc.size(), fsBc.data(), fsBc.size(), 70);
+        CHECK(bigBase != nullptr);
+        if (bigBase != nullptr) {
+            const unsigned bigBaseVsWords = hakios_metal_program_stage_words(bigBase, 0);
+            CHECK(bigBaseVsWords >= 1024u);
+            const unsigned char vsZeroCfg[16] = {};
+
+            setenv("HM_VS_SPEC", "0", 1);
+            hakios_metal_program* spOff = hakios_metal_program_specialize_vs(
+                bigBase, fsBc.data(), fsBc.size(), nullptr, 0, 0, cfg, sizeof(cfg), 1, vsZeroCfg, sizeof(vsZeroCfg));
+            CHECK(spOff != nullptr);
+
+            setenv("HM_VS_SPEC", "1", 1);
+            hakios_metal_program* spOn = hakios_metal_program_specialize_vs(
+                bigBase, fsBc.data(), fsBc.size(), nullptr, 0, 0, cfg, sizeof(cfg), 1, vsZeroCfg, sizeof(vsZeroCfg));
+            CHECK(spOn != nullptr);
+
+            if (spOff != nullptr && spOn != nullptr) {
+                CHECK_EQ(hakios_metal_program_stage_words(spOff, 0), bigBaseVsWords);
+                CHECK(hakios_metal_program_stage_words(spOn, 0) < bigBaseVsWords / 2u);
+                CHECK_EQ(hakios_metal_program_stage_words(spOn, 1), hakios_metal_program_stage_words(spOff, 1));
+            }
+            if (spOff != nullptr) hakios_metal_program_free(spOff);
+            if (spOn != nullptr) hakios_metal_program_free(spOn);
+            hakios_metal_program_free(bigBase);
+        }
+    } else {
+        std::remove(llPath);
+        std::remove(bcPath);
+        std::printf("       (llvm-as unavailable: >=1024-word VS specialization check did not run)\n");
+    }
 }
