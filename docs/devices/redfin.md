@@ -16,12 +16,12 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 
 ## Subsystems
 
-14 works, 3 partial, 0 missing (of 17).
+15 works, 2 partial, 0 missing (of 17).
 
 | Subsystem | State | Notes |
 |---|---|---|
 | pacstrip | works | offline arm64e->arm64 rewriter + Cortex-A76 LDAPR/LDAPUR->LDAR + fips26 HMAC verified on 24C69 81-subcache DSC |
-| boot | works | xnu-12377.121.6 cross-build + SM7250 early boot + 8-core SMP (PSCI + PoC flush) + USB Ethernet/netlog |
+| boot | works | xnu-12377.121.6 cross-build + SM7250 early boot + 8-core AMP (PSCI + PoC flush; Edge E=CPU0-5 A55, P=CPU6-7 A76, SweetCLPC placement, KRN-07) + USB Ethernet/netlog |
 | storage | works | UFS (sda20 ios27) + 36 GiB native in-kernel R/W APFS rootfs (FS-01/FS-02, sweet_apfs) + 8 GiB shared region / Slide Info v5 |
 | userland | works | PID 1 launchd + FIPSPOST + AppleKeyStore + Sandbox/AMFI + SpringBoard Lock/Home/NC/CC + 1st-party apps (Settings/Calendar/Photos/Clock/Notes/Safari) + Dropbear SSH (USR-03/USR-04) |
 | display | works | SweetFramebuffer (iOS 27.3 SwapEnd 0x830 +0x88, tribuf=1, sweetblmin, MDP direct scanout, UBWC) + SweetSurface (v403) + SweetM2Scaler + SweetHID |
@@ -34,6 +34,6 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 | bluetooth | works | WCN3998 in-kernel bring-up (3 Mbps, kern.sweet_bt_ready=1) + bluetool -R + BTBR + iOS 27.3 bluetoothd live and stable (0xfe3b/0xfe47 0xd4-byte EnhancedProfilingStats CC fix, 373+ HCI pkts, 0 crashes on r27-65) |
 | video | works | SweetVenus IOService + sweet_venus (kern.sweet_venus_kernel=1) + sweet_vmmu (/dev/vmmu, kern.sweet_vmmu=1) + SweetVideoMMU + venus.mdt/b00..b04 staged and initialized live on r27-66 (SYS-01 Stage D) |
 | nfc | works | ST54J probed over SE7 I2C (sweet_nfc + SweetNFC, NCI 0x20, fw 0x02037831, CORE_INIT ok, kern.sweet_nfc_id=4) (SYS-01 Stage E) |
+| cellular | works | MPSS + autonomous IPA (dp stage 2) + RFC 549_38_0.mbn (DMS radio_ifs=6, dms_mode=0 online) + kernel UIM P1 physical SIM slot switch & mode-5 split release (sweet_qmux.c) + CommCenter single-SIM patches (7/10 NAS ports, 0 MsimBackoff) + kPostponementTicket dict: live SIM PIN unlock, fast registration (0 bbresets), voice calls, SMS (TEL-02), and pdp_ip0 mobile data (WDS StartNetworkInterface, nettest HTTP 200, Safari with Wi-Fi off) human-verified on r27-148 (TEL-03) |
 | camera | partial | sweet_cam (/dev/redwood-camera, camcc PLL0 1200 MHz, titan top GDSC) + sweet_torch (PM8150L flash LED, 100 mA) + sweet_icp (Titan 175 ICP M1 probe_ok in 39 ms, fw 0x1000100, PING_ACK ok, 0 faults) live on r27-66; awaits sensor tables & cameracaptured/D421AP wiring (SYS-02); torch: Control Centre Flashlight works via SweetHaptics AVFlashlight hooks + ADT camera-flash (SYS-03 r27-73); camera capture not ported |
-| cellular | partial | MPSS + autonomous IPA booted + RFC 549_38_0.mbn staged (DMS_GetDeviceCap radio_ifs=6, dms_mode=0 online) + kernel UIM P1 physical SIM slot switch (sweet_qmux.c) + CommCenter single-SIM patches (supportsGemini=0, supportsDataSubscriptionController=0, QMuxLimit=50, 7/10 NAS ports, 0 MsimBackoff): live SIM PIN unlock, carrier registration (slow due to post-PIN emulated bbreset), voice calls, and SMS human-verified on r27-91 (TEL-02); cellular data (pdp_ip0 WDS StartNetworkInterface) not yet loading |
 | touchid | partial | sweet_fpc + sweet_fpcd + sweet_qsee + sweet_passcode + iOS 27 SweetACM (AES-256-GCM/HKDF-SHA256 mode 2) + SweetMesa ported (opt-in via sweettouchid/sweetpasscode; awaits owner enrollment test) |

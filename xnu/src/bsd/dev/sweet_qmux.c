@@ -3093,6 +3093,13 @@ repub_poll(uint64_t now)
 	if (!rp_armed || now < rp_at) {
 		return;
 	}
+	if (spl.n) {
+		/* TEL-03: let mode-5 split 1/2 -> split 2/2 finish before auto re-publish sends full-PLMN NAS 0x004e */
+		if (rp_at < spl.at + 100) {
+			rp_at = spl.at + 100;
+		}
+		return;
+	}
 	if ((repub_mode != 1 && repub_mode != 3 && repub_mode != 4 && repub_mode != 5) || !sess_live(rp_pipe, rp_sess)) {
 		rp_armed = 0;
 		return;
@@ -6688,9 +6695,10 @@ sweet_qmux_start(void)
 		return;
 	}
 	if (sweet_bb & SBB_BOOT) {
-		/* Phase 1: CommCenter starts before sweet-sysctl.sh (~95s); arm mode-4 PLMN withhold before early BSP. */
+		/* TEL-03: arm mode-5 PLMN withhold + split release (1094) before early BSP so CommCenter
+		 * applies the LTE data bearer before kRoamingStateChange fires (avoids context-not-assigned id=-2). */
 		if (repub_mode == 0) {
-			repub_mode = 4;
+			repub_mode = 5;
 		}
 		if (repub_ms == 20) {
 			repub_ms = 3000;

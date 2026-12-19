@@ -93,6 +93,10 @@ ping(int unit, int count)
 		return 1;
 	}
 	int s = socket(AF_INET, SOCK_DGRAM, 0);
+	if (s < 0) {
+		printf("pdptest: socket: %s\n", strerror(errno));
+		return 1;
+	}
 	struct ifaliasreq ar;
 	memset(&ar, 0, sizeof(ar));
 	strlcpy(ar.ifra_name, name, sizeof(ar.ifra_name));
@@ -108,6 +112,7 @@ ping(int unit, int count)
 	ma->sin_addr.s_addr = 0xffffffff;
 	if (ioctl(s, SIOCAIFADDR, &ar) != 0 && errno != EEXIST) {
 		printf("pdptest: SIOCAIFADDR %s %s -> %s: %s\n", name, local, peer, strerror(errno));
+		close(s);
 		return 1;
 	}
 	struct ifreq fr;
@@ -175,7 +180,7 @@ ping(int unit, int count)
 				continue;
 			}
 			int hl = (in[0] & 0xf) * 4;
-			if (n < hl + 8 || in[hl] != 0 || (in[hl + 4] << 8 | in[hl + 5]) != id || (in[hl + 6] << 8 | in[hl + 7]) != seq) {
+			if (hl < 20 || n < hl + 8 || in[hl] != 0 || (in[hl + 4] << 8 | in[hl + 5]) != id || (in[hl + 6] << 8 | in[hl + 7]) != seq) {
 				continue;
 			}
 			ok = 1;
