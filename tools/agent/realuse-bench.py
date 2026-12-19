@@ -37,7 +37,7 @@ spec = importlib.util.spec_from_file_location('tr', os.path.join(HERE, 'touch-re
 tr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tr)
 
-ALL_CASES = ['home-today', 'home-1icon', 'home-full', 'settings-top', 'settings-bottom', 'switcher', 'return-home']
+ALL_CASES = ['home-today', 'home-1icon', 'home-full', 'settings-top', 'settings-bottom', 'switcher', 'cc', 'return-home']
 
 
 def pa(*args, timeout=90):
@@ -199,17 +199,80 @@ def parse_klog(lines):
     )
 
 
-def go_home():
-    pa('swipe', '540', '2320', '540', '900', '200')
-    time.sleep(1.2)
-    ui = pa('ui')
-    if 'com.apple.springboard' not in ui:
+def gen_cc_drag(dur_s=10.0):
+    rows = []
+    t = 0
+    # Pull Control Center down from top-right (1000, 8) -> (1000, 1250) in 320 ms, release
+    n_dn = int(320000 / STEP_US)
+    for i in range(n_dn):
+        y = int(round(8 + (1250 - 8) * (i / max(n_dn - 1, 1))))
+        rows.append((t, 0, 1, 1000, y))
+        t += STEP_US
+    rows.append((t, 0, 0, 1000, 1250))
+    t += 500000
+    # Continuous vertical wiggle/drag inside Control Center (exercises CC Liquid Glass & backdrops)
+    rows.extend(gen_sine_drag(540, 540, 1600, 900, period_s=1.8, dur_s=dur_s, t_start=t))
+    return rows
+
+
+def ui_summary(ui):
+    lines = [l.strip() for l in ui.splitlines() if l.strip()]
+    head = lines[0] if lines else 'empty'
+    flags = []
+    if 'val="Active"' in ui:
+        flags.append('SWITCHER')
+    if 'Page 1 of' in ui:
+        flags.append('PAGE1')
+    elif 'Page 2 of' in ui:
+        flags.append('PAGE2')
+    if 'Apple Account' in ui:
+        flags.append('SETTINGS_TOP')
+    if 'Sounds & Haptics' in ui:
+        flags.append('SETTINGS_BOT')
+    if 'Control Center' in ui or 'Connectivity' in ui or 'Screen Mirroring' in ui:
+        flags.append('CC')
+    return f"{head} [{' '.join(flags) or 'OTHER'}]"
+
+
+def is_home_page1(ui):
+    return ('com.apple.springboard' in ui and 'Page 1 of' in ui and 'val="Active"' not in ui)
+
+
+def go_home(strict=True):
+    for attempt in range(6):
+        ui = pa('ui')
+        if is_home_page1(ui):
+            return ui
+        if 'val="Active"' in ui:
+            # App Switcher: swipe up from bottom edge to dismiss switcher to Home
+            pa('swipe', '540', '2320', '540', '900', '200')
+            time.sleep(1.2)
+            continue
+        if 'com.apple.springboard' in ui and 'Page 2 of' in ui:
+            pa('swipe', '180', '1200', '900', '1200', '220')
+            time.sleep(1.0)
+            continue
+        if 'com.apple.springboard' in ui and 'Page 1 of' not in ui:
+            # Could be Today View, Control Center, Notification Center, or Spotlight
+            if 'Control Center' in ui or 'Screen Mirroring' in ui or 'Connectivity' in ui:
+                pa('swipe', '540', '2330', '540', '1200', '160')
+                time.sleep(1.0)
+            else:
+                # Swipe left to leave Today View, then Home swipe
+                pa('swipe', '900', '1200', '180', '1200', '220')
+                time.sleep(0.9)
+                ui2 = pa('ui')
+                if not is_home_page1(ui2):
+                    pa('swipe', '540', '2320', '540', '900', '200')
+                    time.sleep(1.0)
+            continue
+        # Open app or lock screen -> Home swipe up
         pa('swipe', '540', '2320', '540', '900', '200')
         time.sleep(1.2)
     ui = pa('ui')
-    if 'Page 2 of' in ui:
-        pa('swipe', '180', '1200', '900', '1200', '220')
-        time.sleep(1.0)
+    if strict and not is_home_page1(ui):
+        raise RuntimeError(f'go_home failed to reach Home Page 1: {ui_summary(ui)}')
+    return ui
 
 
 def open_settings_top():
@@ -349,6 +412,7 @@ def main():
             'settings-top': write_tsv(os.path.join(out_dir, 'settings-top.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
             'settings-bottom': write_tsv(os.path.join(out_dir, 'settings-bottom.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
             'switcher': write_tsv(os.path.join(out_dir, 'switcher.tsv'), gen_switcher_drag(a.dur)),
+            'cc': write_tsv(os.path.join(out_dir, 'cc.tsv'), gen_cc_drag(a.dur)),
         }
 
         tsv_log = os.path.join(PF, 'logs', 'realuse-bench.tsv')
@@ -356,30 +420,33 @@ def main():
         print(f"# realuse-bench {a.label} (cold={a.cold_cache}, spec_async={a.spec_async}) -> {out_dir}", flush=True)
         for c in cases:
             if c == 'return-home':
+                ui = go_home()
+                print(f"# start {c}: {ui_summary(ui)}", flush=True)
                 s, done = run_return_home_case(out_dir)
                 in_settings = False
             elif c in tsvs:
                 if c.startswith('home-'):
-                    go_home()
+                    ui = go_home()
                     in_settings = False
                 elif c == 'settings-top':
                     ok = open_settings_top()
+                    ui = pa('ui')
                     if not ok:
-                        print("WARNING: Apple Account not visible at Settings top", file=sys.stderr)
+                        print(f"WARNING: Apple Account not visible at Settings top ({ui_summary(ui)})", file=sys.stderr)
                     in_settings = True
                 elif c == 'settings-bottom':
                     if not in_settings:
                         open_settings_top()
                         in_settings = True
                     scroll_settings_bottom()
-                elif c == 'switcher':
-                    go_home()
+                    ui = pa('ui')
+                elif c in ('switcher', 'cc'):
+                    ui = go_home()
                     in_settings = False
+                print(f"# start {c}: {ui_summary(ui)}", flush=True)
                 s, done = run_replay_case(c, tsvs[c], out_dir)
-                if c == 'switcher':
-                    pa('tap', '540', '200')
-                    time.sleep(0.8)
-                    go_home()
+                if c in ('switcher', 'cc'):
+                    go_home(strict=False)
             else:
                 print(f"unknown case: {c}", file=sys.stderr)
                 continue
