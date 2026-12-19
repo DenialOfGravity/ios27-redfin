@@ -47,4 +47,9 @@ Bring live cellular mobile data (`pdp_ip0`) online end-to-end on iOS 27.3 (`D421
 - `CommCenter` requires a new iOS 27.3 `ApplePDPHelper` / `ACDP-Helper` kernel or userland interface beyond `sweet_pdp` + `AppleIPAppender` that needs a larger design change.
 - Any `WDS` profile write risks modifying modem NV profiles (keep `sweet_qmux` profile backup/protection intact).
 
+### Audit findings to fold in (from Pass 2A/2B, `~/redfin27-scratch/gpu-audit-report.md`)
+
+- **Minor (`phone/tools/pdptest.c:95-112, 177-178` — not built on iOS 27 per `phone/tools/build.sh:28`):** check `socket()` return, close `s` on `SIOCAIFADDR` error, and require `hl >= 20` on ICMP replies.
+- **Cross-ref:** `sweet_efs.c` (**M38**), `sweet_abp.c` (**M43**), and `sweet_pdp.c` minors are tracked in `KRN-11`; coordinate if `TEL-03` edits `sweet_pdp.c` or `sweet_abp.c`.
+
 ## Result log
