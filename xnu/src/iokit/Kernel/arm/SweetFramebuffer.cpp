@@ -3071,8 +3071,8 @@ AppleCLCD::swap(const uint8_t *rec)
 	}
 	if (fStLastSwap != 0 && now - fStLastSwap < flowing) {
 		sweet_cpufreq_boost(1);         /* 0970: frames flowing (< 50 ms apart): animation boost */
+		sweet_cpufreq_frame();          /* 1037/PWR-02: frames flowing (< 50 ms): hold clusters >= kern.sweet_gov_framehold % (0 = off) */
 	}
-	sweet_cpufreq_frame();          /* 1037: frames flow: hold every cluster >= kern.sweet_gov_framehold % (0 = off) */
 	fStLastSwap = now;
 	fStSwaps++;
 	fStDropped += fDirty;
@@ -10152,8 +10152,27 @@ sweet_scan_thread(void *arg)
 		}
 		SWEET_WHERE(SWEET_STALL_SCAN, "scan:sleep (or fLock)");  /* 1311 */
 		if (busy || sweet_scan.flipping != NULL || armed) {
-			uint64_t dl;
-			clock_interval_to_deadline(sweet_scan.flipping != NULL ? 250 : 1000, kMicrosecondScale, &dl);
+			uint64_t dl = 0;
+			if (sweet_scan.flipping != NULL && !armed) {
+				/*
+				 * PWR-02: INTF_FRAME_COUNT increments ~1.5-2 ms before the panel TE (~1-1.5 ms
+				 * before sweet_virq_handler). Sleep directly to the latch window instead of
+				 * polling every 250 us across the whole frame (vsyncFired also wakes us at TE).
+				 */
+				uint64_t last = sweet_virq_last, per = fb->fVsyncAbs;
+				if (sweet_vsync_irq == 1 && last != 0 && per != 0 && now >= last && now - last < per) {
+					uint64_t lead = 0;
+					nanoseconds_to_absolutetime(2200000ULL, &lead);
+					if (per > lead && now < last + per - lead) {
+						dl = last + per - lead;
+					}
+				}
+				if (dl == 0) {
+					clock_interval_to_deadline(500, kMicrosecondScale, &dl);
+				}
+			} else {
+				clock_interval_to_deadline(1000, kMicrosecondScale, &dl);
+			}
 			IOLockSleepDeadline(fb->fLock, &sweet_scan, dl, THREAD_UNINT);
 		} else {
 			uint64_t dl;
