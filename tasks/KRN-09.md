@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-09` (worktree `~/wt27/KRN-09`) |
 | Priority | tier 3 of 4 |
@@ -76,3 +76,4 @@ Fix `fbcon_probe()` bounds checks, `sweet_emulate.c` user-fault signaling, and t
 
 ## Result log
 - 2026-12-19 04:56 KRN-09/gemini [r27-152 (3DAA9E6E)]: Read stability L1-L2, display L10/L15-L17, perf L16/L34-L36, tooling L29-L31, apfs L3. Implemented all 3 KRN-09 commits (fbcon_probe DT bounds M11 + pmap.c panic text, sweet_emulate.c EXC_BAD_ACCESS fault mapping M14 + dead counter removal, sweet_mem atomics/purge bounds + atomic sweet_log_sol + masked sweet_edge_p_buckets + atomic SweetFramebuffer fFcSmoothNs). Next: build kernel, pa27 cycle, and run driver + userland checks including emulated LDAPR/LDAPUR fault test.
+- 2026-12-19 05:02 KRN-09/gemini [r27-153 (9B5BB5C1)]: merged: task/KRN-09 (e91de59) into main. Validated fbcon_probe() DT width/height/stride/reg[1] bounds in pe_serial.c (M11), clarified pmap.c iommu pte_p panic format, routed sweet_emulate.c user copyin/copyout faults in LDRAA/LDRAB/LDAPR/LDAPUR/STLUR to EXC_BAD_ACCESS + removed dead sweet_tb24_logged (M14), synchronized sweet_mem.c lazy init with atomic CAS + validated surf_purge_now 1..4, made sweet_log_sol atomic in sweet_ufs.c, converted kern.sweet_edge_p_buckets to 0..0x3f SYSCTL_PROC + masked sweetedgep, synchronized SweetFramebuffer fFcSmoothNs with atomics, and updated state/redfin.toml to r27-153. Verified (driver): builds/xnu/task_KRN-09-7bc1bf78ee 0 new warnings, xnu-diff-audit --check pass, r27-153 (9B5BB5C1) booted verified, live arm64 probe confirmed valid LDAPUR/STLUR/LDRAA ok and faulting accesses deliver SIGSEGV (sig=11) instead of SIGILL, sysctl bounds checks (edge_p_buckets/surf_coh/surf_purge_now) return EINVAL, state diff 0 drift / 0 temp, merge-check ok. Verified (userland): SpringBoard wake + 22 AX targets, Wi-Fi HTTPS 200, clean klog timestamps, 0 panics / 0 CRASH. Not pushed.
