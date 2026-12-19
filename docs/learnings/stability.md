@@ -17,3 +17,7 @@ Evidence: task/KRN-09 (337bf3e, 6474951, 7bc1bf7); live arm64 userland probe on 
 ### L4 · 2026-12-19 13:13 · GPU-22/gemini · r27-154 (28B8EC1F) · observed
 On iOS 27.3, three background poster extensions crash-loop periodically (and in a ~30 s burst immediately after every backboardd restart via sweetctl render): WeatherPoster hits HakiosMetal refusal -[MTLArgumentEncoder constantDataAtIndex:0] (NULL deref SIGSEGV), KaleidoscopePoster is not shown the Metal device (SIGSEGV), and WeatherFace SIGSEGVs at 0x0. Each burst spawns dozens of ReportCrashService workers that saturate CPU0-5, heat the SoC to thermal level 2 (81 C, capping gold/prime at 1800 MHz), and severely degrade any UI latency benchmark running concurrently; always wait for crashes to quiet and thermal level 0 (<= ~58 C) before benchmarking after a render restart.
 Evidence: netlog-20261219-045911.txt (r27-153 stock: KaleidoscopePost 546, WeatherPoster 214, WeatherFace 133) and netlog-20261219-115709.txt (r27-154: KaleidoscopePost 362, WeatherPoster 134, WeatherFace 116; 12:52:29 SWEET THERMAL level 0->1->2 at 81.0 C during ReportCrashService burst; gpu22-l5e-p1-cool at 55.1 C 0 crashes restored 17.6% active / 15.3% motion)
+
+### L5 · 2026-12-19 18:33 · mcp · r27-154 (28B8EC1F) · observed
+Running unbounded sctl -a on live iOS 27.3 SM7250 can wedge CPU0 by probing unsafe sysctl OIDs; always query targeted prefixes or specific OIDs instead of enumerating the entire sysctl tree.
+Evidence: GPU-23 2026-12-19 r27-154: unbounded sctl -a wedged CPU0; targeted prefix/OID queries are safe
