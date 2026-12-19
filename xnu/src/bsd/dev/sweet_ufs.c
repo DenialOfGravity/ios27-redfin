@@ -74,6 +74,8 @@ extern void sweet_gpu_init(void);
 extern void sweet_keys_init(void);
 extern void sweet_sects_init(void);
 extern void sweet_usb_probe(void);
+extern bool sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg);
+extern void sweet_spi_mask(uint32_t intid, bool masked);
 
 #define REG_CAP         0x00
 #define REG_IS          0x20
@@ -100,6 +102,7 @@ extern void sweet_usb_probe(void);
 #define REG_QC_TX_SYMBOL_CLK    0xc4
 #define REG_QC_LINK_STARTUP_TMR 0xd8
 #define REG_QC_CFG2             0xe0
+#define IS_UTRCS        (1u << 0)
 #define IS_UPMS         (1u << 4)
 #define IS_UCCS         (1u << 10)
 #define IS_FATAL        ((1u << 2) | (1u << 11) | (1u << 12) | (1u << 16) | (1u << 17))  /* UE DFES UTPES HCFES SBFES */
@@ -303,6 +306,156 @@ static uint8_t ufs_last_status;         /* SCSI status of the last command, 0xff
 static uint8_t ufs_last_sense[18];
 static uint32_t _Atomic ufs_dma_inflight;
 
+/*
+ * FS-06: UFS command completion by interrupt (UFSHCI UTRCS -> GIC SPI 265 = INTID 297, level-high).
+ * Boot-args: sweetufsirq=0|1 (default 0 until A/B passes), sweetufsirqid=<intid> (default 297),
+ * sweetufsirqspin=<us> (default 30). Runtime A/B via kern.sweet_ufs_irq and kern.sweet_ufs_irq_spin_us.
+ */
+#define UFS_IRQ_INTID_DEFAULT   297u    /* SM7250/lito ufshc@1d84000: GIC SPI 0x109 (265) + 32, level-high */
+static uint32_t ufs_irq_intid = UFS_IRQ_INTID_DEFAULT;
+static int _Atomic ufs_irq_on;
+static int _Atomic sweet_ufs_irq_spin_us = 30;
+static bool ufs_irq_attached;
+static bool ufs_in_reset;
+static int ufs_irq_chan;
+static uint32_t _Atomic ufs_irq_waiting;
+static uint32_t ufs_irq_empty_run;
+static uint64_t _Atomic ufs_irq_cmds;
+static uint64_t _Atomic ufs_irq_irqs;
+static uint64_t _Atomic ufs_irq_wakeups;
+static uint64_t _Atomic ufs_irq_spin_done;
+static uint64_t _Atomic ufs_irq_early_done;
+static uint64_t _Atomic ufs_irq_sleeps;
+static uint64_t _Atomic ufs_irq_spurious;
+static uint64_t _Atomic ufs_irq_timeouts;
+static uint64_t _Atomic ufs_irq_missed;
+static uint64_t _Atomic ufs_irq_storm_off;
+
+static void
+ufs_irq(__unused void *arg)
+{
+	uint32_t st = ufs_rd(REG_IS) & IS_UTRCS;
+	if (st == 0) {
+		os_atomic_inc(&ufs_irq_spurious, relaxed);
+		if (++ufs_irq_empty_run > 100000u) {
+			sweet_spi_mask(ufs_irq_intid, true);
+			ufs_wr(REG_IE, 0);
+			os_atomic_store(&ufs_irq_on, 0, release);
+			os_atomic_inc(&ufs_irq_storm_off, relaxed);
+			thread_wakeup((event_t)&ufs_irq_chan);
+		}
+		return;
+	}
+	ufs_irq_empty_run = 0;
+	ufs_wr(REG_IS, st);
+	(void)ufs_rd(REG_IS); /* ensure W1C clears level line before GIC EOI */
+	os_atomic_inc(&ufs_irq_irqs, seq_cst);
+	if (os_atomic_load(&ufs_irq_waiting, seq_cst)) {
+		os_atomic_inc(&ufs_irq_wakeups, relaxed);
+		thread_wakeup((event_t)&ufs_irq_chan);
+	}
+}
+
+static int
+ufs_irq_set_locked(bool on)
+{
+	if (!su.ready) {
+		return ENXIO;
+	}
+	if (on && !ufs_irq_attached) {
+		ufs_wr(REG_IE, 0);
+		ufs_wr(REG_IS, IS_UTRCS);
+		(void)ufs_rd(REG_IS);
+		ufs_irq_attached = sweet_spi_attach(ufs_irq_intid, false, ufs_irq, NULL);
+		if (!ufs_irq_attached) {
+			printf("SWEET UFS IRQ: sweet_spi_attach(intid %u) failed\n", ufs_irq_intid);
+			return ENXIO;
+		}
+	}
+	if (on) {
+		ufs_irq_empty_run = 0;
+		ufs_wr(REG_IS, IS_UTRCS);
+		(void)ufs_rd(REG_IS);
+		ufs_wr(REG_IE, IS_UTRCS);
+		sweet_spi_mask(ufs_irq_intid, false);
+		os_atomic_store(&ufs_irq_on, 1, release);
+	} else {
+		os_atomic_store(&ufs_irq_on, 0, release);
+		ufs_wr(REG_IE, 0);
+		if (ufs_irq_attached) {
+			sweet_spi_mask(ufs_irq_intid, true);
+		}
+		ufs_wr(REG_IS, IS_UTRCS);
+	}
+	return 0;
+}
+
+static int
+sysctl_sweet_ufs_irq SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = os_atomic_load(&ufs_irq_on, acquire);
+	int err = sysctl_handle_int(oidp, &val, 0, req);
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		if (val != 0 && val != 1) {
+			return EINVAL;
+		}
+		lck_mtx_lock(&sweet_ufs_lock);
+		err = ufs_irq_set_locked(val != 0);
+		lck_mtx_unlock(&sweet_ufs_lock);
+		if (err == 0) {
+			printf("SWEET UFS IRQ: %s (INTID %u, spin %d us)\n",
+			    val ? "on" : "off", ufs_irq_intid,
+			    os_atomic_load(&sweet_ufs_irq_spin_us, relaxed));
+		}
+	}
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_ufs_irq, "I", "FS-06: UFS completion by UTRCS IRQ (0=poll, 1=spin+IRQ)");
+
+static int
+sysctl_sweet_ufs_irq_spin_us SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = os_atomic_load(&sweet_ufs_irq_spin_us, relaxed);
+	int err = sysctl_handle_int(oidp, &val, 0, req);
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		if (val < 0 || val > 5000) {
+			return EINVAL;
+		}
+		os_atomic_store(&sweet_ufs_irq_spin_us, val, relaxed);
+	}
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_irq_spin_us, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_ufs_irq_spin_us, "I", "FS-06: UFS spin duration in us before sleeping on UTRCS IRQ");
+
+static int
+sysctl_sweet_ufs_irq_stats SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char s[320];
+	int n = snprintf(s, sizeof(s),
+	    "on %d intid %u attached %d spin_us %d cmds %llu irqs %llu wakeups %llu "
+	    "spin_done %llu early_done %llu sleeps %llu spurious %llu timeouts %llu missed %llu storm_off %llu",
+	    os_atomic_load(&ufs_irq_on, acquire), ufs_irq_intid, ufs_irq_attached ? 1 : 0,
+	    os_atomic_load(&sweet_ufs_irq_spin_us, relaxed),
+	    os_atomic_load(&ufs_irq_cmds, relaxed),
+	    os_atomic_load(&ufs_irq_irqs, relaxed),
+	    os_atomic_load(&ufs_irq_wakeups, relaxed),
+	    os_atomic_load(&ufs_irq_spin_done, relaxed),
+	    os_atomic_load(&ufs_irq_early_done, relaxed),
+	    os_atomic_load(&ufs_irq_sleeps, relaxed),
+	    os_atomic_load(&ufs_irq_spurious, relaxed),
+	    os_atomic_load(&ufs_irq_timeouts, relaxed),
+	    os_atomic_load(&ufs_irq_missed, relaxed),
+	    os_atomic_load(&ufs_irq_storm_off, relaxed));
+	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_irq_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_ufs_irq_stats, "A", "FS-06: UFS UTRCS IRQ counters");
+
 static int
 ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 {
@@ -371,22 +524,41 @@ ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 		ret = ETIMEDOUT;
 		goto out;
 	}
+	bool irq_mode = (os_atomic_load(&ufs_irq_on, acquire) != 0) && !ufs_in_reset &&
+	    su.ready && ml_get_interrupts_enabled() &&
+	    !ml_at_interrupt_context() && get_preemption_level() == 0;
+	uint64_t irq_gen = irq_mode ? os_atomic_load(&ufs_irq_irqs, acquire) : 0;
+	if (irq_mode) {
+		os_atomic_inc(&ufs_irq_cmds, relaxed);
+	}
 	ufs_wr(REG_UTRLDBR, 1);
+	uint64_t t_start = mach_absolute_time();
 	uint64_t deadline;
 	nanoseconds_to_absolutetime(CMD_TIMEOUT_NS, &deadline);
-	deadline += mach_absolute_time();
-	bool sleepable = su.wait && su.ready && ml_get_interrupts_enabled() &&
+	deadline += t_start;
+	bool sleepable = !irq_mode && su.wait && su.ready && ml_get_interrupts_enabled() &&
 	    !ml_at_interrupt_context() && get_preemption_level() == 0;
-	uint64_t spin_until = 0, sleep_interval = 0, spin_step = 0;
+	uint64_t spin_until = t_start, sleep_interval = 0, spin_step = 0;
 	nanoseconds_to_absolutetime(NSEC_PER_USEC, &spin_step);
-	if (sleepable) {
+	if (irq_mode) {
+		int spin_us = os_atomic_load(&sweet_ufs_irq_spin_us, relaxed);
+		if (spin_us > 0) {
+			uint64_t spin_abs;
+			nanoseconds_to_absolutetime((uint64_t)spin_us * NSEC_PER_USEC, &spin_abs);
+			spin_until = t_start + spin_abs;
+		}
+	} else if (sleepable) {
 		nanoseconds_to_absolutetime(CMD_SPIN_NS, &spin_until);
-		spin_until += mach_absolute_time();
+		spin_until += t_start;
 		nanoseconds_to_absolutetime(CMD_SLEEP_NS, &sleep_interval);
 	}
+	bool slept = false;
 	while (ufs_rd(REG_UTRLDBR) & 1) {
 		uint64_t now = mach_absolute_time();
 		if (now > deadline) {
+			if (irq_mode) {
+				os_atomic_inc(&ufs_irq_timeouts, relaxed);
+			}
 			if (sweet_ufs_diag) {
 				udx_on_timeout(cdb[0]);         /* 1077: first timeout only; before 1069 reads the UEC registers */
 			}
@@ -408,7 +580,37 @@ ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 			ret = ETIMEDOUT;
 			goto out;
 		}
-		if (sleepable && now >= spin_until) {
+		if (irq_mode && now >= spin_until) {
+			/* Re-check IRQ status in case storm guard disabled it. */
+			if (os_atomic_load(&ufs_irq_on, acquire) == 0) {
+				irq_mode = false;
+				continue;
+			}
+			/* Keep the mutex: slot 0 and the bounce buffer are still owned. */
+			if (assert_wait_deadline_with_leeway((event_t)&ufs_irq_chan, THREAD_UNINT,
+			    TIMEOUT_URGENCY_SYS_CRITICAL, deadline, 0) == THREAD_WAITING) {
+				os_atomic_store(&ufs_irq_waiting, 1u, seq_cst);
+				uint64_t cur_irqs = os_atomic_load(&ufs_irq_irqs, seq_cst);
+				if (!(ufs_rd(REG_UTRLDBR) & 1) || cur_irqs != irq_gen) {
+					os_atomic_store(&ufs_irq_waiting, 0u, release);
+					(void)clear_wait(current_thread(), THREAD_AWAKENED);
+					irq_gen = cur_irqs;
+					if (!(ufs_rd(REG_UTRLDBR) & 1)) {
+						os_atomic_inc(&ufs_irq_early_done, relaxed);
+						break;
+					}
+					continue;
+				}
+				slept = true;
+				os_atomic_inc(&ufs_irq_sleeps, relaxed);
+				wait_result_t br = thread_block(THREAD_CONTINUE_NULL);
+				os_atomic_store(&ufs_irq_waiting, 0u, release);
+				irq_gen = os_atomic_load(&ufs_irq_irqs, acquire);
+				if (br == THREAD_TIMED_OUT && !(ufs_rd(REG_UTRLDBR) & 1)) {
+					os_atomic_inc(&ufs_irq_missed, relaxed);
+				}
+			}
+		} else if (sleepable && now >= spin_until) {
 			uint64_t wake = now + MIN(sleep_interval, deadline - now);
 			/* Keep the mutex: slot 0 and the bounce buffer are still owned. */
 			if (assert_wait_deadline_with_leeway((event_t)&su.wait, THREAD_UNINT,
@@ -424,8 +626,18 @@ ufs_scsi_once(const uint8_t *cdb, unsigned cdb_len, uint32_t len, bool write)
 			}
 		}
 	}
+	if (irq_mode && !slept) {
+		os_atomic_inc(&ufs_irq_spin_done, relaxed);
+	}
 	__builtin_arm_dsb(0xf);
-	ufs_wr(REG_IS, ufs_rd(REG_IS));         /* acknowledge completion status */
+	if (os_atomic_load(&ufs_irq_on, acquire) == 0 || ufs_in_reset) {
+		ufs_wr(REG_IS, ufs_rd(REG_IS));         /* acknowledge completion status */
+	} else {
+		uint32_t non_utrcs = ufs_rd(REG_IS) & ~IS_UTRCS;
+		if (non_utrcs) {
+			ufs_wr(REG_IS, non_utrcs);
+		}
+	}
 
 	dma_sync(DMA_UTRL, sizeof(*utrd));
 	if (su.cache) {
@@ -681,6 +893,7 @@ static int
 ufs_host_reset(const char *why)
 {
 	int e = 0;
+	ufs_in_reset = true;
 	ufs_ur.resets++;
 	ufs_ur.last_reset = mach_absolute_time();
 	printf("SWEET UFS REC: host reset #%u (%s)\n", ufs_ur.resets, why);
@@ -754,10 +967,16 @@ ufs_host_reset(const char *why)
 	if (e == 0) {
 		ufs_ur.reset_ok++;
 		ufs_ur.fail_streak = 0;
+		if (os_atomic_load(&ufs_irq_on, acquire) != 0) {
+			ufs_wr(REG_IS, IS_UTRCS);
+			(void)ufs_rd(REG_IS);
+			ufs_wr(REG_IE, IS_UTRCS);
+		}
 	} else {
 		ufs_ur.reset_fail++;
 		ufs_ur.fail_streak++;
 	}
+	ufs_in_reset = false;
 	printf("SWEET UFS REC: host reset #%u %s (ok %u, failed %u)\n", ufs_ur.resets, e == 0 ? "OK" : "FAILED", ufs_ur.reset_ok, ufs_ur.reset_fail);
 	return e;
 }
@@ -903,7 +1122,14 @@ ufs_query_read_desc(uint8_t idn, uint8_t index, uint8_t *out, unsigned outlen)
 		delay(1);
 	}
 	__builtin_arm_dsb(0xf);
-	ufs_wr(REG_IS, ufs_rd(REG_IS));
+	if (os_atomic_load(&ufs_irq_on, acquire) == 0 || ufs_in_reset) {
+		ufs_wr(REG_IS, ufs_rd(REG_IS));
+	} else {
+		uint32_t non_utrcs = ufs_rd(REG_IS) & ~IS_UTRCS;
+		if (non_utrcs) {
+			ufs_wr(REG_IS, non_utrcs);
+		}
+	}
 	dma_sync(DMA_UTRL, sizeof(*utrd));
 	dma_sync(DMA_UCD, offsetof(struct ucd, prdt));
 	uint32_t ocs = utrd->dw2 & 0xff;
@@ -2660,6 +2886,25 @@ sweet_ufs_init(void)
 	/* Only now, with the partition bounds known, can writes be allowed. */
 	su.writable = (rw != 0);
 	su.ready = true;
+	{
+		uint32_t irq_want = 0, irq_id = UFS_IRQ_INTID_DEFAULT, irq_spin = 30;
+		PE_parse_boot_argn("sweetufsirq", &irq_want, sizeof(irq_want));
+		PE_parse_boot_argn("sweetufsirqid", &irq_id, sizeof(irq_id));
+		if (PE_parse_boot_argn("sweetufsirqspin", &irq_spin, sizeof(irq_spin)) && irq_spin <= 5000) {
+			os_atomic_store(&sweet_ufs_irq_spin_us, (int)irq_spin, relaxed);
+		}
+		ufs_irq_intid = irq_id;
+		if (irq_want) {
+			lck_mtx_lock(&sweet_ufs_lock);
+			int ie = ufs_irq_set_locked(true);
+			lck_mtx_unlock(&sweet_ufs_lock);
+			printf("SWEET UFS IRQ: boot-arg on (INTID %u, spin %d us) -> %d\n",
+			    ufs_irq_intid, os_atomic_load(&sweet_ufs_irq_spin_us, relaxed), ie);
+		} else {
+			printf("SWEET UFS IRQ: ready (off by default; INTID %u, spin %d us, kern.sweet_ufs_irq=1 to enable)\n",
+			    ufs_irq_intid, os_atomic_load(&sweet_ufs_irq_spin_us, relaxed));
+		}
+	}
 	ufs_async_start();
 	printf("SWEET UFS: \"%s\" on LUN %u: first block 0x%llx, %llu MiB, %s, DMA at 0x%llx\n",
 	    want, su.lun, su.first_block, su.nblocks * UFS_BLOCK >> 20,
