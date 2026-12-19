@@ -42,3 +42,7 @@ Evidence: r27-148 (5B97438C): adding kPostponementTicket={} to device_specific_n
 ### L10 · 2026-12-19 03:02 · TEL-03/gemini · r27-148 (5B97438C) · observed
 In bsd/dev/sweet_qmux.c mode-5 split release (kern.sweet_qmi_republish=5), repub_arm() and hold_open() both schedule on now+repub_ms, so repub_poll() must defer while spl.n!=0 (pushing rp_at>=spl.at+100); otherwise the auto 0x004d->0x004e re-publish delivers full PLMN TLVs ~2 ms after split 1/2 and defeats the 300 ms PLMN-free window.
 Evidence: r27-147 klog (split 1/2 at 104.778s, auto 0x004e with TLV 19,2f at 104.780s, split 2/2 at 105.283s) vs r27-148 commit 0d56bd1 (split 1/2 103.638s -> split 2/2 103.958s -> auto 0x004e 104.204s)
+
+### L11 · 2026-12-19 04:34 · KRN-11/gemini · r27-152 (3DAA9E6E) · observed
+On iOS 27.3 SM7250, MPSS TFTP clients on QRTR keep a stable (src_node, src_port) per transfer across RRQ/WRQ and subsequent OP_ACK/OP_DATA packets: enforcing h->src_node == x->node && h->src_port == x->port, blk >= 1 on OP_DATA, len <= x->blksize, and active-window OP_ACK bounds in bsd/dev/sweet_efs.c preserves all legitimate modem firmware/EFS transfers (549_38_0.mbn, wlanmdsp.mbn, server_check.txt, mcfg.tmp; 4,666 TX blocks, 2 RX blocks) without any rejected packets.
+Evidence: task/KRN-11 (2c6e41d); r27-152 (3DAA9E6E) live boot kern.sweet_efs_stats (rrq 23 wrq 3 tx 4666 blks 4772731 B rx 2 blks 6 B err 11, matching r27-151 baseline byte-for-byte) and klog SWEET EFS lines
