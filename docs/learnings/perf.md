@@ -154,3 +154,7 @@ Evidence: task/GPU-22 94b2e52 (sched_clutch.c, sweet_cpufreq.c, sweet_ui_sched.c
 ### L38 · 2026-12-19 18:33 · mcp · r27-154 (28B8EC1F) · observed
 On iOS 27.3 SM7250, xzone_malloc defaults MallocDeferredReclaim=0 (vm.reclaim.reclaim_buffer_count=0 globally despite CONFIG_DEFERRED_RECLAIM + matching MIG 4822), so __xzm_xzone_madvise_freelist_chunk issues synchronous MADV_FREE_REUSABLE on every freed chunk during CA::Context::commit_transaction; because SM7250 lacks __ARM_RANGE_TLBI__, pmap_clear_refmod_range_options returns false and arm_force_fast_fault_with_flush_range performs a per-16KB-page 8-core FLUSH_PTE_STRONG + tlbi vale1is + sync_tlb_flush (~15% SpringBoard main-thread CPU).
 Evidence: GPU-23 2026-12-19 r27-154: sb-today-ab-m0.sym.txt (14.9% _posix_madvise <- __xzm_xzone_madvise_freelist_chunk <- CA::Render::Layer::~Layer()), libsystem_malloc disasm 0x180554544/0x1805547cc, pmap.c:7748/8223
+
+### L39 · 2026-12-19 18:33 · mcp · r27-154 (28B8EC1F) · observed
+Toggling DEVELOPMENT sysctls vm.madvise_free_debug_sometimes=0 or debug.MMIOtrace=0 on r27-154 yields no UI smoothness win (both within thermal/run-to-run noise across 3-repeat interleaved ABABAB on home-today/switcher/cc); vm.madvise_free_debug_sometimes=0 only skips debug page zero-fill while synchronous MADV_FREE_REUSABLE TLB shootdowns remain ~15% of SpringBoard CPU.
+Evidence: GPU-23 2026-12-19 r27-154: paired SpringBoard tsample (_posix_madvise 7.6% m1 vs 14.9% m0, idle 11.8% vs 12.8%) + 3x interleaved ABABAB (dur=16s) for vm.madvise_free_debug_sometimes and debug.MMIOtrace
