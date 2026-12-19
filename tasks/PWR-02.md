@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | blocked |
 | Owner | PWR-02/gemini |
 | Branch | `task/PWR-02` (worktree `~/wt27/PWR-02`) |
 | Priority | tier 2 of 4 |
@@ -73,3 +73,4 @@ Substantially reduce idle SoC temperature, background CPU/process churn, and `ke
 
 ## Result log
 - 2026-12-19 20:16 PWR-02/gemini [r27-154 (28B8EC1F)]: starting: read learnings userland (L1-L17), stability (L1/L2/L4/L5), perf (L9/L15/L32/L33/L37/L39), display (L11/L16/L18), ios16/power (L3-L11), ios16/gpu (L3). Filled tasks/PWR-02.md with r27-154 idle heat root causes (58.4-60.7 C): (1) pinned CPU/GPU clocks (flamecpufreq=1 1804/2208/2400 MHz, GPU DCVS floor 625 MHz, sweet_idle=0); (2) lskdd SIGSEGV (rc=139, 36868 pacstrip PAC insns, ThrottleInterval=0) respawning every 1.06 s (24329x/7.75h, 2023x ReportCrashService) + powerlogHelperd SQLite ENOENT (149x) + poster SIGSEGVs; (3) kernel_task 21.2% CPU / 1013 wakeups/s / 1965 IRQs/s (sweet_scan_thread 250 us poll 199/s, ADSP als/gyro/compass 334/s + 260/s IPCC INTID 261, sweet_virq_thread 89.5/s, serial_keyboard_poll 58.8/s). Next: drop lskdd + powerlogHelperd via gen-launchd-plist.py, live A/B test CPU DVFS / GPU DCVS, and cut kernel_task wakeups.
+- 2026-12-19 21:25 PWR-02/gemini [r27-156 (3E090C02)]: OWNER ACTION: hands-on check on r27-156 (task/PWR-02 09cc19e2, overlay PWR-02 active, temp_overrides none) before merging to main — please hold/use the phone for a few minutes and confirm it runs noticeably cooler at idle/daily use without UI sluggishness, and that Auto-Brightness/orientation/Compass feel normal. Verified (driver): r27-156 settled idle 46.1 C (was 58.4-60.7 C on r27-154), cpu_avg 2.6% (CPU0 7%, kernel_task 6% vs 21%), clocks 576/652/806 MHz + GPU 275 MHz, kernel_task wakeups 469/s (was 1013/s), ADSP IPCC INTID 261 14.8/s (was 260/s, -94%), serial_keyboard_poll 0/s, 0 lskdd/powerlogHelperd spawns, 0 panics/CRASHes; merge-check PWR-02 ok (876e7433); state diff against ~/wt27/PWR-02/state/redfin.toml: no drift (49 files, 4 bundles, 2 flags, 19 sysctls, 11 processes); xnu-diff-audit & validate-repo PASS. Verified (userland): Auto-Brightness ALS ramp + Compass on-demand wake/teardown; pwr02-r156-clean realuse-bench home-full full-motion bucket 91.5% 1v / s2l 10.9 ms / Tmax 58.1 C (-7.3 C vs r27-154) and cc s2l 17.5-19.3 ms (s2l-fence 7.9 ms) / Tmax 64.7 C (-6.3 C vs r27-154). Learnings recorded: userland, power, hid, display.
