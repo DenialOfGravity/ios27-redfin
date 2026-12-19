@@ -641,9 +641,12 @@ class Collector:
         if not await self.tcp_ok(host, self.a.ssh_port, 2):
             return
         self.last_autostart[host] = t
+        remote_cmd = '/var/local/bin/sweetmon -D </dev/null >/dev/null 2>&1'
+        if host != self.a.usb_host:
+            remote_cmd = '/var/local/bin/sweetmon -D --bind 0.0.0.0 </dev/null >/dev/null 2>&1'
         cmd = [self.a.ssh_bin, '-i', os.path.expanduser('~/.ssh/redfin-claude'), '-o', 'StrictHostKeyChecking=no',
                '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=5', '-o', 'LogLevel=ERROR',
-               '-o', 'BatchMode=yes', 'root@' + host, '/var/local/bin/sweetmon -D </dev/null >/dev/null 2>&1']
+               '-o', 'BatchMode=yes', 'root@' + host, remote_cmd]
         log.info('%s answers ssh but not %d: starting the daemon (%s)', host, self.a.port, ' '.join(cmd[-2:]))
         self.link_msg = 'starting the daemon on %s over ssh' % host
 

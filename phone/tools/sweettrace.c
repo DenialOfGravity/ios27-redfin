@@ -262,8 +262,9 @@ static void map_names(void)
 static int pid_of(const char *s)
 {
 	char *e;
+	errno = 0;
 	long v = strtol(s, &e, 10);
-	if (*s && *e == 0)
+	if (*s && *e == 0 && errno == 0 && v > 0 && v <= INT_MAX)
 		return (int)v;
 	int np = 0, pid = -1;
 	struct pinfo *p = procs(&np);
@@ -274,6 +275,28 @@ static int pid_of(const char *s)
 		}
 	free(p);
 	return pid;
+}
+
+static int parse_u64_arg(const char *s, uint64_t *out)
+{
+	if (s == NULL || *s == 0 || *s == '-')
+		return -1;
+	char *e = NULL;
+	errno = 0;
+	unsigned long long v = strtoull(s, &e, 0);
+	if (errno != 0 || e == s || *e != 0)
+		return -1;
+	*out = (uint64_t)v;
+	return 0;
+}
+
+static int parse_u32_arg(const char *s, unsigned *out)
+{
+	uint64_t v = 0;
+	if (parse_u64_arg(s, &v) < 0 || v > UINT_MAX)
+		return -1;
+	*out = (unsigned)v;
+	return 0;
 }
 
 static void tf_allow(uint8_t *tf, unsigned cls, int sub)
@@ -328,23 +351,31 @@ static int drain(void)
 			keep = maxev > nev ? maxev - nev : 0;
 			dropped += kept - keep;
 		}
-		if (nev + keep > capev) {
+		if (keep > 0 && nev + keep > capev) {
+			uint64_t need = nev + keep;
 			uint64_t c = capev ? capev : 262144;
-			while (c < nev + keep)
+			while (c < need && c <= maxev / 2)
 				c *= 2;
-			if (c > maxev)
+			if (c < need || c > maxev)
 				c = maxev;
-			kd_buf *n = realloc(ev, c * sizeof(kd_buf));
-			if (n == NULL) {
+			if (c > SIZE_MAX / sizeof(kd_buf)) {
 				dropped += keep;
 				keep = 0;
 			} else {
-				ev = n;
-				capev = c;
+				kd_buf *n = realloc(ev, (size_t)c * sizeof(kd_buf));
+				if (n == NULL) {
+					dropped += keep;
+					keep = 0;
+				} else {
+					ev = n;
+					capev = c;
+				}
 			}
 		}
-		memcpy(ev + nev, chunk, keep * sizeof(kd_buf));
-		nev += keep;
+		if (keep > 0) {
+			memcpy(ev + nev, chunk, (size_t)keep * sizeof(kd_buf));
+			nev += keep;
+		}
 		if (got < chunk_n)
 			return 0;
 	}
@@ -387,20 +418,77 @@ static struct {
 	uint64_t t0, wall0_ns;
 } rf;
 
-static uint64_t abs_ns(uint64_t a) { return a * rf.h.tb_numer / rf.h.tb_denom; }
+static uint64_t abs_ns(uint64_t a) { return (uint64_t)((__uint128_t)a * rf.h.tb_numer / rf.h.tb_denom); }
 static uint64_t wall_of(uint64_t a) { return rf.wall0_ns + (a >= rf.t0 ? abs_ns(a - rf.t0) : 0); }
+
+/*
+ * Format rotating output path without passing user-supplied pattern to printf.
+ * Allows at most one integer placeholder (%[0][1-9]d or %[0][1-9]u) and %% escapes.
+ */
+static int rot_format_path(char *dst, size_t dstsz, const char *pat, unsigned idx)
+{
+	if (strchr(pat, '%') == NULL) {
+		size_t l = strlen(pat);
+		int sfx = l > 5 && strcmp(pat + l - 5, ".swtr") == 0;
+		int w = snprintf(dst, dstsz, "%.*s.%03u.swtr", (int)(sfx ? l - 5 : l), pat, idx);
+		return (w < 0 || (size_t)w >= dstsz) ? -1 : 0;
+	}
+	size_t out = 0;
+	int seen = 0;
+	for (const char *p = pat; *p; p++) {
+		if (*p != '%') {
+			if (out + 1 >= dstsz)
+				return -1;
+			dst[out++] = *p;
+			continue;
+		}
+		p++;
+		if (*p == '%') {
+			if (out + 1 >= dstsz)
+				return -1;
+			dst[out++] = '%';
+			continue;
+		}
+		if (seen)
+			return -1;
+		int zero = 0, width = 0;
+		if (*p == '0') {
+			zero = 1;
+			p++;
+		}
+		if (*p >= '1' && *p <= '9') {
+			width = *p - '0';
+			p++;
+		}
+		if (*p != 'd' && *p != 'u')
+			return -1;
+		seen = 1;
+		char num[32];
+		int nw = zero ? snprintf(num, sizeof(num), "%0*u", width, idx)
+		              : (width ? snprintf(num, sizeof(num), "%*u", width, idx)
+		                       : snprintf(num, sizeof(num), "%u", idx));
+		if (nw < 0 || (size_t)nw >= sizeof(num) || out + (size_t)nw >= dstsz)
+			return -1;
+		memcpy(dst + out, num, (size_t)nw);
+		out += (size_t)nw;
+	}
+	dst[out] = 0;
+	return 0;
+}
 
 static int rot_open(uint64_t start_abs)
 {
 	rf.idx++;
-	if (strchr(rf.pat, '%'))
-		snprintf(rf.path, sizeof(rf.path), rf.pat, rf.idx);
-	else {
-		size_t l = strlen(rf.pat);
-		int sfx = l > 5 && strcmp(rf.pat + l - 5, ".swtr") == 0;
-		snprintf(rf.path, sizeof(rf.path), "%.*s.%03u.swtr", (int)(sfx ? l - 5 : l), rf.pat, rf.idx);
+	if (rot_format_path(rf.path, sizeof(rf.path), rf.pat, rf.idx) < 0) {
+		fprintf(stderr, "sweettrace: invalid rotate -o pattern '%s' (allow at most one %%[0][1-9][du] or %%%%)\n", rf.pat);
+		errno = EINVAL;
+		return -1;
 	}
-	snprintf(rf.part, sizeof(rf.part), "%s.part", rf.path);
+	int pw = snprintf(rf.part, sizeof(rf.part), "%s.part", rf.path);
+	if (pw < 0 || (size_t)pw >= sizeof(rf.part)) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
 	rf.f = fopen(rf.part, "wb");
 	if (rf.f == NULL) {
 		printf("CHUNK %u FAILED %s: %s\n", rf.idx, rf.part, strerror(errno));
@@ -409,8 +497,11 @@ static int rot_open(uint64_t start_abs)
 	setvbuf(rf.f, NULL, _IOFBF, 4 << 20);
 	struct swt_header z;
 	memset(&z, 0, sizeof(z));       /* placeholder (no magic until complete) */
-	if (fwrite(&z, sizeof(z), 1, rf.f) != 1)
+	if (fwrite(&z, sizeof(z), 1, rf.f) != 1) {
+		fclose(rf.f);
+		rf.f = NULL;
 		return -1;
+	}
 	rf.start_abs = start_abs;
 	rf.n = 0;
 	return 0;
@@ -445,7 +536,7 @@ static int rot_close(const struct qitem *it)
 	}
 	struct stat st;
 	long long sz = stat(rf.path, &st) == 0 ? (long long)st.st_size : -1;
-	double s = (double)abs_ns(h.end_abs - h.start_abs) / 1e9;
+	double s = h.end_abs >= h.start_abs ? (double)abs_ns(h.end_abs - h.start_abs) / 1e9 : 0.0;
 	printf("CHUNK %u DONE %lld sweettrace: %llu events in %.2f s (%.0f/s), %u threads, %u reads%s%s -> %s\n", rf.idx, sz,
 	    (unsigned long long)h.n_events, s, s > 0 ? h.n_events / s : 0, h.n_threads, h.reads,
 	    (h.kd_flags & KDBG_WRAPPED) ? ", KERNEL BUFFER WRAPPED (events lost)" : "",
@@ -547,7 +638,7 @@ static void q_marker(int kind, uint64_t end_abs, uint32_t reads)
 	it->kind = kind;
 	it->end_abs = end_abs;
 	it->reads = reads;
-	it->dropped = (uint32_t)seg_dropped;
+	it->dropped = seg_dropped > UINT32_MAX ? UINT32_MAX : (uint32_t)seg_dropped;
 	seg_dropped = 0;
 	if (kd_info(&bi) == 0)
 		it->kd_flags = bi.flags;
@@ -709,12 +800,12 @@ int main(int argc, char **argv)
 	maxev = 1u << 22;
 	while ((o = getopt(argc, argv, "t:o:b:m:r:d:p:c:SInARs:V")) != -1) {
 		switch (o) {
-		case 't': secs = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 't': if (parse_u32_arg(optarg, &secs) < 0) return fprintf(stderr, "sweettrace: bad -t '%s'\n", optarg), 2; break;
 		case 'o': out = optarg; break;
-		case 'b': kbufs = (unsigned)strtoul(optarg, NULL, 0); break;
-		case 'm': maxev = strtoull(optarg, NULL, 0); break;
-		case 'r': read_ms = (unsigned)strtoul(optarg, NULL, 0); break;
-		case 'd': delay = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 'b': if (parse_u32_arg(optarg, &kbufs) < 0 || kbufs == 0) return fprintf(stderr, "sweettrace: bad -b '%s'\n", optarg), 2; break;
+		case 'm': if (parse_u64_arg(optarg, &maxev) < 0) return fprintf(stderr, "sweettrace: bad -m '%s'\n", optarg), 2; break;
+		case 'r': if (parse_u32_arg(optarg, &read_ms) < 0) return fprintf(stderr, "sweettrace: bad -r '%s'\n", optarg), 2; break;
+		case 'd': if (parse_u32_arg(optarg, &delay) < 0) return fprintf(stderr, "sweettrace: bad -d '%s'\n", optarg), 2; break;
 		case 'p': pids = optarg; break;
 		case 'c': extra = optarg; break;
 		case 'S': sysc = 1; break;
@@ -722,7 +813,7 @@ int main(int argc, char **argv)
 		case 'n': nonames = 1; break;
 		case 'A': keepall = 1; break;
 		case 'R': reset = 1; break;
-		case 's': rot = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 's': if (parse_u32_arg(optarg, &rot) < 0) return fprintf(stderr, "sweettrace: bad -s '%s'\n", optarg), 2; break;
 		case 'V': printf("%s\n", SWT_VERSION); return 0;
 		default:
 			fprintf(stderr, "usage: sweettrace [-t SECS] [-o FILE] [-b KBUFS] [-m MAX] [-r MS] [-d DELAY] [-p PIDS] "
@@ -740,10 +831,17 @@ int main(int argc, char **argv)
 		printf("kdebug reset\n");
 		return 0;
 	}
+	if (maxev > UINT64_MAX / sizeof(kd_buf))
+		maxev = UINT64_MAX / sizeof(kd_buf);
 	FILE *f = NULL;
 	if (rot) {
+		char probe[sizeof(rf.path)];
 		if (secs < 1) {
 			fprintf(stderr, "-s: -t must be at least 1 s\n");
+			return 2;
+		}
+		if (rot_format_path(probe, sizeof(probe), out, 1) < 0) {
+			fprintf(stderr, "sweettrace: invalid rotate -o pattern '%s' (allow at most one %%[0][1-9][du] or %%%%)\n", out);
 			return 2;
 		}
 		setvbuf(stdout, NULL, _IOLBF, 0);
@@ -752,12 +850,6 @@ int main(int argc, char **argv)
 		rf.pat = out;
 		rf.secs = rot;
 		qmax = maxev * sizeof(kd_buf); /* -m: the most the writer may lag behind */
-		if (rot_open(0) < 0)
-			return perror(rf.part), 1;
-	} else {
-		f = fopen(out, "wb");
-		if (f == NULL)
-			return perror(out), 1;
 	}
 	if (delay)
 		sleep(delay);
@@ -770,6 +862,14 @@ int main(int argc, char **argv)
 	if (kd(KERN_KDREMOVE, 0, NULL, NULL) < 0) {
 		fprintf(stderr, "KERN_KDREMOVE: %s (root needed; EBUSY: someone else traces, sweettrace -R)\n", strerror(errno));
 		return 1;
+	}
+	if (rot) {
+		if (rot_open(0) < 0)
+			return perror(rf.part), 1;
+	} else {
+		f = fopen(out, "wb");
+		if (f == NULL)
+			return perror(out), 1;
 	}
 	kbufinfo_t bi;
 	for (;;) {
@@ -798,11 +898,19 @@ int main(int argc, char **argv)
 	}
 	if (extra != NULL) {
 		char *s = strdup(extra), *save = NULL;
+		if (s == NULL) {
+			perror("strdup");
+			kd(KERN_KDREMOVE, 0, NULL, NULL);
+			return 1;
+		}
 		for (char *t = strtok_r(s, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
 			char *sl = strchr(t, '/');
-			unsigned c = (unsigned)strtoul(t, NULL, 0);
-			int sub = sl ? (int)strtoul(sl + 1, NULL, 0) : -1;
-			if (c < 256 && sub < 256)
+			if (sl)
+				*sl = 0;
+			unsigned c = 0, u = 0;
+			int sub = -1;
+			if (parse_u32_arg(t, &c) == 0 && c < 256 &&
+			    (sl == NULL || (parse_u32_arg(sl + 1, &u) == 0 && u < 256 && ((sub = (int)u), 1))))
 				tf_allow(tf, c, sub);
 		}
 		free(s);
@@ -815,6 +923,11 @@ int main(int argc, char **argv)
 	}
 	if (pids != NULL) {
 		char *s = strdup(pids), *save = NULL;
+		if (s == NULL) {
+			perror("strdup");
+			kd(KERN_KDREMOVE, 0, NULL, NULL);
+			return 1;
+		}
 		for (char *t = strtok_r(s, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
 			int pid = pid_of(t);
 			kd_regtype r = { KDBG_TYPENONE, (unsigned)pid, 1, 0, 0 };
@@ -856,7 +969,7 @@ int main(int argc, char **argv)
 	}
 	mach_timebase_info_data_t tb;
 	mach_timebase_info(&tb);
-	uint64_t dur = (uint64_t)secs * 1000000000ull * tb.denom / tb.numer;
+	uint64_t dur = (uint64_t)((__uint128_t)secs * 1000000000ull * tb.denom / tb.numer);
 	uint32_t reads = 0;
 	if (rot)
 		return rotate_main(argc, argv, t0, wall, tb, dur, kbufs, read_ms, nonames);
