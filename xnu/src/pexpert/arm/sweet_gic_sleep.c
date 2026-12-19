@@ -17,6 +17,8 @@
 
 #include <mach/vm_types.h>
 #include <arm64/proc_reg.h>
+#include <machine/atomic.h>
+#include <machine/machine_routines.h>
 
 #define GICD_IPRIORITYR(n)      (0x0400 + (n))
 #define GICD_IROUTER(n)         (0x6000 + 8 * (n))
