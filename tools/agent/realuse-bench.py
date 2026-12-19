@@ -444,6 +444,54 @@ def is_home_page1(ui):
     )
 
 
+def is_switcher(ui):
+    return 'com.apple.springboard' in ui and 'val="Active"' in ui and not is_cc(ui)
+
+
+def open_switcher(out_dir=None):
+    """Open 3 apps into recents and enter App Switcher via ease-out bottom-edge swipe+hold, asserting [SWITCHER]."""
+    for bid in ('com.apple.mobilenotes', 'com.apple.mobiletimer', 'com.apple.Preferences'):
+        pa('sh', f'/var/local/bin/openapp {bid}')
+        time.sleep(1.2)
+
+    # Ease-out bottom-edge swipe (540, 2335) -> (540, 1950) over 450 ms + 600 ms hold
+    rows = []
+    t = 0
+    n_up = int(450000 / STEP_US)
+    for i in range(n_up):
+        u = i / max(n_up - 1, 1)
+        u = 1.0 - (1.0 - u) ** 2
+        y = int(round(2335 + (1950 - 2335) * u))
+        rows.append((t, 0, 1, 540, y))
+        t += STEP_US
+    for _ in range(int(600000 / STEP_US)):
+        rows.append((t, 0, 1, 540, 1950))
+        t += STEP_US
+    rows.append((t, 0, 0, 540, 1950))
+    sw_tsv = os.path.join(out_dir or os.path.join(PF, 'scratch', 'GPU-23'), '_open-switcher.tsv')
+    os.makedirs(os.path.dirname(sw_tsv), exist_ok=True)
+    write_tsv(sw_tsv, rows)
+
+    for attempt in range(3):
+        ui = pa('ui')
+        if is_switcher(ui):
+            return ui
+        if attempt > 0:
+            pa('sh', '/var/local/bin/openapp com.apple.Preferences')
+            time.sleep(1.2)
+        kl = tr.Klog()
+        tr.upload(sw_tsv, kl)
+        tr.send('replay go 200')
+        time.sleep(2.1)
+        ui = pa('ui')
+        if is_switcher(ui):
+            return ui
+    ui = pa('ui')
+    if not is_switcher(ui):
+        raise RuntimeError(f'open_switcher failed to reach App Switcher [SWITCHER]: {ui_summary(ui)}')
+    return ui
+
+
 def open_cc():
     go_home()
     for _ in range(3):
@@ -690,7 +738,7 @@ def main():
             'home-full': write_tsv(os.path.join(out_dir, 'home-full.tsv'), gen_sine_drag(950, 130, 1200, 1200, 2.0, a.dur, waveform=wf, allow_stationary=allow_st)),
             'settings-top': write_tsv(os.path.join(out_dir, 'settings-top.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur, waveform=wf, allow_stationary=allow_st)),
             'settings-bottom': write_tsv(os.path.join(out_dir, 'settings-bottom.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur, waveform=wf, allow_stationary=allow_st)),
-            'switcher': write_tsv(os.path.join(out_dir, 'switcher.tsv'), gen_switcher_drag(a.dur, waveform=wf, allow_stationary=allow_st)),
+            'switcher': write_tsv(os.path.join(out_dir, 'switcher.tsv'), gen_sine_drag(200, 880, 1200, 1200, 2.0, a.dur, waveform=wf, allow_stationary=allow_st)),
             'cc': write_tsv(os.path.join(out_dir, 'cc.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur, waveform=wf, allow_stationary=allow_st)),
         }
 
@@ -726,7 +774,7 @@ def main():
                     scroll_settings_bottom()
                     ui = pa('ui')
                 elif c == 'switcher':
-                    ui = go_home()
+                    ui = open_switcher(out_dir)
                     in_settings = False
                 elif c == 'cc':
                     ui = open_cc()
