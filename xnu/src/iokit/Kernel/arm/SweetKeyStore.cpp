@@ -318,6 +318,9 @@ pc_verify_packed(IOExternalMethodArguments *args)
 	uint32_t len;
 	if (args->structureInputDescriptor == NULL && args->structureInputSize == 0 && args->scalarInputCount >= 4) {
 		/* passcode19: iOS 27 passes the packed buffer by address (scalars 2, 3); see sweet_passcode.c */
+		if (args->scalarInput[3] > UINT32_MAX) {
+			return kIOReturnBadArgument;
+		}
 		return pc_ret(sweet_pc_verify_packed_user(args->scalarInput[2], (uint32_t)args->scalarInput[3]));
 	}
 	if (args->structureInputDescriptor != NULL) {
@@ -383,17 +386,17 @@ sweet_aks_pc(uint32_t selector, IOExternalMethodArguments *args, IOReturn *ret, 
 		return true;
 	case kAKSUnlockDevice:
 		args->scalarOutputCount = 0;
-		*ret = ns >= 3 ? pc_ret(sweet_pc_check_user(in[1], (uint32_t)in[2], 1)) : kIOReturnBadArgument;
+		*ret = (ns >= 3 && in[2] <= UINT32_MAX) ? pc_ret(sweet_pc_check_user(in[1], (uint32_t)in[2], 1)) : kIOReturnBadArgument;
 		return true;
 	case kAKSUnlockBag:
 		if (ns < 3 || in[0] != SWEET_AKS_SYSTEM_HANDLE) {
 			return false;   /* other bags: as before */
 		}
 		args->scalarOutputCount = 0;
-		*ret = pc_ret(sweet_pc_check_user(in[1], (uint32_t)in[2], 0));
+		*ret = in[2] <= UINT32_MAX ? pc_ret(sweet_pc_check_user(in[1], (uint32_t)in[2], 0)) : kIOReturnBadArgument;
 		return true;
 	case kAKSChangeSecret:
-		if (ns < 7) {
+		if (ns < 7 || in[4] > UINT32_MAX || in[6] > UINT32_MAX) {
 			*ret = kIOReturnBadArgument;
 			return true;
 		}
