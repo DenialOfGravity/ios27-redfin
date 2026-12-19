@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | GPU-22/gemini |
 | Branch | `task/GPU-22` (worktree `~/wt27/GPU-22`) |
 | Priority | tier 1 of 4 |
@@ -103,3 +103,4 @@ Targets were `4+v = 0` and 50% fewer late frames (`>=2v`). GPU-22 eliminated com
 3. **UBWC for poster wallpaper IOSurfaces:** `SweetSurface.cpp` only builds UBWC layouts on `backboardd`'s 3 scanout slots, leaving `MercuryPosterExtension`'s `1125x2436` wallpaper IOSurface uncompressed linear and costing `2.68-2.95 ms` (`22.4 MB` UCHE) on every NC/CC frame (`TimgA3Xhfps_Ixrg` + `TimgA3Xhfps_Isrc`).
 4. **Residual 30 Hz (`33.4 ms`) motion-effect ticks:** `SpringBoard` still emits ~`36-41` (Page 1) / `235` (Page 2) `33.4 ms` `CA 0x095` ticks (`_UIMotionEffectEngine` / settle ticks) contributing to `idle-before-start` gaps.
 5. **Pre-existing poster crash loops (candidate new task):** `WeatherPoster` (`-[MTLArgumentEncoder constantDataAtIndex:0]` refusal -> SIGSEGV), `KaleidoscopePoster` (not shown Metal device -> SIGSEGV), and `WeatherFace` (SIGSEGV at `0x0`) crash-loop periodically and in ~30 s bursts after every `backboardd` restart, saturating CPU0-5 with `ReportCrashService` and triggering `SWEET THERMAL level 2` (`81 C`).
+- 2026-12-19 13:27 GPU-22/gemini [r27-154 (28B8EC1F)]: merged: task/GPU-22 (cf95974) into main; state/redfin.toml at r27-154 (94b2e52adf, kern.uuid 28B8EC1F-B18F-309F-B1C4-F94F42528761), SweetFPS.dylib (7b482cf), HakiosMetal.bundle (54645e5784, e92163e opaqueWrites + blur_downsample w64/r24 defaults, 463/18/229 A620 tests pass), backboardd RT_CACHE=128/POOL=64/TEX_CACHE_ALL=1, and MercuryPosterExtension MSAA_FALLBACK=2/UBWC_RT=1/RT_CACHE=32/GMEM=0. state diff: no drift (0 temp overrides). Verified UBWC-off visuals (gpu22-final-{lock,home,nc,cc}, 0 black rows, Home MAD=0.28), UBWC restored ON, cool thermal-0 --swipe round (gpu22-final-cool) clean, 0 cs_invalid_page / 0 GPU/SMMU/UBWC faults / 0 panics. Same-page same-boot r27-154 A/B: Page 2 transition-bench 3r active late>=2v 20.3%->16.3%, hitch3+ 7.7%->3.7% (-51.4%), 4+v 133->28 (-78.9%), display/rs little-core 24%/69%->0%/0%, MPE GPU 9871->3078ms (-68.8%); Page 1 --swipe round active late>=2v 26.2%->17.6% (L5e-cool) / 21.8% (final), motion 23.3%->15.3%/19.8%, def_on p90 6.90->3.83/4.08ms. Remaining NC/CC GPU, Liquid Glass SDF/blur, poster UBWC, 30 Hz motion-effect ticks, and poster crash-loop work documented in tasks/GPU-22.md; 5 learnings recorded (perf, hmetal x2, tooling, stability).
