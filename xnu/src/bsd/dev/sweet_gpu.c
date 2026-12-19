@@ -3802,10 +3802,13 @@ static uint64_t pid_fence_seq;
  * one per kern.sweet_bg_gpu_pace_ms (default 33: <= 30 Hz); each wait is capped at 50 ms. When backboardd is idle the
  * poster runs unpaced (its own animation on a still Lock Screen). 0 = off. Counters: kern.sweet_bg_gpu_pace_stats.
  */
-static int sweet_bg_gpu_pace_ms = 66;
+static int sweet_bg_gpu_pace_ms = 200;
 SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_pace_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_pace_ms, 0,
-    "SWEET GPU: GPU-07 min ms between background-renderer (poster/widget) submits while backboardd is drawing (0 off)");
-static volatile uint64_t bb_last_submit_abs;
+    "SWEET GPU: GPU-07/GPU-22 min ms between background-renderer (poster/widget) submits while backboardd is drawing (0 off)");
+static int sweet_bg_gpu_yield = 1;
+SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_yield, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_yield, 0,
+    "SWEET GPU: GPU-22 wait briefly for active backboardd GPU frame before submitting background poster/widget (0 off)");
+static volatile uint64_t bb_last_submit_abs, bb_prev_submit_abs;
 static struct { int pid; int8_t bg; uint64_t last_abs; } bg_pid[8];
 static uint32_t bg_paced, bg_depth_waits, bg_passes;
 static uint64_t bg_wait_us;
@@ -3947,19 +3950,26 @@ sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, ui
 		}
 	}
 	if (pid == scangate_flag_pid) {
-		bb_last_submit_abs = mach_absolute_time();
-	} else if (sweet_bg_gpu_pace_ms > 0 && !(gf & 2u)) {    /* GPU-07 */
+		uint64_t now_bb = mach_absolute_time();
+		bb_prev_submit_abs = bb_last_submit_abs;
+		bb_last_submit_abs = now_bb;
+	} else if (sweet_bg_gpu_pace_ms > 0 && !(gf & 2u)) {    /* GPU-07 / GPU-22 */
 		lck_mtx_lock(&sweet_gpu_lock);
 		int bs = sweet_gpu_bg_slot(pid);
 		bool is_bg = bg_pid[bs].bg != 0;
 		uint64_t last = bg_pid[bs].last_abs;
 		lck_mtx_unlock(&sweet_gpu_lock);
 		if (is_bg) {
-			uint64_t now = mach_absolute_time(), active, pace, cap;
+			uint64_t now = mach_absolute_time(), active, anim_gap, pace, cap;
+			uint64_t pace_ms = (uint64_t)sweet_bg_gpu_pace_ms;
+			uint64_t cap_ms = pace_ms > 500u ? 500u : pace_ms;
 			nanoseconds_to_absolutetime(150 * NSEC_PER_MSEC, &active);
-			nanoseconds_to_absolutetime((uint64_t)sweet_bg_gpu_pace_ms * NSEC_PER_MSEC, &pace);
-			nanoseconds_to_absolutetime(100 * NSEC_PER_MSEC, &cap);
-			if (bb_last_submit_abs != 0 && now - bb_last_submit_abs < active) {
+			nanoseconds_to_absolutetime(45 * NSEC_PER_MSEC, &anim_gap);
+			nanoseconds_to_absolutetime(pace_ms * NSEC_PER_MSEC, &pace);
+			nanoseconds_to_absolutetime(cap_ms * NSEC_PER_MSEC, &cap);
+			uint64_t bb_last = bb_last_submit_abs;
+			uint64_t bb_prev = bb_prev_submit_abs;
+			if (bb_last != 0 && now - bb_last < active) {
 				uint32_t own = sweet_gpu_fence_of(pid);
 				if (own != 0 && !a6_fence_done(&gpu, own)) {
 					bg_depth_waits++;
@@ -3975,6 +3985,14 @@ sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, ui
 					bg_paced++;
 					(void)assert_wait_deadline((event_t)&bg_pid[bs], THREAD_UNINT, dl);
 					thread_block(THREAD_CONTINUE_NULL);
+				}
+				/* GPU-22: when backboardd is actively animating (>= ~22 Hz), yield until its current
+				 * GPU frame finishes so Ring 1 poster work slots into idle gaps instead of colliding. */
+				if (sweet_bg_gpu_yield > 0 && bb_prev != 0 && bb_last > bb_prev && bb_last - bb_prev < anim_gap) {
+					uint32_t bb_pf = scangate_flag_pid > 0 ? sweet_gpu_fence_of(scangate_flag_pid) : 0;
+					if (bb_pf != 0 && !a6_fence_done(&gpu, bb_pf)) {
+						sweet_gpu_fence_wait_soft(bb_pf, 25);
+					}
 				}
 				uint64_t bg_ns;
 				absolutetime_to_nanoseconds(mach_absolute_time() - now, &bg_ns);

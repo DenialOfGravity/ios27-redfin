@@ -1489,6 +1489,8 @@ sched_clutch_destroy(
 int sweet_edge_psets_report(char *buf, size_t len);
 void sweet_clpc_late_init(void);
 int sweet_edge_p_buckets = (1 << TH_BUCKET_FIXPRI) | (1 << TH_BUCKET_SHARE_FG);
+/* GPU-22: 1=guard P->E dst_load==0 spill (respect idle P & edge weight), 2=pin TH_SFLAG_SWEET_UI_MASK to P across voucher/steal */
+int sweet_edge_p_pin = 3;
 
 pset_id_t sweet_edge_default_pset_for(struct thread_group *tg, sched_bucket_t bucket);
 pset_id_t
@@ -1561,6 +1563,16 @@ sched_edge_thread_preferred_pset(thread_t thread)
 		/* For threads bound to a specific pset, return the bound pset id */
 		return sched_edge_thread_bound_pset_id(thread);
 	}
+#if defined(ARM64_BOARD_CONFIG_SWEET) && defined(SWEET_AMP) && SWEET_AMP
+	if ((__atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED) & 2) &&
+	    (thread->sched_flags & TH_SFLAG_SWEET_UI_MASK)) {
+		pset_node_t pnode = pset_node_for_pset_type(PSET_AMP_P);
+		int pid = pnode ? bitmap_first(&pnode->pset_map, MAX_PSETS) : -1;
+		if (pid >= 0) {
+			return (pset_id_t)pid;
+		}
+	}
+#endif
 
 	sched_clutch_t clutch = sched_clutch_for_thread(thread);
 	sched_bucket_t sched_bucket = thread->th_sched_bucket;
@@ -4308,6 +4320,8 @@ sched_edge_init(void)
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 	PE_parse_boot_argn("sweetedgep", &sweet_edge_p_buckets, sizeof(sweet_edge_p_buckets));
 	sweet_edge_p_buckets &= 0x3f;
+	PE_parse_boot_argn("sweetedgeppin", &sweet_edge_p_pin, sizeof(sweet_edge_p_pin));
+	sweet_edge_p_pin &= 0x3;
 #endif
 	assert3s(sched_num_psets, >, 0);
 	assert3s(sched_num_psets, <=, (int)MAX_PSETS);
@@ -4844,6 +4858,13 @@ sched_edge_pset_steal_thread(
 			struct priority_queue_sched_max *steal_queue = &steal_silo->sess_steal_queues[bucket];
 			sched_clutch_bucket_t clutch_bucket = priority_queue_max(steal_queue, struct sched_clutch_bucket, scb_stealqlink);
 			thread_t thread = priority_queue_max(&clutch_bucket->scb_thread_runq, struct thread, th_clutch_runq_link);
+#if defined(ARM64_BOARD_CONFIG_SWEET) && defined(SWEET_AMP) && SWEET_AMP
+			if ((__atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED) & 2) &&
+			    idle_pset->pset_type == PSET_AMP_E && steal_from_pset->pset_type == PSET_AMP_P &&
+			    (thread->sched_flags & TH_SFLAG_SWEET_UI_MASK)) {
+				continue;
+			}
+#endif
 			/* Bias ties in favor of psets earlier in the search order */
 			if ((highest_pri_thread == THREAD_NULL) || (thread->sched_pri > highest_pri_thread->sched_pri)) {
 				highest_pri_thread = thread;
@@ -5849,7 +5870,25 @@ sched_edge_migration_check(pset_id_t pset_id, processor_set_t preferred_pset,
 		return false;
 	}
 	uint32_t dst_load = shared_rsrc_thread ? (uint32_t)sched_edge_pset_cluster_shared_rsrc_load(dst_pset, shared_rsrc_type) : sched_edge_pset_load_metric(dst_pset, thread->th_sched_bucket);
+#if defined(ARM64_BOARD_CONFIG_SWEET) && defined(SWEET_AMP) && SWEET_AMP
+	bool sweet_skip_idle_spill = false;
+	if (preferred_pset->pset_type == PSET_AMP_P && dst_pset->pset_type == PSET_AMP_E) {
+		int ppin = __atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED);
+		if ((ppin & 2) && (thread->sched_flags & TH_SFLAG_SWEET_UI_MASK)) {
+			return false;
+		}
+		if (ppin & 1) {
+			if (os_atomic_load(&preferred_pset->cpu_state_map[PROCESSOR_IDLE], relaxed) != 0) {
+				return false;
+			}
+			sweet_skip_idle_spill = true;
+		}
+	}
+#endif
 	if (dst_load == 0
+#if defined(ARM64_BOARD_CONFIG_SWEET) && defined(SWEET_AMP) && SWEET_AMP
+	    && !sweet_skip_idle_spill
+#endif
 #if CONFIG_SCHED_PERF_ISLANDS
 	    /* Still enforce edge weights across performance islands */
 	    && (sched_edge_crosses_perf_islands(preferred_pset, dst_pset, edge) == false)

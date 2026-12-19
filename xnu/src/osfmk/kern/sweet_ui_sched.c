@@ -88,7 +88,7 @@ sweet_ui_thread_named(void *uth, const char *name)
 		f = TH_SFLAG_SWEET_UI_DISPLAY;
 	} else if (strncmp(name, "com.apple.coreanimation.render-server", 37) == 0) {
 		f = TH_SFLAG_SWEET_UI_RS;
-	} else if ((sweet_ui_bigcore & 32) && strncmp(name, "hakios.metal.defer", 18) == 0) {
+	} else if (strncmp(name, "hakios.metal.defer", 18) == 0) {
 		f = TH_SFLAG_SWEET_UI_DISPLAY;
 	}
 	if (f == 0 && !(th->sched_flags & TH_SFLAG_SWEET_UI_MASK)) {
