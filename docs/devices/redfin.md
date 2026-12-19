@@ -24,7 +24,7 @@ Made by `tools/docs-gen.py redfin` from [devices/redfin/device.conf](../../devic
 | boot | works | xnu-12377.121.6 cross-build + SM7250 early boot + 8-core AMP (PSCI + PoC flush; Edge E=CPU0-5 A55, P=CPU6-7 A76, SweetCLPC placement, KRN-07) + USB Ethernet/netlog |
 | storage | works | UFS (sda20 ios27) + 36 GiB native in-kernel R/W APFS rootfs (FS-01/FS-02, sweet_apfs) + 8 GiB shared region / Slide Info v5 |
 | userland | works | PID 1 launchd + FIPSPOST + AppleKeyStore + Sandbox/AMFI + SpringBoard Lock/Home/NC/CC + 1st-party apps (Settings/Calendar/Photos/Clock/Notes/Safari) + Dropbear SSH (USR-03/USR-04) |
-| display | works | SweetFramebuffer (iOS 27.3 SwapEnd 0x830 +0x88, tribuf=1, sweetblmin, MDP direct scanout, UBWC) + SweetSurface (v403) + SweetM2Scaler + SweetHID |
+| display | works | SweetFramebuffer (iOS 27.3 SwapEnd 0x830 +0x88, tribuf=1, MDP direct scanout, UBWC, AppleARMBacklight 16.16 nits + TCS3701 Auto-Brightness & slider, DSP-19) + SweetSurface (v403) + SweetM2Scaler + SweetHID |
 | gpu | works | Adreno 620 kernel stack (GMU/ZAP/SMMU/LLCC/DCVS) + HakiosMetal (Mesa 25.0.7, AIR 2.9, iOS 27 Liquid Glass + 3D Celosia PosterBoard wallpaper, USR-04) |
 | power | works | SweetBattery (PM7250B SPMI fuel gauge, real %/mV/mA/temp) + sweet_charger (SDP 900 mA ICL / 2000 mA FCC / BCL) + sweet_wakeprof (SYS-01 Stage A) |
 | haptics | works | DRV2624 LRA over QUPv3 SE9 I2C + PM7250B GPIO1 (sweet_haptic, sweethaptic=2) + SweetHaptics.dylib injected into SpringBoard/Preferences (SYS-01); iOS 27 haptic server needs AHSFirmwareReadyNotifier (SweetAudio2, SYS-03 r27-73): CoreHaptics/UIFeedback reach the Actuator |
