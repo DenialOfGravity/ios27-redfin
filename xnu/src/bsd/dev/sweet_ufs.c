@@ -308,13 +308,13 @@ static uint32_t _Atomic ufs_dma_inflight;
 
 /*
  * FS-06: UFS command completion by interrupt (UFSHCI UTRCS -> GIC SPI 265 = INTID 297, level-high).
- * Boot-args: sweetufsirq=0|1 (default 0 until A/B passes), sweetufsirqid=<intid> (default 297),
- * sweetufsirqspin=<us> (default 30). Runtime A/B via kern.sweet_ufs_irq and kern.sweet_ufs_irq_spin_us.
+ * Boot-args: sweetufsirq=0|1 (default 1), sweetufsirqid=<intid> (default 297),
+ * sweetufsirqspin=<us> (default 25). Runtime A/B via kern.sweet_ufs_irq and kern.sweet_ufs_irq_spin_us.
  */
 #define UFS_IRQ_INTID_DEFAULT   297u    /* SM7250/lito ufshc@1d84000: GIC SPI 0x109 (265) + 32, level-high */
 static uint32_t ufs_irq_intid = UFS_IRQ_INTID_DEFAULT;
 static int _Atomic ufs_irq_on;
-static int _Atomic sweet_ufs_irq_spin_us = 30;
+static int _Atomic sweet_ufs_irq_spin_us = 25;
 static bool ufs_irq_attached;
 static bool ufs_in_reset;
 static int ufs_irq_chan;
@@ -2887,7 +2887,7 @@ sweet_ufs_init(void)
 	su.writable = (rw != 0);
 	su.ready = true;
 	{
-		uint32_t irq_want = 0, irq_id = UFS_IRQ_INTID_DEFAULT, irq_spin = 30;
+		uint32_t irq_want = 1, irq_id = UFS_IRQ_INTID_DEFAULT, irq_spin = 25;
 		PE_parse_boot_argn("sweetufsirq", &irq_want, sizeof(irq_want));
 		PE_parse_boot_argn("sweetufsirqid", &irq_id, sizeof(irq_id));
 		if (PE_parse_boot_argn("sweetufsirqspin", &irq_spin, sizeof(irq_spin)) && irq_spin <= 5000) {
@@ -2898,10 +2898,10 @@ sweet_ufs_init(void)
 			lck_mtx_lock(&sweet_ufs_lock);
 			int ie = ufs_irq_set_locked(true);
 			lck_mtx_unlock(&sweet_ufs_lock);
-			printf("SWEET UFS IRQ: boot-arg on (INTID %u, spin %d us) -> %d\n",
+			printf("SWEET UFS IRQ: on (INTID %u, spin %d us) -> %d\n",
 			    ufs_irq_intid, os_atomic_load(&sweet_ufs_irq_spin_us, relaxed), ie);
 		} else {
-			printf("SWEET UFS IRQ: ready (off by default; INTID %u, spin %d us, kern.sweet_ufs_irq=1 to enable)\n",
+			printf("SWEET UFS IRQ: off (boot-arg sweetufsirq=0; INTID %u, spin %d us, kern.sweet_ufs_irq=1 to enable)\n",
 			    ufs_irq_intid, os_atomic_load(&sweet_ufs_irq_spin_us, relaxed));
 		}
 	}
