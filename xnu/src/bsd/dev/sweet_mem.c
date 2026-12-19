@@ -24,12 +24,20 @@ int sweet_ui90_on(int bit);
 int
 sweet_ui90_on(int bit)
 {
-	if (sweet_ui90_mask < 0) {
+	int mask = __atomic_load_n(&sweet_ui90_mask, __ATOMIC_ACQUIRE);
+	if (mask < 0) {
 		int m = 0x1f;
 		PE_parse_boot_argn("sweetui90", &m, sizeof(m));
-		sweet_ui90_mask = m & 0x1f;
+		int parsed = m & 0x1f;
+		int expected = -1;
+		if (__atomic_compare_exchange_n(&sweet_ui90_mask, &expected, parsed, false,
+		    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+			mask = parsed;
+		} else {
+			mask = expected;
+		}
 	}
-	return (sweet_ui90_mask & bit) != 0;
+	return (mask & bit) != 0;
 }
 
 int sweet_surf_coh = -1;
@@ -37,10 +45,18 @@ int sweet_surf_coh_get(void);
 int
 sweet_surf_coh_get(void)
 {
-	if (sweet_surf_coh < 0) {
-		sweet_surf_coh = sweet_ui90_on(1) ? 2 : 0;      /* KMV-08: 2 (locks wait for the GPU) by default */
+	int cur = __atomic_load_n(&sweet_surf_coh, __ATOMIC_ACQUIRE);
+	if (cur < 0) {
+		int def = sweet_ui90_on(1) ? 2 : 0;      /* KMV-08: 2 (locks wait for the GPU) by default */
+		int expected = -1;
+		if (__atomic_compare_exchange_n(&sweet_surf_coh, &expected, def, false,
+		    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+			cur = def;
+		} else {
+			cur = expected;
+		}
 	}
-	return sweet_surf_coh;
+	return cur;
 }
 extern int sweet_surf_coh_stats(char *buf, size_t len);         /* SweetSurfaceCoh.cpp */
 
@@ -56,7 +72,7 @@ sysctl_sweet_surf_coh SYSCTL_HANDLER_ARGS
 	if (value < 0 || value > 2) {
 		return EINVAL;
 	}
-	sweet_surf_coh = value;
+	__atomic_store_n(&sweet_surf_coh, value, __ATOMIC_RELEASE);
 	printf("SWEET MEM: surf_coh %d (1314: 1 kernel-owned IOSurface cache coherency for hakios-metal opened from now)\n",
 	    value);
 	return 0;
@@ -94,12 +110,13 @@ static int
 sysctl_sweet_surf_purge_now SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-	int value = (int)sweet_surf_purged_count(), changed = 0;
+	uint64_t purged = sweet_surf_purged_count();
+	int value = purged > INT_MAX ? INT_MAX : (int)purged, changed = 0;
 	int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
 	if (error || !changed) {
 		return error;
 	}
-	if (value <= 0) {
+	if (value < 1 || value > 4) {
 		return EINVAL;
 	}
 	uint64_t bytes = sweet_surface_purge_pressure(value);
@@ -107,4 +124,4 @@ sysctl_sweet_surf_purge_now SYSCTL_HANDLER_ARGS
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_surf_purge_now, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
-    sysctl_sweet_surf_purge_now, "I", "GPU-23: volatile IOSurfaces purged (write >0 to trigger pressure purge)");
+    sysctl_sweet_surf_purge_now, "I", "GPU-23: volatile IOSurfaces purged (write 1..4 to trigger pressure purge)");

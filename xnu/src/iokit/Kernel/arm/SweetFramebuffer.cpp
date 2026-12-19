@@ -3437,7 +3437,7 @@ AppleCLCD::publishModes(void)
 	const uint32_t hSync = 32, hBack = 42, hFront = 8, vSync = 8, vBack = 42, vFront = 32;
 	const uint32_t hTotal = fLogicalW + hSync + hBack + hFront;
 	const uint32_t vTotal = fLogicalH + vSync + vBack + vFront;
-	uint64_t periodNs = fFcSmoothNs;
+	uint64_t periodNs = __atomic_load_n(&fFcSmoothNs, __ATOMIC_RELAXED);
 	if (periodNs == 0 && fFcPeriod != 0) {
 		absolutetime_to_nanoseconds(fFcPeriod, &periodNs);
 	}
@@ -4270,11 +4270,13 @@ AppleCLCD::measureFcPeriod(uint32_t edges)
 		    pns, nSettle, skipped, slen ? sbuf : "-");
 		return false;
 	}
+	uint64_t smoothNs = 0;
+	absolutetime_to_nanoseconds(p, &smoothNs);
 	if (fLock != NULL) {
 		IOLockLock(fLock);
 	}
 	fFcPeriod = p;
-	absolutetime_to_nanoseconds(p, &fFcSmoothNs);
+	__atomic_store_n(&fFcSmoothNs, smoothNs, __ATOMIC_RELAXED);
 	if (fLock != NULL) {
 		IOLockUnlock(fLock);
 	}
@@ -4318,7 +4320,7 @@ AppleCLCD::setHz(uint32_t hz, bool tc)
 	}
 	/* DSP-02: drop the old rate's period (measured again below, then the IRQ chords) */
 	fFcPeriod = 0;
-	fFcSmoothNs = 0;
+	__atomic_store_n(&fFcSmoothNs, 0, __ATOMIC_RELAXED);
 	if (fLock != NULL) {
 		IOLockUnlock(fLock);
 	}
@@ -11260,10 +11262,12 @@ AppleCLCD::refreshFromPeriod(uint64_t p, uint32_t frames, uint64_t t)
 	}
 	uint64_t ns;
 	absolutetime_to_nanoseconds(p, &ns);
+	uint64_t smooth = __atomic_load_n(&fFcSmoothNs, __ATOMIC_RELAXED);
 	if (frames >= 16) {
-		fFcSmoothNs = fFcSmoothNs ? (fFcSmoothNs * 7 + ns + 4) / 8 : ns;
+		smooth = smooth ? (smooth * 7 + ns + 4) / 8 : ns;
+		__atomic_store_n(&fFcSmoothNs, smooth, __ATOMIC_RELAXED);
 	}
-	uint64_t curNs = fFcSmoothNs ? fFcSmoothNs : ns;
+	uint64_t curNs = smooth ? smooth : ns;
 	uint64_t diffNs = curNs > fRefreshNs ? curNs - fRefreshNs : fRefreshNs - curNs;
 	uint64_t coolAbs = 0;
 	nanoseconds_to_absolutetime(10ULL * NSEC_PER_SEC, &coolAbs);

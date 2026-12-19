@@ -298,8 +298,27 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_ui_bigcore, CTLTYPE_INT | CTLFLAG_RW | CTLFLA
 /* KRN-07: Edge scheduler without CLPC (osfmk/kern/sched_clutch.c sweet_edge_default_pset) */
 extern int sweet_edge_p_buckets;
 extern int sweet_edge_psets_report(char *buf, size_t len);
-SYSCTL_INT(_kern, OID_AUTO, sweet_edge_p_buckets, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_edge_p_buckets, 0,
-    "KRN-07: sched buckets that prefer the P cluster (bit 0 FIXPRI, 1 FG, 2 IN, 3 DF, 4 UT, 5 BG)");
+static int
+sysctl_sweet_edge_p_buckets SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int v = __atomic_load_n(&sweet_edge_p_buckets, __ATOMIC_RELAXED);
+	int err = sysctl_handle_int(oidp, &v, 0, req);
+	if (err || req->newptr == USER_ADDR_NULL) {
+		return err;
+	}
+	if (proc_suser(req->p) != 0) {
+		return EPERM;
+	}
+	if ((v & ~0x3f) != 0) {
+		return EINVAL;
+	}
+	__atomic_store_n(&sweet_edge_p_buckets, v, __ATOMIC_RELAXED);
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_edge_p_buckets, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_edge_p_buckets, "I",
+    "KRN-07: sched buckets that prefer the P cluster (0..0x3f: bit 0 FIXPRI, 1 FG, 2 IN, 3 DF, 4 UT, 5 BG)");
 static int
 sysctl_sweet_edge_psets SYSCTL_HANDLER_ARGS
 {
