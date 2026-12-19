@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [DSP-19](DSP-19.md) | Fix iOS 27.3 display brightness slider and Auto-Brightness (CoreBrightness 16.16 nits properties & retire sweetblmin=512) | DSP-19/gemini | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
-
 ## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -30,7 +24,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [KRN-09](KRN-09.md) | Fix fbcon_probe DT bounds (M11), sweet_emulate fault mapping (M14), and remaining minor kernel hygiene/races | unassigned | tier 3 of 4 | 3/5 (closes DT bounds/div-by-zero checks in early `fbcon_probe()`, corrects `SIGILL` vs `EXC_BAD_ACCESS` fault reporting in `sweet_emulate.c`, and cleans up the remaining minor kernel races and misleading panic text) / 2/5 | light (1 `pa27 cycle` RAM boot, sysctl bounds/smoke checks, early fbcon/console sanity check, short uptime watch) | no | nothing (`DSP-08` modifies `SweetFramebuffer.cpp` near `fFcSmoothNs`; defer that one item until `DSP-08` merges) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (62)
+## done (63)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -56,6 +50,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [DSP-06](DSP-06.md) | Reduce SpringBoard fast-flick app_rate hitches, 30 Hz idle Home ticks, and A55 CPU bursts | unassigned | tier 2 of 4 | 4/5 (targets the remaining fast-flick Home `app_rate` hitches where `SpringBoard` runs 97–99% on A55s with 27–36 ms p99 bursts and fires continuous 30 Hz idle ticks) / 3/5 | heavy (`pa27 trace`, `sweet-cpu.py`, `tsample`/`sweet-prof.py`, DSC symbolication, `transition-bench.py` A/B) | yes (hands-on confirmation of smoother fast Home flicks if scheduler/userland changes land) | DSP-04 |
 | [DSP-07](DSP-07.md) | Investigate intermittent animation/gesture crawls (bb wake->submit 8-11 ms stalls, G-SE GPU queueing, 16-19 ms GPU frames, and untagged worker contention) | unassigned | tier 2 of 4 | 5/5 (directly targets why the exact same animation/gesture sometimes feels smooth at 90 Hz and sometimes crawls at 30-45 fps after DSP-06) / 4/5 | heavy (`pa27 trace --pace`, `sweet-cpu.py`, `pa27 perf on` + `HM_PERF` / `hm-passes.py`, `tsample` + `ipsw dyld a2s`, `transition-bench.py` A/B) | yes (hands-on confirmation that intermittent crawls and hitches are eliminated) | DSP-06 |
 | [DSP-08](DSP-08.md) | Hardware vsync: MDSS INTF1 vsync/TE interrupt drives the frame tick, then feed CoreAnimation real frame timestamps | unassigned | tier 2 of 4 | 4/5 (frames latch on the panel's real edge instead of a predicted one; removes the drift-chasing code DSP-02/04/07 kept patching; step 2 lets CoreAnimation's frame clock phase-lock to the panel instead of free-running) / 4/5 | heavy (`pa27 cycle` RAM boots, `pa27 trace --pace`, `transition-bench.py`, 10-min soaks) | no | nothing |
+| [DSP-19](DSP-19.md) | Fix iOS 27.3 display brightness slider and Auto-Brightness (CoreBrightness 16.16 nits properties & retire sweetblmin=512) | DSP-19/gemini | tier 2 of 4 | 4/5 / 1/5 | light (one boot + brightness/ALS test) | yes (visual check of brightness slider + Auto-Brightness) | nothing |
 | [FS-01](FS-01.md) | Port HakiOS in-kernel R/W APFS VFS module for iOS 27 /private/var & rootfs | unassigned | tier 2 of 4 | 4/5 (native APFS semantics on `/private/var`, drops HFS+ workarounds) / 4/5 | light (kernel boot + APFS mount/persistence test on a non-destructive image/volume) | yes (explicit approval required before any partition table change; image-backed / RAM testing needs no approval) | KRN-02, USR-01 |
 | [FS-05](FS-05.md) | Fix apfs-rw internal-pool free-queue node-limit ENOSPC (28) latching rootfs read-only | unassigned | tier 2 of 4 | 5/5 (stops live APFS rootfs from latching `EROFS` after ~7–14 min of uptime when `APFS_SFQ_IP` exceeds `sfq_tree_node_limit=1`) / 2/5 | medium (`pa27 cycle`, sustained write/churn stress test, `kern.apfs_rw` + klog verification) | no | nothing |
 | [GPU-02](GPU-02.md) | Fix iOS 27 RenderBox SMMU faults and backboardd Liquid Glass glass_background_sdf resets | unassigned | tier 2 of 4 | 4/5 (unlocks full Adreno 620 GPU acceleration for SpringBoard, iconservicesagent, WidgetRenderer_Default, and SwiftUI/UIKit apps + eliminates heavy Liquid Glass transition resets) / 4/5 | heavy (live `pa27` Metal/SMMU fault debugging, `HM_HANG_DUMP` traces, `metal_procs=` opt-in tests, and OLED screenshot verification) | no (RAM-only boot + `HakiosMetal.bundle` updates via `pa27`) | GPU-01, USR-04 |
