@@ -9,12 +9,12 @@ note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-153"
+image = "r27-154"
 base = "r27-131"
-kernel_dir = "builds/xnu/task_KRN-09-7bc1bf78ee"
-kernel_branch = "task/KRN-09"
-kernel_sha = "7bc1bf78eede0a25fc4b239dcfd45bdcce1b6a47"
-kernel_uuid = "9B5BB5C1-712C-3379-B726-367C4EC1BE92"
+kernel_dir = "builds/xnu/task_GPU-22-94b2e52adf"
+kernel_branch = "task/GPU-22"
+kernel_sha = "94b2e52adfec6c7ac1ece907439b552bd94e6bfd"
+kernel_uuid = "28B8EC1F-B18F-309F-B1C4-F94F42528761"
 cmdline_file = "cmdlines/r27-149.cmdline"
 bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1"
 
@@ -117,6 +117,10 @@ scratch = "/var/local/scratch"
 "kern.sweet_nfc_id" = 4
 "kern.sweet_ubwc_disp" = 1
 "kern.sweet_clpc" = 3
+"kern.sweet_edge_p_pin" = 3
+"kern.sweet_gpu_preempt" = 3
+"kern.sweet_bg_gpu_pace_ms" = 200
+"kern.sweet_bg_gpu_yield" = 1
 "kern.sweet_ui_bigcore" = 0
 "kern.sweet_ui_rebal" = 0
 "kern.sweet_ufs_irq" = 1
@@ -339,13 +343,13 @@ restart = "SpringBoard"
 
 [[file]]
 path = "/var/local/lib/SweetFPS.dylib"
-source = "builds/ios27-userland/task_GPU-18-13fbc8d46d/var/local/lib/SweetFPS.dylib"
-sha256 = "9d40162de6bb09967785f9d99b884e6f0540c8a9cf0693dc9ed7fa3e565545f3"
+source = "builds/ios27-userland/task_GPU-22-54645e5784/var/local/lib/SweetFPS.dylib"
+sha256 = "d3d978bdc8ece5d70ce8abd5ae0a2c87d029984c674799017d2f01890c313fa8"
 mode = "755"
 owner = "0:0"
 target = "ios27-userland"
-ref = "task/GPU-18"
-sha = "13fbc8d46d"
+ref = "task/GPU-22"
+sha = "54645e5784"
 restart = "SpringBoard"
 
 
@@ -377,14 +381,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-18-13fbc8d46d/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-22-54645e5784/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-18"
-sha = "13fbc8d46d"
+ref = "task/GPU-22"
+sha = "54645e5784"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "55f82966ef16959892625a7d6fd1da435887caa50a2ecbe506a4b963281bf717", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "6fd2cfae5473311aef803b65935d11169dff4fb10317d1c5769bbe86a38f9b50", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.
@@ -606,10 +610,11 @@ backboardd:HM_SPEC_ASYNC=1
 backboardd:HM_UBWC_RT=1
 backboardd:HM_UBWC_MIN=500x500
 backboardd:HM_UBWC_ZERO=12288
-backboardd:HM_RT_CACHE=32
-backboardd:HM_RT_CACHE_IDLE_S=10
+backboardd:HM_RT_CACHE=128
+backboardd:HM_RT_CACHE_IDLE_S=60
 backboardd:HM_RT_CACHE_SLACK=100
-backboardd:HM_POOL_KEEP_MB=16
+backboardd:HM_POOL_KEEP_MB=64
+backboardd:HM_TEX_CACHE_ALL=1
 backboardd:HM_FETCH_LIGHT=1
 backboardd:HM_FETCH_ORDER=3
 backboardd:HM_BARRIER_LIGHT=1
@@ -635,6 +640,12 @@ Maps:HM_BUF_CACHE=1
 # Photos (full-screen 1125x2436 depth/stencil pass into GMEM; Photos on iOS 27, MobileSlideShow on iOS 16)
 Photos,MobileSlideShow:HM_GMEM=auto,128
 Photos,MobileSlideShow:HM_GMEM_DEPTH=1
+
+# MercuryPosterExtension (GPU-22: 3D Celosia wallpaper single-sampled UBWC sysmem ~10 ms/fr vs ~35 ms stock MSAA)
+MercuryPosterExtension:HM_MSAA_FALLBACK=2
+MercuryPosterExtension:HM_UBWC_RT=1
+MercuryPosterExtension:HM_RT_CACHE=32
+MercuryPosterExtension:HM_GMEM=0
 """
 mode = "644"
 
