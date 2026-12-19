@@ -18,6 +18,7 @@
  *     0         disabled (no methods hooked)
  *     bit 0 (1) log CADisplayLink rate requests via NSLog ("SweetFPS: ...")
  *     bit 1 (2) rewrite preferredFramesPerSecond / preferredFrameRateRange in [min, target) -> target
+ *               (and adaptive preferredFrameRateRange with max >= 60 and preferred in [20, target) -> target)
  *     bit 2 (4) also append log lines to /var/tmp/sweetfps.log (when writable)
  *     bit 3 (8) rewrite to 0 / CAFrameRateRangeDefault instead of target
  */
@@ -35,6 +36,7 @@
 #include <unistd.h>
 
 static unsigned sf_mode;
+static bool sf_mode_fixed;
 static float sf_target = 90.0f;
 static float sf_min = 46.0f;
 static bool sf_target_fixed;
@@ -50,6 +52,16 @@ sf_sysctl_int(const char *name, int fallback)
 		return fallback;
 	}
 	return v;
+}
+
+static unsigned
+sf_active_mode(void)
+{
+	if (sf_mode_fixed) {
+		return sf_mode;
+	}
+	int m = sf_sysctl_int("kern.sweet_fps", (int)sf_mode);
+	return m > 0 ? (unsigned)m : 0;
 }
 
 static float
@@ -115,9 +127,9 @@ sf_state(id link)
 }
 
 static bool
-sf_rewrites(float rate, float target)
+sf_rewrites(unsigned mode, float rate, float target)
 {
-	if (!(sf_mode & 2)) {
+	if (!(mode & 2)) {
 		return false;
 	}
 	if (!sf_target_fixed && target <= 60.0f) {
@@ -164,17 +176,18 @@ sf_hook(void)
 	if (m1 != NULL && sf_types_match(m1, "v@:q", false)) {
 		void (*orig)(id, SEL, NSInteger) = (void (*)(id, SEL, NSInteger))method_getImplementation(m1);
 		IMP n = imp_implementationWithBlock(^(id self, NSInteger fps) {
+			unsigned mode = sf_active_mode();
 			float target = sf_active_target();
 			NSInteger v = fps;
-			if (sf_rewrites((float)fps, target)) {
-				v = (sf_mode & 8) ? 0 : (NSInteger)target;
+			if (sf_rewrites(mode, (float)fps, target)) {
+				v = (mode & 8) ? 0 : (NSInteger)target;
 			}
-			if (sf_mode & 1) {
+			if (mode & 1) {
 				sf_log([NSString stringWithFormat:@"%p setPreferredFramesPerSecond:%ld%@ from%@",
 				    self, (long)fps, v != fps ? [NSString stringWithFormat:@" -> %ld", (long)v] : @"", sf_caller()]);
 			}
 			orig(self, s1, v);
-			if (sf_mode & 1) {
+			if (mode & 1) {
 				sf_log([NSString stringWithFormat:@"%p after: %@", self, sf_state(self)]);
 			}
 		});
@@ -188,20 +201,31 @@ sf_hook(void)
 	if (m2 != NULL && sf_types_match(m2, NULL, true)) {
 		void (*orig)(id, SEL, CAFrameRateRange) = (void (*)(id, SEL, CAFrameRateRange))method_getImplementation(m2);
 		IMP n = imp_implementationWithBlock(^(id self, CAFrameRateRange r) {
+			unsigned mode = sf_active_mode();
 			float target = sf_active_target();
 			CAFrameRateRange v = r;
 			float top = r.maximum > 0 ? r.maximum : r.preferred;
-			if (sf_rewrites(top, target)) {
-				v = (sf_mode & 8) ? CAFrameRateRangeDefault : CAFrameRateRangeMake(r.minimum, target, target);
+			if (sf_rewrites(mode, top, target)) {
+				v = (mode & 8) ? CAFrameRateRangeDefault : CAFrameRateRangeMake(r.minimum, target, target);
+			} else if ((mode & 2) && (sf_target_fixed || target > 60.0f) &&
+			    r.maximum >= 60.0f && r.preferred >= 20.0f && r.preferred < target) {
+				/*
+				 * GPU-18: UIKit.inProcessAnimationManager sets {min=20, max=120, preferred=30}
+				 * for adaptive scroll/spring deceleration. On non-ProMotion D421AP at 90 Hz,
+				 * QuartzCore honors preferred=30 (frameInterval=3, 33.4 ms) instead of 90 Hz.
+				 * Intentional low-rate timers like SBHClockApplicationIconImageView ({10,120,10})
+				 * stay below 20 Hz and remain untouched.
+				 */
+				v = (mode & 8) ? CAFrameRateRangeDefault : CAFrameRateRangeMake(r.minimum, target, target);
 			}
-			if (sf_mode & 1) {
+			if (mode & 1) {
 				sf_log([NSString stringWithFormat:@"%p setPreferredFrameRateRange:{%g %g %g}%@ from%@",
 				    self, r.minimum, r.maximum, r.preferred,
 				    CAFrameRateRangeIsEqualToRange(v, r) ? @"" :
 				    [NSString stringWithFormat:@" -> {%g %g %g}", v.minimum, v.maximum, v.preferred], sf_caller()]);
 			}
 			orig(self, s2, v);
-			if (sf_mode & 1) {
+			if (mode & 1) {
 				sf_log([NSString stringWithFormat:@"%p after: %@", self, sf_state(self)]);
 			}
 		});
@@ -276,6 +300,7 @@ sf_init(void)
 	if (e != NULL) {
 		char *end = NULL;
 		sf_mode = (unsigned)strtoul(e, &end, 0);
+		sf_mode_fixed = true;
 		if (end != NULL && *end == ' ') {
 			float t = (float)strtod(end + 1, NULL);
 			if (t > 0.0f) {
