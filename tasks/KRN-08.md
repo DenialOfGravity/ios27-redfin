@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-08` (worktree `~/wt27/KRN-08`) |
 | Priority | tier 1 of 4 |
@@ -75,3 +75,4 @@ Eliminate these kernel data-integrity, deadlock, and concurrency hazards in clea
 - 2026-12-18 22:55 KRN-08/antigravity [r27-139 (1DB6EC7B)]: kernel build ok: builds/xnu/task_KRN-08-3560fdd7f0 (3560fdd, 9s, ISA check ok, zero non-baseline warnings); added #include <limits.h> to corecrypto_rand.c; waiting for DSP-08 perf lease (~118s) before RAM-boot verification
 - 2026-12-18 23:00 KRN-08/antigravity [r27-140 (1B48F22D)]: rebuilt with sweet_ufs_crash_flush lock-retry polish: builds/xnu/task_KRN-08-e8acaa9fa0 (e8acaa9, 10s, ok); waiting ~175s for DSP-08 perf lease to expire before RAM-boot verification
 - 2026-12-18 23:08 KRN-08/antigravity [r27-140 (1B48F22D)]: host done: 3 commits (e863e54, 245d25a, e8acaa9), xnu-diff-audit --check PASS, kernel built ok (builds/xnu/task_KRN-08-e8acaa9fa0, 10s, ISA ok, zero new non-baseline warnings). Paused waiting for phone: DSP-08/claude holds active renewing perf lease on r27-140 (pa trace dsp08-r140-irq0). Next when phone is free: pa27 cycle r27-141 task/KRN-08 r27-136, verify sysctls (sweet_sample, sweet_wake_top/sweet_irq_top, sweet_clpc*, sweet_ufs_async bounds), APFS write/unlink/rename/clonefile stress test, and 5-min uptime watch.
+- 2026-12-19 01:18 KRN-08/antigravity [rtr-0008 (1979D8DD)]: merged: task/KRN-08 (65182b2) verified (driver+userland) on rtr-0008 (10m+ uptime, 0 panics, 0 CRASH): ufs_async bounds rejected -1/4, concurrent wake_top/irq_top & tsample OK, 150x APFS clonefile+sparse COW+rename+unlink stress committed 10 tx with 0 apfs-rw errors; display/touch & Wi-Fi healthy
