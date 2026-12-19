@@ -3093,6 +3093,13 @@ repub_poll(uint64_t now)
 	if (!rp_armed || now < rp_at) {
 		return;
 	}
+	if (spl.n) {
+		/* TEL-03: let mode-5 split 1/2 -> split 2/2 finish before auto re-publish sends full-PLMN NAS 0x004e */
+		if (rp_at < spl.at + 100) {
+			rp_at = spl.at + 100;
+		}
+		return;
+	}
 	if ((repub_mode != 1 && repub_mode != 3 && repub_mode != 4 && repub_mode != 5) || !sess_live(rp_pipe, rp_sess)) {
 		rp_armed = 0;
 		return;
