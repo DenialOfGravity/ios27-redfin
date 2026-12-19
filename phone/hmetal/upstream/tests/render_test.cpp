@@ -8852,6 +8852,84 @@ TEST(cull2_drops_dirty_rect_fills_under_a_scissored_whole_cover) {
     CHECK_EQ(c.delta(0), 4u);
 }
 
+// (GPU-24) HM_CULL_SPLIT: partial occlusion culling via multi-cover union CP_NOP, 1-strip edge trim, and 4-strip
+// IB2 hole-punch, verifying zero faults and bit-exact pixel parity against HM_CULL=0 (including inherited scissor).
+TEST(gpu24_cull_split_trim_hole_and_union) {
+    struct SplitEnv {
+        explicit SplitEnv(const char* split) {
+            setenv("HM_CULL", "3", 1);
+            setenv("HM_CULL_SPLIT", split, 1);
+            render::reloadDrawEnvForTesting();
+        }
+        ~SplitEnv() {
+            unsetenv("HM_CULL");
+            unsetenv("HM_CULL_SPLIT");
+            render::reloadDrawEnvForTesting();
+        }
+    };
+    const Program bg = CullRig::lph("bg"), cover = CullRig::lph("cover");
+    // 1. Multi-cover union: left half [0..32) + right half [32..64) together hide a full-screen draw -> CP_NOP'd
+    {
+        CullRig c;
+        SplitEnv e("64");
+        CHECK_EQ(c.run({{&bg, c.rect(-1, -1, 1, 1, 0xff112233u), wholeDraw(6)},
+                        {&cover, c.rect(-1, -1, 0, 1, 0xff445566u), wholeDraw(6)},
+                        {&cover, c.rect(0, -1, 1, 1, 0xff778899u), wholeDraw(6)}}),
+                 2u);
+        CHECK_EQ(c.delta(0), 1u);
+        CHECK_EQ(c.delta(1), 64u * 64u);
+    }
+    // 2. Center hole-punch: cover [16..48) x [16..48) inside full 64x64 bg -> 4 disjoint strips via IB2 + cover (5 draws)
+    //    and bit-exact pixel output vs HM_CULL=0, plus a 3rd draw inheriting full-screen scissor still draws all 64x64.
+    auto renderCase = [&](bool splitOn) {
+        CullRig c;
+        std::vector<uint32_t> px(64 * 64);
+        if (splitOn) {
+            SplitEnv e("64");
+            // bg (whole 64x64, red), cover (center 32x32, green), then check pixel buffer
+            const uint32_t draws = c.run({{&bg, c.rect(-1, -1, 1, 1, 0xff0000ffu), wholeDraw(6)},
+                                          {&cover, c.rect(-0.5f, -0.5f, 0.5f, 0.5f, 0xff00ff00u), wholeDraw(6)}});
+            CHECK_EQ(draws, 5u);
+            CHECK_EQ(c.delta(1), 32u * 32u);
+        } else {
+            CullEnv e("0");
+            CHECK_EQ(c.run({{&bg, c.rect(-1, -1, 1, 1, 0xff0000ffu), wholeDraw(6)},
+                            {&cover, c.rect(-0.5f, -0.5f, 0.5f, 0.5f, 0xff00ff00u), wholeDraw(6)}}),
+                     2u);
+        }
+        memcpy(px.data(), c.t->buffer()->contents(), px.size() * 4);
+        return px;
+    };
+    const auto refPx = renderCase(false);
+    const auto splitPx = renderCase(true);
+    CHECK(refPx == splitPx);
+    // 3. Edge trim preserves hardware scissor for a subsequent draw that inherits it via RegShadow.
+    //    (after is also an opaque 16x16 cover over cover's top-left corner, so cover itself trims into 2 strips:
+    //     total 1 (bg) + 2 (cover) + 1 (after) = 4 draws, saving 32*64 + 16*16 = 2304 px, bit-exact with HM_CULL=0.)
+    auto renderInherit = [&](bool splitOn) {
+        CullRig c;
+        std::vector<uint32_t> px(64 * 64);
+        const Program after = CullRig::lph("after");
+        if (splitOn) {
+            SplitEnv e("64");
+            const uint32_t draws = c.run({{&bg, c.rect(-1, -1, 1, 1, 0xff0000ffu), wholeDraw(6)},
+                                          {&cover, c.rect(-1, -1, 0, 1, 0xff00ff00u), wholeDraw(6)},
+                                          {&after, c.rect(-1, -1, -0.5f, -0.5f, 0xffff0000u), wholeDraw(6)}});
+            CHECK_EQ(draws, 4u);
+            CHECK_EQ(c.delta(1), 32u * 64u + 16u * 16u);
+        } else {
+            CullEnv e("0");
+            CHECK_EQ(c.run({{&bg, c.rect(-1, -1, 1, 1, 0xff0000ffu), wholeDraw(6)},
+                            {&cover, c.rect(-1, -1, 0, 1, 0xff00ff00u), wholeDraw(6)},
+                            {&after, c.rect(-1, -1, -0.5f, -0.5f, 0xffff0000u), wholeDraw(6)}}),
+                     3u);
+        }
+        memcpy(px.data(), c.t->buffer()->contents(), px.size() * 4);
+        return px;
+    };
+    CHECK(renderInherit(false) == renderInherit(true));
+}
+
 
 // A reader between the victim and the cover that writes an attachment the cover leaves keeps the victim: tri_mrt into
 // colours 0 and 1 with a framebuffer fetch (every level), or blending into colour 1 (levels 1-2; at 3 blending reads

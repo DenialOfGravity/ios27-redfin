@@ -117,6 +117,7 @@ scratch = "/var/local/scratch"
 "kern.sweet_nfc_id" = 4
 "kern.sweet_ubwc_disp" = 1
 "kern.sweet_clpc" = 3
+"kern.sweet_clpc_uitypes" = 156
 "kern.sweet_pmap_refmod_range" = 1
 "kern.sweet_gpu_dcvs_floor" = 275
 "kern.sweet_idle" = 2

@@ -71,7 +71,7 @@ extern pset_id_t sweet_edge_default_pset_for(struct thread_group *tg, sched_buck
 
 static int clpc_mask = -1;              /* -1 until late init read the boot-arg */
 static int clpc_other = (1 << TH_BUCKET_FIXPRI);
-static int clpc_uitypes = (1 << 2) | (1 << 4) | (1 << 7);
+static int clpc_uitypes = (1 << 2) | (1 << 3) | (1 << 4) | (1 << 7); /* GPU-24: include ca-cl (SpringBoard/foreground apps lose UI_APP flag) */
 static int clpc_ut;
 static int clpc_target = 75;            /* % of the frame budget a frame should use (FREQ) */
 static int clpc_hold_ms = 100;

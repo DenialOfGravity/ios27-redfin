@@ -260,10 +260,11 @@ private:
                 if (spinBudget > 0 && st.activeCbs.load(std::memory_order_relaxed) > 0) {
                     g.unlock();
                     const int64_t spinStart = deferNowNs();
-                    while (st.qCount.load(std::memory_order_acquire) == 0 && !st.quit &&
-                           st.activeCbs.load(std::memory_order_relaxed) > 0) {
+                    for (uint32_t iter = 0; st.qCount.load(std::memory_order_acquire) == 0 && !st.quit &&
+                                            st.activeCbs.load(std::memory_order_relaxed) > 0;
+                         iter++) {
                         for (int k = 0; k < 16; k++) cpuYield();
-                        if (deferNowNs() - spinStart >= spinBudget) break;
+                        if ((iter & 31u) == 31u && deferNowNs() - spinStart >= spinBudget) break;
                     }
                     if (prof::on()) prof::add(prof::kDeferSpin, uint64_t(deferNowNs() - spinStart));
                     g.lock();

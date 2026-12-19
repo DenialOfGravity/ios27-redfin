@@ -3977,7 +3977,7 @@ const std::vector<std::string>& fsWave64List() {
     static const std::vector<std::string> v = [] {
         std::vector<std::string> out;
         const char* e = getenv("HM_FS_WAVE64");
-        std::string s = e != nullptr ? std::string(e) : std::string("downsample_8,blur_downsample"), cur;
+        std::string s = e != nullptr ? std::string(e) : std::string("downsample_8,downsample_4,blur_downsample"), cur;
         if (s == "0") return out;
         for (char c : s + ",") {
             if (c == ',' || c == ' ') {
