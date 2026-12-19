@@ -3982,6 +3982,8 @@ void CommandBuffer::cullResolve() {
     if (splitCfg > 0 && level >= 2 && !open_->gmem && !v.empty()) {
         const uint64_t minTrimPx = splitCfg == 1 ? 65536ull : uint64_t(splitCfg);
         const uint64_t minSplitPx = splitCfg == 1 ? 200000ull : uint64_t(splitCfg);
+        const uint64_t minPerStripPx = splitCfg == 1 ? 80000ull : 1ull;
+        constexpr size_t kMaxSplitRects = 8;
         const uint32_t scReg = a6xx::regGrasScScreenScissor(a6xx::REG_A6XX_GRAS_SC_SCREEN_SCISSOR_TL, 0);
         // Track exact hardware GRAS_SC_SCREEN_SCISSOR_TL/BR active at each draw (including dead draws whose register
         // writes still executed before their CP_NOP'd draw packet).
@@ -4043,6 +4045,7 @@ void CommandBuffer::cullResolve() {
             for (const CoverCand& cv : cands) {
                 next.clear();
                 bool tooMany = false;
+                uint64_t cutPx = 0;
                 for (const SplitRect& r : rects) {
                     const int32_t cx0 = std::max(r.x0, cv.c[0]), cy0 = std::max(r.y0, cv.c[1]);
                     const int32_t cx1 = std::min(r.x1, cv.c[2]), cy1 = std::min(r.y1, cv.c[3]);
@@ -4050,18 +4053,22 @@ void CommandBuffer::cullResolve() {
                         next.push_back(r);
                         continue;
                     }
+                    cutPx += uint64_t(cx1 - cx0) * uint64_t(cy1 - cy0);
                     if (cy0 > r.y0) next.push_back({r.x0, r.y0, r.x1, cy0});
                     if (cy1 < r.y1) next.push_back({r.x0, cy1, r.x1, r.y1});
                     if (cx0 > r.x0) next.push_back({r.x0, cy0, cx0, cy1});
                     if (cx1 < r.x1) next.push_back({cx1, cy0, r.x1, cy1});
-                    if (next.size() > 4) {
+                    if (next.size() > kMaxSplitRects) {
                         tooMany = true;
                         break;
                     }
                 }
-                if (!tooMany) {
-                    rects.swap(next);
-                    if (rects.empty()) break;
+                if (!tooMany && cutPx > 0) {
+                    const size_t added = next.size() > rects.size() ? next.size() - rects.size() : 0;
+                    if (next.empty() || added == 0 || cutPx >= uint64_t(added) * minPerStripPx) {
+                        rects.swap(next);
+                        if (rects.empty()) break;
+                    }
                 }
             }
             const uint64_t origPx = uint64_t(bx1 - bx0) * uint64_t(by1 - by0);
