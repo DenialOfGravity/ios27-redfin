@@ -1582,7 +1582,10 @@ AppleARMBacklight::publishNits(uint32_t level)
 		} fixed[] = {
 			{ "MinNits", SWEET_BL_MIN_NITS }, { "MaxNits", SWEET_BL_MAX_NITS }, { "MaxNitsPanel", SWEET_BL_MAX_NITS },
 			{ "HardwareAccessibleMinNits", SWEET_BL_MIN_NITS }, { "HardwareAccessibleMaxNits", SWEET_BL_MAX_NITS },
-			{ "user-accessible-max-nits", SWEET_BL_MAX_NITS }, { "digital-dimming-min-nits", SWEET_BL_MIN_NITS },
+			/* DSP-19: iOS 27.3 CoreBrightness reads user-accessible-max-nits and digital-dimming-min-nits
+			 * via CBIORegistryParser::loadFixedFloat:toDestination: (16.16 fixed-point, as in D421AP ADT). */
+			{ "user-accessible-max-nits", SWEET_BL_MAX_NITS << 16 },
+			{ "digital-dimming-min-nits", SWEET_BL_MIN_NITS << 16 },
 			{ "brightness-nits-cap", SWEET_BL_MAX_NITS },
 			{ "DisplayPanelLuminanceMin", SWEET_BL_MIN_NITS }, { "DisplayPanelLuminanceMid", SWEET_BL_MAX_NITS / 2 },
 			{ "DisplayPanelLuminanceMax", SWEET_BL_MAX_NITS },
