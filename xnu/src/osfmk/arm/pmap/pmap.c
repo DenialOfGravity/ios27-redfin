@@ -1140,7 +1140,7 @@ PMAP_SUPPORT_PROTOTYPES(
 	int options,
 	void *arg), PHYS_ATTRIBUTE_CLEAR_INDEX);
 
-#if __ARM_RANGE_TLBI__ || SWEET
+#if __ARM_RANGE_TLBI__
 PMAP_SUPPORT_PROTOTYPES(
 	vm_map_address_t,
 	phys_attribute_clear_range, (pmap_t pmap,
@@ -1148,7 +1148,7 @@ PMAP_SUPPORT_PROTOTYPES(
 	vm_map_address_t end,
 	unsigned int bits,
 	unsigned int options), PHYS_ATTRIBUTE_CLEAR_RANGE_INDEX);
-#endif /* __ARM_RANGE_TLBI__ || SWEET */
+#endif /* __ARM_RANGE_TLBI__ */
 
 
 PMAP_SUPPORT_PROTOTYPES(
@@ -1438,9 +1438,9 @@ const void * __ptrauth_ppl_handler const ppl_handler_table[PMAP_COUNT] = {
 	[PMAP_SIGN_USER_PTR] = pmap_sign_user_ptr_internal,
 	[PMAP_AUTH_USER_PTR] = pmap_auth_user_ptr_internal,
 #endif /* HAS_APPLE_PAC */
-#if __ARM_RANGE_TLBI__ || SWEET
+#if __ARM_RANGE_TLBI__
 	[PHYS_ATTRIBUTE_CLEAR_RANGE_INDEX] = phys_attribute_clear_range_internal,
-#endif /* __ARM_RANGE_TLBI__ || SWEET */
+#endif /* __ARM_RANGE_TLBI__ */
 #if __has_feature(ptrauth_calls) && (defined(XNU_TARGET_OS_OSX) || (DEVELOPMENT || DEBUG))
 	[PMAP_DISABLE_USER_JOP_INDEX] = pmap_disable_user_jop_internal,
 #endif /* __has_feature(ptrauth_calls) && (defined(XNU_TARGET_OS_OSX) || (DEVELOPMENT || DEBUG)) */
@@ -7406,7 +7406,7 @@ phys_attribute_clear_internal(
 	phys_attribute_clear_with_flush_range(pn, bits, options, arg, NULL);
 }
 
-#if __ARM_RANGE_TLBI__ || SWEET
+#if __ARM_RANGE_TLBI__
 MARK_AS_PMAP_TEXT static vm_map_address_t
 phys_attribute_clear_twig_internal(
 	pmap_t pmap,
@@ -7534,7 +7534,7 @@ phys_attribute_clear_range(
 
 	PMAP_TRACE(3, PMAP_CODE(PMAP__ATTRIBUTE_CLEAR_RANGE) | DBG_FUNC_END);
 }
-#endif /* __ARM_RANGE_TLBI__ || SWEET */
+#endif /* __ARM_RANGE_TLBI__ */
 
 static void
 phys_attribute_clear(
@@ -7732,10 +7732,6 @@ pmap_clear_refmod_options(
  * If this function returns false, the operation is not supported and
  * nothing has been modified in the pmap.
  */
-#if SWEET && !__ARM_RANGE_TLBI__
-int sweet_pmap_refmod_range = 1;
-#endif
-
 bool
 pmap_clear_refmod_range_options(
 	pmap_t pmap __unused,
@@ -7744,20 +7740,12 @@ pmap_clear_refmod_range_options(
 	unsigned int mask __unused,
 	unsigned int options __unused)
 {
-#if __ARM_RANGE_TLBI__ || SWEET
-#if SWEET && !__ARM_RANGE_TLBI__
-	if (!sweet_pmap_refmod_range) {
-		return false;
-	}
-#endif
-	if (pmap == PMAP_NULL || end <= start) {
-		return false;
-	}
+#if __ARM_RANGE_TLBI__
 	unsigned int    bits;
 	bits = pmap_clear_refmod_mask_to_modified_bits(mask);
 	phys_attribute_clear_range(pmap, start, end, bits, options);
 	return true;
-#else /* __ARM_RANGE_TLBI__ || SWEET */
+#else /* __ARM_RANGE_TLBI__ */
 #pragma unused(pmap, start, end, mask, options)
 	/*
 	 * This operation allows the VM to bulk modify refmod bits on a virtually
