@@ -8770,6 +8770,29 @@ TEST(cull_never_drops_a_draw_with_effects_the_cover_leaves) {
     // (and the flat one in the same two-attachment pass writes colour 0 alone: culled)
     CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &two}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &two}}), 1u);
     CHECK_EQ(c.delta(0), 1u);
+    // (GPU-22) multi-attachment opaqueWrites: when a cover writes color0 blended and color1 opaquely,
+    // a prior color1-only draw is still culled while a prior color0 draw is preserved.
+    {
+        Program c1Only = flatProgram();
+        c1Only.fs.numColorOutputs = 2;
+        c1Only.fs.colorRegid[1] = c1Only.fs.colorRegid[0];
+        c1Only.fs.colorHalf[1] = c1Only.fs.colorHalf[0];
+        c1Only.fs.colorRegid[0] = a6xx::kRegidNone;
+        c1Only.moreBlend[0].writeMask = 0xf;
+        Program c0BlendC1Opaque = CullRig::lph();
+        c0BlendC1Opaque.fs.numColorOutputs = 2;
+        c0BlendC1Opaque.fs.colorRegid[1] = c0BlendC1Opaque.fs.colorRegid[0];
+        c0BlendC1Opaque.fs.colorHalf[1] = c0BlendC1Opaque.fs.colorHalf[0];
+        c0BlendC1Opaque.blend.enabled = true;
+        c0BlendC1Opaque.blend.srcRgb = c0BlendC1Opaque.blend.srcAlpha = 4;
+        c0BlendC1Opaque.blend.dstRgb = c0BlendC1Opaque.blend.dstAlpha = 5;
+        c0BlendC1Opaque.moreBlend[0].enabled = false;
+        c0BlendC1Opaque.moreBlend[0].writeMask = 0xf;
+        CHECK_EQ(c.run({{&c1Only, {}, wholeDraw(3), &two}, {&c0BlendC1Opaque, c.rect(-1, -1, 1, 1), wholeDraw(6), &two}}), 1u);
+        CHECK_EQ(c.delta(0), 1u);
+        CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &two}, {&c0BlendC1Opaque, c.rect(-1, -1, 1, 1), wholeDraw(6), &two}}), 2u);
+        CHECK_EQ(c.delta(0), 0u);
+    }
     RenderPass other;
     other.color0 = c.t1.get();
     CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &other}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6)}}), 2u);
