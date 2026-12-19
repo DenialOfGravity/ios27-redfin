@@ -13,14 +13,16 @@ CC=../../work/userland/bin/ios-cc
 [ -x "$CC" ] || CC="$HOME/redfin-build/toolchain/lb-bin/ios-cc"
 [ -x "$CC" ] || CC="$HOME/redfin27-build/toolchain/lb-bin/ios-cc"
 rm -rf out; mkdir -p out/SweetControl.app
-$CC -O2 -Wall -Wextra -Wno-unused-parameter -o out/sweetctl sweetctl.c \
+$CC -O2 -Wall -Wextra -Werror -Wno-unused-parameter -o out/sweetctl sweetctl.c \
 	-framework IOKit -framework CoreFoundation
 codesign -f -s - out/sweetctl
-$CC -O2 -Wall -Wno-unused-parameter -fobjc-arc -o out/SweetControl.app/SweetControl app/main.m \
+$CC -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fobjc-arc -o out/SweetControl.app/SweetControl app/main.m \
 	-framework Foundation -framework UIKit -framework QuartzCore -framework IOKit
 cp app/Info.plist app/Knobs.json app/AppIcon60x60@2x.png app/AppIcon60x60@3x.png out/SweetControl.app/
 # compile Info.plist to binary when a converter is there (both forms work)
-if command -v plutil >/dev/null 2>&1; then plutil -convert binary1 out/SweetControl.app/Info.plist || true; fi
+if command -v plutil >/dev/null 2>&1; then
+	plutil -convert binary1 out/SweetControl.app/Info.plist || echo "WARN: plutil -convert binary1 failed; keeping XML Info.plist" >&2
+fi
 python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' app/Knobs.json
 codesign -f -s - --entitlements app/SweetControl-ents.plist out/SweetControl.app
 ls -la out out/SweetControl.app

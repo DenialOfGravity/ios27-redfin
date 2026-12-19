@@ -228,13 +228,23 @@
     },
     {
      "id": "cm",
-     "title": "Night Shift hardware (experimental)",
+     "title": "Night Shift hardware (PCC)",
      "kind": "sysctl",
      "name": "kern.sweet_cm",
-     "type": "bool",
-     "default": 0,
+     "type": "bits",
+     "default": 3,
      "effect": "live",
-     "desc": "1116 PCC colour matrix on DSPP. Experimental: 0 = PCC bypass."
+     "desc": "1116 PCC colour matrix on DSPP. 0 = PCC bypass, 1 = PCC on, +2 = gamma-domain matrix (default 3).",
+     "bits": [
+      {
+       "b": 1,
+       "t": "PCC enabled"
+      },
+      {
+       "b": 2,
+       "t": "Gamma-domain matrix"
+      }
+     ]
     }
    ]
   },
@@ -283,12 +293,10 @@
      "title": "Vsync lock to measured panel period",
      "kind": "sysctl",
      "name": "kern.sweet_vsync_lock",
-     "type": "int",
-     "min": 0,
-     "max": 7,
-     "step": 1,
+     "type": "bool",
+     "default": 1,
      "effect": "live",
-     "desc": "Vsync ticks + IOMFBDisplayRefresh on the measured panel period (0995 mask 7)."
+     "desc": "Vsync ticks + IOMFBDisplayRefresh on the measured panel period (kernel accepts 0 or 1, default 1)."
     },
     {
      "id": "earlyretire",
@@ -495,7 +503,7 @@
      "kind": "sysctl",
      "name": "kern.sweet_wifi_sig",
      "type": "bits",
-     "default": 3,
+     "default": 35,
      "effect": "live",
      "bits": [
       {
@@ -513,6 +521,10 @@
       {
        "b": 16,
        "t": "Report wland-made joins to wifid"
+      },
+      {
+       "b": 32,
+       "t": "RSSI bounds clamp (RSSI_BOUNDS)"
       }
      ]
     },
@@ -523,10 +535,10 @@
      "name": "kern.sweet_usb_poll_us",
      "type": "int",
      "min": 0,
-     "max": 10000,
+     "max": 1000,
      "step": 50,
      "effect": "live",
-     "desc": "0 = 1 ms / 10 ms."
+     "desc": "0 = off (1 ms / 10 ms); kernel accepts 0 or 50..1000 µs."
     },
     {
      "id": "usbtx",
@@ -595,8 +607,8 @@
    ]
   },
   {
-   "title": "Metal, live (mtl2-live)",
-   "footer": "Read by the Metal bundle once a second. 'Unset' falls back to mtl2-env / the built-in default.",
+   "title": "Metal, live (legacy iOS 16 mtl2-live)",
+   "footer": "Legacy SweetMetal2 (sweetmtl=2) only; unused on iOS 27 HakiosMetal (sweetmtl=3). 'Unset' falls back to mtl2-env / built-in default.",
    "knobs": [
     {
      "id": "deadfill",
@@ -698,7 +710,7 @@
    ]
   },
   {
-   "title": "Metal, at start (mtl2-env)",
+   "title": "Metal, at start (legacy iOS 16 mtl2-env)",
    "footer": "Read when backboardd starts: needs 'Restart render server'.",
    "knobs": [
     {
@@ -1018,9 +1030,9 @@
      "kind": "sysctl",
      "name": "kern.sweet_chg",
      "type": "bool",
-     "default": 0,
+     "default": 1,
      "effect": "live",
-     "desc": "1: kernel sets the input limit by port type (DCP/CDP/QC/Type-C 1.5 A: 1500 mA), FCC <= ABL's. FV, watchdog, JEITA never touched. 0: all back to ABL values."
+     "desc": "1: kernel sets the input limit by port type (DCP/CDP/QC/Type-C 1.5 A: 1500 mA), FCC <= ABL's (default 1). FV, watchdog, JEITA never touched. 0: all back to ABL values."
     },
     {
      "id": "chgsdp",
@@ -1028,17 +1040,17 @@
      "kind": "sysctl",
      "name": "kern.sweet_chg_sdp_ma",
      "type": "enum",
-     "default": 500,
+     "default": 900,
      "effect": "live",
-     "desc": "Only used with USB charging control on AND a PC (SDP) port; ignored on chargers. Kernel accepts 500..900 in 50s (0 is refused), 500 = hardware/off.",
+     "desc": "Only used with USB charging control on AND a PC (SDP) port; ignored on chargers. Kernel accepts 500..900 in 50s (0 is refused), default 900.",
      "options": [
       {
        "v": 500,
-       "t": "Off (500 mA, hardware, USB 2)"
+       "t": "500 mA (USB 2)"
       },
       {
        "v": 900,
-       "t": "900 mA (USB 3 ports only)"
+       "t": "900 mA (USB 3, default)"
       }
      ]
     },
@@ -1068,13 +1080,13 @@
      "key": "HM_CULL",
      "type": "enum",
      "unset": true,
-     "default": 0,
+     "default": 2,
      "effect": "render",
-     "desc": "Draws under a later opaque CA rectangle become NOPs.",
+     "desc": "Draws under a later opaque CA rectangle become NOPs. Compiled default: 2 (hm-env.default sets 3 for backboardd).",
      "options": [
       {
        "v": 0,
-       "t": "0: off (default)"
+       "t": "0: off"
       },
       {
        "v": 1,
@@ -1082,7 +1094,7 @@
       },
       {
        "v": 2,
-       "t": "2: part covers too"
+       "t": "2: part covers too (default)"
       },
       {
        "v": 3,
@@ -1098,17 +1110,21 @@
      "key": "HM_DEADFILL",
      "type": "enum",
      "unset": true,
-     "default": 1,
+     "default": 2,
      "effect": "render",
-     "desc": "1: overwritten draws dropped (default). 2: also fills under CA's full opaque rectangle.",
+     "desc": "0: off. 1: overwritten draws dropped. 2: also fills under CA's full opaque rectangle (compiled default).",
      "options": [
       {
+       "v": 0,
+       "t": "0: off"
+      },
+      {
        "v": 1,
-       "t": "1: default"
+       "t": "1: overwritten draws"
       },
       {
        "v": 2,
-       "t": "2: also CA fills"
+       "t": "2: also CA fills (default)"
       }
      ]
     },
@@ -1120,9 +1136,9 @@
      "key": "HM_PLUG_FAST",
      "type": "bool",
      "unset": true,
-     "default": 0,
+     "default": 1,
      "effect": "render",
-     "desc": "int10 test switch."
+     "desc": "int10 fast path (compiled default: 1)."
     },
     {
      "id": "hm.rtcache",
@@ -1188,17 +1204,21 @@
      "key": "HM_DEFER",
      "type": "enum",
      "unset": true,
-     "default": 0,
+     "default": 1,
      "effect": "render",
-     "desc": "Roll back: 0 and restart backboardd.",
+     "desc": "hm-env.default sets 1 for backboardd (compiled default 0). Roll back: 0 and restart backboardd.",
      "options": [
       {
        "v": 0,
-       "t": "0: caller records (default)"
+       "t": "0: caller records"
       },
       {
        "v": 1,
-       "t": "1: CA queues in backboardd"
+       "t": "1: CA queues in backboardd (env default)"
+      },
+      {
+       "v": 2,
+       "t": "2: every queue"
       }
      ]
     }
