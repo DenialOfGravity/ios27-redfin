@@ -1686,6 +1686,37 @@ hm_spec_async(void)
 	return on;
 }
 
+/* (GPU-23) HM_SPEC_OFFSCREEN_BUDGET_MS: per-command-buffer sync-compile budget (ms) for offscreen RT cold misses
+ * under HM_SPEC_ASYNC=1, so cached offscreen textures (wallpaper, switcher backdrop, widget cards) never bake black
+ * while preventing multi-variant bursts from stacking into >1 s whole-UI freezes (default 160 ms; 0 = off). */
+int
+hm_spec_offscreen_budget_ms(void)
+{
+	static int ms = -1;
+
+	if (ms < 0) {
+		const char *e = getenv("HM_SPEC_OFFSCREEN_BUDGET_MS");
+		ms = (e != NULL && e[0] != '\0') ? atoi(e) : 160;
+		if (ms < 0) ms = 0;
+	}
+	return ms;
+}
+
+/* (GPU-23) HM_SPEC_WAIT_MS: bounded wait (ms) when an HM_SPEC_ASYNC specialisation is already compiling on a
+ * high-QoS worker, so nearly-finished compiles land without dropping the draw (default 12 ms = ~1 frame at 90 Hz; 0 = off). */
+int
+hm_spec_wait_ms(void)
+{
+	static int ms = -1;
+
+	if (ms < 0) {
+		const char *e = getenv("HM_SPEC_WAIT_MS");
+		ms = (e != NULL && e[0] != '\0') ? atoi(e) : 12;
+		if (ms < 0) ms = 0;
+	}
+	return ms;
+}
+
 /* (redfin hm-int4) HM_SPEC_MASK: 1 (default) a configuration's key and specialisation without the bytes the fragment
  * never reads; 0 the whole buffer, as before */
 int
