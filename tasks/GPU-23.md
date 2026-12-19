@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-23` (worktree `~/wt27/GPU-23`) |
 | Priority | tier 1 of 4 |
@@ -261,3 +261,4 @@ one compiled.** This is the prime suspect for cases 2, 3 and 4.
   2. Settings top-of-list wiggle vs bottom-of-list wiggle.
   3. Today View and Control Center blur quality at `CA_BACKDROP_SCALE=2`.
   4. Confirm no black wallpaper flashes, no black App Switcher background, and no widget flicker.
+- 2026-12-19 18:34 mcp [r27-154 (28B8EC1F)]: Closed GPU-23: eliminated HM_SPEC_ASYNC left_out draws (600+ -> 0) and cut Today View backdrop GPU time (25.7 -> 11.7 ms via CASetDebugValueFloat(3) CA_BACKDROP_SCALE=2), shipped realuse-bench.py + state.py vm.*/debug.* temp sysctls, saved untested pmap refmod-range batching patch to tasks/GPU-23-pmap-refmod-range.patch; OWNER ACTION hands-on feel check pending.
