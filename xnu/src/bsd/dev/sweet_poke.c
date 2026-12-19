@@ -22,6 +22,7 @@
 #include <kern/clock.h>
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
+#include <kern/locks.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/device_tree.h>
@@ -39,6 +40,8 @@ static struct {
 	uint64_t page;
 	vm_offset_t va;
 } poke_map[POKE_MAPS];
+static LCK_GRP_DECLARE(sweet_poke_grp, "sweet_poke");
+static LCK_MTX_DECLARE(sweet_poke_lock, &sweet_poke_grp);
 static const char *poke_script;
 static unsigned poke_len;
 
@@ -46,18 +49,28 @@ static volatile uint32_t *
 poke_reg(uint64_t pa)
 {
 	uint64_t page = pa & ~0xfffULL;
+	vm_offset_t va = 0;
+
+	lck_mtx_lock(&sweet_poke_lock);
 	for (unsigned i = 0; i < POKE_MAPS; i++) {
 		if (poke_map[i].va && poke_map[i].page == page) {
-			return (volatile uint32_t *)(poke_map[i].va + (pa & 0xfff));
+			va = poke_map[i].va;
+			lck_mtx_unlock(&sweet_poke_lock);
+			return (volatile uint32_t *)(va + (pa & 0xfff));
 		}
 	}
 	for (unsigned i = 0; i < POKE_MAPS; i++) {
 		if (!poke_map[i].va) {
-			poke_map[i].va = ml_io_map((vm_offset_t)page, 0x1000);
-			poke_map[i].page = page;
-			return poke_map[i].va ? (volatile uint32_t *)(poke_map[i].va + (pa & 0xfff)) : NULL;
+			va = ml_io_map((vm_offset_t)page, 0x1000);
+			if (va) {
+				poke_map[i].page = page;
+				poke_map[i].va = va;
+			}
+			lck_mtx_unlock(&sweet_poke_lock);
+			return va ? (volatile uint32_t *)(va + (pa & 0xfff)) : NULL;
 		}
 	}
+	lck_mtx_unlock(&sweet_poke_lock);
 	return NULL;
 }
 
@@ -78,9 +91,16 @@ poke_wr(volatile uint32_t *r, uint32_t v)
 }
 
 static void
-poke_sleep_ms(unsigned ms)
+poke_sleep_ms(uint64_t ms)
 {
-	delay((int)ms * 1000);
+	if (ms > 300000ULL) {
+		ms = 300000ULL;
+	}
+	while (ms > 0) {
+		unsigned chunk = ms > 1000ULL ? 1000u : (unsigned)ms;
+		delay((int)(chunk * 1000u));
+		ms -= chunk;
+	}
 }
 
 /* Parse one number; returns false at end of line. */
@@ -114,6 +134,10 @@ poke_num(const char **p, const char *end, uint64_t *out)
 			continue;
 		} else {
 			break;
+		}
+		if (v > (UINT64_MAX - digit) / base) {
+			*p = s;
+			return false;
 		}
 		v = v * base + digit;
 	}
@@ -214,6 +238,10 @@ poke_line(const char *s, const char *end, unsigned lineno)
 	}
 	switch (op) {
 	case '@': {
+		if (!ha || a > UINT64_MAX / POKE_TICKS_S) {
+			printf("POKE: line %u: bad @%llu\n", lineno, a);
+			break;
+		}
 		uint64_t target = a * POKE_TICKS_S;
 		while (mach_absolute_time() < target) {
 			poke_sleep_ms(10);
@@ -222,7 +250,7 @@ poke_line(const char *s, const char *end, unsigned lineno)
 		break;
 	}
 	case 's':
-		poke_sleep_ms((unsigned)a);
+		poke_sleep_ms(a);
 		break;
 	case 'v': {
 		/* redfin (0907): v MS [STRENGTH 1..127] buzzes the DRV2624 (bsd/dev/sweet_haptic.c, sweethaptic=1) */

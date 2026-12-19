@@ -28,6 +28,7 @@
 #include <sys/kpi_socket.h>
 #include <sys/sockio.h>
 #include <net/if.h>
+#include <net/if_dl.h>
 #include <net/if_types.h>
 #include <net/ethernet.h>
 #include <net/if_ether.h>
@@ -604,15 +605,42 @@ SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_stuck, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_s
 static int ud_wdtx = 1, ud_autoreattach = 1, ud_txnrdy, ud_wd_ms = 3000;
 static uint64_t ud_autoreattaches, ud_tx_nrdy;
 static int ud_txdiag_req;        /* read and cleared with __atomic in ud_thread */
-SYSCTL_INT(_kern, OID_AUTO, sweet_usb_wdtx, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_wdtx, 0,
+
+static int
+sysctl_ud_bounded_int SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp)
+	int *var = (int *)arg1;
+	int lo = (int)((intptr_t)arg2 & 0xffff);
+	int hi = (int)(((uintptr_t)arg2 >> 16) & 0xffff);
+	int val = __atomic_load_n(var, __ATOMIC_RELAXED);
+	int changed = 0;
+	int err = sysctl_io_number(req, val, sizeof(val), &val, &changed);
+	if (err || !changed) {
+		return err;
+	}
+	if (val < lo || val > hi) {
+		return EINVAL;
+	}
+	__atomic_store_n(var, val, __ATOMIC_RELEASE);
+	return 0;
+}
+#define UD_RANGE(lo, hi) (((int)(hi) << 16) | ((int)(lo) & 0xffff))
+
+SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_wdtx, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    &ud_wdtx, UD_RANGE(0, 1), sysctl_ud_bounded_int, "I",
     "USB-01: 1 = watchdog fires on TX busy without TX completion for 5 s even while RX flows");
-SYSCTL_INT(_kern, OID_AUTO, sweet_usb_autoreattach, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_autoreattach, 0,
+SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_autoreattach, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    &ud_autoreattach, UD_RANGE(0, 10), sysctl_ud_bounded_int, "I",
     "USB-01: 0 = never soft-reattach; K = at once when the TX FIFO holds frames, else after K failed re-arms");
-SYSCTL_INT(_kern, OID_AUTO, sweet_usb_wd_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_wd_ms, 0,
+SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_wd_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    &ud_wd_ms, UD_RANGE(1000, 60000), sysctl_ud_bounded_int, "I",
     "USB-01: TX busy this long without a TX completion is stuck (ms, at least 1000)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_usb_txnrdy, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_txnrdy, 0,
+SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_txnrdy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    &ud_txnrdy, UD_RANGE(0, 1), sysctl_ud_bounded_int, "I",
     "USB-01: 1 = count bulk-IN XferNotReady (host IN tokens with no transfer started), from the next endpoint setup");
-SYSCTL_INT(_kern, OID_AUTO, sweet_usb_txdiag, CTLFLAG_RW | CTLFLAG_LOCKED, &ud_txdiag_req, 0,
+SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_txdiag, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    &ud_txdiag_req, UD_RANGE(0, 1), sysctl_ud_bounded_int, "I",
     "USB-01: write 1 to print a SWEET USB: txdiag line");
 SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_autoreattaches, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_autoreattaches, "");
 SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_tx_nrdy, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_tx_nrdy, "");
@@ -855,7 +883,7 @@ ud_epcmd(unsigned ep, uint32_t cmd, uint32_t p0, uint32_t p1, uint32_t p2)
 }
 
 /* One TRB (at DMA offset trb) on physical endpoint ep. */
-static void
+static int
 ud_start_trb(unsigned ep, uint32_t trb, uint32_t buf, uint32_t len, uint32_t ctl)
 {
 	volatile uint32_t *t = (volatile uint32_t *)(ud.dma + trb);
@@ -870,13 +898,13 @@ ud_start_trb(unsigned ep, uint32_t trb, uint32_t buf, uint32_t len, uint32_t ctl
 		ud_sync(buf, len);
 	}
 	uint64_t tpa = ud.dma_pa + trb;
-	ud_epcmd(ep, DEPCMD_STARTTRANSFER, (uint32_t)(tpa >> 32), (uint32_t)tpa, 0);
+	return ud_epcmd(ep, DEPCMD_STARTTRANSFER, (uint32_t)(tpa >> 32), (uint32_t)tpa, 0);
 }
 
 static void
 ud_start(unsigned ep, uint32_t buf, uint32_t len, uint32_t ctl)
 {
-	ud_start_trb(ep, ep ? UD_TRB_IN : UD_TRB_OUT, buf, len, ctl);
+	(void)ud_start_trb(ep, ep ? UD_TRB_IN : UD_TRB_OUT, buf, len, ctl);
 }
 
 static void
@@ -1204,12 +1232,11 @@ ud_rx_arm(void)
 		lt[3] = TRBCTL_LINK | TRB_HWO;
 		flush_dcache64((addr64_t)ud_rxb_pa, 16u * (UD_RXB_SLOTS + 1u), TRUE);
 		ud_rx_head = 0;
-		ud_rx_ring_active = true;
-		ud_epcmd(EP_RX, DEPCMD_STARTTRANSFER, (uint32_t)(ud_rxb_pa >> 32), (uint32_t)ud_rxb_pa, 0);
+		ud_rx_ring_active = (ud_epcmd(EP_RX, DEPCMD_STARTTRANSFER, (uint32_t)(ud_rxb_pa >> 32), (uint32_t)ud_rxb_pa, 0) == 0);
 		return;
 	}
 	ud_rx_ring_active = false;
-	ud_start_trb(EP_RX, UD_TRB_RX, UD_RX, UD_FRAME_MAX, TRBCTL_NORMAL);
+	(void)ud_start_trb(EP_RX, UD_TRB_RX, UD_RX, UD_FRAME_MAX, TRBCTL_NORMAL);
 }
 
 /* The first frames each way, for link debugging (boot-arg sweetusbframes=N, default 40). */
@@ -1414,7 +1441,10 @@ ud_tx_kick_locked(void)
 		ud_tx_xfers++;
 		ud_tx_trb = ud.dma + UD_TRB_TX;
 		ud_tx_trb_pa = ud.dma_pa + UD_TRB_TX;
-		ud_start_trb(EP_TX, UD_TRB_TX, UD_TX, len, TRBCTL_NORMAL);
+		if (ud_start_trb(EP_TX, UD_TRB_TX, UD_TX, len, TRBCTL_NORMAL) != 0) {
+			ud.tx_busy = false;
+			break;
+		}
 	}
 }
 
@@ -1550,7 +1580,7 @@ ud_netlog_thread(void *arg __unused, wait_result_t wr __unused)
 		if (!nl_link_up()) {
 			continue;
 		}
-		for (int k = 0; k < 16 && ud.txq_count < UD_TXQ / 2; k++) {
+		for (int k = 0; k < 16 && __atomic_load_n(&ud.txq_count, __ATOMIC_RELAXED) < UD_TXQ / 2; k++) {
 			uint64_t pos = os_atomic_load(&nl_pos, relaxed), p = pos;
 			uint32_t n = sweet_log_copy(&p, buf, sizeof(buf));
 			uint64_t base = p - n;          /* sweet_log_copy skips ahead when we fell a ring behind */
@@ -1574,9 +1604,9 @@ ud_netlog_thread(void *arg __unused, wait_result_t wr __unused)
 					break;
 				}
 				mbuf_pkthdr_setlen(m, len);
-				uint64_t d0 = ud_tx_drops;
+				uint64_t d0 = __atomic_load_n(&ud_tx_drops, __ATOMIC_RELAXED);
 				(void)ud_if_output(ud.ifp, m);
-				if (ud_tx_drops != d0) {
+				if (__atomic_load_n(&ud_tx_drops, __ATOMIC_RELAXED) != d0) {
 					nl_drops++;
 				} else {
 					nl_frames++;
@@ -1595,7 +1625,7 @@ nl_tx_hw_busy(void)
 	if (!ud_xact[EP_TX]) {
 		return false;
 	}
-	if (ud_txb_va != 0) {
+	if (ud_txb_va != 0 && ud_tx_trb == ud_txb_va) {
 		flush_dcache64((addr64_t)ud_txb_pa, 16u * UD_TXB_MAX, TRUE);
 		for (unsigned k = 0; k < UD_TXB_MAX; k++) {
 			if (*(volatile uint32_t *)(ud_txb_va + 16u * k + 12) & TRB_HWO) {
@@ -1608,6 +1638,8 @@ nl_tx_hw_busy(void)
 	return ((*(volatile uint32_t *)(ud.dma + UD_TRB_TX + 12)) & TRB_HWO) ||
 	       ((*(volatile uint32_t *)(ud.dma + UD_NL_TRB + 12)) & TRB_HWO);
 }
+
+static uint32_t nl_in_flight;
 
 static bool
 nl_send_polled(const char *pl, uint32_t n)
@@ -1664,15 +1696,33 @@ nl_send_polled(const char *pl, uint32_t n)
 }
 
 /* polled flush of the klog from nl_pos (at most the last 64 KB) to its end; any context, never blocks */
-void sweet_netlog_polled(void);
-void
-sweet_netlog_polled(void)
+static void
+sweet_netlog_polled_impl(bool in_panic)
 {
-	static char buf[4096], pl[NL_PAYLOAD];
+	static char buf_norm[4096], pl_norm[NL_PAYLOAD];
+	static char buf_panic[4096], pl_panic[NL_PAYLOAD];
+	char *buf = in_panic ? buf_panic : buf_norm;
+	char *pl = in_panic ? pl_panic : pl_norm;
 	int mode = sweet_netlog;
 	if (mode == 0 || !nl_link_up()) {
 		nl_pdrops++;
 		return;
+	}
+	bool locked = false;
+	if (!in_panic) {
+		uint32_t exp = 0;
+		if (!__atomic_compare_exchange_n(&nl_in_flight, &exp, 1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+			nl_pdrops++;
+			return;
+		}
+		if (ud.lock != NULL) {
+			if (!lck_mtx_try_lock(ud.lock)) {
+				__atomic_store_n(&nl_in_flight, 0u, __ATOMIC_RELEASE);
+				nl_pdrops++;
+				return;
+			}
+			locked = true;
+		}
 	}
 	uint64_t end = sweet_log_position(), pos = os_atomic_load(&nl_pos, relaxed);
 	if (end - pos > (64u << 10)) {
@@ -1680,7 +1730,7 @@ sweet_netlog_polled(void)
 	}
 	for (int guard = 0; guard < 256 && pos < end; guard++) {
 		uint64_t p = pos;
-		uint32_t n = sweet_log_copy(&p, buf, sizeof(buf));
+		uint32_t n = sweet_log_copy(&p, buf, 4096);
 		uint64_t base = p - n;
 		if (n == 0) {
 			break;
@@ -1704,6 +1754,19 @@ sweet_netlog_polled(void)
 			(void)os_atomic_cmpxchg(&nl_pos, cur, pos, relaxed);
 		}
 	}
+	if (locked) {
+		lck_mtx_unlock(ud.lock);
+	}
+	if (!in_panic) {
+		__atomic_store_n(&nl_in_flight, 0u, __ATOMIC_RELEASE);
+	}
+}
+
+void sweet_netlog_polled(void);
+void
+sweet_netlog_polled(void)
+{
+	sweet_netlog_polled_impl(false);
 }
 
 /* 1327: called from panic() before PEHaltRestart resets the SoC */
@@ -1714,7 +1777,7 @@ sweet_netlog_panic_flush(void)
 	static volatile uint32_t nl_panic_flushed;
 
 	sweet_netlog = 1;
-	sweet_netlog_polled();
+	sweet_netlog_polled_impl(true);
 	delay(nl_panic_flushed++ == 0 ? 25000 : 5000);
 }
 
@@ -2379,7 +2442,8 @@ extern kern_return_t thread_terminate(thread_t thread);
 
 /* SYS-12: bound SWEET CMD sync() so a wedged VFS/HFS lock can never deafen UDP 5141 */
 static int sweet_reboot_sync_ms = 5000;
-SYSCTL_INT(_kern, OID_AUTO, sweet_reboot_sync_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_reboot_sync_ms, 0,
+SYSCTL_PROC(_kern, OID_AUTO, sweet_reboot_sync_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    &sweet_reboot_sync_ms, UD_RANGE(0, 30000), sysctl_ud_bounded_int, "I",
     "SYS-12: timeout (ms) for SWEET CMD sync/reboot before forcing PSCI reset (default 5000, 0 = skip sync)");
 static uint32_t ud_sync_busy;
 static uint32_t ud_sync_done;
@@ -2440,24 +2504,46 @@ extern void sweet_hid_key(int key, int down);
 extern int sweet_motion_rot(int o, uint32_t secs);
 extern void sweet_motion_fakes_stop(void);
 
-static int
-ud_num(const char **p)
+static bool
+ud_num_u64(const char **p, uint64_t *out)
 {
-	int v = 0;
-	while (**p == ' ') {
-		(*p)++;
+	const char *s = *p;
+	while (*s == ' ') {
+		s++;
 	}
-	while (**p >= '0' && **p <= '9') {
-		v = v * 10 + (*(*p)++ - '0');
+	const char *start = s;
+	uint64_t v = 0;
+	while (*s >= '0' && *s <= '9') {
+		unsigned d = (unsigned)(*s - '0');
+		if (v > (UINT64_MAX - d) / 10ULL) {
+			/* Advance past remaining digits so caller stays synced, report overflow. */
+			while (*s >= '0' && *s <= '9') {
+				s++;
+			}
+			*p = s;
+			return false;
+		}
+		v = v * 10ULL + d;
+		s++;
 	}
-	return v;
+	*p = s;
+	if (s == start) {
+		return false;
+	}
+	*out = v;
+	return true;
 }
 
 static void
 ud_touch_cmd(const char *cmd)
 {
 	const char *p = cmd + (cmd[0] == 't' ? 4 : 6);
-	int x1 = ud_num(&p), y1 = ud_num(&p);
+	uint64_t ux1 = 0, uy1 = 0;
+	if (!ud_num_u64(&p, &ux1) || !ud_num_u64(&p, &uy1) || ux1 > 4095 || uy1 > 4095) {
+		printf("SWEET CMD: bad touch coords\n");
+		return;
+	}
+	int x1 = (int)ux1, y1 = (int)uy1;
 	if (cmd[0] == 't') {
 		sweet_hid_touch(9, 1, x1, y1);
 		ud_sleep_ms(80);
@@ -2465,13 +2551,26 @@ ud_touch_cmd(const char *cmd)
 		printf("SWEET CMD: tap %d %d\n", x1, y1);
 		return;
 	}
-	int x2 = ud_num(&p), y2 = ud_num(&p), ms = ud_num(&p);
-	int steps = ms > 0 ? ms / 10 : 20;
+	uint64_t ux2 = 0, uy2 = 0, ums = 200;
+	if (!ud_num_u64(&p, &ux2) || !ud_num_u64(&p, &uy2) || ux2 > 4095 || uy2 > 4095) {
+		printf("SWEET CMD: bad swipe coords\n");
+		return;
+	}
+	if (!ud_num_u64(&p, &ums)) {
+		ums = 200;
+	}
+	if (ums > 30000ULL) {
+		ums = 30000ULL;
+	}
+	int x2 = (int)ux2, y2 = (int)uy2;
+	int steps = ums > 0 ? (int)(ums / 10ULL) : 20;
 	if (steps < 2) {
 		steps = 2;
 	}
 	for (int i = 0; i <= steps; i++) {
-		sweet_hid_touch(9, 1, x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps);
+		int x = x1 + (int)((int64_t)(x2 - x1) * i / steps);
+		int y = y1 + (int)((int64_t)(y2 - y1) * i / steps);
+		sweet_hid_touch(9, 1, x, y);
 		ud_sleep_ms(10);
 	}
 	sweet_hid_touch(9, 0, x2, y2);
@@ -2579,7 +2678,7 @@ ud_rp_thread(void *arg __unused, wait_result_t wr __unused)
 			uint32_t left = ud_rp[ud_rp_n - 1].t > s->t ? (ud_rp[ud_rp_n - 1].t - s->t) / 1000000u : 0;
 			(void)sweet_motion_rot(s->d, left + 10);
 			rots++;
-		} else {
+		} else if (s->f < 10) {
 			sweet_hid_touch(s->f, s->d, s->x, s->y);
 			down[s->f] = s->d != 0;
 			lx[s->f] = s->x;
@@ -2622,12 +2721,13 @@ ud_replay_cmd(const char *a)
 	}
 	if (strncmp(a, "begin ", 6) == 0) {
 		p = a + 6;
-		uint32_t n = (uint32_t)ud_num(&p);
-		ud_rp_free();
-		if (n == 0 || n > UD_RP_MAX) {
+		uint64_t un = 0;
+		if (!ud_num_u64(&p, &un) || un == 0 || un > UD_RP_MAX) {
 			printf("SWEET CMD: replay begin: N 1..%u\n", UD_RP_MAX);
 			return;
 		}
+		uint32_t n = (uint32_t)un;
+		ud_rp_free();
 		ud_rp = kalloc_data((vm_size_t)n * sizeof(*ud_rp), Z_WAITOK | Z_ZERO);
 		ud_rp_got = kalloc_data(n, Z_WAITOK | Z_ZERO);
 		if (ud_rp == NULL || ud_rp_got == NULL) {
@@ -2648,17 +2748,26 @@ ud_replay_cmd(const char *a)
 	}
 	if (strncmp(a, "add ", 4) == 0) {
 		p = a + 4;
-		uint32_t idx = (uint32_t)ud_num(&p), i = idx, bad = 0;
+		uint64_t uidx = 0;
+		if (!ud_num_u64(&p, &uidx) || ud_rp == NULL || uidx >= ud_rp_n) {
+			printf("SWEET CMD: replay add BAD (idx)\n");
+			return;
+		}
+		uint32_t idx = (uint32_t)uidx, i = idx, bad = 0;
 		while (ud_rp_more(&p)) {
-			uint32_t t = (uint32_t)ud_num(&p);
-			int f = ud_num(&p), d = ud_num(&p), x = ud_num(&p), y = ud_num(&p);
-			if (ud_rp == NULL || i >= ud_rp_n || f > UD_RP_ORIENT || x > 0xffff || y > 0xffff ||
-			    (f < UD_RP_ORIENT ? d > 1 : (d < 1 || d > 6))) {
+			uint64_t ut = 0, uf = 0, udv = 0, ux = 0, uy = 0;
+			bool ok = ud_num_u64(&p, &ut) && ud_num_u64(&p, &uf) &&
+			    ud_num_u64(&p, &udv) && ud_num_u64(&p, &ux) && ud_num_u64(&p, &uy);
+			if (!ok || i >= ud_rp_n || ut > UINT32_MAX || uf > UD_RP_ORIENT || ux > 0xffff || uy > 0xffff ||
+			    (uf < UD_RP_ORIENT ? udv > 1 : (udv < 1 || udv > 6))) {
 				bad++;
 				i++;
 				continue;
 			}
-			ud_rp[i] = (struct ud_rs){ .t = t, .x = (uint16_t)x, .y = (uint16_t)y, .f = (uint8_t)f, .d = (uint8_t)d };
+			ud_rp[i] = (struct ud_rs){
+				.t = (uint32_t)ut, .x = (uint16_t)ux, .y = (uint16_t)uy,
+				.f = (uint8_t)uf, .d = (uint8_t)udv
+			};
 			if (!ud_rp_got[i]) {
 				ud_rp_got[i] = 1;
 				ud_rp_have++;
@@ -2670,7 +2779,14 @@ ud_replay_cmd(const char *a)
 	}
 	if (strncmp(a, "go", 2) == 0) {
 		p = a + 2;
-		uint32_t delay = ud_rp_more(&p) ? (uint32_t)ud_num(&p) : 500;
+		uint64_t udelay = 500;
+		if (ud_rp_more(&p)) {
+			if (!ud_num_u64(&p, &udelay) || udelay > 60000ULL) {
+				printf("SWEET CMD: replay go: bad delay\n");
+				return;
+			}
+		}
+		uint32_t delay = (uint32_t)udelay;
 		if (ud_rp == NULL || ud_rp_have != ud_rp_n) {
 			printf("SWEET CMD: replay go: have %u/%u samples\n", ud_rp_have, ud_rp_n);
 			return;
@@ -2707,13 +2823,17 @@ ud_cmd_thread(void *arg __unused, wait_result_t wr __unused)
 	static char cmd[1400];
 	socket_t so = NULL;
 	struct sockaddr_in me;
+	uint32_t allow_any = 0;
+	int one = 1;
 
+	PE_parse_boot_argn("sweetcmdany", &allow_any, sizeof(allow_any));
 	for (int tries = 0; so == NULL; tries++) {
 		if (sock_socket(PF_INET, SOCK_DGRAM, IPPROTO_UDP, NULL, NULL, &so) != 0) {
 			so = NULL;
 			ud_sleep_ms(1000);
 			continue;
 		}
+		(void)sock_setsockopt(so, IPPROTO_IP, IP_RECVIF, &one, sizeof(one));
 		bzero(&me, sizeof(me));
 		me.sin_len = sizeof(me);
 		me.sin_family = AF_INET;
@@ -2725,16 +2845,64 @@ ud_cmd_thread(void *arg __unused, wait_result_t wr __unused)
 			ud_sleep_ms(1000);
 		}
 	}
-	printf("SWEET CMD: listening on udp 5141 (poke lines, \"reboot\", \"hardreboot\")\n");
+	printf("SWEET CMD: listening on udp 5141 (%s; poke lines, \"reboot\", \"hardreboot\")\n",
+	    allow_any ? "any-if" : "ue0 192.168.7.0/24 + lo0 corners");
 	for (;;) {
+		struct sockaddr_in peer;
+		char cbuf[128];
+		bzero(&peer, sizeof(peer));
+		bzero(cbuf, sizeof(cbuf));
 		struct iovec iov = { .iov_base = cmd, .iov_len = sizeof(cmd) - 1 };
-		struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1 };
+		struct msghdr msg = {
+			.msg_name = &peer,
+			.msg_namelen = sizeof(peer),
+			.msg_iov = &iov,
+			.msg_iovlen = 1,
+			.msg_control = cbuf,
+			.msg_controllen = sizeof(cbuf),
+		};
 		size_t got = 0;
 		if (sock_receive(so, &msg, 0, &got) != 0 || got == 0) {
 			ud_sleep_ms(10);
 			continue;
 		}
 		cmd[got] = 0;
+		if (!allow_any) {
+			char ifname[IFNAMSIZ] = "?";
+			bool is_ue0 = false, is_lo0 = false;
+			for (struct cmsghdr *cm = CMSG_FIRSTHDR(&msg); cm != NULL; cm = CMSG_NXTHDR(&msg, cm)) {
+				if (cm->cmsg_level == IPPROTO_IP && cm->cmsg_type == IP_RECVIF &&
+				    cm->cmsg_len >= CMSG_LEN(sizeof(struct sockaddr_dl))) {
+					const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)CMSG_DATA(cm);
+					size_t nlen = sdl->sdl_nlen < sizeof(ifname) - 1 ? sdl->sdl_nlen : sizeof(ifname) - 1;
+					memcpy(ifname, sdl->sdl_data, nlen);
+					ifname[nlen] = 0;
+					is_ue0 = (sdl->sdl_nlen == 3 && memcmp(sdl->sdl_data, "ue0", 3) == 0);
+					is_lo0 = (sdl->sdl_nlen == 3 && memcmp(sdl->sdl_data, "lo0", 3) == 0);
+					break;
+				}
+			}
+			uint32_t sip = ntohl(peer.sin_addr.s_addr);
+			bool ok = false;
+			if (peer.sin_family == AF_INET) {
+				if (is_ue0 && (sip & 0xffffff00u) == 0xc0a80700u) {
+					ok = true;
+				} else if (is_lo0 && sip == INADDR_LOOPBACK &&
+				    strncmp(cmd, "p scanout corners ", 18) == 0 &&
+				    (cmd[18] == '0' || cmd[18] == '1') &&
+				    (cmd[19] == '\0' || cmd[19] == '\n' || cmd[19] == '\r')) {
+					ok = true;
+				} else if (is_lo0 && sip == 0xc0a80702u && strncmp(cmd, "swipe ", 6) == 0) {
+					/* tools/agent/labtrace.sh sends swipe to 192.168.7.2:5141 from on-device */
+					ok = true;
+				}
+			}
+			if (!ok) {
+				printf("SWEET CMD: rejected %u bytes from %u.%u.%u.%u on %s\n", (unsigned)got,
+				    (sip >> 24) & 0xff, (sip >> 16) & 0xff, (sip >> 8) & 0xff, sip & 0xff, ifname);
+				continue;
+			}
+		}
 		printf("SWEET CMD: %u bytes: %.60s\n", (unsigned)got, cmd);
 		if (strncmp(cmd, "hardreboot", 10) == 0) {
 			/* SYS-12: immediate PSCI reset without VFS sync (for wedged-VFS recovery). */
@@ -2752,7 +2920,9 @@ ud_cmd_thread(void *arg __unused, wait_result_t wr __unused)
 		if (strncmp(cmd, "key ", 4) == 0) {
 			/* sunfish: "key N [MS]": press button N (0 power, 1 vol+, 2 vol-, 3 home) for MS ms */
 			/* sweet_hid_key stubbed in KRN-02 (SweetHID is DSP-01) */
-			int k = -1, ms = 150;
+			int k = -1;
+			uint32_t ms = 150;
+			bool ms_ok = true;
 			const char *q = cmd + 4;
 			if (*q >= '0' && *q <= '3') {
 				k = *q - '0';
@@ -2763,18 +2933,23 @@ ud_cmd_thread(void *arg __unused, wait_result_t wr __unused)
 				if (*q >= '0' && *q <= '9') {
 					ms = 0;
 					while (*q >= '0' && *q <= '9') {
-						ms = ms * 10 + (*q++ - '0');
+						uint32_t d = (uint32_t)(*q++ - '0');
+						if (ms > 5000u || ms * 10u + d > 5000u) {
+							ms_ok = false;
+							break;
+						}
+						ms = ms * 10u + d;
 					}
 				}
 			}
-			if (k < 0 || ms > 5000) {
+			if (k < 0 || !ms_ok || ms > 5000u) {
 				printf("SWEET CMD: key: usage key N [MS] (0 power, 1 vol+, 2 vol-, 3 home)\n");
 				continue;
 			}
 			sweet_hid_key(k, 1);
-			delay((uint32_t)ms * 1000);
+			delay(ms * 1000u);
 			sweet_hid_key(k, 0);
-			printf("SWEET CMD: key %d pressed %d ms\n", k, ms);
+			printf("SWEET CMD: key %d pressed %u ms\n", k, ms);
 			continue;
 		}
 		if (strncmp(cmd, "tap ", 4) == 0 || strncmp(cmd, "swipe ", 6) == 0) {
@@ -2915,7 +3090,10 @@ ud_smmu_setup(uint64_t dma_pa)
 			continue;
 		}
 		if (((c >> 16) & 3) == 0) {
-			used[(c & 0xff) / 64] |= 1ULL << ((c & 0xff) % 64);
+			unsigned cb_idx = c & 0xffu;
+			if (cb_idx < 128u) {
+				used[cb_idx / 64u] |= 1ULL << (cb_idx % 64u);
+			}
 		}
 		if (((USB_SID ^ (m & 0x7fff)) & ~((m >> 16) & 0x7fff) & 0x7fff) == 0) {
 			printf("SWEET USB: SMMU smr%u %x already matches %#x (s2cr %x)\n", i, m, USB_SID, c);
@@ -2923,10 +3101,11 @@ ud_smmu_setup(uint64_t dma_pa)
 		}
 	}
 	/* Lowest free bank, as Linux allocates: the top banks may be secure (sCR1.NSNUMCBO). */
-	for (int c = 0; c < (int)ncb; c++) {
-		if (!(used[c / 64] & (1ULL << (c % 64))) && !(usb_rd(as, cbbase + c * pagesz) & 1) &&
+	unsigned max_cb = ncb < 128u ? ncb : 128u;
+	for (unsigned c = 0; c < max_cb; c++) {
+		if (!(used[c / 64u] & (1ULL << (c % 64u))) && !(usb_rd(as, cbbase + c * pagesz) & 1) &&
 		    usb_rd(as, pagesz + 4 * c) == 0) {
-			cb = c;
+			cb = (int)c;
 			break;
 		}
 	}
@@ -2967,11 +3146,17 @@ ud_smmu_setup(uint64_t dma_pa)
 	 */
 	vm_offset_t pt = 0;
 	if (kmem_alloc_contig(kernel_map, &pt, 0x2000, PAGE_MASK, 0, 0,
-	    KMA_DATA | KMA_ZERO | KMA_PERMANENT, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+	    KMA_DATA | KMA_ZERO, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 		return -1;
 	}
-	uint64_t pt_pa = ptoa_64(pmap_find_phys(kernel_pmap, (addr64_t)pt)) + (pt & PAGE_MASK);
-	uint64_t pt2_pa = ptoa_64(pmap_find_phys(kernel_pmap, (addr64_t)(pt + 0x1000))) + ((pt + 0x1000) & PAGE_MASK);
+	ppnum_t pt_pn = pmap_find_phys(kernel_pmap, (addr64_t)pt);
+	ppnum_t pt2_pn = pmap_find_phys(kernel_pmap, (addr64_t)(pt + 0x1000));
+	if (!pt_pn || !pt2_pn) {
+		kmem_free(kernel_map, pt, 0x2000);
+		return -1;
+	}
+	uint64_t pt_pa = ptoa_64(pt_pn) + (pt & PAGE_MASK);
+	uint64_t pt2_pa = ptoa_64(pt2_pn) + ((pt + 0x1000) & PAGE_MASK);
 	uint64_t blk = dma_pa & ~0x1fffffULL;
 	((volatile uint64_t *)pt)[(blk >> 30) & 0x1ff] = pt2_pa | 3;
 	((volatile uint64_t *)(pt + 0x1000))[(blk >> 21) & 0x1ff] =
@@ -3312,12 +3497,14 @@ sweet_usb_gadget_start(vm_offset_t dwc, bool cold_boot)
 		ud_dma_uncached = true;
 	} else {
 		if (kmem_alloc_contig(kernel_map, &ud.dma, UD_SIZE, PAGE_MASK, 0, 0,
-		    KMA_DATA | KMA_ZERO | KMA_PERMANENT, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
+		    KMA_DATA | KMA_ZERO, VM_KERN_MEMORY_IOKIT) != KERN_SUCCESS) {
 			printf("SWEET USB: no DMA memory\n");
 			return;
 		}
 		ppnum_t pn = pmap_find_phys(kernel_pmap, (addr64_t)ud.dma);
 		if (!pn) {
+			kmem_free(kernel_map, ud.dma, UD_SIZE);
+			ud.dma = 0;
 			return;
 		}
 		ud.dma_pa = ptoa_64(pn);
@@ -3337,20 +3524,24 @@ sweet_usb_gadget_start(vm_offset_t dwc, bool cold_boot)
 	if (!ud_dma_uncached && smmu_mode == 0) {
 		vm_offset_t va = 0;
 		if (kmem_alloc_contig(kernel_map, &va, UD_TXB_SIZE, PAGE_MASK, 0, 0,
-		    KMA_DATA | KMA_ZERO | KMA_PERMANENT, VM_KERN_MEMORY_IOKIT) == KERN_SUCCESS) {
+		    KMA_DATA | KMA_ZERO, VM_KERN_MEMORY_IOKIT) == KERN_SUCCESS) {
 			ppnum_t pn = pmap_find_phys(kernel_pmap, (addr64_t)va);
 			if (pn) {
 				ud_txb_pa = ptoa_64(pn);
 				ud_txb_va = va;
+			} else {
+				kmem_free(kernel_map, va, UD_TXB_SIZE);
 			}
 		}
 		vm_offset_t rva = 0;
 		if (kmem_alloc_contig(kernel_map, &rva, UD_RXB_SIZE, PAGE_MASK, 0, 0,
-		    KMA_DATA | KMA_ZERO | KMA_PERMANENT, VM_KERN_MEMORY_IOKIT) == KERN_SUCCESS) {
+		    KMA_DATA | KMA_ZERO, VM_KERN_MEMORY_IOKIT) == KERN_SUCCESS) {
 			ppnum_t rpn = pmap_find_phys(kernel_pmap, (addr64_t)rva);
 			if (rpn) {
 				ud_rxb_pa = ptoa_64(rpn);
 				ud_rxb_va = rva;
+			} else {
+				kmem_free(kernel_map, rva, UD_RXB_SIZE);
 			}
 		}
 	}

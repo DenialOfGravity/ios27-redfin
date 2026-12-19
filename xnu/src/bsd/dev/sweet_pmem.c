@@ -223,7 +223,12 @@ pm_rw(struct uio *uio, bool write)
 	int err = 0;
 	lck_mtx_lock(&sweet_pmem_lock);
 	while (!err && uio_resid(uio) > 0) {
-		uint64_t pa = (uint64_t)uio_offset(uio);
+		off_t raw_off = uio_offset(uio);
+		if (raw_off < 0) {
+			err = EINVAL;
+			break;
+		}
+		uint64_t pa = (uint64_t)raw_off;
 		uint64_t off = pa & PAGE_MASK;
 		unsigned n = (unsigned)MIN((user_ssize_t)(PAGE_SIZE - off), uio_resid(uio));
 		if (pa >= PM_VQ_PA && pa < PM_VEN_PA + PM_VEN_LEN && pmap_valid_address(pa)) {
@@ -235,7 +240,8 @@ pm_rw(struct uio *uio, bool write)
 			err = EPERM;
 			break;
 		}
-		if (pm_venus && pa >= PM_VEN_PA && pa + n <= PM_VEN_PA + PM_VEN_LEN) {
+		if (pm_venus && pa >= PM_VEN_PA && pa < PM_VEN_PA + PM_VEN_LEN &&
+		    n <= (PM_VEN_PA + PM_VEN_LEN) - pa) {
 			vm_offset_t base = pm_ven_map();
 			if (!base) {
 				err = ENOMEM;
@@ -410,7 +416,11 @@ pm_do_alloc(struct pmem_alloc *a)
 		return ENOMEM;
 	}
 	a->pa = ptoa_64(pn);
-	flush_dcache64((addr64_t)a->pa, (unsigned)size, TRUE);
+	for (uint64_t foff = 0; foff < size; ) {
+		unsigned chunk = (unsigned)MIN((uint64_t)0x10000000ULL, size - foff);
+		flush_dcache64((addr64_t)(a->pa + foff), chunk, TRUE);
+		foff += chunk;
+	}
 	pm_alloc[slot].va = va;
 	pm_alloc[slot].pa = a->pa;
 	pm_alloc[slot].size = size;
@@ -514,8 +524,15 @@ sysctl_sweet_venus SYSCTL_HANDLER_ARGS
 		return EINVAL;
 	}
 	lck_mtx_lock(&sweet_pmem_lock);
+	int prev = pm_venus;
 	pm_venus = value;
-	(void)pm_ven_map();     /* drops the old mapping/device aliases; maps the new mode */
+	vm_offset_t mapped = pm_ven_map();     /* drops the old mapping/device aliases; maps the new mode */
+	if (value != 0 && mapped == 0) {
+		pm_venus = prev;
+		(void)pm_ven_map();
+		lck_mtx_unlock(&sweet_pmem_lock);
+		return ENOMEM;
+	}
 	lck_mtx_unlock(&sweet_pmem_lock);
 	printf("SWEET PMEM: kern.sweet_venus %d (Venus window %s)\n", value,
 	    value == 2 ? "cached" : value == 1 ? "write-combined" : "device windows");

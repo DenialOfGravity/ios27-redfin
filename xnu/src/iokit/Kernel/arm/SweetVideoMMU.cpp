@@ -83,13 +83,8 @@ sweet_vmmu_pin_surface(uint32_t id, uint64_t *len, uint32_t info[4], int *err)
 		*err = 2;       /* ENOENT */
 		return NULL;
 	}
-	OSIncrementAtomic(&s->pinCount);
-	IOMemoryDescriptor *md = s->memory;
-	if (md != NULL) {
-		md->retain();
-	}
+	IOMemoryDescriptor *md = sweet_surface_pin_memory(s);
 	if (md == NULL) {
-		OSDecrementAtomic(&s->pinCount);
 		s->release();
 		*err = 2;       /* ENOENT */
 		return NULL;
