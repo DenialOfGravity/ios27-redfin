@@ -339,13 +339,13 @@ restart = "SpringBoard"
 
 [[file]]
 path = "/var/local/lib/SweetFPS.dylib"
-source = "builds/ios27-userland/task_USR-09-3c45beb263/var/local/lib/SweetFPS.dylib"
-sha256 = "cc0b1277585560c2e06b462700825e362df3477f5d2b1fef7cfa32084f606f5a"
+source = "builds/ios27-userland/task_GPU-18-13fbc8d46d/var/local/lib/SweetFPS.dylib"
+sha256 = "9d40162de6bb09967785f9d99b884e6f0540c8a9cf0693dc9ed7fa3e565545f3"
 mode = "755"
 owner = "0:0"
 target = "ios27-userland"
-ref = "task/USR-09"
-sha = "3c45beb263"
+ref = "task/GPU-18"
+sha = "13fbc8d46d"
 restart = "SpringBoard"
 
 
@@ -377,14 +377,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-19-64bfe774e7/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-18-13fbc8d46d/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-19"
-sha = "64bfe774e7"
+ref = "task/GPU-18"
+sha = "13fbc8d46d"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "7e5744e211136ac4f5abb0117fc5b8def6ee58cb1f533a8356e75b422d149c7a", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "55f82966ef16959892625a7d6fd1da435887caa50a2ecbe506a4b963281bf717", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.
