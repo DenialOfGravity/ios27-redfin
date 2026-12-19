@@ -78,4 +78,4 @@ Eliminate unauthenticated non-USB exposure on kernel debug servers, close the re
 - Any change to `sweet_netlog_polled()` suppresses panic-time crash flushes (keep panic path lockless/guarded separately from live `reboot`).
 
 ## Result log
-
+- 2026-12-19 01:46 KRN-10/gemini [rtr-0008 (1979D8DD)]: Read learnings usb L1-L4, tooling L3/L6/L7/L11, stability L1-L2, surface L1-L2. Committed 3 hardening commits on task/KRN-10 (sweet_files/sweet_poke, sweet_usb, sweet_pmem/sweet_vmmu/SweetVideoMMU/SweetSurface). Next: build kernel and RAM-boot via pa27 cycle for smoke checks.
