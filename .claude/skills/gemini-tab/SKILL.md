@@ -39,7 +39,7 @@ means. If two candidates are live, ask which one.
 
 | File | What it holds |
 |---|---|
-| `gemini-state.json` | Live state: `title`, `url`, `isGenerating`, `currentStatus`, `modelLabel` (model picker text, e.g. "Pro" or "Auto"), `limitNotice` (`{source, text}` or null), `suggestedResponses[]` (`index`, `text`), `activePopups`, `approvedCount`, `turns` |
+| `gemini-state.json` | Live state: `title`, `url`, `isGenerating`, `currentStatus`, `modelLabel` (model picker text, e.g. "Pro" or "Auto"; it shows only the model name, not the effort level, so "Neon" can be Neon High: the effort appears only while the picker menu is open), `limitNotice` (`{source, text}` or null), `suggestedResponses[]` (`index`, `text`), `activePopups`, `approvedCount`, `turns` |
 | `gemini-mirror.md` | Readable transcript of the foreground tab, suggested replies and the last thinking steps. `tail -80` shows the latest turn |
 | `gemini-thinking.md` / `.jsonl` | Gemini's thinking and MCP tool-step headlines, in time order |
 | `gemini-events.jsonl` | Extension events: `thinking_step`, `suggested_responses`, `turn_ready_for_input` (with `seq`), MCP auto-allow clicks, popups, and `model_changed` (`from`, `to`, `isAuto`), `limit_notice` (`source`, `text`), and command results `command_queued` -> `command_started` -> `command_executed` / `command_failed` (with `reason`) |
