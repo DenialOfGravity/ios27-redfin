@@ -1,80 +1,55 @@
-# GPU-18: Cut backboardd per-frame CPU cost (CA composition + HakiosMetal encode/PM4 recording) so frames reach the GPU inside the 11.1 ms budget
+# GPU-18: UI smoothness at steady 90 fps (median 11.1 ms, p90 <= 1 vsync, hitch3+ < 5%)
 
 | | |
 |---|---|
-| State | paused |
+| State | in_progress |
 | Owner | unassigned |
 | Branch | `task/GPU-18` (worktree `~/wt27/GPU-18`) |
 | Priority | tier 1 of 4 |
-| Value / complexity | 5/5 (the largest stage of a hitching frame on iOS 27.3 after KRN-07: what a smoother UI now waits on) / 4/5 |
-| Phone use | heavy (`pa27 trace`, `tsample` on backboardd, HakiosMetal `HM_TRACE` / `HM_PERF` runs, `transition-bench.py` A/B, hm cache recompiles) |
-| Owner needed | no |
+| Value / complexity | 5/5 (end-to-end 90 fps UI smoothness across GPU time, CA tick timing/pacing, HakiosMetal encode/submit, and kernel GPU/display paths) / 4/5 |
+| Phone use | heavy (`pa27 trace --swipe round`, `transition-bench.py` A/B, `HM_TRACE` / `HM_PERF` / `pa27 framecap`, kernel & HakiosMetal builds) |
+| Owner needed | no (hands-on feel check before closing once numbers hit target) |
 | Depends on | nothing |
-| Related | KRN-07, DSP-07, DSP-08, GPU-09, USR-08 |
+| Related | KRN-07, DSP-07, DSP-08, DSP-18, GPU-09, USR-08 |
 | Learnings | `hmetal`, `perf`, `display`, `tooling`, `surface` |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | mostly none (HakiosMetal / Mesa under `phone/hmetal`); `xnu/src` on `task/GPU-18` only if the cost turns out to be in the submit / surface path (`sweet_gpu.c`, `SweetSurface.cpp`) |
+| Visual check | yes (screenshots / pixel checks after any rendering-path change; UBWC scanout off while checking, always ON for benchmarks) |
+| Kernel changes | allowed on `task/GPU-18` (`xnu/src` GPU/display/scheduling/timebase paths) alongside `phone/hmetal` (HakiosMetal / Mesa) as evidence dictates |
 
-## Problem
+## Problem (Re-scoped 2026-12-19)
 
-KRN-07's stage analysis (trace `krn07-r135-clpc-1218-212438`, r27-135, AMP + SweetCLPC; perf L33) shows where a
-hitching frame's time goes once placement and CPU frequency are settled:
+Step 1 (2026-12-18, `r27-136`) established that backboardd CPU alone is **not** the primary hitch lever:
+- Once `sweet-trace.py`'s `bb wake` pairing artefact was fixed (`b3c54fa`), backboardd CPU (`render_for_time` -> submit) measured 5.5 ms median / 12.3 ms p90, accounting for only 3.7% of touch-active frames over 11.1 ms on its own.
+- Instead, the dominant costs in touch-active / transition frames are **GPU time per frame** (17% GPU-only over 11.1 ms, 22% both CPU+GPU), **CA tick timing / pacing** (`app->bb msg -> bb wake`, largest gap 341x, plus light content ticking at 30 Hz / 33.4 ms), and secondary overheads across HakiosMetal encode/submit, kernel GPU/display scheduling, and `tb24=1` timebase traps (`perf L35`).
 
-- **backboardd wake → GPU submit: median 8.5 ms, p90 25 ms** of an 11.14 ms frame (largest gap in 120 of 416 frames).
-  This is backboardd's display thread (`backboardd/1366` in that trace) composing the frame: CoreAnimation's render
-  server walking the layer tree, plus HakiosMetal encoding it (Metal → Adreno PM4 recording, state setup, shader
-  specialisation lookups) before the kernel submit. It already runs 85% on an A76 at the top frequency (2.4 GHz),
-  so neither scheduling nor DCVS will shrink it.
-- The second-largest gap, commit → backboardd wake (median 10.6 ms, CA's free-running timer), is DSP-08's.
-
-DSP-07 saw the same stage (`V -> B` 8-11 ms, #1 largest gap 151x) and fixed what lay around it (GPU preemption,
-vsync publish) but not the stage itself. On iOS 16, `ios16/gpu` L29 found HakiosMetal's PM4 recording at about 2x
-the CA thread's encode time (HM_DEFER), and `ios16/gpu` L27 tied stutter to the number of full-screen passes CA
-splits a frame into (~1.6 ms GPU each). `hmetal` L17: halving the longest IBs (scratch promote) did not move 3+v
-hitches, so the CPU side is the lever that has not been measured on iOS 27.
+Owner re-scope (2026-12-19): follow the evidence wherever it leads across **GPU time per frame**, **CA tick timing and pacing**, **HakiosMetal encode and submit**, and **kernel GPU and display paths** until UI transitions and swipes hit steady 90 fps without major hitches or frame-time inconsistency.
 
 ## Goal
 
-backboardd's CPU time per frame (wake → GPU submit) at or under ~5 ms median and under one vsync at p90 in
-`transition-bench.py` / `pa27 trace --swipe round`, with hitch3+ and touch-active 4+v clearly below the KRN-07
-baseline (r27-136: hitch3+ 21.8%, touch-active 4+v 5.7%).
+Steady **90 fps** UI smoothness during swipes and transitions on live hardware (UBWC scanout ON):
+- **Median frame time:** `~11.1 ms` (steady 90 fps) during swipes and transitions
+- **p90 frame time:** within one vsync (`<= ~11.1-12.5 ms`)
+- **hitch3+ %:** `< 5%`
+- **Track every round:** frame-time median, p90, p99, `hitch3+ %`, `touch-active 4+v %`, and swipe/transition fps against baseline (always verifying `kern.uuid`, holding a `perf` lease for temp overrides, reverting when done, and never benchmarking with UBWC scanout off).
 
 ## Steps
 
-1. **Measure before changing anything.** On main (AMP + SweetCLPC), split backboardd's wake → submit into CA
-   vs HakiosMetal vs kernel:
-   - `tsample` on the backboardd display thread during `transition-bench` rounds, symbolicated with `ipsw dyld a2s`
-     (`tsample-top.py` per image: QuartzCore / RenderBox / HakiosMetal / Mesa / libsystem / kernel).
-   - HakiosMetal per-frame encode / record timing (`HM_PERF`, `HM_TRACE=2` with `HM_TRACE_DRAW_TS`, `hmetal` L8 / L15
-     for env scoping): encoders, draws, passes, full-screen passes and PM4 bytes per frame, split on-time vs late.
-   - Whether HM_DEFER-style deferred recording exists / is on in the iOS 27 HakiosMetal, and its thread placement.
-   Record the breakdown as a learning before picking a fix.
-2. **Pick the largest slice and cut it.** Candidates by where the time lands: HakiosMetal hot paths (state
-   re-emission, descriptor / binding rebuilds per draw, PM4 recording, specialisation-cache lookups on the hot path,
-   synchronous waits); pass structure (passes merged or kept in GMEM where CA splits them, `ios16/gmem`); CA-side
-   work we cause (surface / IOSurface lookups, kernel calls per frame: count syscalls and Mach traps on the display
-   thread). Deferring recording to another thread only helps if a second A76 is free: check against KRN-07's
-   placement data (two A76s, three bursty UI threads).
-3. Each change behind an `/var/local/hmetal/env` switch for a same-boot A/B (no reboot needed for HakiosMetal env
-   changes once backboardd restarts; check `hmetal` L18 about cache recompiles before timing).
-4. A/B 3 rounds each (`transition-bench.py`, percentages not counts: `tooling` L24), plus one `pa27 trace --swipe
-   round` stage breakdown per candidate. Visual check after any rendering-path change (UBWC scanout off for the
-   screenshots, back on for the benches).
+1. **Baseline on current image (`r27-153`+):** Run `pa27 trace --swipe round`, `transition-bench.py`, and `bb-frame.py` / `HM_PERF` / `HM_TRACE` / `pa27 framecap` as needed. Record frame-time median, p90, p99, `hitch3+ %`, `touch-active 4+v %`, fps, and stage breakdown.
+2. **Short evidence-driven loops:** For each iteration:
+   - Identify the single largest remaining contributor to frame time >11.1 ms or 3+v hitches from trace/profile data.
+   - Implement a targeted fix (behind a toggle/knob where practical for clean same-boot A/B).
+   - Run same-boot A/B (`transition-bench.py` + `pa27 trace --swipe round`), checking `kern.uuid` and UBWC scanout ON.
+   - Visual-check (UBWC off) after any rendering-path change, then restore UBWC ON before benchmarking.
+   - Checkpoint progress (and merge verified improvements to bank them) and continue until targets are met.
 
 ## Done when
 
-- **verified (userland):** backboardd wake → GPU submit median and p90 measurably down in the trace stage table,
-  and transition-bench hitch3+ / touch-active 4+v down against the r27-136 baseline in same-session A/B.
-- Breakdown of backboardd's per-frame CPU (step 1) recorded as a learning, whatever the fix.
-- **human-verified:** owner confirms transitions feel smoother before any default change ships.
-- No rendering regressions (screenshot checks of Home, Lock, Control Center, an app).
+- **verified (userland):** on live hardware (UBWC scanout ON), swipes and transitions achieve **median ~11.1 ms (steady 90 fps)**, **p90 within one vsync**, and **hitch3+ < 5%**, with zero rendering regressions and zero new `CRASH`es/panics.
+- **human-verified:** owner confirms transitions and swipes feel steady at 90 fps before closing.
 
 ## Stop and report if
 
-- The cost is inside QuartzCore / RenderBox itself (Apple code walking its own tree) with nothing on our side to cut:
-  report the symbolicated profile; the next levers are then fewer layers / passes (CA env, Liquid Glass settings) or
-  DSP-08's timing, not HakiosMetal.
-- A change makes rendering wrong anywhere, or needs a full hm cache rebuild that cannot be seeded on the host.
+- A change introduces visual artifacts, GPU/SMMU faults, or requires patching Apple binaries.
+- Every actionable kernel/HakiosMetal/Mesa lever is exhausted and remaining hitches are purely inside Apple QuartzCore/SpringBoard code (report exact symbolicated evidence before closing).
 
 ## Result log
 - 2026-12-18 22:15 GPU-18/claude [r27-136 (DE49B736)]: step 1 measured on r27-136 (verified userland, trace + tsample): bb CPU start->submit 5.5/12.3 ms (the 8.5 ms stage was a sweet-trace pairing artefact, fixed + merged main b3c54fa); touch frames: GPU-only over 17%, both 22%, CPU-only 3.7% -> backboardd CPU is not the hitch lever; GPU time and CA tick (DSP-08) are. Read: hmetal L1-27, perf L30-33, display L10-11, tooling L24-25, surface L1-2, ios16/gpu L27/29/33. Next: owner decides re-scope (GPU per-frame time or DSP-08 first)
