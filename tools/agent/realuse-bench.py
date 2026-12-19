@@ -55,24 +55,42 @@ def write_tsv(path, rows):
     return path
 
 
-def gen_sine_drag(x0, x1, y0, y1, period_s=2.0, dur_s=10.0, t_start=0):
+def gen_sine_drag(x0, x1, y0, y1, period_s=2.0, dur_s=12.0, t_start=0, waveform='triangle', allow_stationary=False):
+    """Generate a continuous 180 Hz back-and-forth finger-down drag.
+
+    Default waveform='triangle' keeps constant speed through turnarounds so no
+    consecutive stationary duplicate (x, y) samples stall touch delivery.
+    Pass waveform='sine' (with allow_stationary=True) to reproduce peak dwell.
+    """
     rows = []
     n = int(dur_s * 1e6 / STEP_US)
     xm, xa = (x0 + x1) / 2.0, (x1 - x0) / 2.0
     ym, ya = (y0 + y1) / 2.0, (y1 - y0) / 2.0
+    prev_xy = None
     for i in range(n):
         t = t_start + i * STEP_US
-        ph = 2.0 * math.pi * (i * STEP_US / 1e6) / period_s
-        c = -math.cos(ph)
-        x = int(round(xm + xa * c))
-        y = int(round(ym + ya * c))
+        sec = i * STEP_US / 1e6
+        if waveform == 'sine':
+            ph = 2.0 * math.pi * sec / period_s
+            c = -math.cos(ph)
+            x = int(round(xm + xa * c))
+            y = int(round(ym + ya * c))
+        else:
+            u = (sec % period_s) / period_s
+            frac = (2.0 * u) if u <= 0.5 else (2.0 * (1.0 - u))
+            x = int(round(x0 + (x1 - x0) * frac))
+            y = int(round(y0 + (y1 - y0) * frac))
+        if not allow_stationary and prev_xy is not None and (x, y) == prev_xy:
+            # Skip duplicate stationary turnaround sample so touch stream stays moving
+            continue
         rows.append((t, 0, 1, x, y))
+        prev_xy = (x, y)
     last = rows[-1]
     rows.append((last[0] + STEP_US, 0, 0, last[3], last[4]))
     return rows
 
 
-def gen_switcher_drag(dur_s=10.0):
+def gen_switcher_drag(dur_s=12.0, waveform='triangle', allow_stationary=False):
     rows = []
     t = 0
     n_up = int(350000 / STEP_US)
@@ -86,8 +104,61 @@ def gen_switcher_drag(dur_s=10.0):
         t += STEP_US
     rows.append((t, 0, 0, 540, 1300))
     t += 600000
-    rows.extend(gen_sine_drag(200, 880, 1200, 1200, period_s=2.0, dur_s=dur_s, t_start=t))
+    rows.extend(gen_sine_drag(200, 880, 1200, 1200, period_s=2.0, dur_s=dur_s, t_start=t,
+                              waveform=waveform, allow_stationary=allow_stationary))
     return rows
+
+
+def _line_ts(ln):
+    m = re.search(r'\[\s*(\d+\.\d+)\]', ln)
+    return float(m.group(1)) if m else None
+
+
+def _active_window(lines):
+    """Return (act_start, act_end, env_start, env_end, mode) from klog timestamps.
+
+    For replay cases, picks the longest finger-down span (which skips switcher's
+    initial swipe-up+hold and any pre/post-replay idle periods).
+    """
+    re_start = re.compile(r'SWEET REPLAY: start \d+ samples')
+    re_done = re.compile(r'SWEET REPLAY: (?:done|stopped)')
+    re_dn = re.compile(r'SWEET HID: touch 0 down')
+    re_up = re.compile(r'SWEET HID: touch 0 up')
+
+    replay_start = replay_end = None
+    cur_dn = None
+    spans = []
+    first_ts = last_ts = None
+    for ln in lines:
+        ts = _line_ts(ln)
+        if ts is None:
+            continue
+        if first_ts is None:
+            first_ts = ts
+        last_ts = ts
+        if replay_start is None and re_start.search(ln):
+            replay_start = ts
+        if re_done.search(ln):
+            replay_end = ts
+        if re_dn.search(ln):
+            cur_dn = ts
+        elif re_up.search(ln) and cur_dn is not None:
+            spans.append((cur_dn, ts))
+            cur_dn = None
+    if cur_dn is not None and last_ts is not None:
+        spans.append((cur_dn, last_ts))
+
+    if replay_start is not None and spans:
+        # Longest continuous finger-down span is the measured drag
+        act_start, act_end = max(spans, key=lambda s: s[1] - s[0])
+        env_start = replay_start
+        env_end = (replay_end if replay_end is not None else act_end) + 1.0
+        return act_start, act_end, env_start, env_end, 'replay'
+    if spans:
+        act_start = spans[0][0]
+        act_end = spans[-1][1] + 1.5
+        return act_start, act_end, act_start - 0.5, act_end + 1.0, 'gestures'
+    return first_ts, last_ts, first_ts, last_ts, 'all'
 
 
 def parse_klog(lines):
@@ -103,6 +174,40 @@ def parse_klog(lines):
     )
     re_gpu = re.compile(r'SWEET GPU: 5s: (\d+) submits .*GPU busy (\d+) ms \((\d+)%\), longest (\d+) us, mean (\d+) us;(.*)')
     re_lo = re.compile(r'left out \((\d+) so far\)')
+    re_therm_lvl = re.compile(r'SWEET THERMAL: level (\d+) -> (\d+) \(hot ([\d.]+) C\): silver (\d+) gold (\d+) prime (\d+)')
+    re_therm_t = re.compile(r'SWEET THERMAL: silver ([\d.]+) gold ([\d.]+) prime ([\d.]+) cpuss ([\d.]+) gpu ([\d.]+)')
+    re_cpufreq_busy = re.compile(r'SWEET CPUFREQ: busy .*?silver \d+=(\d+) MHz.*?gold \d+=(\d+) MHz.*?prime \d+=(\d+) MHz')
+    re_cpufreq_set = re.compile(r'SWEET CPUFREQ: (silver|gold|prime) index \d+ \((\d+) MHz\)')
+    re_crash = re.compile(r'Process\[\d+\] crashed:\s*(\S+)')
+    re_spawn = re.compile(r'Allowing spawn of iOS binary (\S+)')
+
+    act_start, act_end, env_start, env_end, win_mode = _active_window(lines)
+
+    def bucket_strict_ok(ts):
+        if ts is None or act_start is None or act_end is None or win_mode == 'all':
+            return True
+        if win_mode == 'replay':
+            # A 5 s summary emitted at ts covers [ts - 5.0, ts].
+            # Require >= 90% (>= 4.5 s) of the bucket to lie inside [act_start, act_end].
+            return (ts - 5.0 >= act_start - 0.5) and (ts <= act_end + 0.5)
+        # Non-replay multi-gesture cases (e.g. return-home): midpoint inside active span
+        return act_start <= (ts - 2.5) <= act_end
+
+    def bucket_fallback_ok(ts):
+        if ts is None or act_start is None or act_end is None or win_mode == 'all':
+            return True
+        return act_start <= (ts - 2.5) <= act_end
+
+    def in_env_win(ts):
+        if ts is None or env_start is None or env_end is None:
+            return True
+        return (env_start - 1.0) <= ts <= env_end
+
+    # Pre-check whether any SWEET SCANOUT 5s frame buckets satisfy strict filtering
+    fr_ts_all = [_line_ts(ln) for ln in lines if re_fr.search(ln)]
+    strict_fr = [t for t in fr_ts_all if bucket_strict_ok(t)]
+    use_strict = bool(strict_fr) or win_mode != 'replay'
+    bucket_ok = bucket_strict_ok if use_strict else bucket_fallback_ok
 
     v = [0, 0, 0, 0]
     latches = pauses = 0
@@ -116,45 +221,111 @@ def parse_klog(lines):
     spec_cold_ms = spec_max_ms = 0.0
     spec_sync_max_ms = 0.0
     lo_first = lo_last = None
+    buckets_used = 0
+    buckets_total = len(fr_ts_all)
+
+    # Environment hygiene telemetry over the case window
+    max_temp_c = 0.0
+    max_therm_lvl = 0
+    min_silver_mhz = 1804
+    min_gold_mhz = 2208
+    min_prime_mhz = 2400
+    saw_cpufreq = False
+    crashes = 0
+    poster_crashes = 0
+    poster_spawns = 0
+    crash_procs = {}
 
     for ln in lines:
+        ts = _line_ts(ln)
+
+        # Environment telemetry (whole case window)
+        if in_env_win(ts):
+            mt = re_therm_lvl.search(ln)
+            if mt:
+                lvl = int(mt.group(2))
+                max_therm_lvl = max(max_therm_lvl, lvl)
+                max_temp_c = max(max_temp_c, float(mt.group(3)))
+                gcap, pcap = int(mt.group(5)), int(mt.group(6))
+                if gcap > 0:
+                    min_gold_mhz = min(min_gold_mhz, gcap)
+                if pcap > 0:
+                    min_prime_mhz = min(min_prime_mhz, pcap)
+            mt2 = re_therm_t.search(ln)
+            if mt2:
+                max_temp_c = max(max_temp_c, *(float(mt2.group(i)) for i in range(1, 6)))
+            mc = re_cpufreq_busy.search(ln)
+            if mc:
+                saw_cpufreq = True
+                min_silver_mhz = min(min_silver_mhz, int(mc.group(1)))
+                min_gold_mhz = min(min_gold_mhz, int(mc.group(2)))
+                min_prime_mhz = min(min_prime_mhz, int(mc.group(3)))
+            mc2 = re_cpufreq_set.search(ln)
+            if mc2:
+                saw_cpufreq = True
+                mhz = int(mc2.group(2))
+                if mc2.group(1) == 'silver':
+                    min_silver_mhz = min(min_silver_mhz, mhz)
+                elif mc2.group(1) == 'gold':
+                    min_gold_mhz = min(min_gold_mhz, mhz)
+                elif mc2.group(1) == 'prime':
+                    min_prime_mhz = min(min_prime_mhz, mhz)
+            mcr = re_crash.search(ln)
+            if mcr:
+                proc = mcr.group(1).rstrip('.')
+                crashes += 1
+                crash_procs[proc] = crash_procs.get(proc, 0) + 1
+                if 'Poster' in proc or 'Kaleidoscope' in proc or 'WeatherFace' in proc:
+                    poster_crashes += 1
+            msp = re_spawn.search(ln)
+            if msp:
+                sp = msp.group(1)
+                if sp in ('WeatherPoster', 'KaleidoscopePoster', 'WeatherFace'):
+                    poster_spawns += 1
+
+        # Active-window-filtered 5 s buckets
         m = re_fr.search(ln)
         if m and int(m.group(1)) > 0:
-            latches += int(m.group(1))
-            for i in range(4):
-                v[i] += int(m.group(2 + i))
-            p95s.append(float(m.group(7)))
-            max_ms = max(max_ms, float(m.group(8)))
-            pauses += int(m.group(11))
+            if bucket_ok(ts):
+                buckets_used += 1
+                latches += int(m.group(1))
+                for i in range(4):
+                    v[i] += int(m.group(2 + i))
+                p95s.append(float(m.group(7)))
+                max_ms = max(max_ms, float(m.group(8)))
+                pauses += int(m.group(11))
             continue
         m = re_s2l.search(ln)
         if m and int(m.group(1)) > 0:
-            f_us.append(int(m.group(2)))
-            s2l_us.append(int(m.group(3)))
-            s2l_max = max(s2l_max, int(m.group(4)))
+            if bucket_ok(ts):
+                f_us.append(int(m.group(2)))
+                s2l_us.append(int(m.group(3)))
+                s2l_max = max(s2l_max, int(m.group(4)))
             continue
         m = re_tt.search(ln)
         if m and int(m.group(1)) > 0:
-            tt_n += int(m.group(1))
-            tt_h2s50.append(float(m.group(5)))
-            tt_h2s95.append(float(m.group(6)))
-            tt_s2l50.append(float(m.group(9)))
-            tt_s2l95.append(float(m.group(10)))
-            tt_tot50.append(float(m.group(11)))
-            tt_tot95.append(float(m.group(12)))
+            if bucket_ok(ts):
+                tt_n += int(m.group(1))
+                tt_h2s50.append(float(m.group(5)))
+                tt_h2s95.append(float(m.group(6)))
+                tt_s2l50.append(float(m.group(9)))
+                tt_s2l95.append(float(m.group(10)))
+                tt_tot50.append(float(m.group(11)))
+                tt_tot95.append(float(m.group(12)))
             continue
         m = re_gpu.search(ln)
         if m:
-            gpu_win += 1
-            gpu_sub += int(m.group(1))
-            gpu_busy += int(m.group(2))
-            gpu_long = max(gpu_long, int(m.group(4)))
-            for name, cnt, ms in re.findall(r'(\S+) (\d+)/(\d+)ms', m.group(6)):
-                p = gpu_procs.setdefault(name, [0, 0])
-                p[0] += int(cnt)
-                p[1] += int(ms)
+            if bucket_ok(ts):
+                gpu_win += 1
+                gpu_sub += int(m.group(1))
+                gpu_busy += int(m.group(2))
+                gpu_long = max(gpu_long, int(m.group(4)))
+                for name, cnt, ms in re.findall(r'(\S+) (\d+)/(\d+)ms', m.group(6)):
+                    p = gpu_procs.setdefault(name, [0, 0])
+                    p[0] += int(cnt)
+                    p[1] += int(ms)
             continue
-        if 'HakiosMetal[backboardd' in ln:
+        if 'HakiosMetal[backboardd' in ln and in_env_win(ts):
             if 'specialise (cached' in ln:
                 spec_cached += 1
             elif 'specialise:' in ln or 'specialise (waited' in ln:
@@ -178,6 +349,26 @@ def parse_klog(lines):
                         lo_first = val
                     lo_last = val
 
+    # Infer thermal level from observed CPU clocks even if the upshift happened before the case started
+    if min_gold_mhz <= 1200 or min_prime_mhz <= 1200:
+        max_therm_lvl = max(max_therm_lvl, 3)
+    elif min_gold_mhz <= 1850 or min_prime_mhz <= 1850:
+        max_therm_lvl = max(max_therm_lvl, 2)
+    elif min_gold_mhz < 2208 or min_prime_mhz < 2400:
+        max_therm_lvl = max(max_therm_lvl, 1)
+
+    taint = []
+    if max_therm_lvl >= 2:
+        taint.append(f'THROTTLED_L{max_therm_lvl}')
+    elif max_therm_lvl == 1:
+        taint.append('THROTTLED_L1')
+    if poster_crashes >= 2 or poster_spawns >= 3 or crashes >= 3:
+        taint.append('CRASH_STORM')
+    elif crashes > 0:
+        taint.append(f'CRASH({crashes})')
+    if not use_strict and win_mode == 'replay':
+        taint.append('SHORT_WIN')
+
     left_out = (lo_last - lo_first + 1) if (lo_first is not None and lo_last >= lo_first) else left_out_lines
     med = lambda xs: statistics.median(xs) if xs else 0.0
     n = max(latches, 1)
@@ -195,7 +386,12 @@ def parse_klog(lines):
         gpu_sub=gpu_sub, gpu_busy=gpu_busy, gpu_long_ms=gpu_long / 1000,
         gpu_pct=100.0 * gpu_busy / max(gpu_win * 5000, 1), procs=procs,
         spec_cold=spec_cold, spec_cold_ms=spec_cold_ms, spec_max_ms=spec_max_ms,
-        spec_sync_max_ms=spec_sync_max_ms, spec_cached=spec_cached, left_out=left_out
+        spec_sync_max_ms=spec_sync_max_ms, spec_cached=spec_cached, left_out=left_out,
+        buckets_used=buckets_used, buckets_total=buckets_total, strict_win=use_strict,
+        max_temp_c=max_temp_c, max_therm_lvl=max_therm_lvl,
+        min_gold_mhz=min_gold_mhz, min_prime_mhz=min_prime_mhz, saw_cpufreq=saw_cpufreq,
+        crashes=crashes, poster_crashes=poster_crashes, poster_spawns=poster_spawns,
+        taint=taint, env_status=('TAINTED(' + ','.join(taint) + ')') if taint else 'CLEAN',
     )
 
 
@@ -371,10 +567,61 @@ def run_return_home_case(out_dir):
     return parse_klog(all_lines), True
 
 
+def wait_clean_env(max_wait_s=90.0, max_temp_c=72.0, quiet_s=8.0):
+    """Wait until SoC thermal level is 0 (<= max_temp_c) and no poster crash storm is active."""
+    import json as _json
+    now_path = os.path.join(PF, 'logs', 'mon', 'now.json')
+    t0 = time.time()
+    kl = tr.Klog()
+    kl.lines()  # advance to current tail
+    last_storm_t = 0.0
+    re_crash = re.compile(r'Process\[\d+\] crashed:.*(WeatherPoster|Kaleidoscope|WeatherFace)')
+    re_spawn = re.compile(r'Allowing spawn of iOS binary (WeatherPoster|KaleidoscopePoster|WeatherFace)')
+    # Check recent tail once via klog file so an already-ongoing storm is detected immediately
+    try:
+        with open(kl.path, errors='replace') as f:
+            f.seek(max(0, os.path.getsize(kl.path) - 32768))
+            tail = f.read().splitlines()[-80:]
+        recent_crashes = sum(1 for l in tail if re_crash.search(l) or re_spawn.search(l))
+        if recent_crashes >= 3:
+            last_storm_t = time.time()
+    except Exception:
+        pass
+
+    while True:
+        for l in kl.lines():
+            if re_crash.search(l) or re_spawn.search(l):
+                last_storm_t = time.time()
+        temp_max = None
+        therm_lvl = 0
+        try:
+            d = _json.load(open(now_path))
+            if time.time() - d.get('t', 0) < 30:
+                temp_max = d.get('temp', {}).get('max')
+                th = d.get('thermal', 0)
+                therm_lvl = th.get('level', 0) if isinstance(th, dict) else int(th)
+        except Exception:
+            pass
+        storm_quiet = (time.time() - last_storm_t) >= quiet_s
+        temp_ok = (temp_max is None or temp_max <= max_temp_c) and (therm_lvl == 0)
+        if storm_quiet and temp_ok:
+            return dict(ok=True, temp_max=temp_max, therm_lvl=therm_lvl, waited_s=time.time() - t0)
+        if time.time() - t0 >= max_wait_s:
+            return dict(ok=False, temp_max=temp_max, therm_lvl=therm_lvl, waited_s=time.time() - t0,
+                        storm_active=not storm_quiet)
+        time.sleep(2.0)
+
+
 def fmt_row(label, case, s):
+    win_tag = f"b={s['buckets_used']}/{s['buckets_total']}" + ("" if s['strict_win'] else "!")
+    clk_tag = f"clk={s['min_gold_mhz']}/{s['min_prime_mhz']}" if s['saw_cpufreq'] else "clk=?"
+    env_tag = (
+        f"env={s['env_status']} Tmax={s['max_temp_c']:.1f}C L{s['max_therm_lvl']} "
+        f"{clk_tag} crash={s['crashes']}(p={s['poster_crashes']},sp={s['poster_spawns']})"
+    )
     return (
         f"{label}\t{case}\t{datetime.datetime.now():%m-%d %H:%M}\t"
-        f"latches {s['latches']}\t1v {s['v1_pct']:.1f}%\tlate>=2v {s['late2_pct']:.1f}%\t"
+        f"{win_tag}\tlatches {s['latches']}\t1v {s['v1_pct']:.1f}%\tlate>=2v {s['late2_pct']:.1f}%\t"
         f"hitch3+ {s['h3_pct']:.1f}%\t4+v {s['v4']}\tmax {s['max_ms']:.1f}ms\tpauses {s['pauses']}\t"
         f"s2l {s['s2l_ms']:.1f}/{s['s2l_max_ms']:.1f}ms\t"
         f"touch(n={s['tt_n']}) h2s {s['h2s50']:.1f}/{s['h2s95']:.1f} "
@@ -382,6 +629,7 @@ def fmt_row(label, case, s):
         f"gpu {s['gpu_busy']}ms longIB {s['gpu_long_ms']:.1f}ms\t"
         f"spec cold {s['spec_cold']}({s['spec_cold_ms']:.0f}ms,max={s['spec_max_ms']:.0f}ms,syncMax={s['spec_sync_max_ms']:.0f}ms) "
         f"cached {s['spec_cached']} left_out {s['left_out']}\t"
+        f"{env_tag}\t"
         f"{s['procs']}"
     )
 
@@ -390,7 +638,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('label')
     ap.add_argument('--cases', default=','.join(ALL_CASES))
-    ap.add_argument('--dur', type=float, default=10.0)
+    ap.add_argument('--dur', type=float, default=12.0, help='active drag duration in seconds (default 12 so >=2 strict 5s buckets land inside)')
+    ap.add_argument('--waveform', choices=['triangle', 'sine'], default='triangle')
+    ap.add_argument('--allow-stationary', action='store_true', help='keep duplicate consecutive (x,y) samples at turnarounds')
+    ap.add_argument('--no-wait-clean', action='store_true', help='do not wait for cool thermal/quiet poster state before each case')
+    ap.add_argument('--strict', action='store_true', help='exit non-zero if any case is TAINTED (throttled or crash storm)')
     ap.add_argument('--out-dir')
     ap.add_argument('--cold-cache', action='store_true')
     ap.add_argument('--spec-async', choices=['keep', '0', '1'], default='keep')
@@ -405,6 +657,8 @@ def main():
         with open(a.klog, errors='replace') as f:
             s = parse_klog(f.readlines())
         print(fmt_row(a.label, 'klog', s))
+        if a.strict and s['taint']:
+            sys.exit(2)
         return
 
     cases = [c.strip() for c in a.cases.split(',') if c.strip()]
@@ -413,6 +667,7 @@ def main():
 
     cold_dir = '/var/local/scratch/realuse-cold-cache'
     used_overlay = False
+    any_tainted = False
     try:
         if a.cold_cache or a.spec_async != 'keep':
             used_overlay = True
@@ -428,20 +683,27 @@ def main():
 
         pa('wake')
         time.sleep(1.5)
+        wf, allow_st = a.waveform, a.allow_stationary
         tsvs = {
-            'home-today': write_tsv(os.path.join(out_dir, 'home-today.tsv'), gen_sine_drag(430, 650, 1200, 1200, 2.0, a.dur)),
-            'home-1icon': write_tsv(os.path.join(out_dir, 'home-1icon.tsv'), gen_sine_drag(600, 380, 1200, 1200, 2.0, a.dur)),
-            'home-full': write_tsv(os.path.join(out_dir, 'home-full.tsv'), gen_sine_drag(950, 130, 1200, 1200, 2.0, a.dur)),
-            'settings-top': write_tsv(os.path.join(out_dir, 'settings-top.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
-            'settings-bottom': write_tsv(os.path.join(out_dir, 'settings-bottom.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
-            'switcher': write_tsv(os.path.join(out_dir, 'switcher.tsv'), gen_switcher_drag(a.dur)),
-            'cc': write_tsv(os.path.join(out_dir, 'cc.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
+            'home-today': write_tsv(os.path.join(out_dir, 'home-today.tsv'), gen_sine_drag(430, 650, 1200, 1200, 2.0, a.dur, waveform=wf, allow_stationary=allow_st)),
+            'home-1icon': write_tsv(os.path.join(out_dir, 'home-1icon.tsv'), gen_sine_drag(600, 380, 1200, 1200, 2.0, a.dur, waveform=wf, allow_stationary=allow_st)),
+            'home-full': write_tsv(os.path.join(out_dir, 'home-full.tsv'), gen_sine_drag(950, 130, 1200, 1200, 2.0, a.dur, waveform=wf, allow_stationary=allow_st)),
+            'settings-top': write_tsv(os.path.join(out_dir, 'settings-top.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur, waveform=wf, allow_stationary=allow_st)),
+            'settings-bottom': write_tsv(os.path.join(out_dir, 'settings-bottom.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur, waveform=wf, allow_stationary=allow_st)),
+            'switcher': write_tsv(os.path.join(out_dir, 'switcher.tsv'), gen_switcher_drag(a.dur, waveform=wf, allow_stationary=allow_st)),
+            'cc': write_tsv(os.path.join(out_dir, 'cc.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur, waveform=wf, allow_stationary=allow_st)),
         }
 
         tsv_log = os.path.join(PF, 'logs', 'realuse-bench.tsv')
         in_settings = False
-        print(f"# realuse-bench {a.label} (cold={a.cold_cache}, spec_async={a.spec_async}) -> {out_dir}", flush=True)
+        print(f"# realuse-bench {a.label} (dur={a.dur}s, wf={wf}, allow_stat={allow_st}, cold={a.cold_cache}, spec_async={a.spec_async}) -> {out_dir}", flush=True)
         for c in cases:
+            if not a.no_wait_clean:
+                w = wait_clean_env()
+                if not w['ok']:
+                    print(f"WARNING: pre-case env still warm/noisy after {w['waited_s']:.0f}s (Tmax={w['temp_max']} L{w['therm_lvl']} storm={w.get('storm_active')})", file=sys.stderr)
+                elif w['waited_s'] > 1.0:
+                    print(f"# settled {c} after {w['waited_s']:.1f}s (Tmax={w['temp_max']}C L{w['therm_lvl']})", flush=True)
             if c == 'return-home':
                 ui = go_home()
                 print(f"# start {c}: {ui_summary(ui)}", flush=True)
@@ -479,6 +741,9 @@ def main():
 
             row = fmt_row(a.label, c, s)
             print(row, flush=True)
+            if s['taint']:
+                any_tainted = True
+                print(f"WARNING: {c} marked {s['env_status']} (Tmax={s['max_temp_c']:.1f}C L{s['max_therm_lvl']} clk={s['min_gold_mhz']}/{s['min_prime_mhz']} crashes={s['crashes']} poster_spawns={s['poster_spawns']})", file=sys.stderr)
             with open(tsv_log, 'a') as f:
                 f.write(row + '\n')
     finally:
@@ -488,6 +753,8 @@ def main():
                 pa('sh', f'rm -rf {cold_dir}')
             pa('sh', '/var/local/bin/psx -k backboardd')
             time.sleep(5.0)
+    if a.strict and any_tainted:
+        sys.exit(2)
 
 
 if __name__ == '__main__':
