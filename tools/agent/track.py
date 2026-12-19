@@ -287,9 +287,61 @@ def merge_check(tid, ref=None):
                    f'verified, run the smoke test, then merge.')
 
 
+def check_hmetal_seed_key(sha):
+    """Warn if $PF/hmetal-cache-seed.key does not match the format/Mesa key at sha (GPU-23)."""
+    rc, cc = git_rc('show', f'{sha}:phone/hmetal/upstream/src/compiler_cache.cpp')
+    if rc != 0:
+        return None
+    m = re.search(r'^#define\s+HAKIOS_METAL_CACHE_FORMAT\s+(\d+)', cc, re.M)
+    if not m:
+        return None
+    fmt = m.group(1)
+    # Match phone/hmetal/build.sh:91: (cd phone/hmetal/mesa && cat *.patch air/*.c air/*.h air/meson.build | sha256sum | cut -c1-12)
+    rc, tree = git_rc('ls-tree', '-r', '--name-only', sha, '--', 'phone/hmetal/mesa')
+    if rc != 0:
+        return None
+    import hashlib
+    pats = []
+    for p in tree.splitlines():
+        rel = p[len('phone/hmetal/mesa/'):]
+        if ('/' not in rel and rel.endswith('.patch')) or (
+            rel.startswith('air/') and '/' not in rel[4:] and (rel.endswith('.c') or rel.endswith('.h') or rel == 'air/meson.build')
+        ):
+            pats.append(p)
+    # Shell glob order in build.sh: *.patch, then air/*.c, then air/*.h, then air/meson.build (each sorted C-locale)
+    ordered = (
+        sorted(p for p in pats if p.endswith('.patch'))
+        + sorted(p for p in pats if p.endswith('.c'))
+        + sorted(p for p in pats if p.endswith('.h'))
+        + [p for p in pats if p.endswith('/meson.build')]
+    )
+    h = hashlib.sha256()
+    for p in ordered:
+        r = subprocess.run(['git', '-C', REPO, 'show', f'{sha}:{p}'], capture_output=True)
+        if r.returncode != 0:
+            return None
+        h.update(r.stdout)
+    want = f'hm-stage-format {fmt} mesa 25.0.7+{h.hexdigest()[:12]}'
+    key_path = os.path.join(PF, 'hmetal-cache-seed.key')
+    try:
+        have = open(key_path).read().strip()
+    except OSError:
+        have = ''
+    if have != want:
+        return (f'WARNING: stale $PF27/hmetal-cache-seed.key ({have or "missing"} != {want}); '
+                'rebuild with HM_SCRATCH_FOLD=1 HM_SCRATCH_PROMOTE=1 mkseed.sh compile')
+    return None
+
+
 def cmd_merge_check(a):
     ok, msg = merge_check(a.id, a.ref)
     print(msg)
+    ref = a.ref or f'task/{a.id}'
+    rc, sha = git_rc('rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}')
+    if rc == 0:
+        warn = check_hmetal_seed_key(sha)
+        if warn:
+            print(warn)
     sys.exit(0 if ok else 1)
 
 

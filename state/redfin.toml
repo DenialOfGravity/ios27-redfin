@@ -342,6 +342,13 @@ sha = "3c45beb263"
 restart = "SpringBoard"
 
 [[file]]
+path = "/var/local/hmetal/cache-seed.key"
+source = "hmetal-cache-seed.key"
+sha256 = "bdaa4a4a1e8017e6c7088ba367ba2ea5487dac93f5e0de1bcd4c9a85101a3301"
+mode = "644"
+owner = "0:0"
+
+[[file]]
 path = "/var/local/lib/SweetFPS.dylib"
 source = "builds/ios27-userland/task_GPU-22-54645e5784/var/local/lib/SweetFPS.dylib"
 sha256 = "d3d978bdc8ece5d70ce8abd5ae0a2c87d029984c674799017d2f01890c313fa8"
@@ -381,14 +388,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-22-54645e5784/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-23-d0606b7ccc/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-22"
-sha = "54645e5784"
+ref = "task/GPU-23"
+sha = "d0606b7ccc"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "6fd2cfae5473311aef803b65935d11169dff4fb10317d1c5769bbe86a38f9b50", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "49e5f05b0a90d853ac2073d7051c94954d348c429828e18a6745a18ac966ff39", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.

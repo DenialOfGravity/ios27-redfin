@@ -266,7 +266,21 @@ build_hmetal-mesa() {
 	say "using $envf"
 	set -a; . "$envf"; set +a
 	export MESA=1
-	build_hmetal && cp phone/hmetal/out/MESA.txt "$OUT/"
+	build_hmetal && cp phone/hmetal/out/MESA.txt "$OUT/" || return 1
+	[ -f phone/hmetal/out/MESA_ID.txt ] && cp phone/hmetal/out/MESA_ID.txt "$OUT/"
+	# (GPU-23) Warn loudly if $P/hmetal-cache-seed.key does not match the built format/Mesa stage key
+	local fmt mid want have=""
+	fmt=$(sed -n 's/^#define HAKIOS_METAL_CACHE_FORMAT[[:space:]]*\([0-9][0-9]*\).*/\1/p' phone/hmetal/upstream/src/compiler_cache.cpp | head -1)
+	mid=$(cat phone/hmetal/out/MESA_ID.txt 2>/dev/null || true)
+	if [ -n "$fmt" ] && [ -n "$mid" ]; then
+		want="hm-stage-format $fmt mesa $mid"
+		[ -f "$P/hmetal-cache-seed.key" ] && have=$(tr -d '\r\n' < "$P/hmetal-cache-seed.key")
+		if [ "$have" != "$want" ]; then
+			say "WARNING: stale hmetal-cache-seed.key ('${have:-missing}') != built ('$want') -- rebuild seed with HM_SCRATCH_FOLD=1 HM_SCRATCH_PROMOTE=1 mkseed.sh compile"
+		else
+			say "cache-seed key ok: $want"
+		fi
+	fi
 }
 
 # ---- ios27-userland (USR-05: the iOS 27.3 rootfs userland that has no other target; no CI workflow) ----
