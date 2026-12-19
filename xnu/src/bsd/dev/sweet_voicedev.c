@@ -95,6 +95,9 @@ static volatile uint64_t t_sample, t_mach;
 static struct redwood_voice_counters cnt;
 static int dl_chan;                             /* wait channel of a blocked reader */
 static int vd_major = -1;
+static LCK_GRP_DECLARE(vd_lck_grp, "sweet-voicedev");
+static LCK_MTX_DECLARE(vd_dl_lock, &vd_lck_grp); /* serializes user/kernel DL readers (never held by DSP path) */
+static LCK_MTX_DECLARE(vd_ul_lock, &vd_lck_grp); /* serializes user/kernel UL writers (never held by DSP path) */
 
 static uint32_t
 frame_samples(void)
@@ -216,7 +219,7 @@ vd_open(__unused dev_t dev, __unused int flags, __unused int devtype, proc_t p)
 		/* opened during a call: start from what is there now */
 		__atomic_store_n(&dl_tail, dl_head, __ATOMIC_RELEASE);
 	}
-	SAY("opened by pid %d %s%s\n", proc_pid(p), p ? proc_best_name(p) : "?", call_up ? " (during a mode-2 call)" : "");
+	SAY("opened by pid %d %s%s\n", p ? proc_pid(p) : -1, p ? proc_best_name(p) : "?", call_up ? " (during a mode-2 call)" : "");
 	return 0;
 }
 
@@ -233,13 +236,16 @@ vd_close(__unused dev_t dev, __unused int flags, __unused int devtype, proc_t p)
 static int
 vd_read(__unused dev_t dev, struct uio *uio, int ioflag)
 {
+	int ret = 0;
+	lck_mtx_lock(&vd_dl_lock);
 	for (;;) {
 		uint32_t fs = frame_samples(), most = fs * (WAIT_MS / 10);
 		uint32_t tail = dl_tail, head = __atomic_load_n(&dl_head, __ATOMIC_ACQUIRE);
 		uint32_t want = (uint32_t)(uio_resid(uio) / 2 / fs) * fs;
 
 		if (want == 0) {
-			return EINVAL;
+			ret = EINVAL;
+			break;
 		}
 		if (reader_call != call_count) {
 			/* a new call: what was left of the earlier one is not this call's audio */
@@ -267,28 +273,39 @@ vd_read(__unused dev_t dev, struct uio *uio, int ioflag)
 			if (e == 0 && n > first) {
 				e = uiomove((caddr_t)&dl_ring[0], (int)((n - first) * 2), uio);
 			}
-			__atomic_store_n(&dl_tail, tail + n, __ATOMIC_RELEASE);
-			return e;
+			if (e == 0) {
+				__atomic_store_n(&dl_tail, tail + n, __ATOMIC_RELEASE);
+			}
+			ret = e;
+			break;
 		}
 		if (!call_up) {
-			return 0;
+			ret = 0;
+			break;
 		}
 		if (ioflag & IO_NDELAY) {
-			return EAGAIN;
+			ret = EAGAIN;
+			break;
 		}
 		assert_wait_timeout((event_t)&dl_chan, THREAD_ABORTSAFE, WAIT_MS, NSEC_PER_MSEC);
 		if (__atomic_load_n(&dl_head, __ATOMIC_ACQUIRE) != head || !call_up || !opened) {
 			clear_wait(current_thread(), THREAD_AWAKENED);
 			continue;
 		}
+		lck_mtx_unlock(&vd_dl_lock);
 		wait_result_t w = thread_block(THREAD_CONTINUE_NULL);
+		lck_mtx_lock(&vd_dl_lock);
 		if (w == THREAD_INTERRUPTED) {
-			return EINTR;
+			ret = EINTR;
+			break;
 		}
 		if (w == THREAD_TIMED_OUT && __atomic_load_n(&dl_head, __ATOMIC_ACQUIRE) == head && call_up) {
-			return EAGAIN;
+			ret = EAGAIN;
+			break;
 		}
 	}
+	lck_mtx_unlock(&vd_dl_lock);
+	return ret;
 }
 
 static int
@@ -303,6 +320,8 @@ vd_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		uio_update(uio, resid);         /* no mode-2 call: taken and discarded */
 		return 0;
 	}
+	int ret = 0;
+	lck_mtx_lock(&vd_ul_lock);
 	ul_got_data = 1;
 	uint32_t most = frame_samples() * (WAIT_MS / 10);
 	while (uio_resid(uio) > 0) {
@@ -323,11 +342,13 @@ vd_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 			e = uiomove((caddr_t)&ul_ring[0], (int)((n - first) * 2), uio);
 		}
 		if (e != 0) {
-			return e;
+			ret = e;
+			break;
 		}
 		__atomic_store_n(&ul_head, head + n, __ATOMIC_RELEASE);
 	}
-	return 0;
+	lck_mtx_unlock(&vd_ul_lock);
+	return ret;
 }
 
 static int
@@ -443,6 +464,7 @@ sweet_voicedev_kernel_dl_read(int16_t *out, uint32_t max_samples)
 	if (want == 0) {
 		return 0;
 	}
+	lck_mtx_lock(&vd_dl_lock);
 	uint32_t tail = dl_tail;
 	uint32_t head = __atomic_load_n(&dl_head, __ATOMIC_ACQUIRE);
 	if (reader_call != call_count) {
@@ -461,6 +483,7 @@ sweet_voicedev_kernel_dl_read(int16_t *out, uint32_t max_samples)
 	}
 	__atomic_store_n(&dl_tail, tail, __ATOMIC_RELEASE);
 	if (avail < fs) {
+		lck_mtx_unlock(&vd_dl_lock);
 		return 0;
 	}
 	uint32_t n = avail - (avail % fs);
@@ -474,6 +497,7 @@ sweet_voicedev_kernel_dl_read(int16_t *out, uint32_t max_samples)
 		memcpy(out + first, &dl_ring[0], (size_t)(n - first) * sizeof(int16_t));
 	}
 	__atomic_store_n(&dl_tail, tail + n, __ATOMIC_RELEASE);
+	lck_mtx_unlock(&vd_dl_lock);
 	return n;
 }
 
@@ -483,6 +507,7 @@ sweet_voicedev_kernel_ul_write(const int16_t *in, uint32_t samples)
 	if (in == NULL || samples == 0 || !call_up) {
 		return samples;
 	}
+	lck_mtx_lock(&vd_ul_lock);
 	ul_got_data = 1;
 	uint32_t most = frame_samples() * (WAIT_MS / 10);
 	uint32_t done = 0;
@@ -507,6 +532,7 @@ sweet_voicedev_kernel_ul_write(const int16_t *in, uint32_t samples)
 		__atomic_store_n(&ul_head, head + n, __ATOMIC_RELEASE);
 		done += n;
 	}
+	lck_mtx_unlock(&vd_ul_lock);
 	return done;
 }
 

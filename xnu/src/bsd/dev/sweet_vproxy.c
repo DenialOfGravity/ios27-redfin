@@ -137,7 +137,7 @@ static struct {
 } px;
 static volatile uint32_t dl_done, ul_done, dl_bad, ul_bad;      /* slots acked (bits), and acked with an error */
 static volatile uint64_t dl_at[SLOTS];          /* mach time of each read's ack */
-static volatile bool stop_req, thread_runs, running;
+static bool stop_req, thread_runs, running, vp_faulted;
 static int px_wake;
 static volatile uint32_t ev_start, ev_stop, ev_lwm, ev_hwm;
 /* 1095 */
@@ -347,6 +347,10 @@ sweet_vproxy_prepare(int mode, uint32_t opts)
 	struct redwood_apr_answer answer;
 	const char *err = "?";
 
+	if (__atomic_load_n(&vp_faulted, __ATOMIC_ACQUIRE) || __atomic_load_n(&thread_runs, __ATOMIC_ACQUIRE)) {
+		SAY("prepare: proxy faulted (previous data thread did not exit); refusing reuse\n");
+		return false;
+	}
 	if (running) {
 		SAY("prepare: the proxy runs already (a call that did not end?): not again\n");
 		return false;
@@ -490,8 +494,7 @@ sweet_vproxy_dtmf(uint32_t low, uint32_t high)
 	}
 	dtmf_event_low = low;
 	dtmf_event_high = high;
-	OSMemoryBarrier();
-	dtmf_event_mach = mach_absolute_time();
+	__atomic_store_n(&dtmf_event_mach, mach_absolute_time(), __ATOMIC_RELEASE);
 }
 
 static uint64_t
@@ -549,20 +552,20 @@ dtmf_frame(const int16_t *x, uint32_t n, uint64_t at)
 		tone_high = dtmf_hz[which[1]];
 	}
 	tone_on = present;
-	ev = dtmf_event_mach;
+	ev = __atomic_load_n(&dtmf_event_mach, __ATOMIC_ACQUIRE);
 	if (ev == 0) {
 		return;
 	}
 	if (tone_onset_mach != 0 && tone_onset_mach < ev && mach_us(ev) - mach_us(tone_onset_mach) < 300000 && tone_on) {
 		dtmf_say(ev, tone_onset_mach, tone_low, tone_high);     /* the tone was in the frames before the event */
-		dtmf_event_mach = 0;
+		__atomic_store_n(&dtmf_event_mach, 0, __ATOMIC_RELEASE);
 	} else if (tone_on && tone_onset_mach >= ev) {
 		dtmf_say(ev, tone_onset_mach, tone_low, tone_high);
-		dtmf_event_mach = 0;
+		__atomic_store_n(&dtmf_event_mach, 0, __ATOMIC_RELEASE);
 	} else if (mach_us(at) > mach_us(ev) + 1000000) {
 		SAY("DTMF %u/%u Hz: DSP event at %llu us, NOT seen in the proxy data within 1 s\n", dtmf_event_low, dtmf_event_high,
 		    mach_us(ev) - call_began_us);
-		dtmf_event_mach = 0;
+		__atomic_store_n(&dtmf_event_mach, 0, __ATOMIC_RELEASE);
 	}
 }
 
@@ -744,6 +747,12 @@ dl_frame(unsigned slot)
 			v = (int32_t)(((int64_t)v * gain) >> 15);
 			if (g12 != 4096) {
 				v = gain_apply(v, g12);         /* 1095: kern.sweet_voice_proxy_gain_dl */
+			} else {
+				if (v > 32767) {
+					v = 32767;
+				} else if (v < -32768) {
+					v = -32768;
+				}
 			}
 			out[2 * o] = (int16_t)v;
 			out[2 * o + 1] = (int16_t)v;
@@ -1044,7 +1053,7 @@ px_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	SAY("data: %u reads on %#x and %u writes on %#x outstanding (%u-byte frames, 10 ms)\n", IN_FLIGHT, PORT_RX, IN_FLIGHT, PORT_TX,
 	    px.bytes);
-	while (!stop_req) {
+	while (!__atomic_load_n(&stop_req, __ATOMIC_ACQUIRE)) {
 		uint32_t d = __atomic_exchange_n(&dl_done, 0, __ATOMIC_ACQ_REL), u = __atomic_exchange_n(&ul_done, 0, __ATOMIC_ACQ_REL);
 		uint32_t db = __atomic_exchange_n(&dl_bad, 0, __ATOMIC_ACQ_REL), ub = __atomic_exchange_n(&ul_bad, 0, __ATOMIC_ACQ_REL);
 		uint64_t now = now_us();
@@ -1130,8 +1139,11 @@ px_thread(__unused void *parameter, __unused wait_result_t result)
 			lck_mtx_unlock(&stats_lock);
 			win_reset(&cw);
 		}
-		if (__atomic_load_n(&dl_done, __ATOMIC_ACQUIRE) == 0 && __atomic_load_n(&ul_done, __ATOMIC_ACQUIRE) == 0 && !stop_req) {
-			assert_wait_timeout((event_t)&px_wake, THREAD_UNINT, 10, NSEC_PER_MSEC);
+		assert_wait_timeout((event_t)&px_wake, THREAD_UNINT, 10, NSEC_PER_MSEC);
+		if (__atomic_load_n(&dl_done, __ATOMIC_ACQUIRE) != 0 || __atomic_load_n(&ul_done, __ATOMIC_ACQUIRE) != 0 ||
+		    __atomic_load_n(&stop_req, __ATOMIC_ACQUIRE)) {
+			clear_wait(current_thread(), THREAD_AWAKENED);
+		} else {
 			thread_block(THREAD_CONTINUE_NULL);
 		}
 	}
@@ -1139,7 +1151,7 @@ px_thread(__unused void *parameter, __unused wait_result_t result)
 	win_add(&ct, &cw);
 	win_reset(&cw);
 	lck_mtx_unlock(&stats_lock);
-	thread_runs = false;
+	__atomic_store_n(&thread_runs, false, __ATOMIC_RELEASE);
 	thread_wakeup(&thread_runs);
 	thread_terminate(current_thread());
 }
@@ -1168,7 +1180,7 @@ px_thread_paced(__unused void *parameter, __unused wait_result_t result)
 	next = mach_absolute_time();
 	SAY("data: PACED: one read on %#x and one write on %#x every 10 ms, %u periods of %u B each way (kern.sweet_voice_proxy_pace 1)\n",
 	    PORT_RX, PORT_TX, PACE_PERIODS, px.bytes);
-	while (!stop_req) {
+	while (!__atomic_load_n(&stop_req, __ATOMIC_ACQUIRE)) {
 		uint64_t m;
 
 		dl_acked |= __atomic_exchange_n(&dl_done, 0, __ATOMIC_ACQ_REL);
@@ -1304,8 +1316,8 @@ px_thread_paced(__unused void *parameter, __unused wait_result_t result)
 
 		/* sleep to the next tick, or until an answer comes */
 		assert_wait_deadline((event_t)&px_wake, THREAD_UNINT, next);
-		if (stop_req || __atomic_load_n(&dl_done, __ATOMIC_ACQUIRE) != 0 || __atomic_load_n(&ul_done, __ATOMIC_ACQUIRE) != 0 ||
-		    mach_absolute_time() >= next) {
+		if (__atomic_load_n(&stop_req, __ATOMIC_ACQUIRE) || __atomic_load_n(&dl_done, __ATOMIC_ACQUIRE) != 0 ||
+		    __atomic_load_n(&ul_done, __ATOMIC_ACQUIRE) != 0 || mach_absolute_time() >= next) {
 			clear_wait(current_thread(), THREAD_AWAKENED);
 		} else {
 			thread_block(THREAD_CONTINUE_NULL);
@@ -1315,7 +1327,7 @@ px_thread_paced(__unused void *parameter, __unused wait_result_t result)
 	win_add(&ct, &cw);
 	win_reset(&cw);
 	lck_mtx_unlock(&stats_lock);
-	thread_runs = false;
+	__atomic_store_n(&thread_runs, false, __ATOMIC_RELEASE);
 	thread_wakeup(&thread_runs);
 	thread_terminate(current_thread());
 }
@@ -1327,6 +1339,10 @@ sweet_vproxy_run(void)
 	thread_t thread;
 	bool heard;
 
+	if (__atomic_load_n(&vp_faulted, __ATOMIC_ACQUIRE) || __atomic_load_n(&thread_runs, __ATOMIC_ACQUIRE)) {
+		SAY("run: proxy faulted (previous data thread still active); refusing start\n");
+		return false;
+	}
 	win_reset(&cw);
 	win_reset(&ct);
 	dl_done = ul_done = dl_bad = ul_bad = 0;
@@ -1334,7 +1350,7 @@ sweet_vproxy_run(void)
 	dl_slip_mode = ul_slip_mode = 0;
 	ul_primed = false;
 	dl_prev = 0;
-	dtmf_event_mach = 0;
+	__atomic_store_n(&dtmf_event_mach, 0, __ATOMIC_RELEASE);
 	tone_on = false;
 	tone_onset_mach = 0;
 	dtmf_last_ms = 0x7fffffff;
@@ -1345,7 +1361,7 @@ sweet_vproxy_run(void)
 	ul_dtmf_rem_ms = 0;
 	ul_dtmf_ph_lo = ul_dtmf_ph_hi = 0;
 	lck_mtx_unlock(&ul_dtmf_lock);
-	paced = vp_pace != 0;           /* 1095: kern.sweet_voice_proxy_pace, read once per call */
+	paced = __atomic_load_n(&vp_pace, __ATOMIC_RELAXED) != 0; /* 1095: kern.sweet_voice_proxy_pace, read once per call */
 	dl_last_ok = false;
 	call_began_us = now_us();
 	heard = redwood_sound_call_mode_on(true);
@@ -1358,14 +1374,14 @@ sweet_vproxy_run(void)
 	if (!heard && px.mode == 1) {
 		SAY("mode 1: NO PLAYBACK STREAM RUNS (boot-arg sound < 2): the downlink is read but not heard\n");
 	}
-	stop_req = false;
-	thread_runs = true;
+	__atomic_store_n(&stop_req, false, __ATOMIC_RELEASE);
+	__atomic_store_n(&thread_runs, true, __ATOMIC_RELEASE);
 	running = true;
 	if (px.mode == 2) {
 		sweet_voicedev_call(true, px.rate, px.mode);    /* 1091: before the first frame */
 	}
 	if (kernel_thread_start(paced ? px_thread_paced : px_thread, NULL, &thread) != KERN_SUCCESS) {
-		thread_runs = false;
+		__atomic_store_n(&thread_runs, false, __ATOMIC_RELEASE);
 		running = false;
 		redwood_sound_call_mode(false);
 		if (px.mode == 2) {
@@ -1386,20 +1402,23 @@ sweet_vproxy_run(void)
 void
 sweet_vproxy_stop(const char *why)
 {
+	bool still_running = false;
 	if (running) {
-		stop_req = true;
+		__atomic_store_n(&stop_req, true, __ATOMIC_RELEASE);
 		thread_wakeup(&px_wake);
-		for (unsigned ms = 0; ms < 500 && thread_runs; ms += 10) {
+		for (unsigned ms = 0; ms < 1500 && __atomic_load_n(&thread_runs, __ATOMIC_ACQUIRE); ms += 10) {
 			delay_for_interval(10, NSEC_PER_MSEC);
 		}
-		if (thread_runs) {
-			SAY("the data thread did not stop within 500 ms\n");
+		still_running = __atomic_load_n(&thread_runs, __ATOMIC_ACQUIRE);
+		if (still_running) {
+			__atomic_store_n(&vp_faulted, true, __ATOMIC_RELEASE);
+			SAY("CRITICAL: data thread did not stop within 1500 ms; marking proxy faulted and skipping undo()\n");
 		}
 		if (px.mode == 2) {
 			sweet_voicedev_call(false, 0, 0);       /* 1091: a blocked reader returns 0 bytes */
 		}
 		redwood_sound_call_mode(false);
-		{
+		if (!still_running) {
 			char line[sizeof(stats_text)];
 			uint32_t ring, queued, under, periods;
 
@@ -1414,8 +1433,10 @@ sweet_vproxy_stop(const char *why)
 		}
 		running = false;
 	}
-	SAY("STOP (%s)\n", why);
-	undo();
+	SAY("STOP (%s)%s\n", why, still_running ? " [FAULTED: undo skipped]" : "");
+	if (!still_running) {
+		undo();
+	}
 }
 
 static int
