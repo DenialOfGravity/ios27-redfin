@@ -403,7 +403,7 @@ void sweet_idle_setup(void);
 void
 sweet_idle_setup(void)
 {
-	unsigned want = 0;      /* PWR-01 bring-up: opt-in via boot-arg sweetidle=N or kern.sweet_idle */
+	unsigned want = 2;      /* PWR-01: default PSCI rail-PC on CPUs 1..7 (override via sweetidle=N or kern.sweet_idle) */
 	PE_parse_boot_argn("sweetidle", &want, sizeof(want));
 	if (want > 5) {
 		want = 2;
@@ -522,7 +522,7 @@ int
 sweet_syssleep_mode_get(void)
 {
 	if (!sweet_syssleep_inited) {
-		int want = 0;
+		int want = 3;   /* PWR-01: default PSCI AOSS sleep (override via sweetsyssleep=N or kern.sweet_syssleep) */
 		(void)PE_parse_boot_argn("sweetsyssleep", &want, sizeof(want));
 		if (want < 0 || want > 3) {
 			want = 0;
