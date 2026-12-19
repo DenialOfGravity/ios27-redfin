@@ -106,6 +106,34 @@ hm_env_luma_apply(int on)
 }
 
 static void
+hm_env_backdrop_scale_apply(void)
+{
+	const char *e = getenv("CA_BACKDROP_SCALE");
+	if (e == NULL || e[0] == '\0') return;
+
+	char *end = NULL;
+	const float val = strtof(e, &end);
+	if (end == e || val < 0.0f) {
+		hm_print("backdrop-scale: ignored invalid CA_BACKDROP_SCALE=%s\n", e);
+		return;
+	}
+	void (*set_val)(uint32_t, float) = (void (*)(uint32_t, float))dlsym(RTLD_DEFAULT, "CASetDebugValueFloat");
+	float (*get_val)(uint32_t) = (float (*)(uint32_t))dlsym(RTLD_DEFAULT, "CAGetDebugValueFloat");
+	if (set_val == NULL) {
+		hm_print("backdrop-scale: CASetDebugValueFloat symbol not found (CA_BACKDROP_SCALE=%s)\n", e);
+		return;
+	}
+	char *raw_copy = strdup(e);
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		set_val(3u, val);
+		const float rb = get_val != NULL ? get_val(3u) : -1.0f;
+		hm_print("backdrop-scale: CA_BACKDROP_SCALE=%s (CASetDebugValueFloat 3 -> %.2f, readback %.2f)\n",
+		         raw_copy != NULL ? raw_copy : "?", val, rb);
+		free(raw_copy);
+	});
+}
+
+static void
 hm_env_luma_watch_start(const char *luma_path_in)
 {
 	static dispatch_source_t timer;
@@ -164,6 +192,7 @@ hm_plugin_env_init(const char *progname)
 			char luma_path[PATH_MAX];
 			snprintf(luma_path, sizeof(luma_path), "%s/luma-boost", HM_ENV_ROOT);
 			hm_env_luma_watch_start(luma_path);
+			hm_env_backdrop_scale_apply();
 		}
 
 		const char *cache_env = getenv("HAKIOS_METAL_CACHE");
