@@ -141,7 +141,7 @@ sweet_pdp_input(uint32_t which, mbuf_t m)
 		if (which & SWEET_PDP_MUX_FLAG) {
 			uint32_t mux = which & 0xff;
 			for (uint32_t i = 0; i < SWEET_PDP_NUNITS; i++) {
-				if (pdp_mux[i] == mux) {
+				if (os_atomic_load(&pdp_mux[i], relaxed) == mux) {
 					u = &pdp_units[i];
 					break;
 				}
@@ -235,7 +235,7 @@ pdp_output(ifnet_t ifp, mbuf_t m)
 	uint64_t *why = NULL;
 	if (os_atomic_load(&pdp_blocked, relaxed) & (1u << u->unit)) {
 		why = &u->tx_blocked;
-	} else if (!u->up) {
+	} else if (!os_atomic_load(&u->up, acquire)) {
 		why = &u->tx_down;
 	} else if (fn == NULL) {
 		why = &u->tx_nohook;
@@ -246,7 +246,7 @@ pdp_output(ifnet_t ifp, mbuf_t m)
 		mbuf_freem(m);
 		return 0;
 	}
-	if (fn(u->unit, pdp_mux[u->unit], m) != 0) {     /* the hook owns m on every path */
+	if (fn(u->unit, os_atomic_load(&pdp_mux[u->unit], relaxed), m) != 0) {     /* the hook owns m on every path */
 		CNT(u->tx_err);
 		ifnet_stat_increment_out(ifp, 0, 0, 1);
 	} else {
@@ -330,11 +330,11 @@ pdp_unplumb(ifnet_t ifp, protocol_family_t proto)
 static void
 pdp_set_link(struct pdp_unit *u, bool up)
 {
-	if (u->ifp == NULL || u->up == up) {
-		u->up = up;
+	if (u->ifp == NULL || os_atomic_load(&u->up, relaxed) == up) {
+		os_atomic_store(&u->up, up, release);
 		return;
 	}
-	u->up = up;
+	os_atomic_store(&u->up, up, release);
 	ifnet_set_flags(u->ifp, up ? IFF_RUNNING : 0, IFF_RUNNING);
 	dlil_post_msg(u->ifp, KEV_DL_SUBCLASS, up ? KEV_DL_LINK_ON : KEV_DL_LINK_OFF, NULL, 0, FALSE);
 	SAY("pdp_ip%u link %s\n", u->unit, up ? "up" : "down");
@@ -552,7 +552,7 @@ sysctl_pdp_mux SYSCTL_HANDLER_ARGS
 	char s[96];
 	int o = 0;
 	for (uint32_t i = 0; i < SWEET_PDP_NUNITS; i++) {
-		o += snprintf(s + o, sizeof(s) - (size_t)o, "%s%u", i ? " " : "", pdp_mux[i]);
+		o += snprintf(s + o, sizeof(s) - (size_t)o, "%s%u", i ? " " : "", os_atomic_load(&pdp_mux[i], relaxed));
 	}
 	int e = SYSCTL_OUT(req, s, (size_t)o + 1);
 	if (e != 0 || req->newptr == USER_ADDR_NULL) {
@@ -586,10 +586,21 @@ sysctl_pdp_mux SYSCTL_HANDLER_ARGS
 				return EINVAL;
 			}
 		}
+		if (*p && *p != ' ' && *p != ',' && *p != '\n') {
+			return EINVAL;
+		}
+		for (uint32_t j = 0; j < k; j++) {
+			if (t[j] == v) {
+				return EINVAL;  /* duplicate mux id */
+			}
+		}
 		t[k++] = v;
 	}
-	if (k != SWEET_PDP_NUNITS) {
-		return EINVAL;          /* all eight, in unit order */
+	while (*p == ' ' || *p == ',' || *p == '\n') {
+		p++;
+	}
+	if (k != SWEET_PDP_NUNITS || *p != '\0') {
+		return EINVAL;          /* all eight unique values, no trailing junk */
 	}
 	for (uint32_t i = 0; i < SWEET_PDP_NUNITS; i++) {
 		os_atomic_store(&pdp_mux[i], t[i], relaxed);
@@ -598,7 +609,7 @@ sysctl_pdp_mux SYSCTL_HANDLER_ARGS
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_pdp_mux, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_mux, "A",
-    "redfin 1075: QMAP mux id of pdp_ip0..7 (8 numbers 0-255, default unit + 1)");
+    "redfin 1075: QMAP mux id of pdp_ip0..7 (8 unique numbers 0-255, default unit + 1)");
 
 static int
 sysctl_pdp_stats SYSCTL_HANDLER_ARGS
@@ -610,16 +621,23 @@ sysctl_pdp_stats SYSCTL_HANDLER_ARGS
 		return ENOMEM;
 	}
 	int o = snprintf(s, cap, "pdp on %d created %d hook %s test %d blocked 0x%x mtu %d attach-fail %u foreign-plumb %u |",
-	    sweet_pdp_enabled(), pdp_created, pdp_hook ? "set" : "none", pdp_test, pdp_blocked, pdp_mtu, pdp_attach_fail, pdp_noproto);
+	    sweet_pdp_enabled(), os_atomic_load(&pdp_created, acquire),
+	    os_atomic_load(&pdp_hook, acquire) ? "set" : "none", os_atomic_load(&pdp_test, relaxed),
+	    os_atomic_load(&pdp_blocked, relaxed), pdp_mtu, pdp_attach_fail, pdp_noproto);
 	for (uint32_t i = 0; i < SWEET_PDP_NUNITS && o < (int)cap - 200; i++) {
 		struct pdp_unit *u = &pdp_units[i];
 		if (u->ifp == NULL) {
 			continue;
 		}
 		o += snprintf(s + o, cap - (size_t)o, " pdp_ip%u mux %u %s rx %llu/%llu drop %llu tx %llu/%llu nohook %llu down %llu "
-		    "blk %llu err %llu echo %llu tdrop %llu;", i, pdp_mux[i], u->up ? "up" : "down", u->rx_pkts, u->rx_bytes,
-		    u->rx_drops, u->tx_pkts, u->tx_bytes, u->tx_nohook, u->tx_down, u->tx_blocked, u->tx_err, u->test_echoes,
-		    u->test_drops);
+		    "blk %llu err %llu echo %llu tdrop %llu;", i, os_atomic_load(&pdp_mux[i], relaxed),
+		    os_atomic_load(&u->up, acquire) ? "up" : "down",
+		    os_atomic_load(&u->rx_pkts, relaxed), os_atomic_load(&u->rx_bytes, relaxed),
+		    os_atomic_load(&u->rx_drops, relaxed), os_atomic_load(&u->tx_pkts, relaxed),
+		    os_atomic_load(&u->tx_bytes, relaxed), os_atomic_load(&u->tx_nohook, relaxed),
+		    os_atomic_load(&u->tx_down, relaxed), os_atomic_load(&u->tx_blocked, relaxed),
+		    os_atomic_load(&u->tx_err, relaxed), os_atomic_load(&u->test_echoes, relaxed),
+		    os_atomic_load(&u->test_drops, relaxed));
 	}
 	int e = SYSCTL_OUT(req, s, strlen(s) + 1);
 	kfree_data(s, cap);

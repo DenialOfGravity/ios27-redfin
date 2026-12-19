@@ -224,11 +224,17 @@ crash_read(const char *why, bool only_if_changed)
 	for (int i = 0; i < len; i++) {
 		sum = sum * 33 + (uint8_t)text[i];
 	}
+	lck_mtx_lock(&ssr_lock);
 	if (only_if_changed && (len <= 0 || sum == st.reason_sum)) {
+		lck_mtx_unlock(&ssr_lock);
 		return;
 	}
 	st.crash_reads++;
-	st.reason_sum = len > 0 ? sum : st.reason_sum;
+	if (len > 0) {
+		st.reason_sum = sum;
+		strlcpy(st.reason, text, sizeof(st.reason));
+	}
+	lck_mtx_unlock(&ssr_lock);
 	if (len < 0) {
 		MDM("crash reason (%s): SMEM item %u not there\n", why, ITEM_MDM_CRASH_REASON);
 		return;
@@ -237,7 +243,6 @@ crash_read(const char *why, bool only_if_changed)
 		MDM("crash reason (%s): empty (item %u, %u bytes)\n", why, ITEM_MDM_CRASH_REASON, size);
 		return;
 	}
-	strlcpy(st.reason, text, sizeof(st.reason));
 	MDM("crash reason: %s (%s; item %u, %u bytes)\n", text, why, ITEM_MDM_CRASH_REASON, size);
 }
 
@@ -313,6 +318,9 @@ hexline(char *out, size_t cap, const uint8_t *d, uint32_t n)
 static bool
 handle_rx(const struct rxp *p, int want_txn, uint16_t *res, uint16_t *err)
 {
+	if (p->from >= 2) {
+		return false;
+	}
 	char hex[3 * 40 + 8];
 	hexline(hex, sizeof(hex), p->d, p->n);
 	if (p->confirm) {
@@ -555,8 +563,14 @@ ssr_thread(__unused void *param, __unused wait_result_t wr)
 		}
 		if (sweet_ssr_notify) {
 			track(t);
+			bool do_now = false;
+			lck_mtx_lock(&ssr_lock);
 			if (st.now_pending) {
 				st.now_pending = false;
+				do_now = true;
+			}
+			lck_mtx_unlock(&ssr_lock);
+			if (do_now) {
 				if (sweet_ssr_notify & 1) {
 					ssctl_event(SWEET_SSR_ADSP, SWEET_SSR_MODEM, EV_AFTER_POWERUP);
 				}
@@ -582,6 +596,9 @@ ssr_start(void)
 		if (kernel_thread_start(ssr_thread, NULL, &ssr_thread_ref) == KERN_SUCCESS) {
 			thread_deallocate(ssr_thread_ref);
 		} else {
+			lck_mtx_lock(&ssr_lock);
+			ssr_started = false;
+			lck_mtx_unlock(&ssr_lock);
 			SSR("no thread\n");
 		}
 	}
@@ -607,7 +624,7 @@ sysctl_mdm_crash SYSCTL_HANDLER_ARGS
 	v &= 1;
 	if (!v && (sweet_ssr_notify & ~8)) {
 		SSR("crash watch off: notices off too (interlock)\n");
-		sweet_ssr_notify = 0;
+		sweet_ssr_notify &= 8;
 	}
 	sweet_mdm_crash = v;
 	if (v) {
@@ -642,11 +659,13 @@ sysctl_ssr_notify SYSCTL_HANDLER_ARGS
 	SSR("notify %#x: tell adsp %s, tell modem %s, %s%s\n", v, (v & 1) ? "on" : "off", (v & 2) ? "on" : "off",
 	    (v & 4) ? "when both are up (Linux order, again after restarts)" : "once now", (v & 8) ? ", answer requests" : "");
 	if (v & 3) {
+		lck_mtx_lock(&ssr_lock);
 		if (!(v & 4)) {
 			st.now_pending = true;
 		} else {
 			st.sent_up[0] = st.sent_up[1] = false;
 		}
+		lck_mtx_unlock(&ssr_lock);
 		ssr_start();
 		lck_mtx_lock(&ssr_lock);
 		wakeup(&rx_count);
@@ -663,12 +682,19 @@ sysctl_ssr_state SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
 	char s[640];
+	char reason_copy[sizeof(st.reason)];
+	uint32_t crash_reads_snap, dropped_snap;
+	lck_mtx_lock(&ssr_lock);
+	strlcpy(reason_copy, st.reason, sizeof(reason_copy));
+	crash_reads_snap = st.crash_reads;
+	dropped_snap = rx_dropped;
+	lck_mtx_unlock(&ssr_lock);
 	int n = snprintf(s, sizeof(s), "mdm_crash %d notify %#x ufs_recover %d | modem up %d (ups %u downs %u) mk 0x%x (seen %d, "
 	    "changes %u) ssctl srv %d | adsp up %d (ups %u downs %u) | sent %u ok %u failed %u no answer %u refused %u | in: inds %u "
 	    "reqs %u other %u dropped %u | crash reads %u, last: %s", sweet_mdm_crash, sweet_ssr_notify, sweet_ufs_recover, st.up[0],
 	    st.ups[0], st.downs[0], st.mk, st.smp2p_seen, st.mk_changes, st.srv_mdm, st.up[1], st.ups[1], st.downs[1], st.sent, st.ok,
-	    st.failed, st.no_answer, st.refused, st.inds, st.reqs, st.other, rx_dropped, st.crash_reads,
-	    st.reason[0] ? st.reason : "-");
+	    st.failed, st.no_answer, st.refused, st.inds, st.reqs, st.other, dropped_snap, crash_reads_snap,
+	    reason_copy[0] ? reason_copy : "-");
 	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_ssr_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ssr_state, "A",
