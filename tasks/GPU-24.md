@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | doing |
 | Owner | GPU-24/antigravity |
 | Branch | `task/GPU-24` (worktree `~/wt27/GPU-24`) |
 | Priority | tier 1 of 4 |
@@ -56,3 +56,4 @@ After `GPU-23`, `PWR-02`, and `PWR-01` merged (`r27-159`), the owner still sees 
 - Restoring `kern.sweet_clpc=3` breaks idle cooling (`>50 °C` settled idle).
 
 ## Result log
+- 2026-12-19 23:33 GPU-24/antigravity [r27-159 (3A74D2B3)]: starting: filled brief and created task/GPU-24 worktree; read learnings perf (L25, L30-L34, L37-L39), power (L1-L4), display (L6-L19), hmetal (L32-L37), tooling (L11, L24-L33), ios16/gpu (L3). Next: fix CLPC_FREQ boost suppression, apply pmap refmod batching patch, and implement five trace blind-spot fixes + interactive handtrace.
