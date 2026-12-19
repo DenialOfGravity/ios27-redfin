@@ -319,6 +319,28 @@ sysctl_sweet_edge_p_buckets SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_kern, OID_AUTO, sweet_edge_p_buckets, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_edge_p_buckets, "I",
     "KRN-07: sched buckets that prefer the P cluster (0..0x3f: bit 0 FIXPRI, 1 FG, 2 IN, 3 DF, 4 UT, 5 BG)");
+extern int sweet_edge_p_pin;
+static int
+sysctl_sweet_edge_p_pin SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int v = __atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED);
+	int err = sysctl_handle_int(oidp, &v, 0, req);
+	if (err || req->newptr == USER_ADDR_NULL) {
+		return err;
+	}
+	if (proc_suser(req->p) != 0) {
+		return EPERM;
+	}
+	if ((v & ~0x3) != 0) {
+		return EINVAL;
+	}
+	__atomic_store_n(&sweet_edge_p_pin, v, __ATOMIC_RELAXED);
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_edge_p_pin, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_edge_p_pin, "I",
+    "GPU-22: 1=guard P->E dst_load==0 spill (respect idle P & edge weight), 2=pin UI compositor threads to P");
 static int
 sysctl_sweet_edge_psets SYSCTL_HANDLER_ARGS
 {

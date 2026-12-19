@@ -208,13 +208,13 @@ sf_hook(void)
 			if (sf_rewrites(mode, top, target)) {
 				v = (mode & 8) ? CAFrameRateRangeDefault : CAFrameRateRangeMake(r.minimum, target, target);
 			} else if ((mode & 2) && (sf_target_fixed || target > 60.0f) &&
-			    r.maximum >= 60.0f && r.preferred >= 20.0f && r.preferred < target) {
+			    r.maximum >= 60.0f && r.preferred >= 15.0f && r.preferred < target) {
 				/*
-				 * GPU-18: UIKit.inProcessAnimationManager sets {min=20, max=120, preferred=30}
-				 * for adaptive scroll/spring deceleration. On non-ProMotion D421AP at 90 Hz,
-				 * QuartzCore honors preferred=30 (frameInterval=3, 33.4 ms) instead of 90 Hz.
-				 * Intentional low-rate timers like SBHClockApplicationIconImageView ({10,120,10})
-				 * stay below 20 Hz and remain untouched.
+				 * GPU-18 / GPU-22: UIKit.inProcessAnimationManager sets {min=20, max=120, preferred=30}
+				 * for scroll/spring deceleration, and SBUIPreciseClockTimer sets {15, 120, 15} on Lock/NC.
+				 * On non-ProMotion D421AP at 90 Hz, QuartzCore honors preferred=30 (3v, 33.4 ms) or
+				 * preferred=15 (6v, 66.8 ms). Intentional low-rate idle timers like
+				 * SBHClockApplicationIconImageView ({10, 120, 10}) stay below 15 Hz and remain untouched.
 				 */
 				v = (mode & 8) ? CAFrameRateRangeDefault : CAFrameRateRangeMake(r.minimum, target, target);
 			}

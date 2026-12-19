@@ -1170,23 +1170,32 @@ bool sideEffects(const Program& program, const Draw& d) {
     return d.visibilityMode != 0 || d.stencil.enabled || d.depth.write || d.indirect != nullptr;
 }
 
-// the attachments a draw writes opaquely: all it writes when every one has blending off and the full mask and the
-// fragment stage neither discards nor writes a sample mask nor reads its target (0: not an opaque writer)
+// the attachments a draw writes opaquely: each written attachment that has blending off, full RGBA write mask,
+// and is not read back via framebuffer fetch (0: no attachment written opaquely). Multi-attachment passes keep
+// per-attachment opacity so an opaque write to memoryless color1 still culls/elides earlier color1 clears even
+// when color0 is blended or fetched.
 uint32_t opaqueWrites(const Program& program, const RenderPass& pass) {
     const uint32_t w = render::drawnAttachments(program, pass);
-    if (w == 0 || program.samples > 1 || program.fs.hasKill || program.fs.writesSmask || program.fs.fbRead ||
+    if (w == 0 || program.samples > 1 || program.fs.hasKill || program.fs.writesSmask ||
         program.fs.sampleMaskRegid != a6xx::kRegidNone) {
         return 0;
     }
+    uint32_t out = w;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-        if (!((w >> i) & 1)) continue;
+        if (!((out >> i) & 1)) continue;
         const ColorBlend& cb = i == 0 ? program.blend : program.moreBlend[i - 1];
-        if (cb.enabled || (cb.writeMask & 0xf) != 0xf) return 0;
+        if (cb.enabled || (cb.writeMask & 0xf) != 0xf) out &= ~(1u << i);
     }
+    uint32_t fbReads = 0;
     for (uint32_t i = 0; i < kMaxTextureSlots && i < program.fs.k.numTextureSlots; i++) {
-        if (program.fs.k.textures[i].fbTarget != 0) return 0;
+        const uint32_t fb = program.fs.k.textures[i].fbTarget;
+        if (fb != 0) {
+            if (fb - 1u < kMaxColorOutputs) fbReads |= (1u << (fb - 1u));
+            else return 0;
+        }
     }
-    return w;
+    if (program.fs.fbRead && fbReads == 0) return 0;
+    return out & ~fbReads;
 }
 
 // a pass that may cull: sysmem decided by the caller, no depth or stencil, colour 0 of one sample
@@ -1272,7 +1281,7 @@ PassCullNote cullNote(const Program& program, const RenderPass& pass, const Draw
     const bool fx = sideEffects(program, d);
     n.victim = areaOk && !fx && n.writes != 0 && program.samples == 1;
     if (geo && rect && areaOk && !fx && d.cullMode == 0) {
-        const uint32_t over = opaqueWrites(program, pass);
+        const uint32_t over = opaqueWrites(program, pass) & ~uint32_t(n.reads | n.readsFull);
         if (over != 0) {
             // the pixels whose centres lie inside the rectangle for certain: rounded inward, within the area
             // (and within the viewport rounded inward: drawArea's is rounded outward, and the rectangle is clipped at the
