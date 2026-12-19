@@ -10861,3 +10861,150 @@ TEST(gpu16_gmem_cull_deadfill_cleardce_and_ml_isolation) {
         }
     }
 }
+
+// (GPU-19) Non-16-aligned UBWC GMEM clear/load guards (1125x2436, 2436 % 16 == 4) and HM_GMEM_ISOLATE_ML=2 with HM_MEMLESS=0.
+TEST(gpu19_ubwc_gmem_non16_alignment_and_isolate_ml_without_memless) {
+    struct EnvGuard {
+        const char* keys[7] = {"HM_CULL", "HM_DEADFILL", "HM_CLEAR_DCE", "HM_MEMLESS", "HM_GMEM_UBWC", "HM_GMEM_CULL", "HM_GMEM_ISOLATE_ML"};
+        std::string prev[7];
+        bool had[7] = {};
+        EnvGuard() {
+            for (int i = 0; i < 7; i++) {
+                if (const char* e = getenv(keys[i]); e != nullptr) { had[i] = true; prev[i] = e; }
+            }
+        }
+        ~EnvGuard() {
+            for (int i = 0; i < 7; i++) {
+                if (had[i]) setenv(keys[i], prev[i].c_str(), 1);
+                else unsetenv(keys[i]);
+            }
+            render::reloadDrawEnvForTesting();
+            render::reloadMemlessForTesting();
+        }
+    } guard;
+
+    auto setEnv = [](const char* cull, const char* df, const char* dce, const char* ml, const char* ubwc, const char* gmemCull, const char* isoMl) {
+        setenv("HM_CULL", cull, 1);
+        setenv("HM_DEADFILL", df, 1);
+        setenv("HM_CLEAR_DCE", dce, 1);
+        setenv("HM_MEMLESS", ml, 1);
+        setenv("HM_GMEM_UBWC", ubwc, 1);
+        setenv("HM_GMEM_CULL", gmemCull, 1);
+        setenv("HM_GMEM_ISOLATE_ML", isoMl, 1);
+        render::reloadDrawEnvForTesting();
+        render::reloadMemlessForTesting();
+    };
+
+    // 1. c0GmemClear (HM_CLEAR_DCE=2 + HM_GMEM_CULL=1) and inside (LoadAction::kDontCare) must use 16-row alignment on UBWC.
+    for (int testIdx = 0; testIdx < 3; testIdx++) {
+        const bool isUbwc = (testIdx != 2);
+        const uint32_t H = (testIdx == 1) ? 2432u : 2436u;
+        const bool expectAligned = (testIdx != 0);
+
+        setEnv("3", "0", "2", "1", isUbwc ? "1" : "0", "1", "0");
+        CullRig c;
+        auto c0 = isUbwc ? ubwcTarget(c.r, 1125, H, PixelFormat::kBGRA8Unorm)
+                         : target(c.r, 1125, H, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+        if (c0 == nullptr) return;
+        const Program cover = CullRig::lph();
+        c.pass.color0 = c0.get();
+        c.pass.store = StoreAction::kStore;
+        c.o.gmem = true;
+        c.o.gmemBinning = true;
+
+        // 1a. LoadAction::kClear overwritten by full opaque cover (tests c0GmemClear)
+        {
+            c.pass.load = LoadAction::kClear;
+            auto cb = c.r.queue->commandBuffer();
+            cb->setGmemBinning(true);
+            const uint32_t tc0 = c.r.fake->stats().tileClears;
+            const uint32_t tl0 = c.r.fake->stats().tileLoads;
+            CHECK(cb->draw(cover, c.pass, wholeDraw(6, 1125, H), c.rect(-1, -1, 1, 1, 0xff00ff00u), Bindings{}, c.o));
+            cb->encoderEnd();
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            CHECK_EQ(c.r.fake->stats().faults, 0u);
+            CHECK_EQ(cb->counts().gmemPasses, 1u);
+            if (expectAligned) {
+                CHECK_EQ(cb->counts().clearsNoped, 1u);
+                CHECK_EQ(c.r.fake->stats().tileClears - tc0, 0u);
+                CHECK_EQ(c.r.fake->stats().tileLoads - tl0, 0u);
+            } else {
+                CHECK_EQ(cb->counts().clearsNoped, 0u);
+                CHECK(c.r.fake->stats().tileClears - tc0 >= 1u);
+            }
+        }
+
+        // 1b. LoadAction::kDontCare full-height pass (tests inside)
+        {
+            c.pass.load = LoadAction::kDontCare;
+            auto cb = c.r.queue->commandBuffer();
+            cb->setGmemBinning(true);
+            const uint32_t tl0 = c.r.fake->stats().tileLoads;
+            CHECK(cb->draw(flatProgram(), c.pass, wholeDraw(3, 1125, H), Bindings{}, Bindings{}, c.o));
+            cb->encoderEnd();
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            CHECK_EQ(c.r.fake->stats().faults, 0u);
+            CHECK_EQ(cb->counts().gmemPasses, 1u);
+            if (expectAligned) {
+                CHECK_EQ(c.r.fake->stats().tileLoads - tl0, 0u);
+            } else {
+                CHECK(c.r.fake->stats().tileLoads - tl0 >= 1u);
+            }
+        }
+    }
+
+    // 2. HM_GMEM_ISOLATE_ML=2 with HM_MEMLESS=0 must match HM_GMEM_ISOLATE_ML=0 (never set goesOn=true to force store on memoryless color1).
+    {
+        const Program flat = flatProgram();
+        const Program mrt1{kernels::tri_flat_vs_air, kernels::tri_mrt1_fs_air, Linkage{}, "gpu19_mrt1"};
+        Program fb1{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "gpu19_fb1"};
+        for (uint32_t i = 0; i < fb1.fs.k.numTextureSlots; i++) {
+            if (fb1.fs.k.textures[i].fbTarget != 0) fb1.fs.k.textures[i].fbTarget = 2;
+        }
+        uint32_t passes[2] = {}, tiles[2] = {};
+        for (int idx = 0; idx < 2; idx++) {
+            setEnv("0", "0", "0", "0", "1", "0", idx == 0 ? "0" : "2");
+            Rig r;
+            auto c0 = ubwcTarget(r, 1125, 2436, PixelFormat::kBGRA8Unorm);
+            auto c1 = target(r, 1125, 2436, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kRGBA16Float);
+            if (c0 == nullptr || c1 == nullptr) return;
+            c1->setMemoryless(true);
+            RenderPass p{};
+            p.color0 = c0.get();
+            p.load = LoadAction::kLoad;
+            p.store = StoreAction::kStore;
+            p.more[0].texture = c1.get();
+            p.more[0].load = LoadAction::kDontCare;
+            p.more[0].store = StoreAction::kDontCare;
+            render::Options o;
+            o.gmem = true;
+            o.gmemBinning = true;
+            for (int frame = 0; frame < 2; frame++) {
+                auto cb = r.queue->commandBuffer();
+                cb->setGmemMaxTiles(24);
+                cb->setGmemBinning(true);
+                CHECK(cb->draw(flat, p, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}, o));
+                Draw mlDraw = wholeDraw(3, 1125, 2436);
+                mlDraw.scissor = Scissor{64, 64, 192, 192};
+                CHECK(cb->draw(mrt1, p, mlDraw, Bindings{}, Bindings{}, o));
+                CHECK(cb->draw(fb1, p, mlDraw, Bindings{}, Bindings{}, o));
+                CHECK(cb->draw(flat, p, wholeDraw(3, 1125, 2436), Bindings{}, Bindings{}, o));
+                cb->encoderEnd();
+                cb->commit();
+                cb->waitUntilCompleted();
+                CHECK(cb->status() == CommandBuffer::kCompleted);
+                CHECK_EQ(r.fake->stats().faults, 0u);
+                if (frame == 1) {
+                    passes[idx] = cb->counts().gmemPasses;
+                    tiles[idx] = cb->counts().tiles;
+                }
+            }
+        }
+        CHECK_EQ(passes[1], passes[0]);
+        CHECK_EQ(tiles[1], tiles[0]);
+    }
+}

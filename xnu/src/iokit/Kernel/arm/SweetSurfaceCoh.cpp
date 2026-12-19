@@ -77,6 +77,7 @@ sweet_surface_coh_after(const uint32_t *ids, const uint64_t *pas, const uint8_t 
 	if (fence == 0 || fence == 0xffffffffu) {
 		return;
 	}
+	uint32_t ring = (fence >> 31) & 1u;
 	for (uint32_t i = 0; i < n; i++) {
 		if (!writes[i]) {
 			continue;
@@ -86,10 +87,11 @@ sweet_surface_coh_after(const uint32_t *ids, const uint64_t *pas, const uint8_t 
 			continue;
 		}
 		if (s->pa0 == pas[i]) {
-			/* one ring: the newest fence covers every older job */
-			uint32_t old = __atomic_load_n(&s->cohWriteFence, __ATOMIC_RELAXED);
-			while ((old == 0 || (int32_t)(fence - old) > 0) &&
-			    !__atomic_compare_exchange_n(&s->cohWriteFence, &old, fence, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+			/* GPU-19: per-ring newest fence (31-bit seq in bits 0..30, ring tag in bit 31) */
+			volatile uint32_t *slot = &s->cohWriteFence[ring];
+			uint32_t old = __atomic_load_n(slot, __ATOMIC_RELAXED);
+			while ((old == 0 || (int32_t)((fence - old) << 1) > 0) &&
+			    !__atomic_compare_exchange_n(slot, &old, fence, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
 			}
 			/* GPU-16: bump IOSurface seed (+0xc) on GPU writes, matching Apple IOGPU/AGX and SweetM2Scaler
 			 * so cross-process consumers (backboardd HM_XR_REUSE, HM_YCBCR, CoreAnimation) see fresh pixels */
@@ -128,18 +130,25 @@ coh_note(SweetSurface *s, uint32_t us, uint32_t how)
 void
 sweet_surface_coh_lock(SweetSurface *s, uint32_t options)
 {
-	uint32_t f = __atomic_load_n(&s->cohWriteFence, __ATOMIC_ACQUIRE);
-	if (f == 0) {
+	uint32_t f[2] = {
+		__atomic_load_n(&s->cohWriteFence[0], __ATOMIC_ACQUIRE),
+		__atomic_load_n(&s->cohWriteFence[1], __ATOMIC_ACQUIRE),
+	};
+	if (f[0] == 0 && f[1] == 0) {
 		return;
 	}
-	if (!sweet_gpu_fence_done(f)) {
+	/* GPU-19: two-pass check-before-clear so an early return on a busy Ring 1 fence never drops Ring 0 (or vice versa) */
+	for (uint32_t r = 0; r < 2; r++) {
+		if (f[r] == 0 || sweet_gpu_fence_done(f[r])) {
+			continue;
+		}
 		if (sweet_surf_coh_get() != 2 || (options & kSweetLockAvoidSync) != 0) {
 			__atomic_fetch_add(&coh_st.lockBusy, 1, __ATOMIC_RELAXED);
 			coh_note(s, 0, (options & 1) ? 'r' : 'w');
-			return;         /* the job is still running: no wait, the invalidate stays for a lock after it */
+			return;         /* the job is still running: no wait, the invalidates stay for a lock after it */
 		}
 		uint64_t t0 = mach_absolute_time(), ns = 0;
-		bool late = sweet_gpu_wait_fence_ns(f, 1000000000ULL) != 0;
+		bool late = sweet_gpu_wait_fence_ns(f[r], 1000000000ULL) != 0;
 		absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
 		__atomic_fetch_add(&coh_st.lockWaits, 1, __ATOMIC_RELAXED);
 		__atomic_fetch_add(&coh_st.lockWaitNs, ns, __ATOMIC_RELAXED);
@@ -149,7 +158,12 @@ sweet_surface_coh_lock(SweetSurface *s, uint32_t options)
 		coh_note(s, (uint32_t)(ns / 1000), 'W');
 	}
 	/* cleared before the invalidate (unless a newer job that writes it was queued meanwhile: its fence stays) */
-	(void)__atomic_compare_exchange_n(&s->cohWriteFence, &f, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+	for (uint32_t r = 0; r < 2; r++) {
+		if (f[r] != 0) {
+			uint32_t exp = f[r];
+			(void)__atomic_compare_exchange_n(&s->cohWriteFence[r], &exp, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+		}
+	}
 	coh_flush(s, &coh_st.invals, &coh_st.invalBytes);
 }
 
