@@ -53,3 +53,4 @@ Bring live cellular mobile data (`pdp_ip0`) online end-to-end on iOS 27.3 (`D421
 - **Cross-ref:** `sweet_efs.c` (**M38**), `sweet_abp.c` (**M43**), and `sweet_pdp.c` minors are tracked in `KRN-11`; coordinate if `TEL-03` edits `sweet_pdp.c` or `sweet_abp.c`.
 
 ## Result log
+- 2026-12-19 01:59 TEL-03/gemini [r27-146 (276152D0)]: Read learnings cellular L1-L8, ios16/cellular L1-L5, ios16/sim-pin L1, userland L15-L17. Phone on r27-146 (276152D0) with P1 SIM active and PIN1-locked (state=2, pin1=1). Checking CommCenter oslog/prefs and requesting owner SIM PIN unlock to capture live DataServiceController/WDS/DSD/bbreset trace.
