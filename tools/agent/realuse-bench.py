@@ -215,27 +215,51 @@ def gen_cc_drag(dur_s=10.0):
     return rows
 
 
+def is_cc(ui):
+    return any(k in ui for k in ('Control Center', 'Connectivity', 'Screen Mirroring', 'Orientation Lock', 'Focus'))
+
+
 def ui_summary(ui):
     lines = [l.strip() for l in ui.splitlines() if l.strip()]
     head = lines[0] if lines else 'empty'
     flags = []
     if 'val="Active"' in ui:
         flags.append('SWITCHER')
-    if 'Page 1 of' in ui:
+    if is_cc(ui):
+        flags.append('CC')
+    elif 'Search" val="Page 1 of' in ui:
         flags.append('PAGE1')
-    elif 'Page 2 of' in ui:
+    elif 'Search" val="Page 2 of' in ui:
         flags.append('PAGE2')
     if 'Apple Account' in ui:
         flags.append('SETTINGS_TOP')
     if 'Sounds & Haptics' in ui:
         flags.append('SETTINGS_BOT')
-    if 'Control Center' in ui or 'Connectivity' in ui or 'Screen Mirroring' in ui:
-        flags.append('CC')
     return f"{head} [{' '.join(flags) or 'OTHER'}]"
 
 
 def is_home_page1(ui):
-    return ('com.apple.springboard' in ui and 'Page 1 of' in ui and 'val="Active"' not in ui)
+    return (
+        'com.apple.springboard' in ui
+        and 'Search" val="Page 1 of' in ui
+        and '"Settings"' in ui
+        and 'val="Active"' not in ui
+        and not is_cc(ui)
+    )
+
+
+def open_cc():
+    go_home()
+    for _ in range(3):
+        pa('swipe', '1000', '8', '1000', '1250', '280')
+        time.sleep(1.0)
+        ui = pa('ui')
+        if is_cc(ui):
+            return ui
+    ui = pa('ui')
+    if not is_cc(ui):
+        raise RuntimeError(f'open_cc failed to open Control Center: {ui_summary(ui)}')
+    return ui
 
 
 def go_home(strict=True):
@@ -243,28 +267,27 @@ def go_home(strict=True):
         ui = pa('ui')
         if is_home_page1(ui):
             return ui
+        if is_cc(ui):
+            pa('swipe', '540', '2330', '540', '1200', '160')
+            time.sleep(1.0)
+            continue
         if 'val="Active"' in ui:
             # App Switcher: swipe up from bottom edge to dismiss switcher to Home
             pa('swipe', '540', '2320', '540', '900', '200')
             time.sleep(1.2)
             continue
-        if 'com.apple.springboard' in ui and 'Page 2 of' in ui:
+        if 'com.apple.springboard' in ui and 'Search" val="Page 2 of' in ui:
             pa('swipe', '180', '1200', '900', '1200', '220')
             time.sleep(1.0)
             continue
-        if 'com.apple.springboard' in ui and 'Page 1 of' not in ui:
-            # Could be Today View, Control Center, Notification Center, or Spotlight
-            if 'Control Center' in ui or 'Screen Mirroring' in ui or 'Connectivity' in ui:
-                pa('swipe', '540', '2330', '540', '1200', '160')
+        if 'com.apple.springboard' in ui and 'Search" val="Page 1 of' not in ui:
+            # Today View, Notification Center, or Spotlight
+            pa('swipe', '900', '1200', '180', '1200', '220')
+            time.sleep(0.9)
+            ui2 = pa('ui')
+            if not is_home_page1(ui2):
+                pa('swipe', '540', '2320', '540', '900', '200')
                 time.sleep(1.0)
-            else:
-                # Swipe left to leave Today View, then Home swipe
-                pa('swipe', '900', '1200', '180', '1200', '220')
-                time.sleep(0.9)
-                ui2 = pa('ui')
-                if not is_home_page1(ui2):
-                    pa('swipe', '540', '2320', '540', '900', '200')
-                    time.sleep(1.0)
             continue
         # Open app or lock screen -> Home swipe up
         pa('swipe', '540', '2320', '540', '900', '200')
@@ -412,7 +435,7 @@ def main():
             'settings-top': write_tsv(os.path.join(out_dir, 'settings-top.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
             'settings-bottom': write_tsv(os.path.join(out_dir, 'settings-bottom.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
             'switcher': write_tsv(os.path.join(out_dir, 'switcher.tsv'), gen_switcher_drag(a.dur)),
-            'cc': write_tsv(os.path.join(out_dir, 'cc.tsv'), gen_cc_drag(a.dur)),
+            'cc': write_tsv(os.path.join(out_dir, 'cc.tsv'), gen_sine_drag(540, 540, 1500, 900, 1.6, a.dur)),
         }
 
         tsv_log = os.path.join(PF, 'logs', 'realuse-bench.tsv')
@@ -440,8 +463,11 @@ def main():
                         in_settings = True
                     scroll_settings_bottom()
                     ui = pa('ui')
-                elif c in ('switcher', 'cc'):
+                elif c == 'switcher':
                     ui = go_home()
+                    in_settings = False
+                elif c == 'cc':
+                    ui = open_cc()
                     in_settings = False
                 print(f"# start {c}: {ui_summary(ui)}", flush=True)
                 s, done = run_replay_case(c, tsvs[c], out_dir)
