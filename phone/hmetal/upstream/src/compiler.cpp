@@ -665,6 +665,8 @@ namespace comp {
 // blocks. Eligibility + cache-key salt ("fbsink1") are shared here: requires bitcode < 64 KB (skipping
 // unspecialized 93 KB A2Xghfc/A3Xghfc uber shaders so they keep hitting cache-seed), containing
 // "discard_fragment" and not "glass_background" (no fbRead).
+// Note (GPU-21): scanning raw LLVM bitcode bytes can miss packed/abbreviated symbol strings, but both
+// compile and cache-key lookup share this helper so keys stay consistent without invalidating format-8 seeds.
 bool fbReadSinkEligible(const void* bitcode, size_t size) {
     if (!envOn("HM_FBREAD_SINK", true) || bitcode == nullptr || size < 16 || size >= 65536) return false;
     const auto* p = static_cast<const char*>(bitcode);

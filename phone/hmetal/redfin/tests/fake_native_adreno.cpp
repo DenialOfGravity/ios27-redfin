@@ -196,14 +196,14 @@ IOReturn method(Service& s, uint32_t m, const void* in, size_t inSize, void* out
         b->second.iova = rq->iova;
         rp->iova = rq->iova;
         s.counts.maps++;
-        if (gKcoh && cap >= 16 && b->second.imported) {
+        if (gKcoh && cap >= sizeof(NativeAdrenoAbiBoMapReply2) && b->second.imported) {
             // (xnu 1314) NativeAdrenoAbiBoMapReply2: an import at byte 0 of a surface is kernel-coherent
             for (const auto& [id, sf] : gSurfaces) {
                 if (sf->s.base != b->second.importAddress) continue;
                 b->second.kcohSurface = id;
-                const uint32_t w[2] = {id, 1u};
-                memcpy(static_cast<uint8_t*>(out) + 8, w, 8);
-                *outSize = 16;
+                NativeAdrenoAbiBoMapReply2 r2{rp->iova, id, NativeAdrenoAbiMapKernelCoherent};
+                memcpy(out, &r2, sizeof(r2));
+                *outSize = sizeof(r2);
             }
         }
         return kIOReturnSuccess;
@@ -232,7 +232,7 @@ IOReturn method(Service& s, uint32_t m, const void* in, size_t inSize, void* out
     case NativeAdrenoMethodSubmit: {
         // (xnu 1258/1314, with setKernelCoherent) bit 1 the BO list after the struct, bit 2 the kernel's cache maintenance
         const bool listed = gKcoh && in != nullptr && inSize > sizeof(NativeAdrenoAbiSubmit) &&
-                            (static_cast<const NativeAdrenoAbiSubmit*>(in)->reserved & 2u);
+                            (static_cast<const NativeAdrenoAbiSubmit*>(in)->flags & NativeAdrenoAbiSubmitBoListFlag);
         if (!listed) {
             IN(NativeAdrenoAbiSubmit);
             (void)rq;
@@ -242,8 +242,9 @@ IOReturn method(Service& s, uint32_t m, const void* in, size_t inSize, void* out
         if (listed) {
             const auto* l = reinterpret_cast<const NativeAdrenoAbiSubmitBoList*>(rq + 1);
             const auto* lb = reinterpret_cast<const NativeAdrenoAbiSubmitBo*>(l + 1);
-            if (inSize != sizeof(*rq) + sizeof(*l) + l->count * sizeof(*lb) || (rq->reserved & 4u) == 0) return kIOReturnBadArgument;
-            lflags = rq->reserved & 6u;
+            if (inSize != sizeof(*rq) + sizeof(*l) + l->count * sizeof(*lb) ||
+                (rq->flags & NativeAdrenoAbiSubmitKernelCoherent) == 0) return kIOReturnBadArgument;
+            lflags = rq->flags & (NativeAdrenoAbiSubmitBoListFlag | NativeAdrenoAbiSubmitKernelCoherent);
             s.counts.kcohSubmits++;
             for (uint32_t i = 0; i < l->count; i++) {
                 auto b = s.bos.find(lb[i].handle);
