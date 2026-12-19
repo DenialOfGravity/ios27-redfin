@@ -9,7 +9,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [GPU-18](GPU-18.md) | Cut backboardd per-frame CPU cost (CA composition + HakiosMetal encode/PM4 recording) so frames reach the GPU inside the 11.1 ms budget | unassigned | tier 1 of 4 | 5/5 (the largest stage of a hitching frame on iOS 27.3 after KRN-07: what a smoother UI now waits on) / 4/5 | heavy (`pa27 trace`, `tsample` on backboardd, HakiosMetal `HM_TRACE` / `HM_PERF` runs, `transition-bench.py` A/B, hm cache recompiles) | no | nothing |
 
-## todo (9)
+## todo (10)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -22,6 +22,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-21](GPU-21.md) | HakiosMetal/Mesa ABI hygiene, Turnip clock fix (M23), patch cleanup, and host test gaps | unassigned | tier 3 of 4 | 3/5 (closes the confirmed Mesa 25.0.7 Turnip `timeline_cond` clock bug before Vulkan is ever enabled, addresses `NativeAdrenoABI.h` drift and `ir3-ra-compress-retry.patch` type assumptions, cleans stale Darwin patch/comment debt, and closes host test gaps with no phone contention) / 2/5 | none (host-only builds and unit tests; no kernel boot or deploy required) | no | nothing (`GPU-19` touches `native_adreno_transport.cpp` and `render_test.cpp`; coordinate or rebase after `GPU-19` merges) |
 | [KRN-09](KRN-09.md) | Fix fbcon_probe DT bounds (M11), sweet_emulate fault mapping (M14), and remaining minor kernel hygiene/races | unassigned | tier 3 of 4 | 3/5 (closes DT bounds/div-by-zero checks in early `fbcon_probe()`, corrects `SIGILL` vs `EXC_BAD_ACCESS` fault reporting in `sweet_emulate.c`, and cleans up the remaining minor kernel races and misleading panic text) / 2/5 | light (1 `pa27 cycle` RAM boot, sysctl bounds/smoke checks, early fbcon/console sanity check, short uptime watch) | no | nothing (`DSP-08` modifies `SweetFramebuffer.cpp` near `fFcSmoothNs`; defer that one item until `DSP-08` merges) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
+| [KRN-10](KRN-10.md) | Harden kernel TCP/UDP servers (H10), fix replay stack OOB (H11), and harden poke/files/usb/pmem/vmmu | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (60)
 
