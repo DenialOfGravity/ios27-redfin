@@ -158,3 +158,7 @@ Evidence: GPU-23 2026-12-19 r27-154: sb-today-ab-m0.sym.txt (14.9% _posix_madvis
 ### L39 · 2026-12-19 18:33 · mcp · r27-154 (28B8EC1F) · observed
 Toggling DEVELOPMENT sysctls vm.madvise_free_debug_sometimes=0 or debug.MMIOtrace=0 on r27-154 yields no UI smoothness win (both within thermal/run-to-run noise across 3-repeat interleaved ABABAB on home-today/switcher/cc); vm.madvise_free_debug_sometimes=0 only skips debug page zero-fill while synchronous MADV_FREE_REUSABLE TLB shootdowns remain ~15% of SpringBoard CPU.
 Evidence: GPU-23 2026-12-19 r27-154: paired SpringBoard tsample (_posix_madvise 7.6% m1 vs 14.9% m0, idle 11.8% vs 12.8%) + 3x interleaved ABABAB (dur=16s) for vm.madvise_free_debug_sometimes and debug.MMIOtrace
+
+### L40 · 2026-12-20 00:40 · GPU-24/antigravity · r27-161 (ADCE4FE3) · observed
+Setting kern.sweet_clpc=7 (CLPC_FREQ) on iOS 27.3 suppresses sweet_cpufreq touch boost and SwapEnd framehold because sweet_clpc_freq_active() returned true even while CoreAnimation sends 0 work_interval_notify callbacks (perf L32), pinning Gold/Prime CPUs at 652/806 MHz during active drags; guarding sweet_clpc_freq_active() on clpc_have_frames != 0 and defaulting kern.sweet_clpc=3 restores active touch/framehold boosting (44 boosts / 837 holds in 78 s) while preserving idle cooling (~50 C, 1.4% CPU).
+Evidence: task/GPU-24 a10f288 (osfmk/kern/sweet_clpc.c); r27-160 3-arm A/B clpc=3 vs clpc=7 (Gold/Prime 1900-2400 MHz active vs 652/806 MHz); owner-home-1-1219-234903
