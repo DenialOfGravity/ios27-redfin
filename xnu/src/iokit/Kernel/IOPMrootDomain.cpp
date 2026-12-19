@@ -234,6 +234,13 @@ enum {
 };
 
 extern "C" {
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+extern volatile int sweet_display_off;
+int sweet_syssleep_mode_get(void);
+bool sweet_keys_consume_rd_wake(void);
+void sweet_ipcc_syssleep_post_wake(void);
+static volatile uint64_t sweet_syssleep_demand_dl;
+#endif
 IOReturn OSKextSystemSleepOrWake( UInt32 );
 }
 extern "C" ppnum_t      pmap_find_phys(pmap_t pmap, addr64_t va);
@@ -3218,6 +3225,13 @@ IOPMrootDomain::powerChangeDone( unsigned long previousPowerState )
 
 		// The CPU(s) are off at this point,
 		// Code will resume execution here upon wake.
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		sweet_syssleep_demand_dl = 0;
+		sweet_ipcc_syssleep_post_wake();
+		if (sweet_keys_consume_rd_wake()) {
+			reportUserInput();
+		}
+#endif
 
 		clock_get_uptime(&gIOLastWakeAbsTime);
 		IOLog("gIOLastWakeAbsTime: %lld\n", gIOLastWakeAbsTime);
@@ -3897,7 +3911,7 @@ IOPMrootDomain::systemDidNotSleep( void )
 
 	if (idleSleepEnabled) {
 		if (!wrangler) {
-#if defined(XNU_TARGET_OS_OSX) && !DISPLAY_WRANGLER_PRESENT
+#if defined(XNU_TARGET_OS_OSX) && !DISPLAY_WRANGLER_PRESENT && !defined(ARM64_BOARD_CONFIG_SWEET)
 			startIdleSleepTimer(kIdleSleepRetryInterval);
 #else
 			startIdleSleepTimer(idleMilliSeconds);
@@ -7813,6 +7827,12 @@ IOPMrootDomain::checkSystemSleepAllowed( IOOptionBits options,
 			err = kPMConfigPreventSystemSleep;
 			break;
 		}
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		if (sweet_syssleep_mode_get() == 0) {
+			err = kPMConfigPreventSystemSleep;
+			break;
+		}
+#endif
 
 		if (userDisabledAllSleep) {
 			err = kPMUserDisabledAllSleep; // 1. user-space sleep kill switch
@@ -7831,6 +7851,20 @@ IOPMrootDomain::checkSystemSleepAllowed( IOOptionBits options,
 		// Conditions above pegs the system at full wake.
 		// Conditions below prevent system sleep but does not prevent
 		// dark wake, and must be called from gated context.
+
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		/*
+		 * PWR-14: never enter idle AP system sleep while the display is ON. Explicit
+		 * demand sleep via kern.sweet_syssleep_now=1 sets sweet_syssleep_demand_dl.
+		 */
+		if (!sweet_display_off) {
+			uint64_t ddl = sweet_syssleep_demand_dl;
+			if (ddl == 0 || mach_absolute_time() >= ddl) {
+				err = kPMChildPreventSystemSleep;
+				break;
+			}
+		}
+#endif
 
 #if !CONFIG_SLEEP
 		err = kPMConfigPreventSystemSleep;    // 3. config does not support sleep
@@ -9206,11 +9240,11 @@ IOPMrootDomain::evaluatePolicy( int stimulus, uint32_t arg )
 			flags.bit.idleSleepDisabled = true;
 			idleSleepEnabled = false;
 		}
-#if !defined(XNU_TARGET_OS_OSX)
+#if !defined(XNU_TARGET_OS_OSX) || defined(ARM64_BOARD_CONFIG_SWEET)
 		if (0x7fffffff == minutesToIdleSleep) {
 			minutesToIdleSleep = idleMilliSeconds / 1000;
 		}
-#endif /* !defined(XNU_TARGET_OS_OSX) */
+#endif /* !defined(XNU_TARGET_OS_OSX) || defined(ARM64_BOARD_CONFIG_SWEET) */
 
 		if (((minutesDelta != extraSleepDelay) ||
 		    (userActivityTime != userActivityTime_prev)) &&
@@ -9396,7 +9430,7 @@ IOPMrootDomain::evaluatePolicy( int stimulus, uint32_t arg )
 	if (flags.bit.idleSleepEnabled) {
 		DLOG("idle sleep timer enabled\n");
 		if (!wrangler) {
-#if defined(XNU_TARGET_OS_OSX) && !DISPLAY_WRANGLER_PRESENT
+#if defined(XNU_TARGET_OS_OSX) && !DISPLAY_WRANGLER_PRESENT && !defined(ARM64_BOARD_CONFIG_SWEET)
 			startIdleSleepTimer(getTimeToIdleSleep());
 #else
 			changePowerStateWithTagToPriv(getRUN_STATE(), kCPSReasonIdleSleepEnabled);
@@ -9429,7 +9463,7 @@ IOPMrootDomain::evaluatePolicy( int stimulus, uint32_t arg )
 					changePowerStateWithTagToPriv(getRUN_STATE(), kCPSReasonEvaluatePolicy);
 				}
 				if (idleSleepEnabled) {
-#if defined(XNU_TARGET_OS_OSX) && !DISPLAY_WRANGLER_PRESENT
+#if defined(XNU_TARGET_OS_OSX) && !DISPLAY_WRANGLER_PRESENT && !defined(ARM64_BOARD_CONFIG_SWEET)
 					if (!extraSleepDelay && !idleSleepTimerPending && !gNoIdleFlag) {
 						sleepASAP = true;
 					}
@@ -13523,4 +13557,58 @@ IOPMrootDomain::sleepWakeDebugSaveFile(const char *name, char *buf, int len)
 }
 
 #endif /* defined(__i386__) || defined(__x86_64__) */
+
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+extern "C" void sweet_pm_notify_syssleep_changed(void);
+extern "C" void
+sweet_pm_notify_syssleep_changed(void)
+{
+	IOPMrootDomain *rd = IOService::getPMRootDomain();
+	if (rd != NULL) {
+		rd->receivePowerNotification(kIOPMAllowSleep);
+	}
+}
+
+/*
+ * PWR-14: SweetFramebuffer notifies IOPMrootDomain on display power transitions so turning
+ * the screen ON exits DesiredPowerState=2 cleanly and turning it OFF allows idle sleep.
+ */
+extern "C" void sweet_pm_notify_display_changed(bool off);
+extern "C" void
+sweet_pm_notify_display_changed(bool off)
+{
+	IOPMrootDomain *rd = IOService::getPMRootDomain();
+	if (rd == NULL) {
+		return;
+	}
+	if (!off) {
+		rd->requestUserActive(rd, "SweetFramebuffer display on");
+	}
+	if (sweet_syssleep_mode_get() != 0) {
+		rd->receivePowerNotification(kIOPMAllowSleep);
+	}
+}
+
+extern "C" int sweet_pm_request_sleep(void);
+extern "C" int
+sweet_pm_request_sleep(void)
+{
+	if (sweet_syssleep_mode_get() == 0) {
+		return EPERM;
+	}
+	IOPMrootDomain *rd = IOService::getPMRootDomain();
+	if (rd == NULL) {
+		return ENXIO;
+	}
+	uint64_t grace = 0;
+	nanoseconds_to_absolutetime(60ULL * NSEC_PER_SEC, &grace);
+	sweet_syssleep_demand_dl = mach_absolute_time() + grace;
+	IOReturn ret = rd->sleepSystem();
+	if (ret != kIOReturnSuccess) {
+		sweet_syssleep_demand_dl = 0;
+	}
+	IOLog("SWEET SYSSLEEP: demand sleepSystem() -> 0x%x\n", ret);
+	return (ret == kIOReturnSuccess) ? 0 : EBUSY;
+}
+#endif /* ARM64_BOARD_CONFIG_SWEET */
 

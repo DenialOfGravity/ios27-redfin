@@ -199,6 +199,13 @@ sweet_spi_dispatch(uint32_t intid)
 	sweet_spi[intid].fn(sweet_spi[intid].arg);
 	return true;
 }
+
+vm_offset_t sweet_gic_gicd_base(void);
+vm_offset_t sweet_gic_gicd_base(void) { return gicd_base; }
+vm_offset_t sweet_gic_pe_base(void);
+vm_offset_t sweet_gic_pe_base(void) { return gicr_base ? find_gicr_pe_base() : 0; }
+void sweet_gicd_rwp_wait(void);
+void sweet_gicd_rwp_wait(void) { sweet_gicd_rwp(); }
 #endif /* SWEET */
 
 void

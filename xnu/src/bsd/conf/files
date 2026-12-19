@@ -124,7 +124,6 @@ bsd/dev/sweet_mem.c			standard
 bsd/dev/sweet_fb_sysctl.c		standard
 bsd/dev/sweet_sects.c			standard
 bsd/dev/sweet_keys.c			standard
-bsd/dev/sweet_krn04_stubs.c		standard
 bsd/dev/sweet_vfs_compat.c		standard
 bsd/dev/sweet_exec_inject.c		standard
 bsd/dev/sweet_charger.c			standard

@@ -46,6 +46,8 @@ osfmk/arm64/sweet_apfs_mach.c	standard
 osfmk/arm64/sweet_emulate.c	standard
 osfmk/arm64/sweet_prof.c	standard
 osfmk/arm64/sweet_stall.c	standard
+osfmk/arm64/sweet_power.c	standard
+osfmk/arm64/sweet_power_asm.s	optional nos_arm_asm
 osfmk/arm/caches.c		standard
 osfmk/arm64/caches_asm.s		optional nos_arm_asm
 osfmk/arm64/copyio.c	standard

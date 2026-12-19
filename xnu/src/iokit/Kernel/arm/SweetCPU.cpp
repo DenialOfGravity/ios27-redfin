@@ -29,6 +29,11 @@
 
 extern "C" void sweet_secondary_entry(void);
 extern "C" boolean_t sweet_cpu_signal_is_enabled(unsigned int cpu);
+extern "C" void sweet_idle_setup(void);
+extern "C" int32_t sweet_psci_affinity_info(uint64_t mpidr);
+extern "C" void sweet_syssleep_note_cpu_on_err(void);
+extern "C" void __attribute__((noreturn)) sweet_secondary_cpu_off(void);
+extern "C" void __attribute__((noreturn)) sweet_boot_cpu_sleep(void);
 
 class SweetCPU;
 static SweetCPU *sweet_cpus[MAX_CPUS];
@@ -167,6 +172,7 @@ SweetCPU::finishStartup(void)
 	IOService::publishResource(gIOAllCPUInitializedKey, kOSBooleanTrue);
 	ml_set_max_cpus(topology->max_cpu_id + 1);
 	IOLog("SWEET CPU: %u CPU(s) running\n", topology->num_cpus);
+	sweet_idle_setup();     /* PWR-01: PSCI power collapse setup (osfmk/arm64/sweet_power.c) */
 }
 
 void
@@ -224,19 +230,22 @@ SweetCPU::free(void)
 void
 SweetCPU::initCPU(bool boot)
 {
-	if (!boot) {
-		panic("SWEET CPU: cpu=%u resume is not implemented", getCPUNumber());
-	}
 	assert(cpu_number() == (int)getCPUNumber());
+
+	if (!boot && getCPUNumber() == (UInt32)ml_get_boot_cpu_number() && ml_is_quiescing()) {
+		IOCPURunPlatformActiveActions();
+	}
 
 	ml_broadcast_cpu_event(CPU_BOOTED, getCPUNumber());
 	if (getCPUNumber() != (UInt32)ml_get_boot_cpu_number()) {
-		/* Secondary startup runs with IRQs masked: queue the self-IPI and return; it clears
-		 * SIGPdisabled once this CPU unmasks IRQs (startSecondaries waits for that). */
+		/* Secondary startup/resume runs with IRQs masked: queue the self-IPI and return; it clears
+		 * SIGPdisabled once this CPU unmasks IRQs. */
 		signalCPU(this);
 	}
 	setCPUState(kIOCPUStateRunning);
-	__atomic_store_n(&initialized, 1, __ATOMIC_RELEASE);
+	if (boot) {
+		__atomic_store_n(&initialized, 1, __ATOMIC_RELEASE);
+	}
 }
 
 void
@@ -267,18 +276,34 @@ SweetCPU::startCPU(vm_offset_t start_paddr, vm_offset_t arg_paddr)
 {
 	const ml_topology_cpu_t *cpu = &ml_get_topology_info()->cpus[getCPUNumber()];
 	/* cpu_start() passes NULL,NULL: the reset vector finds the CPU data by MPIDR. */
-	if (start_paddr != 0 || arg_paddr != 0 || cpu->phys_id == 0 ||
-	    __atomic_load_n(&initialized, __ATOMIC_ACQUIRE) != 0) {
-		panic("SWEET CPU: cpu=%u unsupported restart", getCPUNumber());
+	if (start_paddr != 0 || arg_paddr != 0 || cpu->phys_id == 0) {
+		panic("SWEET CPU: cpu=%u unsupported startCPU args", getCPUNumber());
 	}
+	bool is_resume = (__atomic_load_n(&initialized, __ATOMIC_ACQUIRE) != 0);
 	vm_offset_t entry = ml_static_vtop((vm_offset_t)&sweet_secondary_entry);
+	if (!is_resume) {
+		IOLog("SWEET CPU: cpu=%u CPU_ON target=0x%x entry_pa=0x%llx context=%u\n",
+		    getCPUNumber(), cpu->phys_id, (uint64_t)entry, getCPUNumber());
+	} else {
+		/* Ensure prior PSCI CPU_OFF completed before issuing CPU_ON. */
+		for (int w = 0; w < 50 && sweet_psci_affinity_info(cpu->phys_id) != 1; w++) {
+			IODelay(1000);
+		}
+	}
 	__builtin_arm_dsb(DSB_SY);
 	int32_t rc = sweet_psci_cpu_on(cpu->phys_id, entry, getCPUNumber());
-	IOLog("SWEET CPU: cpu=%u PSCI CPU_ON mpidr=0x%x entry_pa=0x%llx rc=%d\n",
-	    getCPUNumber(), cpu->phys_id, (uint64_t)entry, rc);
+	for (int retry = 0; rc == -4 && retry < 20; retry++) { /* PSCI_ALREADY_ON */
+		IODelay(1000);
+		rc = sweet_psci_cpu_on(cpu->phys_id, entry, getCPUNumber());
+	}
+	if (!is_resume) {
+		IOLog("SWEET CPU: cpu=%u PSCI CPU_ON rc=%d\n", getCPUNumber(), rc);
+	}
 	/* cpu_start() ignores PE_cpu_start's result; do not carry on silently. */
 	if (rc != 0) {
-		panic("SWEET CPU: cpu=%u PSCI CPU_ON failed: %d", getCPUNumber(), rc);
+		sweet_syssleep_note_cpu_on_err();
+		panic("SWEET CPU: cpu=%u NOT alive: PSCI CPU_ON rc=%d (resume=%d)",
+		    getCPUNumber(), rc, is_resume ? 1 : 0);
 	}
 	return KERN_SUCCESS;
 }
@@ -286,13 +311,24 @@ SweetCPU::startCPU(vm_offset_t start_paddr, vm_offset_t arg_paddr)
 void
 SweetCPU::quiesceCPU(void)
 {
-	panic("SWEET CPU: CPU quiesce is not implemented");
+	UInt32 cpu_num = getCPUNumber();
+	if (cpu_num == (UInt32)ml_get_boot_cpu_number()) {
+		IOCPURunPlatformQuiesceActions();
+		ml_broadcast_cpu_event(CPU_DOWN, cpu_num);
+		sweet_boot_cpu_sleep();
+		/* NOTREACHED */
+	} else {
+		ml_broadcast_cpu_event(CPU_DOWN, cpu_num);
+		sweet_secondary_cpu_off();
+		/* NOTREACHED */
+	}
 }
 
 void
 SweetCPU::haltCPU(void)
 {
-	panic("SWEET CPU: CPU halt/suspend is not implemented");
+	setCPUState(kIOCPUStateStopped);
+	processor_exit(machProcessor);
 }
 
 const OSSymbol *
