@@ -5,32 +5,39 @@
 | State | doing |
 | Owner | DSP-19/gemini |
 | Branch | `task/DSP-19` (worktree `~/wt27/DSP-19`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 / 1/5 |
+| Phone use | light (one boot + brightness/ALS test) |
+| Owner needed | yes (visual check of brightness slider + Auto-Brightness) |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task DSP-19` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
+| Related | USR-03, SYS-01, DSP-02, ios16 SEN-01 |
+| Learnings | `display`, `ios16/display` |
+| Visual check | yes (owner visual check of OLED brightness ramp and slider) |
 | Kernel changes | commits on `task/DSP-19` in `xnu/src` |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+On iOS 27.3 (`24C69`, `D421AP`), manual brightness (Control Center / Settings slider) and Auto-Brightness did not change OLED brightness. Live `backboardd` oslog showed TCS3701 ALS samples (`52 lux`) reaching `CoreBrightness` (`kAABStateAutoBrightness`), but `CoreBrightness` (`_DisplayCreateWithCapabilitiesAndID` `0x230eb4ea0..0x230eb4ed8` -> `CBIORegistryParser::loadFixedFloat:withScaler:toDestination:` `0x230e72a20`, multiplying by `2^-16`) read `AppleARMBacklight`'s plain-integer `user-accessible-max-nits=500` and `digital-dimming-min-nits=2` as `0.007629` and `0.000031` nits, clamping both slider and Auto-Brightness to DBV 8 (masked by the `USR-03` bring-up floor `sweetblmin=512`).
 
 ## Goal
 
+Manual brightness slider and Auto-Brightness smoothly drive the Pixel 5 S6E3HC2 OLED panel across `2..500` nits (`DBV 0x4..0x3ff`) with `kern.sweet_bl_min=4` (`sweetblmin=512` retired).
+
 ## Steps
 
-1. 
+1. Publish `user-accessible-max-nits` (`500 << 16`) and `digital-dimming-min-nits` (`2 << 16`) as 16.16 fixed-point in `AppleARMBacklight::publishNits()` (`xnu/src/iokit/Kernel/arm/SweetFramebuffer.cpp`).
+2. Build `xnu`, RAM-boot `r27-149` without `sweetblmin=512` (`cmdlines/r27-149.cmdline`), and verify `CoreBrightness` `maxPanel=500 / minRestriction=2`, cold-boot ramp, and live ALS ramps (`poke m fake als`).
+3. Retire `sweetblmin=512` in `state/redfin.toml` and `devices/redfin/device.conf`, record the `display` learning, and merge `task/DSP-19` into `main`.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- `verified (driver)`: `AppleARMBacklight` publishes `user-accessible-max-nits = 32768000` and `digital-dimming-min-nits = 131072`; `kern.sweet_bl_min = 4`; `state/redfin.toml` zero drift.
+- `verified (userland)`: `backboardd` `CoreBrightness` logs `maxPanel=500.000000 minRestriction=2.000000` and ramps smoothly on `poke m fake als`.
+- `human-verified`: owner confirms manual slider, Auto-Brightness, and sleep/wake work cleanly on the Pixel 5.
 
 ## Stop and report if
+
+- `backboardd` crashes or digital dimming darkens the panel unexpectedly.
 
 ## Result log
 - 2026-12-19 03:11 DSP-19/gemini [r27-148 (5B97438C)]: starting: read learnings display L2, ios16/display L27 (plus ios-redfin SEN-01); verified CoreBrightness _DisplayCreateWithCapabilitiesAndID loads user-accessible-max-nits and digital-dimming-min-nits via CBIORegistryParser::loadFixedFloat (16.16 fixed-point), collapsing 500/2 to 0.007629/0.000031 nits; patched SweetFramebuffer.cpp on task/DSP-19 and started xnu build; next: RAM-boot r27-149 and test slider + Auto-Brightness with kern.sweet_bl_min=4
