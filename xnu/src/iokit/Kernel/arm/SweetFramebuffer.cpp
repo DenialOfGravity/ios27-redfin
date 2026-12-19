@@ -10159,7 +10159,7 @@ sweet_scan_thread(void *arg)
 				 * before sweet_virq_handler). Sleep directly to the latch window instead of
 				 * polling every 250 us across the whole frame (vsyncFired also wakes us at TE).
 				 */
-				uint64_t last = sweet_virq_last, per = fb->fVsyncAbs;
+				uint64_t last = sweet_virq_last, per = fb->vsyncPeriodAbs();
 				if (sweet_vsync_irq == 1 && last != 0 && per != 0 && now >= last && now - last < per) {
 					uint64_t lead = 0;
 					nanoseconds_to_absolutetime(2200000ULL, &lead);
