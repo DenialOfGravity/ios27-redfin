@@ -10155,20 +10155,33 @@ sweet_scan_thread(void *arg)
 			uint64_t dl = 0;
 			if (sweet_scan.flipping != NULL && !armed) {
 				/*
-				 * PWR-02: INTF_FRAME_COUNT increments ~1.5-2 ms before the panel TE (~1-1.5 ms
-				 * before sweet_virq_handler). Sleep directly to the latch window instead of
-				 * polling every 250 us across the whole frame (vsyncFired also wakes us at TE).
+				 * PWR-02: during idle frames (no queued successor and >= 50 ms since the
+				 * previous latch, e.g. 11.4 Hz Home Clock icon), sleep directly to the
+				 * INTF_FRAME_COUNT latch window (~2.2 ms before sweet_virq_last + per)
+				 * instead of polling every 250 us. Keep 250 us polling during active
+				 * (< 50 ms) animations so overlapped swaps never miss a vsync edge.
 				 */
-				uint64_t last = sweet_virq_last, per = fb->vsyncPeriodAbs();
-				if (sweet_vsync_irq == 1 && last != 0 && per != 0 && now >= last && now - last < per) {
-					uint64_t lead = 0;
-					nanoseconds_to_absolutetime(2200000ULL, &lead);
-					if (per > lead && now < last + per - lead) {
-						dl = last + per - lead;
-					}
+				static uint64_t idleGap = 0;
+				if (__improbable(idleGap == 0)) {
+					nanoseconds_to_absolutetime(50 * NSEC_PER_MSEC, &idleGap);
 				}
-				if (dl == 0) {
-					clock_interval_to_deadline(500, kMicrosecondScale, &dl);
+				bool idleFlip = sweet_scan.next == NULL && sweet_scan.laterN == 0 &&
+				    sweet_sf.lastLatch != 0 && now > sweet_sf.lastLatch &&
+				    (now - sweet_sf.lastLatch) >= idleGap;
+				if (idleFlip) {
+					uint64_t last = sweet_virq_last, per = fb->vsyncPeriodAbs();
+					if (sweet_vsync_irq == 1 && last != 0 && per != 0 && now >= last && now - last < per) {
+						uint64_t lead = 0;
+						nanoseconds_to_absolutetime(2200000ULL, &lead);
+						if (per > lead && now < last + per - lead) {
+							dl = last + per - lead;
+						}
+					}
+					if (dl == 0) {
+						clock_interval_to_deadline(500, kMicrosecondScale, &dl);
+					}
+				} else {
+					clock_interval_to_deadline(250, kMicrosecondScale, &dl);
 				}
 			} else {
 				clock_interval_to_deadline(1000, kMicrosecondScale, &dl);
