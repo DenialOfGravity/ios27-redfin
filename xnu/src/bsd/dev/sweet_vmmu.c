@@ -100,6 +100,7 @@ struct vmmu_status {
 #define VMMU_DETACH     _IO('V', 6)
 
 #define VM_SMMU_PA      0x15000000ULL
+#define MDP_SMMU_CB     2u
 #define VM_IOVA_LO      0x01000000ULL   /* fixed maps from here (the CP non-pixel range included: CVP test) */
 #define VM_IOVA_HI      0x80000000ULL   /* L1 slots 0-1; slot 2 holds the window (0xa2600000-) */
 #define VM_POOL_LO      0x40000000ULL   /* allocated IOVAs */
@@ -136,7 +137,7 @@ static uint64_t vmu_bytes;
 static uint32_t vmu_last_fsr, vmu_faults;
 static uint64_t vmu_last_far;
 
-static int vmu_sync(struct vmmu_sync *s);
+static int vmu_sync(int client, struct vmmu_sync *s);
 static LCK_GRP_DECLARE(sweet_vmmu_grp, "sweet_vmmu");
 static LCK_MTX_DECLARE(sweet_vmmu_lock, &sweet_vmmu_grp);
 
@@ -224,6 +225,10 @@ vmu_fault_check(struct vmmu_status *st)
 static int
 vmu_l1_fix(void)
 {
+	if (vmu_l1 == 0 || (vmu_l1 & 0xfffULL) != 0 || pmap_valid_address(vmu_l1)) {
+		printf("SWEET VMMU: refusing invalid L1 table PA 0x%llx\n", vmu_l1);
+		return EINVAL;
+	}
 	vm_offset_t m = ml_io_map_unmappable((vm_offset_t)(vmu_l1 & ~0x3fffULL), 0x4000, VM_WIMG_IO);
 	if (!m) {
 		return ENOMEM;
@@ -251,6 +256,10 @@ vmu_l1_fix(void)
 static int
 vmu_attach(struct vmmu_attach *a)
 {
+	if (a->cb == MDP_SMMU_CB) {
+		printf("SWEET VMMU: CB%u is reserved for MDP SMMU: refused\n", a->cb);
+		return EBUSY;
+	}
 	if (!vmu_smmu) {
 		vmu_smmu = ml_io_map_unmappable((vm_offset_t)VM_SMMU_PA, 0x100000, VM_WIMG_IO);
 		if (!vmu_smmu) {
@@ -271,6 +280,10 @@ vmu_attach(struct vmmu_attach *a)
 	    ((uint64_t)*(volatile uint32_t *)(vmu_smmu + cbp + 0x24) << 32);
 	uint32_t tcr = *(volatile uint32_t *)(vmu_smmu + cbp + 0x30), sctlr = *(volatile uint32_t *)(vmu_smmu + cbp);
 	uint64_t l1 = ttbr & 0xfffffffff000ULL;
+	if (l1 == 0 || pmap_valid_address(l1)) {
+		printf("SWEET VMMU: CB%u TTBR0 L1 0x%llx is invalid or in XNU RAM: refused\n", a->cb, l1);
+		return EINVAL;
+	}
 	if (a->l1 && a->l1 != l1) {
 		printf("SWEET VMMU: CB%u TTBR0 0x%llx is not the L1 table 0x%llx asked for: refused\n", a->cb, ttbr, a->l1);
 		return EINVAL;
@@ -393,17 +406,18 @@ vmu_set_ptes(uint64_t iova, uint64_t len, void *pin, uint64_t flags)
 	return 0;
 }
 
-static void
-vmu_drop(unsigned i, bool flush)
+static void *
+vmu_drop_locked(unsigned i, bool flush)
 {
 	struct vmu_ent *e = &vmu_ents[i];
+	void *pin = e->pin;
 	vmu_set_ptes(e->iova, e->len, NULL, 0);
 	if (flush) {
 		vmu_tlb_flush();
 	}
-	sweet_vmmu_unpin(e->pin);
 	vmu_bytes -= e->len;
 	vmu_ents[i] = vmu_ents[--vmu_nents];
+	return pin;
 }
 
 static int
@@ -452,8 +466,8 @@ vmu_map(int client, struct vmmu_map *m)
 		pin = sweet_vmmu_pin_surface(m->surface, &len, m->info, &err);
 		lck_mtx_lock(&sweet_vmmu_lock);
 		if (pin != NULL && (!len || len > VM_IOVA_HI - VM_IOVA_LO)) {
-			sweet_vmmu_unpin(pin);
-			return EINVAL;
+			err = EINVAL;
+			goto fail_unpin;
 		}
 		len = (len + 0xfffULL) & ~0xfffULL;
 	} else {
@@ -463,33 +477,31 @@ vmu_map(int client, struct vmmu_map *m)
 		return err ? err : EFAULT;
 	}
 	if (vmu_cb < 0 || vmu_nents >= VM_MAPS) {
-		sweet_vmmu_unpin(pin);
-		return ENXIO;
+		err = ENXIO;
+		goto fail_unpin;
 	}
 	uint64_t iova = m->iova;
 	if (iova) {
 		if ((iova & 0xfff) || iova < VM_IOVA_LO || iova >= VM_IOVA_HI || len > VM_IOVA_HI - iova ||
 		    vmu_overlaps(iova, len, 0)) {
-			sweet_vmmu_unpin(pin);
-			return EADDRINUSE;
+			err = EADDRINUSE;
+			goto fail_unpin;
 		}
 	} else if (!(iova = vmu_alloc_iova(len))) {
-		sweet_vmmu_unpin(pin);
-		return ENOSPC;
+		err = ENOSPC;
+		goto fail_unpin;
 	}
 	err = vmu_l1_fix();
 	if (err) {
-		sweet_vmmu_unpin(pin);
 		printf("SWEET VMMU: map of %llu KB at 0x%llx failed: L1 fix (%d)\n", len >> 10, iova, err);
-		return err;
+		goto fail_unpin;
 	}
 	err = vmu_set_ptes(iova, len, pin, m->flags);
 	if (err) {
 		vmu_set_ptes(iova, len, NULL, 0);
 		vmu_tlb_flush();
-		sweet_vmmu_unpin(pin);
 		printf("SWEET VMMU: map of %llu KB at 0x%llx failed (%d)\n", len >> 10, iova, err);
-		return err;
+		goto fail_unpin;
 	}
 	vmu_tlb_flush();         /* MMU-500 may hold a walk-cache entry from before (an unmapped neighbour) */
 	vmu_ents[vmu_nents++] = (struct vmu_ent){ .iova = iova, .len = len, .pin = pin, .surface = m->surface, .client = client };
@@ -497,7 +509,7 @@ vmu_map(int client, struct vmmu_map *m)
 		/* clean+invalidate the whole buffer once: a surface is bzero'd through a cached kernel mapping when it is
 		 * created, and such dirty lines evicted later would land on what Venus wrote (flags bit 1: skip) */
 		struct vmmu_sync sy = { .iova = iova, .op = 2 };
-		(void)vmu_sync(&sy);
+		(void)vmu_sync(client, &sy);
 	}
 	vmu_bytes += len;
 	m->iova = iova;
@@ -505,6 +517,12 @@ vmu_map(int client, struct vmmu_map *m)
 	m->plen = len;
 	vmu_fault_check(NULL);
 	return 0;
+
+fail_unpin:
+	lck_mtx_unlock(&sweet_vmmu_lock);
+	sweet_vmmu_unpin(pin);
+	lck_mtx_lock(&sweet_vmmu_lock);
+	return err;
 }
 
 static int
@@ -519,12 +537,14 @@ vmu_find(uint64_t iova)
 }
 
 static int
-vmu_sync(struct vmmu_sync *s)
+vmu_sync(int client, struct vmmu_sync *s)
 {
 	int i = -1;
 	for (unsigned k = 0; k < vmu_nents; k++) {
-		if (s->iova >= vmu_ents[k].iova && s->iova < vmu_ents[k].iova + vmu_ents[k].len) {
+		if (s->iova >= vmu_ents[k].iova && s->iova < vmu_ents[k].iova + vmu_ents[k].len &&
+		    (client < 0 || vmu_ents[k].client == client)) {
 			i = (int)k;
+			break;
 		}
 	}
 	if (i < 0) {
@@ -560,23 +580,37 @@ vmu_sync(struct vmmu_sync *s)
 static void
 vmu_drop_client(int client, const char *why)
 {
-	unsigned n = 0;
-	uint64_t bytes = 0;
-	for (unsigned i = 0; i < vmu_nents;) {
-		if (client < 0 || vmu_ents[i].client == client) {
-			bytes += vmu_ents[i].len;
-			vmu_drop(i, false);
-			n++;
-		} else {
-			i++;
+	unsigned total_n = 0;
+	uint64_t total_bytes = 0;
+	void *pins[16];
+
+	for (;;) {
+		unsigned batch = 0;
+		for (unsigned i = 0; i < vmu_nents && batch < 16;) {
+			if (client == -1 || vmu_ents[i].client == client) {
+				total_bytes += vmu_ents[i].len;
+				pins[batch++] = vmu_drop_locked(i, false);
+				total_n++;
+			} else {
+				i++;
+			}
 		}
-	}
-	if (n) {
+		if (batch == 0) {
+			break;
+		}
 		vmu_tlb_flush();
-		printf("SWEET VMMU: client %d %s: %u mappings (%llu KB) unmapped\n", client, why, n, bytes >> 10);
+		lck_mtx_unlock(&sweet_vmmu_lock);
+		for (unsigned k = 0; k < batch; k++) {
+			sweet_vmmu_unpin(pins[k]);
+		}
+		lck_mtx_lock(&sweet_vmmu_lock);
+	}
+	if (total_n) {
+		printf("SWEET VMMU: client %d %s: %u mappings (%llu KB) unmapped\n", client, why, total_n, total_bytes >> 10);
 	}
 }
 
+/* vmu_minor_open[]: 0 = free, 1 = reserved by vmu_clone, 2 = open */
 static int
 vmu_open(dev_t dev, __unused int flags, __unused int devtype, __unused struct proc *p)
 {
@@ -586,12 +620,14 @@ vmu_open(dev_t dev, __unused int flags, __unused int devtype, __unused struct pr
 	}
 	lck_mtx_lock(&sweet_vmmu_lock);
 	int err = 0;
-	if (vmu_open_count >= VM_CLIENTS) {
-		err = EMFILE;
-	} else if (vmu_minor_open[c]) {
+	if (vmu_minor_open[c] == 1) {
+		vmu_minor_open[c] = 2;
+	} else if (vmu_minor_open[c] == 2) {
 		err = EBUSY;
+	} else if (vmu_open_count >= VM_CLIENTS) {
+		err = EMFILE;
 	} else {
-		vmu_minor_open[c] = 1;
+		vmu_minor_open[c] = 2;
 		vmu_open_count++;
 	}
 	lck_mtx_unlock(&sweet_vmmu_lock);
@@ -616,7 +652,7 @@ vmu_close(dev_t dev, __unused int flags, __unused int devtype, __unused struct p
 }
 
 static int
-vmu_clone(__unused dev_t dev, int action)
+vmu_clone(dev_t dev, int action)
 {
 	int m = -1;
 	if (action == DEVFS_CLONE_ALLOC) {
@@ -625,6 +661,8 @@ vmu_clone(__unused dev_t dev, int action)
 			for (int k = 0; k < VM_MINORS; k++) {
 				int i = (vmu_clone_next + k) % VM_MINORS;
 				if (!vmu_minor_open[i]) {
+					vmu_minor_open[i] = 1;
+					vmu_open_count++;
 					m = i;
 					vmu_clone_next = (i + 1) % VM_MINORS;
 					break;
@@ -636,6 +674,15 @@ vmu_clone(__unused dev_t dev, int action)
 			m = VM_MINORS;         /* vmu_open refuses it (EMFILE) */
 		}
 	} else if (action == DEVFS_CLONE_FREE) {
+		int c = minor(dev);
+		lck_mtx_lock(&sweet_vmmu_lock);
+		if (c >= 0 && c < VM_MINORS && vmu_minor_open[c] == 1) {
+			vmu_minor_open[c] = 0;
+			if (vmu_open_count > 0) {
+				vmu_open_count--;
+			}
+		}
+		lck_mtx_unlock(&sweet_vmmu_lock);
 		m = 0;
 	}
 	return m;
@@ -645,6 +692,7 @@ static int
 vmu_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int flag, __unused struct proc *p)
 {
 	int client = minor(dev), err = 0;
+	void *unpin = NULL;
 	lck_mtx_lock(&sweet_vmmu_lock);
 	if (!vmu_enabled && (cmd == VMMU_ATTACH || cmd == VMMU_MAP)) {
 		lck_mtx_unlock(&sweet_vmmu_lock);
@@ -663,12 +711,12 @@ vmu_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int flag, __unused struc
 		if (i < 0 || vmu_ents[i].client != client) {
 			err = ENOENT;
 		} else {
-			vmu_drop((unsigned)i, true);
+			unpin = vmu_drop_locked((unsigned)i, true);
 		}
 		break;
 	}
 	case VMMU_SYNC:
-		err = vmu_sync((struct vmmu_sync *)data);
+		err = vmu_sync(client, (struct vmmu_sync *)data);
 		break;
 	case VMMU_STATUS: {
 		struct vmmu_status *st = (struct vmmu_status *)data;
@@ -690,6 +738,9 @@ vmu_ioctl(dev_t dev, u_long cmd, caddr_t data, __unused int flag, __unused struc
 		err = ENOTTY;
 	}
 	lck_mtx_unlock(&sweet_vmmu_lock);
+	if (unpin != NULL) {
+		sweet_vmmu_unpin(unpin);
+	}
 	return err;
 }
 
@@ -724,8 +775,9 @@ sysctl_sweet_vmmu SYSCTL_HANDLER_ARGS
 	}
 	lck_mtx_lock(&sweet_vmmu_lock);
 	vmu_enabled = value;
+	unsigned nents = vmu_nents;
 	lck_mtx_unlock(&sweet_vmmu_lock);
-	printf("SWEET VMMU: kern.sweet_vmmu %d (%u live mappings)\n", value, vmu_nents);
+	printf("SWEET VMMU: kern.sweet_vmmu %d (%u live mappings)\n", value, nents);
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_vmmu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
@@ -818,7 +870,7 @@ sweet_vmmu_k_alloc(uint32_t size, uint32_t fixed_iova, void **kva_out, uint32_t 
 	vmu_tlb_flush();
 	vmu_ents[vmu_nents++] = (struct vmu_ent){ .iova = iova, .len = len, .pin = pin, .surface = 0, .client = VM_KERN_CLIENT };
 	struct vmmu_sync sy = { .iova = iova, .op = 2 };
-	(void)vmu_sync(&sy);
+	(void)vmu_sync(VM_KERN_CLIENT, &sy);
 	vmu_bytes += len;
 	vmu_fault_check(NULL);
 	lck_mtx_unlock(&sweet_vmmu_lock);
@@ -870,15 +922,19 @@ sweet_vmmu_k_map_phys(uint64_t pa, uint32_t len, uint32_t fixed_iova)
 int
 sweet_vmmu_k_unmap(uint32_t iova)
 {
+	void *unpin = NULL;
 	lck_mtx_lock(&sweet_vmmu_lock);
 	int i = vmu_find((uint64_t)iova);
 	int err = 0;
 	if (i < 0 || vmu_ents[i].client != VM_KERN_CLIENT) {
 		err = ENOENT;
 	} else {
-		vmu_drop((unsigned)i, true);
+		unpin = vmu_drop_locked((unsigned)i, true);
 	}
 	lck_mtx_unlock(&sweet_vmmu_lock);
+	if (unpin != NULL) {
+		sweet_vmmu_unpin(unpin);
+	}
 	return err;
 }
 
@@ -887,7 +943,7 @@ sweet_vmmu_k_sync(uint64_t iova, uint64_t len, uint32_t op)
 {
 	struct vmmu_sync s = { .iova = iova, .off = 0, .len = len, .op = op };
 	lck_mtx_lock(&sweet_vmmu_lock);
-	int err = vmu_sync(&s);
+	int err = vmu_sync(VM_KERN_CLIENT, &s);
 	lck_mtx_unlock(&sweet_vmmu_lock);
 	return err;
 }
@@ -942,7 +998,6 @@ sweet_vmmu_k_status(uint32_t *maps, uint64_t *bytes, uint32_t *fsr, uint64_t *fa
  * Register values match phone/video/smmu.c (R_TCR/R_TCR2/R_MAIR0/R_SCTLR) proven on redfin's apps_smmu.
  * CBAR/CBA2R/SMR/S2CR are left as ABL programmed them (CBAR 0x1f000, CBA2R 0x1 AArch64).
  */
-#define MDP_SMMU_CB         2u
 #define MDP_IOVA_BASE       0x40000000ULL       /* DSP-06: L1[1] 1 GiB window (16 x 64 MB slots -> supports 4K/12MP) */
 #define MDP_SLOTS           16u
 #define MDP_SLOT_STRIDE     0x04000000ULL       /* 64 MB per slot -> 0x40000000..0x7fffffff */
@@ -1215,11 +1270,12 @@ sweet_mdpmmu_enable(void)
 	uint64_t rb_ttbr = (uint64_t)*mdp_reg(cbp + 0x20) | ((uint64_t)*mdp_reg(cbp + 0x24) << 32);
 	uint32_t rb_fsr = *mdp_reg(cbp + 0x58);
 	sweet_mmio_exit();
-	mdp_mmu_on = (rb_sctlr & 1) != 0;
+	__atomic_store_n(&mdp_mmu_on, (rb_sctlr & 1) != 0, __ATOMIC_RELEASE);
+	bool on_now = __atomic_load_n(&mdp_mmu_on, __ATOMIC_ACQUIRE);
 	printf("SWEET MDPMMU: CB%u enabled: L1 0x%llx TTBR0 0x%llx TCR 0x%x SCTLR 0x%x->0x%x CBAR 0x%x FSR 0x%x (%s)\n",
-	    MDP_SMMU_CB, mdp_l1.pa, rb_ttbr, rb_tcr, sctlr, rb_sctlr, cbar, rb_fsr, mdp_mmu_on ? "ok" : "FAILED");
+	    MDP_SMMU_CB, mdp_l1.pa, rb_ttbr, rb_tcr, sctlr, rb_sctlr, cbar, rb_fsr, on_now ? "ok" : "FAILED");
 	lck_mtx_unlock(&sweet_mdpmmu_lock);
-	return mdp_mmu_on ? 0 : EIO;
+	return on_now ? 0 : EIO;
 }
 
 int sweet_mdpmmu_disable(void);
@@ -1258,7 +1314,7 @@ sweet_mdpmmu_disable(void)
 	}
 	uint32_t rb = *mdp_reg(cbp);
 	sweet_mmio_exit();
-	mdp_mmu_on = false;
+	__atomic_store_n(&mdp_mmu_on, false, __ATOMIC_RELEASE);
 	printf("SWEET MDPMMU: CB%u disabled (SCTLR 0x%x)\n", MDP_SMMU_CB, rb);
 	lck_mtx_unlock(&sweet_mdpmmu_lock);
 	for (uint32_t i = 0; i < npins; i++) {
@@ -1271,7 +1327,7 @@ bool sweet_mdpmmu_active(void);
 bool
 sweet_mdpmmu_active(void)
 {
-	return mdp_mmu_on;
+	return __atomic_load_n(&mdp_mmu_on, __ATOMIC_ACQUIRE);
 }
 
 void sweet_mdpmmu_status(void);
@@ -1300,7 +1356,7 @@ sweet_mdpmmu_status(void)
 static int
 sweet_mdpmmu_acquire_opts(uint32_t surf_id, uint64_t mem_key, bool writable, uint32_t *iova_out, int *slot_out)
 {
-	if (!mdp_mmu_on) {
+	if (!__atomic_load_n(&mdp_mmu_on, __ATOMIC_ACQUIRE)) {
 		int e = sweet_mdpmmu_enable();
 		if (e != 0) {
 			return e;
@@ -1388,10 +1444,7 @@ sweet_mdpmmu_acquire_opts(uint32_t surf_id, uint64_t mem_key, bool writable, uin
 	uint64_t iova = MDP_IOVA_BASE + (uint64_t)s * MDP_SLOT_STRIDE;
 	void *old_pin = NULL;
 	if (mdp_slots[s].pin != NULL) {
-		mdp_set_ptes_locked(iova, mdp_slots[s].len, NULL, false);
-		old_pin = mdp_slots[s].pin;
-		mdp_slots[s].pin = NULL;
-		mdp_slots[s].writable = false;
+		old_pin = mdp_slot_clear_locked(s, false);
 		mdp_st_evicts++;
 	}
 	int rc = mdp_set_ptes_locked(iova, len, pin, writable);
@@ -1465,7 +1518,7 @@ void sweet_mdpmmu_reap(bool all_idle);
 void
 sweet_mdpmmu_reap(bool all_idle)
 {
-	if (!mdp_mmu_on) {
+	if (!__atomic_load_n(&mdp_mmu_on, __ATOMIC_ACQUIRE)) {
 		return;
 	}
 	lck_mtx_lock(&sweet_mdpmmu_lock);

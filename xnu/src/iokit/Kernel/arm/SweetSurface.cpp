@@ -628,6 +628,23 @@ sweet_surface_copy(uint32_t id)
 	return s;
 }
 
+IOMemoryDescriptor *
+sweet_surface_pin_memory(SweetSurface *s)
+{
+	if (s == NULL || sweet_surface_lock == NULL) {
+		return NULL;
+	}
+	IOMemoryDescriptor *md = NULL;
+	IOLockLock(sweet_surface_lock);
+	if (s->memory != NULL) {
+		OSIncrementAtomic(&s->pinCount);
+		md = s->memory;
+		md->retain();
+	}
+	IOLockUnlock(sweet_surface_lock);
+	return md;
+}
+
 /* The table lock; the framebuffer may publish a surface before the root starts. */
 static void
 sweet_surface_init_lock(void)
