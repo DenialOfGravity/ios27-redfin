@@ -203,7 +203,7 @@ RenderBox shaders on A620, only narrow_blur_15_frag_lph triggers the retry
        }
     }
  }
-@@ -2702,6 +2731,56 @@
+@@ -2702,6 +2731,59 @@
  
     ctx->full.start = ctx->half.start = ctx->shared.start = 0;
  
@@ -219,11 +219,11 @@ RenderBox shaders on A620, only narrow_blur_15_frag_lph triggers the retry
 +       ctx->full.size - max_pressure.full < 8 &&
 +       ctx->full.size + 8 <= limit_pressure.full &&
 +       ctx->full.size + 8 <= RA_FULL_SIZE) {
-+      uint16_t *saved_pref =
-+         ralloc_array(ctx, uint16_t, live->definitions_count);
++      physreg_t *saved_pref =
++         ralloc_array(ctx, physreg_t, live->definitions_count);
 +      for (unsigned i = 0; i < live->definitions_count; i++) {
 +         struct ir3_register *def = live->definitions[i];
-+         saved_pref[i] = (def && def->merge_set) ? def->merge_set->preferred_reg : (uint16_t)~0u;
++         saved_pref[i] = (def && def->merge_set) ? def->merge_set->preferred_reg : (physreg_t)~0u;
 +      }
 +
 +      ctx->dry_run = true;
@@ -242,6 +242,9 @@ RenderBox shaders on A620, only narrow_blur_15_frag_lph triggers the retry
 +         if (def && def->merge_set)
 +            def->merge_set->preferred_reg = saved_pref[i];
 +      }
++      ralloc_free(saved_pref);
++      ralloc_free(ctx->dry_def_physreg);
++      ctx->dry_def_physreg = NULL;
 +      memset(ctx->intervals, 0,
 +             sizeof(*ctx->intervals) * live->definitions_count);
 +      memset(ctx->blocks, 0, sizeof(*ctx->blocks) * live->block_count);

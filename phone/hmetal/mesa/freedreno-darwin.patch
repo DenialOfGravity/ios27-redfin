@@ -210,7 +210,7 @@
  
  
  struct osmesa_buffer
-@@ -152,6 +155,28 @@
+@@ -152,6 +155,29 @@
     }
  }
  
@@ -233,13 +233,14 @@
 +static bool
 +osmesa_st_validate_egl_image(struct pipe_frontend_screen *fscreen, void *image)
 +{
-+   return true;
++   /* Non-zero IOSurface IDs are validated by hakios_drm_surface() in osmesa_st_get_egl_image(). */
++   return image != NULL;
 +}
 +
  static void
  create_st_manager(void)
  {
-@@ -162,7 +187,8 @@
+@@ -162,7 +188,8 @@
     if (global_fscreen) {
        global_fscreen->screen = osmesa_create_screen();
        global_fscreen->get_param = osmesa_st_get_param;
@@ -249,7 +250,6 @@
     }
  }
  
-Только в b2/src/gallium/frontends/osmesa: osmesa.c.orig
 --- a/src/gallium/targets/osmesa/meson.build
 +++ b/src/gallium/targets/osmesa/meson.build
 @@ -39,6 +39,7 @@
@@ -332,7 +332,7 @@
 +
 +   if (gpu_fd < 0 || hakios_drm_surface(gpu_fd, &s) != 0)
 +      return NULL;
-+   if (s.pixel_format != 0x42475241 /* 'BGRA' */ || s.planes != 0)
++   if (s.pixel_format != 0x42475241 /* 'BGRA' */ || s.planes != 0 /* single-plane IOSurfaceGetPlaneCount */)
 +      return NULL;
 +   /* (the surface comes in as Linux's buffers come in by file descriptor: see hakios-drm) */
 +   templ.width0 = s.width;
