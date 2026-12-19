@@ -9,14 +9,14 @@ note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-154"
+image = "r27-156"
 base = "r27-131"
-kernel_dir = "builds/xnu/task_GPU-22-94b2e52adf"
-kernel_branch = "task/GPU-22"
-kernel_sha = "94b2e52adfec6c7ac1ece907439b552bd94e6bfd"
-kernel_uuid = "28B8EC1F-B18F-309F-B1C4-F94F42528761"
-cmdline_file = "cmdlines/r27-149.cmdline"
-bootargs = "debug=0xc serial=3 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=1 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1"
+kernel_dir = "builds/xnu/task_PWR-02-876e7433b4"
+kernel_branch = "task/PWR-02"
+kernel_sha = "876e7433b41377966548787513918706e62e6a15"
+kernel_uuid = "3E090C02-3C0D-3A37-9DB3-18821A8A9142"
+cmdline_file = "cmdlines/r27-pwr02.cmdline"
+bootargs = "debug=0xc serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=2 sweetgov=4060 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1"
 
 # Paths state.py may write (roots) and how the dump is read. Outside roots or under firmware: apply refuses.
 [managed]
@@ -116,7 +116,9 @@ scratch = "/var/local/scratch"
 "kern.sweet_ioaudio2" = 1
 "kern.sweet_nfc_id" = 4
 "kern.sweet_ubwc_disp" = 1
-"kern.sweet_clpc" = 3
+"kern.sweet_clpc" = 7
+"kern.sweet_gpu_dcvs_floor" = 275
+"kern.sweet_sensors_demand" = 1
 "kern.sweet_edge_p_pin" = 3
 "kern.sweet_gpu_preempt" = 3
 "kern.sweet_bg_gpu_pace_ms" = 200
@@ -168,8 +170,8 @@ note = "ssh: never restarted by state.py"
 # Single files. source = PF-relative path of the build output (builds/<target>/<ref>-<sha10>/NAME), agent/stage/..., "stock" (Apple, untouched) or "unknown" (provenance not found: resolve or retire).
 [[file]]
 path = "/System/Library/xpc/launchd.plist"
-source = "builds/ios27-userland/task_USR-05-50f65b6ec0/System/Library/xpc/launchd.plist"
-sha256 = "93b4b86cf4389b34a170064b610a7dc71876078999b984710e7a2520dd8e5590"
+source = "builds/ios27-userland/task_PWR-02-079de8eb75/System/Library/xpc/launchd.plist"
+sha256 = "ce5ae689462918965cb1d8628eccd6a3d5cb4579560977a4aaf9747d4c5a2e62"
 mode = "644"
 owner = "0:0"
 restart = "reboot"

@@ -125,7 +125,7 @@ struct sns_stream {
 	int have_suid;
 	int stream_type;
 	bool have_stream_type, have_attrs;
-	bool active, orient_only;
+	bool active, orient_only, batch_rejected;
 	int64_t hz_mhz;
 	uint32_t batch_us, delivery;
 	uint64_t samples, last_data_ms;
@@ -142,6 +142,7 @@ static int ss_cal_mask = 3;     /* 1510: bit 0 mag_cal, bit 1 gyro_cal */
 static int ss_devmotion_en = 1; /* 1511: synthesize {0xff0c,4/8} from live gyro+accel+mag */
 static int ss_mag_zflip = 1;    /* 1511: negate LIS2MDL Z-axis for right-handed NWU */
 static int ss_spu_en = 1;       /* SEN-05: 1 = ADSP SEE FIFO batching + NO_WAKEUP delivery */
+static int ss_demand_strict = 1;/* PWR-02: 1 = require ReportInterval for streaming sensors & batch ALS to ReportInterval */
 struct sns_cal_state {
 	int64_t bias_milli[3];
 	int status;
@@ -296,6 +297,27 @@ sysctl_sweet_spu SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_spu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_spu, "I", "SEN-05: 1 = ADSP SEE FIFO batching + SNS_DELIVERY_NO_WAKEUP (default 1), 0 = legacy");
+
+static int
+sysctl_sensors_demand SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int v = ss_demand_strict, changed = 0;
+	int e = sysctl_io_number(req, v, sizeof(v), &v, &changed);
+	if (e == 0 && changed) {
+		if (proc_suser(req->p) != 0) {
+			return EPERM;
+		}
+		ss_demand_strict = v ? 1 : 0;
+		for (unsigned i = 0; i < SNS_NSENSORS; i++) {
+			ss.st[i].batch_rejected = false;
+		}
+		sweet_sensors_wake();
+	}
+	return e;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_sensors_demand, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_sensors_demand, "I", "PWR-02: 1 = gate unconfigured streaming sensors & batch ALS to ReportInterval (default 1), 0 = legacy");
 
 static int
 sysctl_sns_stats SYSCTL_HANDLER_ARGS
@@ -1605,6 +1627,7 @@ ss_start_sensor(struct sns_stream *s, int64_t hz_mhz, const struct sns_batch_cfg
 		if (ss_request_ex(s, SNS_MSG_ONCHANGE_CONFIG, NULL, 0, &eff) != 0) {
 			if (eff.batch_period_us > 0 || eff.delivery != SNS_DELIVERY_WAKEUP) {
 				ss.batch_fallbacks++;
+				s->batch_rejected = true;
 				SNS_SAY("%s batch/nw rejected, falling back to legacy\n", s->k->alias);
 				memset(&eff, 0, sizeof(eff));
 				eff.delivery = SNS_DELIVERY_WAKEUP;
@@ -1630,6 +1653,7 @@ ss_start_sensor(struct sns_stream *s, int64_t hz_mhz, const struct sns_batch_cfg
 		if (ss_request_ex(s, SNS_MSG_SENSOR_CONFIG, pl, w.n, &eff) != 0) {
 			if (eff.batch_period_us > 0 || eff.delivery != SNS_DELIVERY_WAKEUP) {
 				ss.batch_fallbacks++;
+				s->batch_rejected = true;
 				SNS_SAY("%s batch/nw (%u us) rejected, falling back to legacy\n",
 				    s->k->alias, eff.batch_period_us);
 				memset(&eff, 0, sizeof(eff));
@@ -1657,6 +1681,7 @@ ss_stop_sensor(struct sns_stream *s)
 		return 0;
 	}
 	s->active = false;
+	s->batch_rejected = false;
 	s->batch_us = 0;
 	s->delivery = SNS_DELIVERY_WAKEUP;
 	return ss_request(s, SNS_MSG_DISABLE, NULL, 0);
@@ -1702,7 +1727,13 @@ ss_apply_demand(void)
 					}
 				}
 			} else {
-				on = true;
+				/*
+				 * PWR-02: backboardd opens every HID sensor at boot (DeviceOpenedByEventSystem=true)
+				 * without subscribing to gyro/compass/pressure. Only start unconfigured streaming
+				 * sensors if legacy mode is selected; on-change sensors (ALS/prox) still start so
+				 * early boot copyEvent has a real sample before CoreBrightness sets ReportInterval.
+				 */
+				on = s->k->on_change || !ss_demand_strict;
 			}
 		}
 		if (!on && dm_want && (idx == SWEET_SENSOR_ACCEL || idx == SWEET_SENSOR_GYRO || idx == SWEET_SENSOR_COMPASS)) {
@@ -1756,8 +1787,14 @@ ss_apply_demand(void)
 				if (bus > 0) {
 					bcfg.batch_period_us = bus;
 				}
-			} else if (idx != SWEET_SENSOR_PROX) {
+			} else if (idx != SWEET_SENSOR_PROX && !s->batch_rejected) {
+				if (ss_demand_strict && idx == SWEET_SENSOR_ALS &&
+				    w.interval_set[idx] && w.interval_us[idx] >= 50000u && bus < w.interval_us[idx]) {
+					bus = w.interval_us[idx];
+				}
 				if (sweet_display_off) {
+					bcfg.delivery = SNS_DELIVERY_NO_WAKEUP;
+				} else if (bus >= 100000u) {
 					bcfg.delivery = SNS_DELIVERY_NO_WAKEUP;
 				}
 				if (bus > 0) {

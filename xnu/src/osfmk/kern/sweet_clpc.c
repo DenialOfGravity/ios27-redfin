@@ -19,7 +19,7 @@
  * threads migrate). Edge's spill / steal edges stay as sched_edge_cpu_init_completed() set them (E -> P weighted
  * spill on SWEET), so an overloaded E cluster still hands work up.
  *
- * kern.sweet_clpc mask (boot-arg sweetclpc, default 3):
+ * kern.sweet_clpc mask (boot-arg sweetclpc, default 7 since PWR-02):
  *   1 DIAG    count, one klog line per new (process, work interval type), "SWEET CLPC: 5s ..." line.
  *   2 PLACE   the placement above. Off: groups keep (or return to) the sweet_edge_default_pset rule.
  *   4 FREQ    frame signals (work_interval_notify start/finish/deadline of UI-type work intervals) floor
@@ -652,7 +652,7 @@ sweet_clpc_set(int which, int v)
 static void
 clpc_start(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
-	int v = CLPC_DIAG | CLPC_PLACE;
+	int v = CLPC_ALL;       /* PWR-02: diag | place | freq (default 7) */
 	PE_parse_boot_argn("sweetclpc", &v, sizeof(v));
 	PE_parse_boot_argn("sweetclpcother", &clpc_other, sizeof(clpc_other));
 	PE_parse_boot_argn("sweetclpcui", &clpc_uitypes, sizeof(clpc_uitypes));

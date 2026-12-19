@@ -20,6 +20,9 @@ Edits, in the order they were made on the phone:
      mobileactivationd (mad), PosterBoard (poster). iOS 27 launchd strips DYLD_* (learnings shims L1): these entries
      are kept for parity only; kern.sweet_exec_inject is what loads the shims.
   4. SYS-01 Bluetooth: bluetoothd BT_HCI_TRANSPORT, BlueTool -> /var/local/bin/bluetool (phone/bt).
+  5. PWR-02 idle heat: com.apple.lskdd (SEP-backed FairPlay LSKD, 36,868 pacstrip PAC insns -> SIGSEGV rc=139
+     every 1.06 s with ThrottleInterval=0, 24k+ spawns/7.75 h) and com.apple.powerlogHelperd (SQLite ENOENT
+     without dropped PerfPowerServices) dropped.
 """
 import hashlib
 import plistlib
@@ -34,6 +37,9 @@ STEP11_DROP_PREFIXES = ('com.apple.osanalytics',)
 USR04_DROP_LABELS = {
     'com.apple.watchdogd', 'com.apple.wifip2pd', 'com.apple.spaceattributiond', 'com.apple.SepUpdateTimer',
     'com.apple.prngseedd', 'com.apple.securityresearchdeviceinit',
+}
+PWR02_DROP_LABELS = {
+    'com.apple.lskdd', 'com.apple.powerlogHelperd',
 }
 USR04_DROP_KEYS = {'/System/Library/LaunchDaemons/com.apple.CommCenter-noncellular.plist'}
 DROPBEAR_KEY = '/System/Library/LaunchDaemons/com.sweet.dropbear.plist'
@@ -70,10 +76,10 @@ def generate(d):
                 if k in j:
                     del j[k]
                     counts[k] = counts.get(k, 0) + 1
-    # 1 + 2: dropped jobs
+    # 1 + 2 + 5: dropped jobs
     for sec in secs:
         gone = [k for k, j in sec.items() if isinstance(j, dict) and (
-            j.get('Label') in STEP11_DROP_LABELS | USR04_DROP_LABELS or k in USR04_DROP_KEYS or
+            j.get('Label') in STEP11_DROP_LABELS | USR04_DROP_LABELS | PWR02_DROP_LABELS or k in USR04_DROP_KEYS or
             any((j.get('Label') or '').startswith(p) for p in STEP11_DROP_PREFIXES))]
         for k in gone:
             del sec[k]
