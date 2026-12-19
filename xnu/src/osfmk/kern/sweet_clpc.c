@@ -19,11 +19,12 @@
  * threads migrate). Edge's spill / steal edges stay as sched_edge_cpu_init_completed() set them (E -> P weighted
  * spill on SWEET), so an overloaded E cluster still hands work up.
  *
- * kern.sweet_clpc mask (boot-arg sweetclpc, default 7 since PWR-02):
+ * kern.sweet_clpc mask (boot-arg sweetclpc, default 3 since GPU-24; PWR-02 tried 7):
  *   1 DIAG    count, one klog line per new (process, work interval type), "SWEET CLPC: 5s ..." line.
  *   2 PLACE   the placement above. Off: groups keep (or return to) the sweet_edge_default_pset rule.
  *   4 FREQ    frame signals (work_interval_notify start/finish/deadline of UI-type work intervals) floor
- *             sweet_cpufreq's domain frequency; replaces its touch boost / frame hold while set (as 1182).
+ *             sweet_cpufreq's domain frequency; replaces its touch boost / frame hold only once real
+ *             work_interval_notify frames have arrived (iOS 27.3 CA uses work_interval_ctl ops 6/7/8).
  * kern.sweet_clpc_dump 1 prints the work interval table and the UI groups.
  * With PLACE on two psets, the sweet_ui_sched.c binding / pull rules start off (kern.sweet_ui_bigcore and
  * kern.sweet_ui_rebal 0; see clpc_start).
@@ -93,6 +94,7 @@ static struct {
 	uint32_t ui_flag_chg, walks, applies, moved, gov_req, gov_kick;
 } clpc_c;
 static int32_t clpc_tg_live;
+static volatile uint32_t clpc_have_frames;      /* GPU-24: set once a UI work_interval_notify actually arrives */
 static volatile uint32_t clpc_need[3];
 static volatile uint64_t clpc_until[3];
 
@@ -260,6 +262,7 @@ clpc_frame(uint32_t t, uint64_t start, uint64_t finish, uint64_t deadline)
 		clpc_until[d] = now + hold;
 	}
 	lck_spin_unlock(&clpc_slk);
+	os_atomic_store(&clpc_have_frames, 1, relaxed);
 	os_atomic_inc(&clpc_c.gov_req, relaxed);
 	if (need > cur) {
 		os_atomic_inc(&clpc_c.gov_kick, relaxed);
@@ -290,7 +293,7 @@ int
 sweet_clpc_freq_active(void)
 {
 	int m = os_atomic_load(&clpc_mask, relaxed);
-	return m > 0 && (m & CLPC_FREQ);
+	return m > 0 && (m & CLPC_FREQ) && os_atomic_load(&clpc_have_frames, relaxed) != 0;
 }
 
 /* Edge's load average of the P pset (0 = no thread waits there). */
@@ -652,7 +655,7 @@ sweet_clpc_set(int which, int v)
 static void
 clpc_start(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
-	int v = CLPC_ALL;       /* PWR-02: diag | place | freq (default 7) */
+	int v = CLPC_DIAG | CLPC_PLACE; /* GPU-24: default 3 so sweetgov touch boost + framehold stay active */
 	PE_parse_boot_argn("sweetclpc", &v, sizeof(v));
 	PE_parse_boot_argn("sweetclpcother", &clpc_other, sizeof(clpc_other));
 	PE_parse_boot_argn("sweetclpcui", &clpc_uitypes, sizeof(clpc_uitypes));
