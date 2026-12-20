@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/USR-08` (worktree `~/wt27/USR-08`) |
 | Priority | tier 2 of 4 |
@@ -56,3 +56,4 @@ Produce a complete, evidence-backed breakdown of every major `SpringBoard` stall
 
 ## Result log
 - 2026-12-20 04:41 RE/antigravity [r27-167 (E8A82F18)]: swept SpringBoard.framework (82,872 fns), backboardd (3,575 fns), BackBoardServices (3,496 fns); anchors for SBControlCenterController/SBMainWorkspace/BKDisplay/CAWindowServer/Watchdog in ~/redfin27-work/re/springboard/ANALYSIS.md
+- 2026-12-20 16:43 USR-08/antigravity [r27-usr08 (F5A46A18)]: verified (userland): read springboard L1, userland L13-L19, perf L44-L46, hmetal L42-L46, apfs L4-L6; audited live SpringBoard on r27-dsp21c and fixed kern.sweet_fast_abstime being permanently cleared to 0 on first AOSS sleep/wake (29fa100, mirrors rtclock_base_abstime into sweet_rtclock_base and adds it in locore.s). Booted r27-usr08 (F5A46A18, verified, 90 Hz, 4815 frames, 43 AOSS sleeps err=0, fast_abstime stayed 1, 0 panics, 0 poster crashes). realuse-bench usr08-fa1 vs usr08-base: home-full 1v 92.7% (L1) vs 67.8% (fa=0 L0), judder 9.0% vs 17.0%, max 55.6 vs 89.0 ms; cc hitch3+ 2.3% vs 3.0%, judder 57.0% vs 65.0%. Historical USR-08 items confirmed resolved (lskdd 0, Clock 1 Hz, poster crashes 0, appmain little-core 0-2%). CC pull/page/toggle stress test passed with 0 freezes (oslog: AskToAirDropControlCenterModule not found, attention tag null, BatteryCenter chargeStatus, BiomeStorage errors, 0 XPC timeouts). Remaining home-today main-thread CPU (usr08-ht3-ts.txt 9s 500x20ms): 38.8% SpringBoardHome scroll/icon layout, 25.4% UIUpdateCycleNotifyIdle, 10.4% CA send_message mach_msg2_trap; plus synchronous WidgetRenderer_Default uber_vertex+fa17fipa4 cache/seed loads. Ready to merge task/USR-08 and task/USR-11 into main (not pushed).
