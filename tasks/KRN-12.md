@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-12` (worktree `~/wt27/KRN-12`) |
 | Priority | tier 2 of 4 |
@@ -47,3 +47,4 @@ Understand where the remaining `_posix_madvise` time is spent (syscall/map-lock 
 - Suppressing or deferring `MADV_FREE_REUSABLE` causes steady RSS growth or jetsam kills under multi-app switching.
 
 ## Result log
+- 2026-12-20 18:02 KRN-12/antigravity [r27-tel05 (1AE9F287)]: done (no kernel change needed): read perf L38/L39/L42/L45, verified (userland) on r27-tel05 (kern.sweet_pmap_refmod_range=1, hw.pagesize=16384): home-full realuse-bench 1v 74.8% hitch3+ 5.4%, SpringBoard 500-sample 20ms tsample had 0/500 _posix_madvise (0.0%). Found vm_object.c:2818 size>PAGE_SIZE gate + new hotspots _mach_absolute_time_kernel 14.4% (HangTracer 43/72) and _thread_selfcounts 12.4% (_schedulerStepScheduledMainSectionContinue 62/62). Recorded perf learning.
