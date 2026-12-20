@@ -103,3 +103,7 @@ Evidence: ~/redfin27-work/re/vendor-camera-lito/ANALYSIS.md, ~/redfin27-work/re/
 ### L25 · 2026-12-20 05:23 · GPU-26/antigravity · r27-168 (2394F156) · observed
 On iOS 27.3 (24C69) SpringBoardHome, SBHClockApplicationIconImageView drives the Home screen Clock icon second hand via CADisplayLink in -_resetDisplayLink (~11.4 Hz idle frames even when static). Swizzling -_resetDisplayLink to invalidate the displayLink and call -_resetTickTimer drops idle Home screen frame rate from 11.2-11.6 Hz to 1.00 Hz (-91% wakeups); opt-out via kern.sweet_fps bit 16 or SWEET_FPS_CLOCK=0.
 Evidence: ipsw class-dump SpringBoardHome; r27-165/r27-167 SweetFPS.dylib (73e61e9) kern.sweet_fb_frames 26153->26163 in 10s (1.00 Hz), klog Clock icon 1 Hz hook active
+
+### L26 · 2026-12-20 13:35 · SYS-05/antigravity · r27-169 (E8A82F18) · observed
+On Pixel 5 (UP1A.231105.001.B2) vendor-fpc-hal g_5420 error table, -12 is FPC_ERROR_RESET_HARDWARE (not generic TA busy); keymaster64 GET_AUTH_TOKEN_KEY is {0x205,2} (0x40 req / 0x3c0 rsp), FPC init_hw_auth is {3,5}, authorize_enrol is {3,3} (sub_f84c len 0x45), and GatekeeperHalDevice::verify_legacy is 0x1002 (non-SPU, sb 0xa000), all matching sweet_qsee.c byte-for-byte.
+Evidence: ~/redfin27-work/re/vendor-fpc-hal/vendor-fpc-hal-all.c:4852-4980,4653,1473; llvm-objdump 0xf84c,0xfee8; vendor-gatekeeper-all.c:148; task/SYS-05 00ea3c7
