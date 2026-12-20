@@ -5,32 +5,70 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/KRN-13` (worktree `~/wt27/KRN-13`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Priority | tier 3 of 4 |
+| Value / complexity | 3/5 (closes remaining kernel-side compatibility gaps surfaced by iOS 27.3 `akd`/`accountsd` analysis: AKS lock-assertion tracking, optional `FairPlayIOKit` stub, opt-in synthetic ADT identity, data-driven `sweet_priv_ents[]` grants) / 2/5 |
+| Phone use | light (1–2 `pa27 cycle` RAM boots, klog inspection of `SWEET AKS` / `SWEET Sandbox` / `SWEET FP` lines) |
 | Owner needed | no |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task KRN-13` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/KRN-13` in `xnu/src` |
+| Related | KRN-05, USR-05 |
+| Learnings | `userland`, `audio`, `ios16/launchd` |
+| Visual check | no |
+| Kernel changes | commits on `task/KRN-13` in `xnu/src` (`iokit/Kernel/arm/SweetKeyStore.cpp`, optional `SweetFairPlay.cpp`, `iokit/conf/files.arm64`, `iokit/KernelConfigTables.cpp`, `bsd/kern/sweet_amfi.c`); optional `tools/mkadt.py` |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Decompilation and inspection of iOS 27.3 (`24C69`) `akd` (16,025 fns), `accountsd` (51 fns), `AccountsDaemon`, `Accounts`, `AuthKit`, and `AppleAccount` (`~/redfin27-work/re/{akd,accountsd,authkit}/ANALYSIS.md`, `docs/learnings/userland.md`) showed that a pure "kernel-only" iCloud sign-in is not practical: `AKADIProxy` delegates to obfuscated in-process helpers inside `akd`, and `AppleIDAuthSupport`, `DeviceIdentity`/BAA, `Security`/Keychain, and `AccountsDaemon` CoreData/SQLite all run in userland.
+
+The remaining **kernel-side compatibility gaps** are smaller, concrete, and build on existing `ios27-redfin` stand-ins:
+
+1. **`AppleKeyStore` (`xnu/src/iokit/Kernel/arm/SweetKeyStore.cpp`):** already handles selectors `0, 2–7, 9–14, 17, 26, 27, 35, 55, 101–103, 142` (plus passcode mode `8, 15, 32, 40, 42, 105`) with `logged[256]`. Gaps:
+   - `kAKSAssertHold` (`26`) only checks `sweet_pc_locked()`; it does not track per-client hold counts/types, drop them on `clientClose()`, or report active assertions in the DER `"sas"` field (hardcoded `0`).
+   - Any `akd` selectors for `com.apple.keystore.sik.access` or selectors ≥ 128 have not yet been captured from live klog.
+2. **`FairPlayIOKit` / `AvpFairPlayUserClient`:** no stand-in exists in `xnu/src/`. `com.apple.fairplayd.H2` and `com.apple.lskdd` are dropped in `tools/ios27root/gen-launchd-plist.py` to avoid the iOS 16 `lockdown_copy_value` boot deadlock (`ios16/launchd L23`). The `24C69` kernelcache shows `com_apple_driver_FairPlayIOKit` (`IOService`, size `136`, `224` slots) and `com_apple_driver_FairPlayIOKitUserClient` (`IOUserClient`, size `248`, `201` slots, `24` overridden including `getTargetAndMethodForIndex` slot 182 and method slots 186–200).
+3. **`MobileGestalt` / ADT identity (`tools/mkadt.py`):** already provides `/chosen` (`unique-chip-id` = synthetic `SWEET_ECID`, `chip-id = 0x8030`, dev-fused security tuple `(0,0,1,1)`, `boot-manifest-hash`, `crypto-hash-method`, locally administered `mac-address-{wifi0,bluetooth0,ethernet0}`), `/chosen/manifest-properties`, and `/product` from `d421ap.adt` (syscfg placeholders stripped). Synthetic `serial-number`, `mlb-serial-number`, `model-number`, or `region-info` placeholders are not yet offered.
+4. **Sandbox & entitlements (`xnu/src/iokit/Kernel/arm/SweetEntitlements.cpp` + `xnu/src/bsd/kern/sweet_amfi.c`):** already complete for embedded XML entitlements (`amfi->OSEntitlements.*`, `IOUserClient::copyClientEntitlement()` at `IOUserClient.cpp:1594`) and does not restrict `mpo_iokit_check_open*`. `sweet_sandbox_priv_grant()` already maps 6 network privileges in `sweet_priv_ents[]` and logs denied `(proc, priv)` pairs once; any `akd`/`accountsd`-specific denials are not yet recorded.
+
+> **Scope boundary:** Compatibility stand-ins only — do **not** implement FairPlay DRM decryption, forge Apple server attestation/Anisette tokens, bypass authentication, add wildcard entitlement overrides, or commit real device serials/IMEIs/ECIDs.
 
 ## Goal
 
-## Steps
+Implement only the minimal, toggleable, data-driven kernel compatibility stand-ins needed so `akd`, `accountsd`, and related daemons do not hang, leak assertions, or crash on missing Apple hardware or privileges.
 
-1. 
+## Design & Steps
+
+1. **Observe first (cheapest check):**
+   - Check live klog while `akd` / `accountsd` run for `SWEET AKS: (akd|accountsd) sel <N>` and `SWEET Sandbox: (akd|accountsd) privilege <N> denied` lines.
+   - Check whether any live process attempts to match `com_apple_driver_FairPlayIOKit` or `AvpFairPlayUserClient` (note: `akd-all.c` showed no direct `IOServiceMatching` / `IOConnectCall*` calls).
+2. **`SweetKeyStore.cpp` assertion tracking:**
+   - Add an `lck_mtx`-protected per-client assertion count/mask on `AppleKeyStoreUserClient` for `kAKSAssertHold` (`26`), `kAKSAssertDrop` (`27`), and `kAKSAssertConsume` (`101`), returning a monotonic handle/ID if `scalarOutputCount >= 1`.
+   - Auto-drop held assertions in `AppleKeyStoreUserClient::clientClose()` so a crashed daemon cannot leak a hold assertion.
+   - Reflect active assertion count in the DER `"sas"` field of `sweet_aks_device_state()` and `pc_device_state()`.
+   - For any observed SEP-backed `sik.access` / attestation selectors with no Pixel 5 hardware, return `kIOReturnUnsupported` (or `kIOReturnNotFound`) explicitly rather than fabricating key material.
+3. **Optional `SweetFairPlay.cpp` skeleton (only if Step 1 shows a caller):**
+   - Mirror `xnu/src/iokit/Kernel/arm/SweetAMFI.cpp`: add `xnu/src/iokit/Kernel/arm/SweetFairPlay.cpp`, register as `optional iokitcpp` in `xnu/src/iokit/conf/files.arm64`, and add an `IOResources` personality in `xnu/src/iokit/KernelConfigTables.cpp`.
+   - Gate behind boot-arg `sweetfairplay=1` (**default `0`** in `probe()`).
+   - Expose `com_apple_driver_FairPlayIOKit` (`kIOUserClientClassKey = "com_apple_driver_FairPlayIOKitUserClient"`) and `com_apple_driver_FairPlayIOKitUserClient` (open/close immediately non-blocking, `logged[64]` once-per-selector logging of caller + selector + arg shapes, optional entitlement observation via `copyClientEntitlement(task, "fairplay-client")` / `"AvpFairPlayUserClient.access"`, return `kIOReturnUnsupported` for unimplemented selectors).
+   - Add an `AvpFairPlayUserClient` subclass only if a live caller matches an `Avp*` service.
+   - Keep `com.apple.fairplayd.H2` and `com.apple.lskdd` dropped in `gen-launchd-plist.py` unless non-blocking `lockdownd`/`accountsd` behavior is proven first.
+4. **Optional `--synth-id` flag in `tools/mkadt.py` (only if Step 1 shows missing MG keys):**
+   - Opt-in flag (default off) supplying deterministic synthetic placeholders derived from `SWEET_ECID` / build seed for only the specific `/product` or root keys queried by `MobileGestalt` / `akd` (never real device serials/IMEIs).
+   - Keep `sweet_amfi_get_udid()` (`sweet_amfi.c:110-114`) returning `false` unless a specific caller requires it.
+   - Remember to invalidate the on-device MobileGestalt cache once after changing ADT identity keys (same pattern as `audio` learning).
+5. **Data-driven `sweet_priv_ents[]` updates (`xnu/src/bsd/kern/sweet_amfi.c`):**
+   - Add only the exact `{ PRIV_*, "entitlement.key" }` entries observed in Step 1. Do **not** add wildcard entitlement injection in `SweetEntitlements.cpp`; sign any custom userland test binaries with XML entitlements directly.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- **verified (driver):**
+  - `SweetKeyStore` assertion hold/drop/close cleanup verified via `SWEET AKS` klog and DER `"sas"` field update (no leaked assertions after killing a client).
+  - If added: `SweetFairPlay.cpp` stays disabled at `sweetfairplay=0` and logs cleanly / returns `kIOReturnUnsupported` without blocking at `sweetfairplay=1`.
+  - If added: `mkadt.py --synth-id` emits deterministic synthetic properties with zero real device identifiers.
+- **verified (userland):**
+  - `akd` and `accountsd` show no new hangs, panics, or crash loops in a ~5 min boot watch; any newly granted `sweet_priv_ents[]` entries eliminate the targeted `SWEET Sandbox` denials while leaving unentitled callers denied.
 
 ## Stop and report if
 
-## Result log
+- Re-enabling any dropped FairPlay daemon (`fairplayd.H2`, `lskdd`) causes `lockdownd`, `accountsd`, or `locationd` to block or crash-loop.
+- A caller requires real SEP-backed keys, hardware attestation, or Apple server-verified credentials that cannot be satisfied by a compatibility stand-in.
 
+## Result log
