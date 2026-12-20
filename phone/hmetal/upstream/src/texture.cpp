@@ -388,7 +388,7 @@ uint64_t s8Bytes(uint32_t width, uint32_t height) { return ((uint64_t(height) + 
 uint64_t textureBytes(const FormatInfo& format, uint32_t width, uint32_t height, uint32_t levels) {
     if (format.depth && levels > 1) {
         const TextureLevel last = depthLevel(format, width, height, levels - 1);
-        return last.offset + depthBytes(format, last.width, last.height);
+        return last.offset + depthBytes(format, last.width, last.height) + (format.stencil ? s8Bytes(width, height) : 0);
     }
     if (format.stencil) {
         return depthBytes(format, width, height) + s8Bytes(width, height);
@@ -497,9 +497,8 @@ bool Texture::plan(const TextureDesc& desc, const FormatInfo** infoOut, uint64_t
         refuse(why, std::string("a ") + info->name + " texture with usage " + n(desc.usage) + ": a compressed format is sampled alone (1), not stored or drawn into");
         return false;
     }
-    if (info->depth && desc.mipLevels != 1 && (info->stencil || desc.samples != 1)) {
-        refuse(why, std::string("a ") + info->name + " texture of " + n(desc.mipLevels) + " mip levels: mip levels of a depth texture with a stencil plane or "
-                        "samples are not served");
+    if (info->depth && desc.mipLevels != 1 && desc.samples != 1) {
+        refuse(why, std::string("a ") + info->name + " texture of " + n(desc.mipLevels) + " mip levels: mip levels of a multisample depth texture are not served");
         return false;
     }
     if (info->depth && (desc.usage & ~kTextureUsageRead) != kTextureUsageRenderTarget) {
@@ -785,7 +784,12 @@ bool regionFits(const Texture& t, uint32_t level, uint32_t x, uint32_t y, uint32
 }  // namespace
 
 uint64_t Texture::depthPlaneBytes() const { return info_->depth ? depthBytes(*info_, desc_.width, desc_.height) : buffer_->length(); }
-uint64_t Texture::stencilOffset() const { return info_->stencil ? depthPlaneBytes() : 0; }
+uint64_t Texture::stencilOffset() const {
+    if (!info_->stencil) return 0;
+    if (desc_.mipLevels <= 1) return depthPlaneBytes();
+    const TextureLevel last = depthLevel(*info_, desc_.width, desc_.height, desc_.mipLevels - 1);
+    return last.offset + depthBytes(*info_, last.width, last.height);
+}
 uint64_t Texture::stencilPitch() const { return info_->stencil ? s8Pitch(desc_.width) : 0; }
 uint64_t Texture::stencilPlaneBytes() const { return info_->stencil ? s8Bytes(desc_.width, desc_.height) : 0; }
 
