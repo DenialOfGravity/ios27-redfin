@@ -63,12 +63,14 @@ enum {
 	kAKSGetSystem        = 14,
 	kAKSGetDeviceState   = 17,
 	kAKSGetExtDeviceState = 35,     /* aks_get_extended_device_state */
-	kAKSAssertHold       = 26,
-	kAKSAssertDrop       = 27,
+	kAKSOperation        = 43,      /* iOS 27 _aks_operation (0x2b): [handle] + DER dict up to 0x8000 B */
+	kAKSAssertHold       = 26,      /* 0x1a: [type, timeout, (int32_t)handle], 3 in / 0 out */
+	kAKSAssertDrop       = 27,      /* 0x1b: [type, (int32_t)handle], 2 in / 0 out */
 	kAKSUnloadSessionBags = 55,
 	kAKSNotifyStateSet   = 102,
 	kAKSNotifyStateIsSet = 103,
 	kAKSAssertConsume    = 101,     /* aks_assert_consume */
+	kAKSSeSupportInRmIsSet = 107,   /* iOS 27 0x6b: aks_se_support_in_rm_is_set (0 in / 1 out bool) */
 	kAKSGetInternalState = 142,     /* iOS 27 aks_get_internal_state -> decode_extended_state */
 };
 
@@ -92,7 +94,22 @@ enum {
  * the lock screen never asked. Sent only by sweet_passcode.c (passcode set/removed, lock, unlock, mode change).
  */
 #define SWEET_AKS_MSG_STATUS    0xe3ffd00du
+#define SWEET_AKS_ASSERT_TYPES  8
 static IOService *gAKS;
+static IOLock *gAKSAssertLock;
+static uint32_t gAKSAssertCount;
+
+static uint32_t
+sweet_aks_assert_count(void)
+{
+	uint32_t n = 0;
+	if (gAKSAssertLock != NULL) {
+		IOLockLock(gAKSAssertLock);
+		n = gAKSAssertCount;
+		IOLockUnlock(gAKSAssertLock);
+	}
+	return n;
+}
 
 class AppleKeyStore : public IOService {
 	OSDeclareDefaultStructors(AppleKeyStore);
@@ -113,6 +130,9 @@ AppleKeyStore::start(IOService *provider)
 		return false;
 	}
 	setProperty(kIOUserClientClassKey, "AppleKeyStoreUserClient");
+	if (gAKSAssertLock == NULL) {
+		gAKSAssertLock = IOLockAlloc();
+	}
 	gAKS = this;
 	registerService();
 	IOLog("SWEET AKS: AppleKeyStore registered (no passcode, unlocked)\n");
@@ -128,6 +148,15 @@ AppleKeyStore::start(IOService *provider)
 class AppleKeyStoreUserClient : public IOUserClient {
 	OSDeclareDefaultStructors(AppleKeyStoreUserClient);
 
+private:
+	uint32_t fAssertCount;
+	uint32_t fAssertByType[SWEET_AKS_ASSERT_TYPES];
+	uint32_t fAssertOther;
+
+	void assertHold(uint64_t type);
+	void assertDrop(uint64_t type);
+	void assertDropAll(void);
+
 public:
 	IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
@@ -137,9 +166,66 @@ public:
 
 OSDefineMetaClassAndStructors(AppleKeyStoreUserClient, IOUserClient);
 
+void
+AppleKeyStoreUserClient::assertHold(uint64_t type)
+{
+	if (gAKSAssertLock == NULL) {
+		return;
+	}
+	IOLockLock(gAKSAssertLock);
+	if (type < SWEET_AKS_ASSERT_TYPES) {
+		fAssertByType[type]++;
+	} else {
+		fAssertOther++;
+	}
+	fAssertCount++;
+	gAKSAssertCount++;
+	IOLockUnlock(gAKSAssertLock);
+}
+
+void
+AppleKeyStoreUserClient::assertDrop(uint64_t type)
+{
+	if (gAKSAssertLock == NULL) {
+		return;
+	}
+	IOLockLock(gAKSAssertLock);
+	uint32_t *slot = type < SWEET_AKS_ASSERT_TYPES ? &fAssertByType[type] : &fAssertOther;
+	if (*slot > 0) {
+		(*slot)--;
+		if (fAssertCount > 0) {
+			fAssertCount--;
+		}
+		if (gAKSAssertCount > 0) {
+			gAKSAssertCount--;
+		}
+	}
+	IOLockUnlock(gAKSAssertLock);
+}
+
+void
+AppleKeyStoreUserClient::assertDropAll(void)
+{
+	if (gAKSAssertLock == NULL) {
+		return;
+	}
+	IOLockLock(gAKSAssertLock);
+	uint32_t held = fAssertCount;
+	fAssertCount = 0;
+	fAssertOther = 0;
+	bzero(fAssertByType, sizeof(fAssertByType));
+	if (gAKSAssertCount >= held) {
+		gAKSAssertCount -= held;
+	} else {
+		gAKSAssertCount = 0;
+	}
+	IOLockUnlock(gAKSAssertLock);
+}
+
 IOReturn
 AppleKeyStoreUserClient::clientClose(void)
 {
+	assertDropAll();
 	terminate();
 	return kIOReturnSuccess;
 }
@@ -172,22 +258,32 @@ sweet_aks_struct_out(IOExternalMethodArguments *args, const void *buf, uint32_t 
 	return kIOReturnSuccess;
 }
 
-/* Append SEQUENCE { UTF8String key, INTEGER value } (short forms only). */
+/* SEQUENCE { UTF8String key, INTEGER value } with a minimal two's-complement INTEGER (0..2^31). */
 static uint32_t
-sweet_aks_der_pair(uint8_t *p, const char *key, uint8_t value)
+pc_der_pair(uint8_t *p, const char *key, uint32_t value)
 {
-	uint32_t klen = (uint32_t)strlen(key);
-	uint32_t n = 0;
+	uint8_t iv[5];
+	uint32_t il = 0, klen = (uint32_t)strlen(key), n = 0;
+	for (int sh = 24; sh >= 0; sh -= 8) {
+		uint8_t b = (uint8_t)(value >> sh);
+		if (il == 0 && b == 0 && sh > 0) {
+			continue;
+		}
+		if (il == 0 && (b & 0x80)) {
+			iv[il++] = 0;
+		}
+		iv[il++] = b;
+	}
 	p[n++] = 0x30;
-	p[n++] = (uint8_t)(2 + klen + 3);
+	p[n++] = (uint8_t)(2 + klen + 2 + il);
 	p[n++] = 0x0c;
 	p[n++] = (uint8_t)klen;
 	memcpy(p + n, key, klen);
 	n += klen;
 	p[n++] = 0x02;
-	p[n++] = 0x01;
-	p[n++] = value;
-	return n;
+	p[n++] = (uint8_t)il;
+	memcpy(p + n, iv, il);
+	return n + il;
 }
 
 /*
@@ -199,17 +295,17 @@ sweet_aks_der_pair(uint8_t *p, const char *key, uint8_t value)
 static IOReturn
 sweet_aks_device_state(IOExternalMethodArguments *args)
 {
-	static const struct {
+	const struct {
 		const char *key;
-		uint8_t value;
+		uint32_t value;
 	} fields[] = {
 		{ "ss", SWEET_AKS_LOCK_STATE }, { "sls", 3 }, { "sb", 0 }, { "sfa", 0 },
-		{ "sgs", 0 }, { "sas", 0 }, { "sgpe", 0 }, { "srcd", 0 },
+		{ "sgs", 0 }, { "sas", sweet_aks_assert_count() }, { "sgpe", 0 }, { "srcd", 0 },
 	};
-	uint8_t buf[128];
+	uint8_t buf[160];
 	uint32_t n = 2;
 	for (unsigned int i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
-		n += sweet_aks_der_pair(buf + n, fields[i].key, fields[i].value);
+		n += pc_der_pair(buf + n, fields[i].key, fields[i].value);
 	}
 	buf[0] = 0x31;
 	buf[1] = (uint8_t)(n - 2);
@@ -260,34 +356,6 @@ pc_ret(int e)
 	}
 }
 
-/* SEQUENCE { UTF8String key, INTEGER value } with a minimal two's-complement INTEGER (0..2^31). */
-static uint32_t
-pc_der_pair(uint8_t *p, const char *key, uint32_t value)
-{
-	uint8_t iv[5];
-	uint32_t il = 0, klen = (uint32_t)strlen(key), n = 0;
-	for (int sh = 24; sh >= 0; sh -= 8) {
-		uint8_t b = (uint8_t)(value >> sh);
-		if (il == 0 && b == 0 && sh > 0) {
-			continue;
-		}
-		if (il == 0 && (b & 0x80)) {
-			iv[il++] = 0;
-		}
-		iv[il++] = b;
-	}
-	p[n++] = 0x30;
-	p[n++] = (uint8_t)(2 + klen + 2 + il);
-	p[n++] = 0x0c;
-	p[n++] = (uint8_t)klen;
-	memcpy(p + n, key, klen);
-	n += klen;
-	p[n++] = 0x02;
-	p[n++] = (uint8_t)il;
-	memcpy(p + n, iv, il);
-	return n + il;
-}
-
 static IOReturn
 pc_device_state(IOExternalMethodArguments *args)
 {
@@ -298,7 +366,7 @@ pc_device_state(IOExternalMethodArguments *args)
 		uint32_t value;
 	} fields[] = {
 		{ "ss", ss }, { "sls", sls }, { "sb", sb }, { "sfa", sfa },
-		{ "sgs", 0 }, { "sas", 0 }, { "sgpe", 0 }, { "srcd", 0 },
+		{ "sgs", 0 }, { "sas", sweet_aks_assert_count() }, { "sgpe", 0 }, { "srcd", 0 },
 	};
 	uint8_t buf[160];
 	uint32_t n = 2;
@@ -471,12 +539,37 @@ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 	case kAKSUnlockDevice:
 	case kAKSUnlockBag:
 	case kAKSLockBag:
+		args->scalarOutputCount = 0;
+		break;
 	case kAKSAssertHold:
+		/*
+		 * iOS 27.3 AppleKeyStore.framework aks_assert_hold (0x247e16cf8):
+		 * [type, timeout, (int32_t)handle], 3 scalar inputs, 0 scalar outputs.
+		 */
+		assertHold(arg0);
+		args->scalarOutputCount = 0;
+		break;
 	case kAKSAssertDrop:
+		/*
+		 * iOS 27.3 AppleKeyStore.framework aks_assert_drop (0x247e16d8c):
+		 * [type, (int32_t)handle], 2 scalar inputs, 0 scalar outputs.
+		 */
+		assertDrop(arg0);
+		args->scalarOutputCount = 0;
+		break;
 	case kAKSAssertConsume:
 	case kAKSUnloadSessionBags:
 	case kAKSNotifyStateSet:
 		args->scalarOutputCount = 0;
+		break;
+	case kAKSOperation:
+		/*
+		 * iOS 27.3 AppleKeyStore.framework _aks_operation (0x247e160a8):
+		 * SIK ops (attest/collection/status) pass [handle] + DER dict (up to 0x8000 B).
+		 * Explicitly unsupported here: never fabricate SEP-backed key material.
+		 */
+		args->scalarOutputCount = 0;
+		ret = kIOReturnUnsupported;
 		break;
 	case kAKSGetSystem:
 		if (out_scalars < 1) {
@@ -495,7 +588,8 @@ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		args->scalarOutputCount = 1;
 		break;
 	case kAKSNotifyStateIsSet:
-		/* Nothing was ever set: answer "not set". */
+	case kAKSSeSupportInRmIsSet:
+		/* Nothing set / no SE in Recovery Mode: answer 0. */
 		if (out_scalars < 1) {
 			ret = kIOReturnBadArgument;
 			break;
