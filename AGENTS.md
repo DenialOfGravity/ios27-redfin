@@ -123,14 +123,21 @@ the next session knows what is left. Ask for a hands-on check (`OWNER ACTION`) o
 
 ## Reverse Engineering Apple Binaries
 
-Local CLI tools for inspecting iOS 27.3 (`24C69`) binaries in `~/redfin27-work/` and `~/redfin-work/ipsw-27.3/`
-(keep all outputs and caches outside git):
+Local CLI tools and persistent decompilations for inspecting iOS 27.3 (`24C69`) binaries in `~/redfin27-work/`
+and `~/redfin-work/ipsw-27.3/` (keep all binaries, decompiled output, and caches outside git):
 
+- **Saved decompilations (`~/redfin27-work/re/`):** Check `~/redfin27-work/re/README.md` before re-decompiling
+  a binary (e.g. `quartzcore/` already holds all 12,822 functions of `24C69` `QuartzCore`, `index.tsv`,
+  `debug-knobs.json`, and `ANALYSIS.md`). Store new full-binary decompiles under `~/redfin27-work/re/<name>/`
+  with `<name>-all.c` (searchable unpacked C), `index.tsv` (`address`, `status`, `lines`, `line_start`,
+  `demangled`, `symbol`), `<name>-sweep.tsv`, and `ANALYSIS.md`, and add a row to `~/redfin27-work/re/README.md`.
 - **`zword` (`~/bin/zword`)** — fast Rust decompiler & Apple format analyzer. Always pass
   `--store ~/redfin27-work/tools/zword-store` so it never creates `.zword/` inside the repo.
-  - **Decompile:** `zword decompile --store ~/redfin27-work/tools/zword-store [--image <name> | --kext <bundle-id>] <path> <addr-or-name>`
+  - **Decompile one function:** `zword decompile --store ~/redfin27-work/tools/zword-store [--image <name> | --kext <bundle-id>] <path> <addr-or-name>`
     (add `--evidence` for byte-level citations). Works directly on extracted dylibs (`~/redfin27-work/dsc27/`),
     the split DSC (`~/redfin27-work/dsc/dyld_shared_cache_arm64e`), and the `24C69` `MH_FILESET` kernelcache.
+  - **Whole-binary sweep:** `zword sweep-export --store ~/redfin27-work/tools/zword-store --output ~/redfin27-work/re/<name>/<name>-sweep.tsv <path>`
+    (col 3 is base64 C; unpack to `<name>-all.c` + `index.tsv`).
   - **Split DSC stubs/xrefs:** `zword dyld-cache --store ~/redfin27-work/tools/zword-store --image <name> ~/redfin27-work/dsc/dyld_shared_cache_arm64e <callees|callers|resolve|strings|stubs|objc> ...`
     resolves `auth_got_load` / `slide_info_v5` / `export_trie` cross-image stubs without an `.a2s` cache.
   - **Kernelcache tables & IOKit:** `zword kernel --store ~/redfin27-work/tools/zword-store --view <summary|kexts|syscalls|mach-traps|mig|classes|names|find|pointer|callers> [--query <q>] <kernelcache>`.
@@ -142,6 +149,10 @@ Local CLI tools for inspecting iOS 27.3 (`24C69`) binaries in `~/redfin27-work/`
 - **`llvm-objdump` / `llvm-nm` (`~/.local/share/swiftly/bin/`)** — ground-truth disassembly and local symbol tables on
   extracted dylibs (`~/redfin27-work/dsc27/`) and kernel builds; use these to verify exact function boundaries,
   instructions, selector numbers, and struct offsets cited from `zword`.
+- **What to record:** When decompiling reveals a mechanism (ABI, selector, struct layout, callback prerequisite,
+  hidden knob, or bottleneck), summarize it in `~/redfin27-work/re/<name>/ANALYSIS.md` and record a concise,
+  mechanism-first `pa27 learn <topic> ... --evidence "..."` entry pointing to `~/redfin27-work/re/<name>/ANALYSIS.md`
+  (never paste decompiled Apple code into git or learnings).
 
 ## Docs & Tracking
 
