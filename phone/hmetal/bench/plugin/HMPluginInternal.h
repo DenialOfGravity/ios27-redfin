@@ -468,6 +468,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 	HakiosMetalDevice *_device;
 	hakios_metal_kernel *_kernel;
 	NSString *_label;
+	uint64_t _hakiosUniqueIdentifier;   /* -[_MTLComputePipelineState uniqueIdentifier] is an empty no-op */
 }
 - (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device kernel:(hakios_metal_kernel *)kernel descriptor:(id)descriptor;
 - (hakios_metal_kernel *)hakiosKernel;
