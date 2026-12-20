@@ -121,3 +121,7 @@ Evidence: rtr-0013 (8E173DD2) klog t=170..187 with kern.sweet_nfc_p1=1, kern.swe
 ### L29 · 2026-12-20 14:05 · KRN-13/antigravity · rtr-0013 (8E173DD2) · observed
 On iOS 27.3 (24C69, rtr-0013), akd, accountsd, keybagd, securityd, and mobileactivationd all reach idle with 0 exits and 0 FairPlay lookups; live unimplemented AppleKeyStore selectors observed returning 0xe00002c7 are keybagd sel 107 (in 0/0 out 1/0), profiled sel 31 (in 1/0 out 0/32768), sharingd sel 57 (in 2/0 out 0/4096), and SpringBoard sel 135 (in 2/0 out 0/16384), while accountsd and nfcd log SWEET Sandbox privilege 1002 denied.
 Evidence: rtr-0013 (8E173DD2) logs/klog.txt (7154 lines, panic 0, CRASH 0); task/KRN-13 14f0c02
+
+### L30 · 2026-12-20 14:14 · SYS-06/antigravity · rtr-0014 (FE81868B) · observed
+On iOS 27.3 (24C69, rtr-0014), answering HDLL 0xa2 READ with [0x00, 0x00, len_lo, len_hi, data...] advances NFRestoreService directly to 0xc0 WRITE (0x00e4, 0x00e2, then 0x0226 = 550 bytes which overflows sweet_nfc.c's 516-byte gw_dl_buf) and then HDLL 0xa7 [00 0d a7 00..00 71 ac].
+Evidence: rtr-0014 logs/klog.txt t=99.722..115.090; libNFC_Comet 0x2cddaf1b4; task/SYS-06 2023677173
