@@ -4383,19 +4383,19 @@ TEST(a_texture_over_an_iosurface_draws_into_the_surfaces_memory) {
     CHECK_EQ(r.fake->liveBuffers(), withSurface);         // the other texture holds the surface's buffer still
     const Buffer* keptPtr = t2->buffer().get();
     t2.reset();
-    // (upstream 3eafdc21d) kept past its last user: a third wrap reuses the same buffer without the kernel,
-    // and wrapping four other surfaces lets it go
+    // (upstream 3eafdc21d / GPU-26) kept past its last user: a third wrap reuses the same buffer without the kernel,
+    // and wrapping sixteen other surfaces lets it go (kRecentSurfaces = 16)
     CHECK_EQ(r.fake->liveBuffers(), withSurface);
     auto t3 = Texture::wrapSurface(*r.gpu, 7, d, &why);
     CHECK(t3 != nullptr && t3->buffer().get() == keptPtr);
     CHECK_EQ(r.fake->liveBuffers(), withSurface);
     t3.reset();
-    for (uint32_t id = 100; id < 104; id++) {
+    for (uint32_t id = 100; id < 116; id++) {
         r.fake->addSurface(id, 64, 64, 256, kBGRA);
         CHECK(Texture::wrapSurface(*r.gpu, id, d, &why) != nullptr);
     }
-    // 4 other surfaces now occupy the keep-alive cache, so surface 7's buffer was closed (total = withSurface - 1 + 4)
-    CHECK_EQ(r.fake->liveBuffers(), withSurface + 3);
+    // 16 other surfaces now occupy the keep-alive cache, so surface 7's buffer was closed (total = withSurface - 1 + 16)
+    CHECK_EQ(r.fake->liveBuffers(), withSurface + 15);
     px = r.fake->surfaceBytes(7);
     CHECK(px.size() >= 4 && memcmp(px.data(), want, 4) == 0);
     // ...and a surface whose rows start at an offset and are 320 bytes apart (64-aligned, not 256-aligned): the Clear
