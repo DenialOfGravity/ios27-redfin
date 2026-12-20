@@ -387,7 +387,7 @@ sweet_swaptrace(char ev, uint32_t arg)
 #define SWEET_FB_NOTIFY_TYPES           16
 #define SWEET_FB_NOTIFY_VSYNC           5
 #define SWEET_FB_NOTIFY_FRAMEINFO       3       /* DSP-08: IOMobileFramebufferFrameInfo, delivery mode 0/1 */
-#define SWEET_FB_NOTIFY_RELBUF          9       /* GPU-26: RelbufInfo (SupportRelbufInfoCb), 5-scalar async notify */
+#define SWEET_FB_NOTIFY_RELBUF          7       /* GPU-26: RelbufInfo (SupportRelbufInfoCb), 5-scalar async notify (9 is ReqDCPReset!) */
 #define SWEET_FB_VSYNC_US               16667
 #define SWEET_FB_DOT_PITCH              458     /* ppi, as the iPhone X panel */
 /*
@@ -9912,6 +9912,7 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		sweet_scan.shownAux = sweet_scan.flipAux;
 		sweet_scan.flipping = NULL;
 		sweet_scan_aux_clear(&sweet_scan.flipAux);
+		uint32_t prevSwap = sweet_scan.shownSwap;
 		sweet_scan.shownSeq = sweet_scan.flipSeq;
 		sweet_scan_word_locked((uint32_t)sweet_scan.shownSeq);     /* 0989: the CP's wait goes on */
 		sweet_scan.shownSwap = sweet_scan.flipSwap;
@@ -9920,7 +9921,9 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		uint64_t l = now - sweet_scan.flipSwapAbs;
 		sweet_scan_frame_latched(fb, now, sweet_scan.flipSwapAbs);    /* 1044 */
 		sweet_tt_latch(sweet_scan.flipSwap, now);       /* 1107 */
-		fb->relbufInfo(sweet_scan.flipSwap, sweet_scan.flipSwapAbs, now);    /* GPU-26: tribuf=1 latch == released */
+		/* GPU-26: match sweet_scan_poll(): tribuf=1 releases on latch (flipSwap); pollRel holds shownSwap until replaced (prevSwap). */
+		uint32_t relSwap = sweet_scan.pollRel ? prevSwap : sweet_scan.flipSwap;
+		fb->relbufInfo(relSwap, now, now);
 		fb->frameInfo(sweet_scan.flipSwap, sweet_scan.flipFrame, sweet_scan.flipAbs, now);    /* DSP-08 */
 		if (__improbable(sweet_pace_trace)) {
 			uint64_t per = fb->fFcPeriod;   /* 1113: as sweet_scan_frame_latched */
@@ -11504,7 +11507,7 @@ sweet_fi_sort_u64(uint64_t *a, uint32_t n)
 	}
 }
 
-/* GPU-26: type-9 RelbufInfo (5 scalars: swap_id, ts1_lo, ts1_hi, ts2_lo, ts2_hi), called with fLock. */
+/* GPU-26: type-7 RelbufInfo (5 scalars: swap_id, ts1_lo, ts1_hi, ts2_lo, ts2_hi), called with fLock. */
 void
 AppleCLCD::relbufInfo(uint32_t swapId, uint64_t ts1, uint64_t ts2)
 {

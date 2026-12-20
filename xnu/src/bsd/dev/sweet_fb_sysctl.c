@@ -229,7 +229,7 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_frame_info_shift_us, CTLFLAG_RW | CTLFLAG_LOCK
     "SWEET FB: report Presentation_time this many us earlier (signed; CA's CADisplayTimer phase follows, DSP-08)");
 extern uint32_t sweet_relbuf_info;
 SYSCTL_UINT(_kern, OID_AUTO, sweet_relbuf_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_relbuf_info, 0,
-    "GPU-26: 1 = send type-9 RelbufInfo (SupportRelbufInfoCb) so CA skips kern_SwapWait polling");
+    "GPU-26: 1 = send type-7 RelbufInfo (SupportRelbufInfoCb) so CA skips kern_SwapWait polling");
 
 /*
  * redfin 1049: kern.sweet_vsyncphase US (0 = off, default; boot-arg sweetvsyncphase): vsync ticks US us before CA's
