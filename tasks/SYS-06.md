@@ -1,36 +1,51 @@
-# SYS-06: Bring up iOS 27.3 nfcd and NearField userland tag reading on sweet_nfc (ST54J)
+# SYS-06: Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J)
 
 | | |
 |---|---|
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/SYS-06` (worktree `~/wt27/SYS-06`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task SYS-06` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/SYS-06` in `xnu/src` |
+| Priority | tier 3 of 4 |
+| Value / complexity | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 |
+| Phone use | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) |
+| Owner needed | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) |
+| Depends on | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
+| Related | SYS-01, SYS-03 |
+| Learnings | `userland` (`nfcd-372.6` prerequisites entry), `state` |
+| Visual check | no |
+| Kernel changes | likely (IOKit NFC user-client / NCI bridge + `has-applelpm` / PMU stubs on `task/SYS-06`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+`devices/redfin/device.conf` lists `nfc = works` at the **driver** level only (`sweet_nfc + SweetNFC`, ST54J probed over SE7 I2C, NCI `0x20`, fw `0x02037831`, `CORE_INIT ok`, `kern.sweet_nfc_id=4`).
+There are **zero** iOS-side `nfcd` / `NearField` learnings or verified tag reads yet.
+
+Full decompilation of iOS 27.3 `nfcd` (`nfcd-372.6`, 6,665 fns) and `NearField` (2,844 fns) under `~/redfin27-work/re/{nfcd,nearfield}/ANALYSIS.md` surfaced key prerequisites:
+- `IODeviceTree:/product` property `"has-applelpm"` (`nfcd-all.c:64789`).
+- Matching `"AppleDialogSPMIPMU"` (`nfcd-all.c:64717`), reading `IOPMUBootLPMFWSCC`, `IOPMUPrimary`, `IOPMUBootLPMCtrl`.
+- Camera-active properties (`FrontCameraActive`, `BackCameraActive`, `BackTeleCameraActive`, `BackSuperWideCameraActive`).
+- NFC controller IOServices from table `g_100278440[]` (`nfcd-all.c:61691`).
+- Entitlements: `com.apple.private.stockholm.allow`, `com.apple.stockholm.kext.entitlement`, `iokit-user-client-class` (`AppleBasebandUserClient`, `ApplePPMUserClient`, `RootDomainUserClient`).
+- Mach services: `com.apple.stockholm.services.{NFLocationService,NFRadioPowerSwitch,NFReportingService,NFRestoreService,NFStorageServer,NFTagProcessorService,NFUIService}`.
 
 ## Goal
 
+Stand up the minimal IOKit/NCI contract that lets iOS 27.3 `nfcd` attach cleanly to `SweetNFC` (ST54J), stay running without crash loops, and read a physical NFC tag via CoreNFC / background tag reading.
+
 ## Steps
 
-1. 
+1. Dump `g_100278440[]` from `~/redfin27-work/mnt-sys/root/usr/libexec/nfcd` and trace the exact user-client selectors/NCI transport `nfcd` opens in `~/redfin27-work/re/nfcd/nfcd-all.c` (plus `NearField` XPC entry points in `nearfield-all.c`).
+2. Check whether `nfcd` is currently running or disabled on the phone (`pa27 sh` / `launchd`), and capture its startup `oslog` with `LogNCI` enabled.
+3. Implement any missing `SweetNFC` IOKit properties/user-client methods (or minimal non-SE stub so `nfcd` runs tag reading cleanly even without Apple's embedded Secure Element).
+4. Verify `nfcd` reaches idle cleanly (`0` crash loops, `<1%` idle CPU) and ask the owner to tap a physical NFC tag (`OWNER ACTION`).
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- **verified (userland):** `nfcd` attaches to `SweetNFC` cleanly with NCI commands/responses flowing (`LogNCI` / `klog`), `0` crash loops, and CoreNFC / background tag reader sees a session.
+- **human-verified:** Owner confirms tapping a physical NFC tag produces a readable tag detection on iOS.
 
 ## Stop and report if
 
-## Result log
+- `nfcd` requires embedded Secure Element applet provisioning (do **not** attempt Apple Pay / Wallet SE emulation); scope cleanly to passive tag reading (CoreNFC / NDEF) and report SE limits honestly.
 
+## Result log

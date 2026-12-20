@@ -1,36 +1,47 @@
-# DSP-20: Enable and tune CoreBrightness True Tone (Harmony), Night Shift, and ALS curves on Pixel 5
+# DSP-20: Enable and tune `CoreBrightness` True Tone (Harmony), Night Shift, and ALS curves on Pixel 5
 
 | | |
 |---|---|
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/DSP-20` (worktree `~/wt27/DSP-20`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
-| Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task DSP-20` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/DSP-20` in `xnu/src` |
+| Priority | tier 3 of 4 |
+| Value / complexity | 3/5 (adds True Tone / ambient white-point adaptation and verifies Night Shift on top of `DSP-19`'s working brightness slider & TCS3701 Auto-Brightness) / 2/5 |
+| Phone use | light (`pa27 cycle` opt-in `FORCE_HARMONY_SUPPORT`, `oslog`, UBWC-off `pa27 shot` / visual check) |
+| Owner needed | yes (hands-on visual check of Night Shift warmth and True Tone color shift under warm/cool light) |
+| Depends on | DSP-19 (done) |
+| Related | DSP-19, SYS-01 |
+| Learnings | `display` (L17 and `CoreBrightness` `FORCE_HARMONY_SUPPORT` entry), `hid` |
+| Visual check | yes (UBWC scanout off for color/Night Shift screenshots; human eyes for warmth/color comfort) |
+| Kernel changes | optional (only if color-ALS / `ColorMatrix` / ADT properties need exposing from `SweetFramebuffer` or TCS3701) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+`DSP-19` fixed `AppleARMBacklight`'s 16.16 fixed-point `user-accessible-max-nits` / `digital-dimming-min-nits` properties so manual brightness slider and Auto-Brightness work cleanly (`human-verified` on `r27-149`). Night Shift, True Tone (`Harmony`), and ambient color adaptation have not been verified or enabled end-to-end on iOS 27.3.
+
+Full decompilation of iOS 27.3 `CoreBrightness` (`~/redfin27-work/re/corebrightness/ANALYSIS.md`, 9,374 functions) showed:
+- `_CBU_IsHarmonySupported` (`0x230e8eaf0`) reads `kern.bootargs` and returns `1` immediately if substring **`FORCE_HARMONY_SUPPORT`** is present.
+- `_CBU_PlatformNativelySupportsColorALS` (`0x230e8ec04`) gates color-ALS input for Harmony (`_DisplaySetHarmonyEnabled` `0x230eb45c0`, `seededHarmonyMatrix`, `[Harmony thresholds]` 1D/1.5D `deltauv`/`Lux` ramps).
+- Night Shift routes through `_CBU_IsNightShiftSupported` (`0x230e002b4`), `_CFXEnableBlueLightReduction` (`0x230e0db00`), and `_NightModeControl_setNightShiftFactorDictionary`.
 
 ## Goal
 
+Verify Night Shift warmth adjustment and Auto-Brightness curve accuracy on Pixel 5, determine whether TCS3701 RGB/clear readings can feed `CoreBrightness` Harmony (`FORCE_HARMONY_SUPPORT` + `ColorALS`), and land any safe ADT/driver color-matrix plumbing behind a toggle.
+
 ## Steps
 
-1. 
+1. Test Night Shift in Settings / Control Center on current `main` (verify `_CBU_IsNightShiftSupported` and whether color matrix reaches `SweetFramebuffer`).
+2. Inspect `_CBU_PlatformNativelySupportsColorALS` (`0x230e8ec3c`) and `_DisplaySetHarmonyEnabled` (`0x230eb45c0`) in `~/redfin27-work/re/corebrightness/corebrightness-all.c` to list exact ADT/IORegistry prerequisites for True Tone.
+3. RAM-boot with `FORCE_HARMONY_SUPPORT` (opt-in boot-arg) and check `backboardd` `CoreBrightness` `oslog` for Harmony enablement, color-matrix outputs, and ALS Lux/CCT behavior.
+4. Confirm with owner hands-on (`OWNER ACTION`) for Night Shift / True Tone color quality and record learnings via `pa27 learn display`.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- **verified (userland):** Night Shift toggle & warmth slider apply visibly on scanout, and `FORCE_HARMONY_SUPPORT` / `ColorALS` requirements are documented and tested.
+- **human-verified:** Owner confirms natural Night Shift warmth and (if enabled) True Tone adaptation.
 
 ## Stop and report if
 
-## Result log
+- `FORCE_HARMONY_SUPPORT` causes display color corruption, washed-out tones, or `backboardd` crashes.
 
+## Result log
