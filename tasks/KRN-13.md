@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | KRN-13/antigravity |
 | Branch | `task/KRN-13` (worktree `~/wt27/KRN-13`) |
 | Priority | tier 3 of 4 |
 | Value / complexity | 3/5 (closes remaining kernel-side compatibility gaps surfaced by iOS 27.3 `akd`/`accountsd` analysis: AKS lock-assertion tracking, optional `FairPlayIOKit` stub, opt-in synthetic ADT identity, data-driven `sweet_priv_ents[]` grants) / 2/5 |
@@ -72,3 +72,4 @@ Implement only the minimal, toggleable, data-driven kernel compatibility stand-i
 - A caller requires real SEP-backed keys, hardware attestation, or Apple server-verified credentials that cannot be satisfied by a compatibility stand-in.
 
 ## Result log
+- 2026-12-20 13:35 KRN-13/antigravity [r27-169 (E8A82F18)]: Read userland L7/L22/L23; implemented IOLock-protected per-client assertion tracking (sel 26/27, clientClose cleanup, DER sas via pc_der_pair) and explicit sel 43 (_aks_operation -> kIOReturnUnsupported) in SweetKeyStore.cpp (46aca3f, xnu-diff-audit clean). Next: once GPU-26 releases phone lease, observe live SWEET AKS / SWEET Sandbox klog for akd/accountsd and RAM-boot verify.
