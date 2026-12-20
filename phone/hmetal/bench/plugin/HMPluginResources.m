@@ -575,9 +575,18 @@ HM_REFUSES_OUT_LOUD
 - (NSUInteger)currentAllocatedSize { return [_descriptor size]; }
 - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment
 {
-	(void)alignment;
-	return [_descriptor size] > _used ? [_descriptor size] - _used : 0;
+	NSUInteger size = [_descriptor size];
+	NSUInteger aligned = _used;
+
+	if (alignment > 1 && (alignment & (alignment - 1)) == 0) {
+		if (aligned > NSUIntegerMax - (alignment - 1)) {
+			return 0;
+		}
+		aligned = (aligned + alignment - 1) & ~(alignment - 1);
+	}
+	return size > aligned ? size - aligned : 0;
 }
+- (uint64_t)gpuAddress { return 0; }   /* separate BOs per resource: no shared heap VA range */
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { (void)state; return MTLPurgeableStateNonVolatile; }
 
 /* a resource from the budget: the device's own allocation, refused (nil) when it would overrun the heap, as Metal's is */
@@ -621,9 +630,51 @@ HM_REFUSES_OUT_LOUD
 {
 	return [self hakiosPlaced:[_device newBufferWithLength:length options:options] offset:offset];
 }
+- (id)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options atOffset:(NSUInteger)offset
+{
+	return [self newBufferWithLength:length options:options offset:offset];
+}
+- (id)hakiosBufferFromDescriptor:(id)descriptor placed:(BOOL)placed offset:(NSUInteger)offset
+{
+	if (descriptor == nil) {
+		return nil;
+	}
+	SEL sLen = sel_getUid("length"), sOpts = sel_getUid("resourceOptions"), sNoCopy = sel_getUid("noCopy"),
+	    sSurf = sel_getUid("iosurface");
+	if (![descriptor respondsToSelector:sLen]) {
+		hm_print("refused: heap buffer descriptor %s does not respond to -length; it returns nil\n",
+			 class_getName(object_getClass(descriptor)));
+		return nil;
+	}
+	if ([descriptor respondsToSelector:sNoCopy] && ((BOOL (*)(id, SEL))objc_msgSend)(descriptor, sNoCopy)) {
+		hm_print("refused: noCopy buffer descriptor on heap is not served; it returns nil\n");
+		return nil;
+	}
+	if ([descriptor respondsToSelector:sSurf] && ((void *(*)(id, SEL))objc_msgSend)(descriptor, sSurf) != NULL) {
+		hm_print("refused: IOSurface-backed buffer descriptor on heap is not served; it returns nil\n");
+		return nil;
+	}
+	NSUInteger length = ((NSUInteger (*)(id, SEL))objc_msgSend)(descriptor, sLen);
+	MTLResourceOptions options = [descriptor respondsToSelector:sOpts] ?
+		((MTLResourceOptions (*)(id, SEL))objc_msgSend)(descriptor, sOpts) : MTLResourceStorageModeShared;
+	return placed ? [self newBufferWithLength:length options:options offset:offset] :
+			[self newBufferWithLength:length options:options];
+}
+- (id)newBufferWithDescriptor:(id)descriptor
+{
+	return [self hakiosBufferFromDescriptor:descriptor placed:NO offset:0];
+}
+- (id)newBufferWithDescriptor:(id)descriptor offset:(NSUInteger)offset
+{
+	return [self hakiosBufferFromDescriptor:descriptor placed:YES offset:offset];
+}
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
 {
 	return [self hakiosPlaced:[_device newTextureWithDescriptor:descriptor] offset:offset];
+}
+- (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor atOffset:(NSUInteger)offset
+{
+	return [self newTextureWithDescriptor:descriptor offset:offset];
 }
 /* acceleration structures belong to ray tracing, which this GPU's path does not have (the device has none either) */
 - (id)newAccelerationStructureWithSize:(NSUInteger)size { (void)size; return [self hakiosNoRayTracing]; }
@@ -1658,6 +1709,41 @@ hm_ycbcr_kind(IOSurfaceRef surface, int *matrix, int *full)
 	return view;
 }
 
+/* iOS 27 (Metal 3/4): -[_MTLTexture newTextureViewWithDescriptor:] returns nil; CoreImage/WebGPU/QuartzCore
+ * reference this selector. Read MTLTextureViewDescriptor properties dynamically so older SDK headers build. */
+- (id)newTextureViewWithDescriptor:(id)descriptor
+{
+	if (descriptor == nil) {
+		hm_print("refused: -[HakiosMetalTexture newTextureViewWithDescriptor:] with nil descriptor; it returns nil\n");
+		return nil;
+	}
+	SEL sFmt = sel_getUid("pixelFormat"), sType = sel_getUid("textureType"),
+	    sLvls = sel_getUid("levelRange"), sLvlsOld = sel_getUid("levels"),
+	    sSlcs = sel_getUid("sliceRange"), sSlcsOld = sel_getUid("slices"),
+	    sSwz = sel_getUid("swizzle");
+	MTLPixelFormat fmt = [descriptor respondsToSelector:sFmt] ?
+		((MTLPixelFormat (*)(id, SEL))objc_msgSend)(descriptor, sFmt) : [self pixelFormat];
+	MTLTextureType type = [descriptor respondsToSelector:sType] ?
+		((MTLTextureType (*)(id, SEL))objc_msgSend)(descriptor, sType) : [self textureType];
+	NSRange levels = [descriptor respondsToSelector:sLvls] ?
+		((NSRange (*)(id, SEL))objc_msgSend)(descriptor, sLvls) :
+		([descriptor respondsToSelector:sLvlsOld] ?
+			((NSRange (*)(id, SEL))objc_msgSend)(descriptor, sLvlsOld) :
+			NSMakeRange(0, [self mipmapLevelCount]));
+	const NSUInteger allSlices = [self textureType] == MTLTextureType2DArray || [self textureType] == MTLTextureType1DArray ? [self arrayLength] :
+				     [self textureType] == MTLTextureTypeCubeArray ? 6 * [self arrayLength] :
+				     [self textureType] == MTLTextureTypeCube ? 6 : 1;
+	NSRange slices = [descriptor respondsToSelector:sSlcs] ?
+		((NSRange (*)(id, SEL))objc_msgSend)(descriptor, sSlcs) :
+		([descriptor respondsToSelector:sSlcsOld] ?
+			((NSRange (*)(id, SEL))objc_msgSend)(descriptor, sSlcsOld) :
+			NSMakeRange(0, allSlices));
+	MTLTextureSwizzleChannels swizzle = [descriptor respondsToSelector:sSwz] ?
+		((MTLTextureSwizzleChannels (*)(id, SEL))objc_msgSend)(descriptor, sSwz) :
+		MTLTextureSwizzleChannelsDefault;
+	return [self newTextureViewWithPixelFormat:fmt textureType:type levels:levels slices:slices swizzle:swizzle];
+}
+
 /* --- <MTLTexture>: the bytes --- */
 
 /* a level or slice this texture has not got, a region with depth, or no bytes at all: refused by name and nothing is
@@ -2024,6 +2110,7 @@ HM_REFUSES_OUT_LOUD
 	_device = [device retain];
 	_kernel = kernel;
 	_label = [[descriptor label] copy];
+	_hakiosUniqueIdentifier = hm_next_resource_id();
 	return self;
 }
 
@@ -2046,6 +2133,16 @@ HM_REFUSES_OUT_LOUD
 - (id)device                                { return _device; }
 - (NSString *)label                         { return _label; }
 - (BOOL)supportIndirectCommandBuffers       { return NO; }   /* a dispatch's grid is read here, not by the GPU */
+/* -[_MTLComputePipelineState uniqueIdentifier] is an empty function body returning undefined x0 */
+- (uint64_t)uniqueIdentifier                { return _hakiosUniqueIdentifier; }
+- (NSUInteger)resourceIndex                 { return 0; }
+- (NSUInteger)allocatedSize                 { return 0; }
+- (MTLResourceID)gpuResourceID
+{
+	MTLResourceID rid = { _hakiosUniqueIdentifier };
+
+	return rid;
+}
 
 @end
 
@@ -2639,6 +2736,15 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 	MTLResourceID rid = { _hakiosUniqueIdentifier };
 
 	return rid;
+}
+/* Matches AGXA13FamilyRenderPipeline (0x18c402f04): 0 when there is no tile program */
+- (NSUInteger)maxTotalThreadsPerThreadgroup { return 0; }
+- (NSUInteger)resourceIndex                 { return 0; }
+- (NSUInteger)allocatedSize
+{
+	if (_program == NULL) return 0;
+	return (NSUInteger)(hakios_metal_program_stage_words(_program, 0) +
+			    hakios_metal_program_stage_words(_program, 1)) * 4;
 }
 
 @end

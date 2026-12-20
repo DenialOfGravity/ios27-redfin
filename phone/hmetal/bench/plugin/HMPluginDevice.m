@@ -2474,6 +2474,15 @@ hm_plane_shadow_on(void)
 	return on;
 }
 
+- (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane slice:(NSUInteger)slice
+{
+	if (slice != 0) {
+		return hm_refuse_texture([NSString stringWithFormat:@"an IOSurface texture at slice %lu: only slice 0 is served",
+							    (unsigned long)slice]);
+	}
+	return [self newTextureWithDescriptor:descriptor iosurface:surface plane:plane];
+}
+
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor iosurface:(IOSurfaceRef)surface plane:(NSUInteger)plane
 {
 	if (hm_timeline_on() && descriptor != nil && [descriptor width] * [descriptor height] >= 500000) {

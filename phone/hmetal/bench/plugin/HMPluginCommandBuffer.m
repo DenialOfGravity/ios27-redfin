@@ -2452,6 +2452,15 @@ hmd_turn(void *context)
 /* MTLEvent orders work across command buffers and queues (HakiosMetalEvent): a signal is applied when this buffer
  * completes, a wait holds the buffer back from the GPU until the value has come. An event of another kind -- another
  * device's, another process's handle -- has no value here to wait for, and fails the buffer by name. */
+- (void)encodeSignalEvent:(id)event value:(uint64_t)value agentMask:(uint64_t)agentMask
+{
+	if (agentMask != 0) {
+		HM_ONCE("encodeSignalEvent:value:agentMask:%#llx ignores agent mask on this single-GPU port\n",
+			(unsigned long long)agentMask);
+	}
+	[self encodeSignalEvent:event value:value];
+}
+
 - (void)encodeSignalEvent:(id)event value:(uint64_t)value
 {
 	if (![event isKindOfClass:[HakiosMetalEvent class]]) {
