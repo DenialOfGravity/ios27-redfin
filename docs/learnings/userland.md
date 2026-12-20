@@ -129,3 +129,7 @@ Evidence: rtr-0014 logs/klog.txt t=99.722..115.090; libNFC_Comet 0x2cddaf1b4; ta
 ### L31 · 2026-12-20 14:14 · SYS-05/antigravity · rtr-0014 (FE81868B) · observed
 ios27-redfin already has the full ios-redfin Touch ID kernel stack (sweet_fpc, sweet_qsee, sweet_fpcd, sweet_passcode, SweetACM, SweetMesa, sweettouchid=1) and Pixel 5 fpctzappfingerprint.{mdt,b00..b07} exists locally, but iOS 27.3 D421AP (iPhone12,3) ships only Face ID (libBKDM2.dylib + com.apple.biometrickitd.pearl.plist) with no libBKDM1.dylib; ios-redfin's libBKDM1.dylib came from de-caching an iOS 16 iPhone 8 IPSW (arm64, incompatible with iOS 27.3 arm64e).
 Evidence: ~/ios-redfin/phone/fpc/README-touchid.md; ~/redfin27-work/dsc listing (libBKDM2.dylib only); /mnt/d/ClaudeProjects/iOS_Pixel5/logs/research/fingerprint-bkdm1-relink-2026-11-18.md; task/SYS-05 8e334d8aa9
+
+### L32 · 2026-12-20 14:14 · KRN-13/antigravity · rtr-0014 (FE81868B) · observed
+On iOS 27.3 (24C69) AppleKeyStore.framework, selector 107 (0x6b) is aks_se_support_in_rm_is_set (0 in / 1 out bool), selector 31 (0x1f) reads der_key_config_backoff_delay (1 in / up to 0x8000 B DER out), and selector 57 (0x39) calls decode_peer_state (2 in / 0x1000 B out).
+Evidence: applekeystore-all.c:2727,14854,16036; rtr-0014 logs/klog.txt [58.838] keybagd sel 107 -> 0x0; task/KRN-13 3efc593d03
