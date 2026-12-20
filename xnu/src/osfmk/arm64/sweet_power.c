@@ -99,6 +99,7 @@ extern void sweet_ipcc_syssleep_exit(void);
 extern bool sweet_wdt_pet_nosleep(void);
 extern void sweet_pm_notify_syssleep_changed(void);
 extern uint32_t sweet_vtimer_intid;
+extern int sweet_tb24;
 
 /* Saved callee-saved registers + SP + TPIDR_EL1 for PSCI resume in sweet_power_asm.s */
 uint64_t sweet_syssleep_ctx[16] __attribute__((aligned(64)));
@@ -110,7 +111,6 @@ static uint64_t sweet_idle_entry_pa;
 static uint64_t sweet_idle_min_abs[MAX_CPUS], sweet_idle_exit_abs[MAX_CPUS];
 static uint64_t sweet_idle_rail_min_abs[MAX_CPUS], sweet_idle_rail_exit_abs[MAX_CPUS];
 static vm_offset_t sweet_bc;
-static uint64_t sweet_bc_off;                   /* mach_absolute_time() - frame count */
 static uint64_t sweet_idle_deadline[MAX_CPUS];  /* abs: when a sleeping CPU must be woken; 0 = awake */
 static uint64_t sweet_bc_armed;
 static _Atomic uint32_t sweet_bc_lock;
@@ -214,18 +214,16 @@ sweet_bc_read_cnt(void)
 	return ((uint64_t)hi1 << 32) | lo;
 }
 
-/* Re-sync broadcast timer offset after cpu_timebase_init(FALSE) shifts rtclock_base_abstime. */
-void sweet_bc_resync_offset(void);
-void
-sweet_bc_resync_offset(void)
+static inline uint64_t
+sweet_bc_abs_to_hw(uint64_t d_abs)
 {
-	if (!sweet_bc) {
-		return;
+	if (!sweet_tb24) {
+		return d_abs;
 	}
-	uint64_t cnt = sweet_bc_read_cnt();
-	if (cnt != 0) {
-		sweet_bc_off = mach_absolute_time() - cnt;
-	}
+	/* Convert 24 MHz delta to 19.2 MHz QTimer ticks (4/5, rounded up, overflow-free). */
+	uint64_t q = d_abs / 5;
+	uint64_t r = d_abs % 5;
+	return q * 4 + (r * 4 + 4) / 5;
 }
 
 /* Lock held: arm the broadcast timer at the earliest sleeper deadline (or stop it). */
@@ -246,10 +244,26 @@ sweet_bc_program_locked(void)
 	if (min == EndOfAllTime) {
 		return;
 	}
-	uint64_t hw = min - sweet_bc_off;
+	uint64_t now_abs = mach_absolute_time();
+	uint64_t cnt = sweet_bc_read_cnt();
+	uint64_t hw = (min <= now_abs) ? cnt : cnt + sweet_bc_abs_to_hw(min - now_abs);
 	sweet_bc_wr(SWEET_BC_CVAL_LO, (uint32_t)hw);
 	sweet_bc_wr(SWEET_BC_CVAL_HI, (uint32_t)(hw >> 32));
 	sweet_bc_wr(SWEET_BC_CTL, 1);
+}
+
+/* Reprogram any active broadcast timer deadline after cpu_timebase_init(FALSE) shifts rtclock_base_abstime. */
+void sweet_bc_resync_offset(void);
+void
+sweet_bc_resync_offset(void)
+{
+	if (!sweet_bc) {
+		return;
+	}
+	sweet_bc_lock_take();
+	sweet_bc_armed = 1;     /* force a reprogram against current mach_absolute_time() / cnt */
+	sweet_bc_program_locked();
+	sweet_bc_lock_drop();
 }
 
 /* The broadcast timer's interrupt (CPU0): wake every sleeper whose deadline has come. */
@@ -433,9 +447,8 @@ sweet_idle_setup(void)
 	*(volatile uint32_t *)(sweet_bc + SWEET_BC_CTL) = 0;
 	uint32_t lo = *(volatile uint32_t *)(sweet_bc + 0x00), hi = *(volatile uint32_t *)(sweet_bc + 0x04);
 	uint64_t cnt = ((uint64_t)hi << 32) | lo;
-	sweet_bc_off = mach_absolute_time() - cnt;
-	printf("SWEET IDLE: timer-mem CNTTIDR %x CNTACR0 %x -> %x, frame0 CNTFRQ %u count %llx, abs - count %lld, cpu%d\n",
-	    tidr, acr0, acr, *(volatile uint32_t *)(sweet_bc + 0x10), cnt, (long long)sweet_bc_off, cpu_number());
+	printf("SWEET IDLE: timer-mem CNTTIDR %x CNTACR0 %x -> %x, frame0 CNTFRQ %u count %llx, tb24 %d, cpu%d\n",
+	    tidr, acr0, acr, *(volatile uint32_t *)(sweet_bc + 0x10), cnt, sweet_tb24, cpu_number());
 	if ((acr & 0x21) != 0x21 || cnt == 0 || cpu_number() != 0) {
 		printf("SWEET IDLE: no usable broadcast timer: power collapse stays off\n");
 		sweet_bc = 0;
@@ -504,8 +517,8 @@ sweet_idle_stats(char *buf, size_t len)
 		r += sweet_idle_resumes[i];
 		x += sweet_idle_early[i];
 	}
-	snprintf(buf, len, "idle m%d: p%llu rl%llu res%llu c0:%llu a8:%llu/%lluus cl:%llu/%llu ao:%llu/%llu d%llu e%llu sm%lld err%d",
-	    sweet_idle_on, e, rl, r, sweet_idle_cpu0_res, sweet_idle_all8, sweet_idle_max_cre_us,
+	snprintf(buf, len, "idle m%d: p%llu rl%llu res%llu bc%llu/%llu c0:%llu a8:%llu/%lluus cl:%llu/%llu ao:%llu/%llu d%llu e%llu sm%lld err%d",
+	    sweet_idle_on, e, rl, r, sweet_bc_fires, sweet_bc_kicks, sweet_idle_cpu0_res, sweet_idle_all8, sweet_idle_max_cre_us,
 	    sweet_idle_cl_res, sweet_idle_cl_enters, sweet_idle_aoss_res, sweet_idle_aoss_enters,
 	    sweet_idle_denied, x, sweet_psci_smode_rc, sweet_idle_err);
 }
