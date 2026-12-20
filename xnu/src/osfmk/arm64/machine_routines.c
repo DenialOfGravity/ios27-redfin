@@ -478,6 +478,8 @@ ml_feature_supported(uint64_t feature_bit)
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 /* 1 = virtualize 19.2 MHz QTimer at 24 MHz (5/4 read, 4/5 decrementer, USER_TIMEBASE_NONE) */
 int sweet_tb24 = 0;
+/* GPU-26: 1 = answer EL0 mach_absolute_time / mach_continuous_time traps in locore.s */
+int sweet_fast_abstime = 1;
 
 static inline uint64_t
 sweet_tb_up(uint64_t hw)

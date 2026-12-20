@@ -1029,6 +1029,15 @@ cpu_timebase_init(boolean_t from_boot)
 	cdp->cpu_decrementer = 0x7FFFFFFFUL;
 	cdp->cpu_timebase = timebase_offset;
 	cdp->cpu_base_timebase = rtclock_base_abstime;
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	{
+		/* GPU-26: locore.s fast clock-trap shortcut adds no rtclock_base_abstime. */
+		extern int sweet_fast_abstime;
+		if (rtclock_base_abstime != 0) {
+			sweet_fast_abstime = 0;
+		}
+	}
+#endif
 }
 
 int
