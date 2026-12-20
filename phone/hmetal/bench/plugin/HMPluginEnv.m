@@ -134,6 +134,34 @@ hm_env_backdrop_scale_apply(void)
 }
 
 static void
+hm_env_disable_throttle_apply(void)
+{
+	const char *e = getenv("CA_DISABLE_THROTTLE");
+	if (e == NULL || e[0] == '\0') return;
+
+	char *end = NULL;
+	const long val = strtol(e, &end, 10);
+	if (end == e || (val != 0 && val != 1)) {
+		hm_print("disable-throttle: ignored invalid CA_DISABLE_THROTTLE=%s\n", e);
+		return;
+	}
+	void (*set_opt)(int, uint8_t) = (void (*)(int, uint8_t))dlsym(RTLD_DEFAULT, "CASetDebugOption");
+	int (*get_opt)(int) = (int (*)(int))dlsym(RTLD_DEFAULT, "CAGetDebugOption");
+	if (set_opt == NULL) {
+		hm_print("disable-throttle: CASetDebugOption symbol not found (CA_DISABLE_THROTTLE=%s)\n", e);
+		return;
+	}
+	char *raw_copy = strdup(e);
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		set_opt(216, (uint8_t)val);
+		const int rb = get_opt != NULL ? get_opt(216) : -1;
+		hm_print("disable-throttle: CA_DISABLE_THROTTLE=%s (CASetDebugOption 216 -> %ld, readback %d)\n",
+		         raw_copy != NULL ? raw_copy : "?", val, rb);
+		free(raw_copy);
+	});
+}
+
+static void
 hm_env_luma_watch_start(const char *luma_path_in)
 {
 	static dispatch_source_t timer;
@@ -193,6 +221,7 @@ hm_plugin_env_init(const char *progname)
 			snprintf(luma_path, sizeof(luma_path), "%s/luma-boost", HM_ENV_ROOT);
 			hm_env_luma_watch_start(luma_path);
 			hm_env_backdrop_scale_apply();
+			hm_env_disable_throttle_apply();
 		}
 
 		const char *cache_env = getenv("HAKIOS_METAL_CACHE");
