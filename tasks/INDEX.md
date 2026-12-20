@@ -3,11 +3,16 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## todo (6)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
-| [GPU-26](GPU-26.md) | Port cross-project stutter, frame-pacing, Metal, and scheduling fixes from iDroid and XNU ports | unassigned | tier 1 of 4 | 5/5 (ports the highest-leverage stutter, frame-pacing, Metal CPU/GPU, and AMP scheduling fixes proven across `iDroid` v0.11.0, `ios-guacamole`/Project Relish, `hakios`/`arcturus`, and `UniXNU` directly onto Pixel 5's `GPU-25` bottlenecks) / 4/5 | heavy (`pa27 cycle` RAM boots, `realuse-bench.py`, `transition-bench.py`, `pa27 trace --pace`, `pa27 framecap`, `sweet-cpu.py`, `tsample`, UBWC-off `pa27 shot`) | yes (hands-on smoothness confirmation across Home, App Library, App Switcher, Settings, and Control Center after landing) | GPU-25 (coordinate or rebase after `GPU-25` merges before editing `SweetFramebuffer.cpp` / `sweet_clpc.c` / `HMPlugin*`) |
+| [GPU-26](GPU-26.md) | Port cross-project stutter, frame-pacing, Metal, and scheduling fixes from iDroid and XNU ports | GPU-26/antigravity | tier 1 of 4 | 5/5 (ports the highest-leverage stutter, frame-pacing, Metal CPU/GPU, and AMP scheduling fixes proven across `iDroid` v0.11.0, `ios-guacamole`/Project Relish, `hakios`/`arcturus`, and `UniXNU` directly onto Pixel 5's `GPU-25` bottlenecks) / 4/5 | heavy (`pa27 cycle` RAM boots, `realuse-bench.py`, `transition-bench.py`, `pa27 trace --pace`, `pa27 framecap`, `sweet-cpu.py`, `tsample`, UBWC-off `pa27 shot`) | yes (hands-on smoothness confirmation across Home, App Library, App Switcher, Settings, and Control Center after landing) | GPU-25 (coordinate or rebase after `GPU-25` merges before editing `SweetFramebuffer.cpp` / `sweet_clpc.c` / `HMPlugin*`) |
+
+## todo (5)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
 | [PWR-03](PWR-03.md) | Deeper Wi-Fi sleep: eliminate WCN3990 CE RX wake storms during AOSS system sleep | unassigned | tier 2 of 4 | 4/5 (cuts unplugged sleep wakeups from ~1.5/s WCN3990 CE RX bursts to multi-minute uninterrupted AOSS sleep, substantially improving unplugged standby battery life) / 3/5 | medium (unplugged AOSS sleep soak tests, WCN3990 WMI/WoWLAN/PS mode experiments, `kern.sweet_syssleep_stats` + `SWEET BATTERY` drain A/B via `pa27`) | optional (hands-on unplugged overnight/multi-hour standby soak to confirm real-world battery drain and push/network recovery on wake) | PWR-01 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [USR-08](USR-08.md) | Deep analysis of SpringBoard stalls, hangs, CPU/GPU/I/O overhead, and IPC blockers | unassigned | tier 2 of 4 | 5/5 (SpringBoard is now the dominant remaining source of freezes, 60 s Control Center hangs, `app_rate` hitches, background I/O/CPU churn, and 50 ms GPU spikes across multiple subsystems) / 4/5 | heavy (`tsample` + `ipsw dyld a2s`, `/var/local/bin/oslog`, `pa27 trace --pace`, `sweet-cpu.py`, `hm-passes.py --proc SpringBoard`, Control Center / NC / Home / App-switcher repros) | yes (repro confirmation for Control Center 60 s freeze & hands-on smoothness/responsiveness check) | DSP-06, DSP-07 |
