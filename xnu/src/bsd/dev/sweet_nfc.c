@@ -4057,14 +4057,15 @@ gw_ctl_register(void)
 int
 sweet_nfc_uc_call(uint32_t sel, uint32_t nin, uint64_t v)
 {
-	static const char *const names[9] = { "Power", "DownloadRequest", "PMUStandbyPower", "DeviceWake", "(4)", "VBAT",
-		                              "ValidateSPMIConfig", "ConfigureHammerfestSPMI", "SPMISlaveReset" };
+	static const char *const names[14] = { "Power", "DownloadRequest", "PMUStandbyPower", "DeviceWake", "(4)", "VBAT",
+		                               "ValidateSPMIConfig", "ConfigureHammerfestSPMI", "SPMISlaveReset",
+		                               "NFCCBootMeasurements", "SEBootMeasurements", "SPMIvGPIO", "(12)", "PowerToggle" };
 	int r = 0;
 	const char *what = "";
 	char who[32];
 
 	proc_selfname(who, sizeof(who));
-	if (sel > 8 || ((sel <= 3 || sel == 5 || sel == 8) && nin < 1)) {
+	if (sel > 13 || ((sel <= 3 || sel == 5 || sel == 8 || sel == 9 || sel == 10 || sel == 11 || sel == 13) && nin < 1)) {
 		r = 3;
 	} else if (sel == 0) {
 		if (!v && (rdr_on || rdr_own)) {
@@ -4116,14 +4117,15 @@ sweet_nfc_uc_call(uint32_t sel, uint32_t nin, uint64_t v)
 			}
 			what = "download request off: accepted";
 		}
-	} else if (sel == 2 || sel == 3 || sel == 5) {
+	} else if (sel == 2 || sel == 3 || sel == 5 || sel == 9 || sel == 10) {
 		what = "accepted, no-op";
 	} else {
 		r = 2;
-		what = sel == 4 ? "unsupported" : "SPMI only: unsupported";
+		what = (sel == 4 || sel == 12) ? "unsupported" :
+		    sel == 13 ? "PowerToggle: unsupported (unverified on GPIO)" : "SPMI only: unsupported";
 	}
 	if (gw_sel_said++ < 200 || sel == 1) {
-		SAY("AppleStockholmControlUserClient: %s sel %u %s(%llu) [%u in] -> %s%s\n", who, sel, sel <= 8 ? names[sel] : "?",
+		SAY("AppleStockholmControlUserClient: %s sel %u %s(%llu) [%u in] -> %s%s\n", who, sel, sel <= 13 ? names[sel] : "?",
 		    v, nin, r == 0 ? "ok" : r == 1 ? "kIOReturnNotPermitted" : r == 2 ? "kIOReturnUnsupported" : "kIOReturnBadArgument",
 		    *what ? ": " : "");
 		if (*what) {
