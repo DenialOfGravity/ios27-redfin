@@ -50,3 +50,4 @@ Stand up the minimal IOKit/NCI contract that lets iOS 27.3 `nfcd` attach cleanly
 
 ## Result log
 - 2026-12-20 13:35 SYS-06/antigravity [r27-169 (E8A82F18)]: Read userland L20, state; decoded nfcd g_100278440[] (camera services, contradicted L20) and extracted/swept iOS 27.3 libNFC_HAL.dylib (186 fns, 0 failed, ~/redfin27-work/re/libnfc-hal/ANALYSIS.md). Found 4 new AppleStockholmControlUserClient selectors (9, 10, 11, 13); matching stays AppleStockholmControl + nfc,primary,gpio. Committed ddd743f handling sel 9/10 no-op, 11/12/13 unsupported. Next: once GPU-26 releases phone lease, check nfcd status/LogNCI and RAM-boot test.
+- 2026-12-20 13:38 SYS-06/antigravity [r27-169 (E8A82F18)]: Built clean (10 s, ISA ok, 3c9cbcfb) -> builds/xnu/task_SYS-06-ddd743ff88/kernel.development.sweet.gz and queued in pa27 train (--allow-coexist). Waiting for GPU-26 perf lease release to boot/test.
