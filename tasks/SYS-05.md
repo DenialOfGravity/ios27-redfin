@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | paused |
 | Owner | SYS-05/antigravity |
 | Branch | `task/SYS-05` (worktree `~/wt27/SYS-05`) |
 | Priority | tier 3 of 4 |
@@ -49,3 +49,4 @@ Cross-check our `sweet_fpc` / `sweet_fpcd` / `sweet_qsee` / `sweet_passcode` imp
 - 2026-12-20 13:38 SYS-05/antigravity [r27-169 (E8A82F18)]: Built clean (12 s, ISA ok, 6a068da2) -> builds/xnu/task_SYS-05-00ea3c7c92/kernel.development.sweet.gz and queued in pa27 train (--allow-coexist). Waiting for GPU-26 perf lease release to boot/test.
 - 2026-12-20 14:05 SYS-05/antigravity [rtr-0013 (8E173DD2)]: Rebased onto b373a19 (GPU-26 779ebd3) as d1dacf7, built clean (9 s, ISA ok, c076f378), booted in train rtr-0013 (8E173DD2, panic 0, CRASH 0). Read-only check: kern.sweet_qsee_kernel=1, sweet_fpc/sweet_mesa/sweet_passcode=0, biometrickitd running, /var/local/fpc/ and /var/local/tz/gk/ absent on phone. Next: provision FPC TA + GK state and run opt-in enrollment test with owner.
 - 2026-12-20 14:14 SYS-05/antigravity [rtr-0014 (FE81868B)]: Ported missing tools/adt-mesa.py from ios-redfin (8e334d8), booted in rtr-0014. Audited ios-redfin Touch ID stack: kernel stack (sweet_fpc/qsee/fpcd/passcode/SweetACM/SweetMesa/sweettouchid=1) already ported & Pixel 5 fpctzappfingerprint.{mdt,b00..b07} exists locally, but iOS 27.3 D421AP has only libBKDM2.dylib (Face ID), no libBKDM1.dylib. Next: source/de-cache iOS 27.3 libBKDM1.dylib (Touch ID device IPSW) + owner approval before provisioning /var/local/fpc/ta & GK files.
+- 2026-12-20 14:23 SYS-05/antigravity [rtr-0015 (02CCE120)]: merged: task/SYS-05 (8e334d8) into main (2273f6b); vendor-fpc-hal/GK/KM4 audit clean, tools/adt-mesa.py ported. Paused awaiting iOS 27.3 Touch ID libBKDM1.dylib (D421AP ships Face ID libBKDM2.dylib only) + owner approval before provisioning /var/local/fpc/ta & GK files.
