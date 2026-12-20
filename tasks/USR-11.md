@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/USR-11` (worktree `~/wt27/USR-11`) |
 | Priority | tier 2 of 4 |
@@ -45,3 +45,4 @@ Pull the live `WeatherPoster`, `KaleidoscopePoster`, and `WeatherFace` binaries 
 - Fixing `WeatherPoster`/`KaleidoscopePoster` requires touching `GPU-26`'s active `HakiosMetal` files in a way that conflicts — coordinate first.
 
 ## Result log
+- 2026-12-20 16:26 USR-11/antigravity [r27-dsp21c (C2BA1911)]: verified (userland): read stability L4/userland L18; pulled KaleidoscopePoster+WeatherPoster (~/redfin27-work/poster-bins/); fixed HM_POSTERS (KaleidoscopePoster,WeatherFace), reflection constantDataAtIndex: (d962cce), constexpr comparison samplers (6defefa), and single-sample Depth32Float_Stencil8 mip chains (fc6f64d). Host tests passed (a620 464/0, transport 18/0, e2e 230/0, hm_env_test ok). Live phone (sha 4f78040c3fd5edd1): 0 crashes, 0 ReportCrashService, thermal level 0 across 3 backboardd restarts since 16:23:55 (vs 3714 KaleidoscopePoster / 1346 WeatherPoster / 320 WeatherFace pre-fix). UBWC-off shot usr11-vis-home-1220-162531.png clean, UBWC ON restored (sha 049b28b70414d435). Ready to merge task/USR-11 into main (not pushed). Note: WeatherFace binary not pulled (fixed solely by HM_POSTERS); full zword sweeps skipped.
