@@ -40,10 +40,10 @@ Implement only the minimal, toggleable, data-driven kernel compatibility stand-i
    - Check live klog while `akd` / `accountsd` run for `SWEET AKS: (akd|accountsd) sel <N>` and `SWEET Sandbox: (akd|accountsd) privilege <N> denied` lines.
    - Check whether any live process attempts to match `com_apple_driver_FairPlayIOKit` or `AvpFairPlayUserClient` (note: `akd-all.c` showed no direct `IOServiceMatching` / `IOConnectCall*` calls).
 2. **`SweetKeyStore.cpp` assertion tracking:**
-   - Add an `lck_mtx`-protected per-client assertion count/mask on `AppleKeyStoreUserClient` for `kAKSAssertHold` (`26`), `kAKSAssertDrop` (`27`), and `kAKSAssertConsume` (`101`), returning a monotonic handle/ID if `scalarOutputCount >= 1`.
+   - Add an `lck_mtx`-protected per-client assertion count/mask on `AppleKeyStoreUserClient` for `kAKSAssertHold` (`26` / `0x1a`: verified in `AppleKeyStore.framework` `0x247e16cf8` as `[type, timeout, (int32_t)handle]`, 3 scalar inputs, **0 scalar outputs** — do NOT return an output handle), `kAKSAssertDrop` (`27` / `0x1b`: `[type, (int32_t)handle]`, 2 scalar inputs, 0 scalar outputs), and `kAKSAssertConsume` (`101`).
    - Auto-drop held assertions in `AppleKeyStoreUserClient::clientClose()` so a crashed daemon cannot leak a hold assertion.
    - Reflect active assertion count in the DER `"sas"` field of `sweet_aks_device_state()` and `pc_device_state()`.
-   - For any observed SEP-backed `sik.access` / attestation selectors with no Pixel 5 hardware, return `kIOReturnUnsupported` (or `kIOReturnNotFound`) explicitly rather than fabricating key material.
+   - SIK operations (`aks_sik_attest` `0x247e1da0c`, `aks_sik_collection` `0x247e68ba0`, `aks_get_sik_status` `0x247e68c68`) encode DER dicts and call `_aks_operation()` (`0x247e160a8`), selector **`43` (`0x2b`)** with `[handle]` + DER buffer up to `0x8000` bytes; return `kIOReturnUnsupported` / `kIOReturnNotFound` explicitly rather than fabricating key material.
 3. **Optional `SweetFairPlay.cpp` skeleton (only if Step 1 shows a caller):**
    - Mirror `xnu/src/iokit/Kernel/arm/SweetAMFI.cpp`: add `xnu/src/iokit/Kernel/arm/SweetFairPlay.cpp`, register as `optional iokitcpp` in `xnu/src/iokit/conf/files.arm64`, and add an `IOResources` personality in `xnu/src/iokit/KernelConfigTables.cpp`.
    - Gate behind boot-arg `sweetfairplay=1` (**default `0`** in `probe()`).
