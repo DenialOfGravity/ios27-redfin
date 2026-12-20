@@ -167,7 +167,7 @@ sweet_cpufreq_boost(int why)
  * on both the 0963 rule and 0970's gold/prime policy; 0964's caps stay the ceiling. UniXNU sheng-cpufreq=4 holds
  * >= 60 %. Counted in the SWEET GOV 5s line as "hold N" (ticks with the hold raising a domain).
  */
-static int cf_framehold = 65;
+static int cf_framehold = 95;
 static volatile uint64_t cf_frame_until;
 static uint32_t cf_hold_ticks;
 
@@ -332,15 +332,16 @@ sysctl_sweet_edge_p_pin SYSCTL_HANDLER_ARGS
 	if (proc_suser(req->p) != 0) {
 		return EPERM;
 	}
-	if ((v & ~0x3) != 0) {
+	if ((v & ~0x7) != 0) {
 		return EINVAL;
 	}
 	__atomic_store_n(&sweet_edge_p_pin, v, __ATOMIC_RELAXED);
+	sweet_ui_appmain_sync("ppin");
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_edge_p_pin, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_edge_p_pin, "I",
-    "GPU-22: 1=guard P->E dst_load==0 spill (respect idle P & edge weight), 2=pin UI compositor threads to P");
+    "GPU-22/GPU-25: 1=guard P->E dst_load==0 spill, 2=pin backboardd UI threads to P, 4=pin SpringBoard/app main thread to P");
 static int
 sysctl_sweet_edge_psets SYSCTL_HANDLER_ARGS
 {
