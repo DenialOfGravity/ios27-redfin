@@ -39,3 +39,4 @@ Port/enable the SM7250 `QMI_LOC` kernel bridge (`sweet_loc.c`) on iOS 27.3 and w
 - Enabling `CLGnssQmiDevice` requires `CommCenter` radio-selection changes that risk breaking cellular (`cellular L4`/`L5`/`L8`).
 
 ## Result log
+- 2026-12-20 04:05 RE/antigravity [r27-165 (8990739E)]: decomps ready for TEL-04: ~/redfin27-work/re/{locationd,libari}/ANALYSIS.md (zword v0.2.3 full sweeps: locationd 124,422 fns with CLGnss* log anchors + ice::Client::create/start, libARI 17,212 fns with AriCmd 0x1010 handshake; 0 failed)
