@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | SYS-06/antigravity |
 | Branch | `task/SYS-06` (worktree `~/wt27/SYS-06`) |
 | Priority | tier 3 of 4 |
 | Value / complexity | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 |
@@ -49,3 +49,4 @@ Stand up the minimal IOKit/NCI contract that lets iOS 27.3 `nfcd` attach cleanly
 - `nfcd` requires embedded Secure Element applet provisioning (do **not** attempt Apple Pay / Wallet SE emulation); scope cleanly to passive tag reading (CoreNFC / NDEF) and report SE limits honestly.
 
 ## Result log
+- 2026-12-20 13:35 SYS-06/antigravity [r27-169 (E8A82F18)]: Read userland L20, state; decoded nfcd g_100278440[] (camera services, contradicted L20) and extracted/swept iOS 27.3 libNFC_HAL.dylib (186 fns, 0 failed, ~/redfin27-work/re/libnfc-hal/ANALYSIS.md). Found 4 new AppleStockholmControlUserClient selectors (9, 10, 11, 13); matching stays AppleStockholmControl + nfc,primary,gpio. Committed ddd743f handling sel 9/10 no-op, 11/12/13 unsupported. Next: once GPU-26 releases phone lease, check nfcd status/LogNCI and RAM-boot test.
