@@ -1,36 +1,47 @@
-# SYS-05: Audit Touch ID/FPC/QSEE/Keymaster 4 against Pixel 5 vendor HAL decomps and test enrollment
+# SYS-05: Audit Touch ID / FPC / QSEE / Keymaster 4 against Pixel 5 vendor HAL decomps and test enrollment
 
 | | |
 |---|---|
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/SYS-05` (worktree `~/wt27/SYS-05`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
+| Priority | tier 3 of 4 |
+| Value / complexity | 4/5 (closes `touchid = partial` in `devices/redfin/device.conf` by validating Pixel 5's exact FPC/QSEE/Gatekeeper/Keymaster 4 contracts before/during live enrollment) / 3/5 |
+| Phone use | medium (`pa27 cycle` opt-in `sweettouchid`/`sweetpasscode`, `klog`, Settings Touch ID & Passcode test) |
+| Owner needed | yes (hands-on finger enrollment & unlock test on the rear FPC sensor) |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task SYS-05` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/SYS-05` in `xnu/src` |
+| Related | SYS-01, SYS-03, KRN-11 |
+| Learnings | `userland`, `stability`, `tooling` |
+| Visual check | no |
+| Kernel changes | possible small fixes in `sweet_fpc` / `sweet_qsee` / `sweet_passcode` on `task/SYS-05` if ABI mismatches are found |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+`devices/redfin/device.conf` marks `touchid = partial` (`sweet_fpc + sweet_fpcd + sweet_qsee + sweet_passcode + SweetACM + SweetMesa` ported, opt-in via `sweettouchid`/`sweetpasscode`, awaiting owner enrollment test).
+We now have full `zword` decompilations of **all 8** extracted Pixel 5 (`UP1A.231105.001.B2`) ARM64 vendor security/biometric binaries under `~/redfin27-work/re/`:
+- `vendor-fpc-hal/` (`android.hardware.biometrics.fingerprint@2.2-service.fpc`, 310 fns)
+- `vendor-fpctzapp/` (`fpctzappfingerprint.mbn` sectionless AArch64 TZ TA, 1,150 fns)
+- `vendor-qseecomapi/` (`libQSEEComAPI.so`, 122 fns)
+- `vendor-fpc-ext/`, `vendor-qteeconnector/`, `vendor-gpqteec/`, `vendor-gatekeeper/`, `vendor-keymaster4/`
 
 ## Goal
 
+Cross-check our `sweet_fpc` / `sweet_fpcd` / `sweet_qsee` / `sweet_passcode` implementation against the decompiled Pixel 5 FPC HAL, `fpctzappfingerprint.mbn` TA, `libQSEEComAPI.so`, Gatekeeper, and Keymaster 4 — fix any command-struct, auth-token key, template wrap/unwrap, or error-code mismatch — then verify end-to-end Touch ID enrollment and unlock on device with the owner.
+
 ## Steps
 
-1. 
+1. Compare `fpc_tac_transfer_platform` (`vendor-fpc-hal-all.c:4852`), `qsee_km_get_encapsulated_key` (`KEYMASTER_GET_AUTH_TOKEN_KEY`, line 4942), and `fpc_algo_*` / `fpc_wrap_crypto` / `fpc_unwrap_crypto` (`vendor-fpctzapp/`) against our `phone/fpc/` and `xnu/src` `sweet_fpc`/`sweet_qsee` code (note: use `llvm-nm -D --defined-only` for stripped Android `.so` exports).
+2. Check `vendor-gatekeeper/` and `vendor-keymaster4/` command/token layouts against `sweet_passcode` / `SweetACM`.
+3. Boot with opt-in `sweettouchid`/`sweetpasscode` (do not alter existing fallback boot slot), test sensor probe / template DB / Keymaster auth-token handshake via `klog`, and fix any mismatches found.
+4. Ask the owner for a hands-on Touch ID enrollment + unlock test (`OWNER ACTION`), record learnings (`pa27 learn`), and update `devices/redfin/device.conf` if `human-verified`.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- **verified (driver):** `sweet_fpc` / `sweet_qsee` / `sweet_fpcd` command structs, `KEYMASTER_GET_AUTH_TOKEN_KEY`, and template persistence match the Pixel 5 vendor HAL/TA and succeed without QSEE errors.
+- **human-verified:** Owner confirms enrolling a fingerprint and unlocking/authenticating with the rear FPC sensor (quote owner confirmation).
 
 ## Stop and report if
 
-## Result log
+- Testing requires clearing/overwriting existing passcode/keybag/owner data in `/private/var`: ask the owner explicitly first.
 
+## Result log
