@@ -55,3 +55,4 @@ Produce a complete, evidence-backed breakdown of every major `SpringBoard` stall
 - A Control Center module or `SpringBoard` blocker requires a missing iOS 27.3 daemon/entitlement or kernel ABI that warrants its own dedicated subsystem task (document the exact symbol/service/IPC call and split it out cleanly).
 
 ## Result log
+- 2026-12-20 04:41 RE/antigravity [r27-167 (E8A82F18)]: swept SpringBoard.framework (82,872 fns), backboardd (3,575 fns), BackBoardServices (3,496 fns); anchors for SBControlCenterController/SBMainWorkspace/BKDisplay/CAWindowServer/Watchdog in ~/redfin27-work/re/springboard/ANALYSIS.md
