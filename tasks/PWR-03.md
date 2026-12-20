@@ -50,3 +50,4 @@ Enable real WCN3990 deep Wi-Fi sleep / WoWLAN filtering (or safe sleep-time CE R
 - Filtering/masking WLAN CE interrupts during AOSS sleep causes WCN3990 RX ring overflow or drops the Wi-Fi association on wake.
 
 ## Result log
+- 2026-12-20 04:10 RE/antigravity [r27-165 (8990739E)]: decomps ready for PWR-03: ~/redfin27-work/re/{wifid,corewifi}/ANALYSIS.md (wifid 12,647 fns with WiFiManagerSetWoWState/LPAS/power-save deferral timer, CoreWiFi 9,560 fns; 0 failed)
