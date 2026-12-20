@@ -117,3 +117,7 @@ Evidence: ~/redfin27-work/re/libnfc-hal/ANALYSIS.md; libnfc-hal-all.c:4043,11052
 ### L28 · 2026-12-20 14:05 · SYS-06/antigravity · rtr-0013 (8E173DD2) · observed
 On iOS 27.3 (24C69), nfcd calls AppleStockholmControlUserClient selector 13 PowerToggle(15000) right after DownloadRequest(0) and before Power(0)/Power(1); returning kIOReturnUnsupported makes it fall back cleanly to Power(0)/Power(1) and DeviceWake(0/1). NFRestoreService then opens com.apple.uart.stockholm, completes HDLL GET_SESSION_STATE/GET_VERSION/CHECK_INTEGRITY, and stops on unanswered HDLL frame [00 08 a2 00 40 00 80 1f 20 00 1f 15].
 Evidence: rtr-0013 (8E173DD2) klog t=170..187 with kern.sweet_nfc_p1=1, kern.sweet_nfc_fwif_fmt=0x2C5D10; task/SYS-06 106bd5b
+
+### L29 · 2026-12-20 14:05 · KRN-13/antigravity · rtr-0013 (8E173DD2) · observed
+On iOS 27.3 (24C69, rtr-0013), akd, accountsd, keybagd, securityd, and mobileactivationd all reach idle with 0 exits and 0 FairPlay lookups; live unimplemented AppleKeyStore selectors observed returning 0xe00002c7 are keybagd sel 107 (in 0/0 out 1/0), profiled sel 31 (in 1/0 out 0/32768), sharingd sel 57 (in 2/0 out 0/4096), and SpringBoard sel 135 (in 2/0 out 0/16384), while accountsd and nfcd log SWEET Sandbox privilege 1002 denied.
+Evidence: rtr-0013 (8E173DD2) logs/klog.txt (7154 lines, panic 0, CRASH 0); task/KRN-13 14f0c02
