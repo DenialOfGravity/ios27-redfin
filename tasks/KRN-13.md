@@ -73,3 +73,4 @@ Implement only the minimal, toggleable, data-driven kernel compatibility stand-i
 
 ## Result log
 - 2026-12-20 13:35 KRN-13/antigravity [r27-169 (E8A82F18)]: Read userland L7/L22/L23; implemented IOLock-protected per-client assertion tracking (sel 26/27, clientClose cleanup, DER sas via pc_der_pair) and explicit sel 43 (_aks_operation -> kIOReturnUnsupported) in SweetKeyStore.cpp (46aca3f, xnu-diff-audit clean). Next: once GPU-26 releases phone lease, observe live SWEET AKS / SWEET Sandbox klog for akd/accountsd and RAM-boot verify.
+- 2026-12-20 13:38 KRN-13/antigravity [r27-169 (E8A82F18)]: Built clean (9 s, ISA ok, 15fe5e73) -> builds/xnu/task_KRN-13-46aca3f921/kernel.development.sweet.gz and queued in pa27 train (subs=['store']). Waiting for GPU-26 perf lease release to boot/test.
