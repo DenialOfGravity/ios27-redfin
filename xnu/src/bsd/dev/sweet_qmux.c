@@ -146,10 +146,12 @@ static unsigned pinhold_cid;
  * Bit 0 (1, default): before ready=1, query DMS 0x0020/0x002d + UIM_GetSlotsStatus (0x0047); if P1 holds a non-eUICC
  * physical SIM and is not active on Logical Slot 1, send UIM_SwitchSlot (0x0046, L1 -> P1) and poll UIM_GetCardStatus
  * (0x002f) until the SIM application enumerates (bounded by P1_TOTAL_CAP_MS so empty trays / errors never stall boot).
- * Bit 1 (2, opt-in): if DMS_GetOperatingMode (0x002d) reports LOW_POWER (1), also send DMS_SetOperatingMode(ONLINE=0).
+ * Bit 1 (2, default on via 3): if DMS_GetOperatingMode (0x002d) reports LOW_POWER (1) or SHUTTING_DOWN (5),
+ * also send DMS_SetOperatingMode(ONLINE=0) before READY so CommCenter does not race into kLowPowerStalled
+ * when MPSS boots in mode 5 (TEL-05).
  */
 #define SBB_UIM_SLOT_PORT       (SBB_QMUX_PORT0 + SBB_QMUX_NPORTS - 4u)
-static int sweet_uim_p1_slot = 1;
+static int sweet_uim_p1_slot = 3;
 static int sweet_nas_sub1_stub = 1;     /* TEL-02: virtualize secondary-sub (sub!=0) NAS clients to stay under MPSS 11-client QMI_NAS cap */
 static int sweet_nas_max_ports = 10;    /* TEL-02: hard ceiling on concurrent MPSS QMI_NAS QRTR client ports (MPSS wedges on #12) */
 static unsigned nas_sub1_binds, nas_sub1_local, nas_cap_hits;
@@ -6367,7 +6369,9 @@ p1slot_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 		} else {
 			LOG("P1 boot check: DMS GetOperatingMode res=%u err=0x%x (poll %u)\n", res, er, p1s.dms_polls);
 		}
-		if ((sweet_uim_p1_slot & 2) && res == 0 && p1s.dms_mode == 1) {
+		if ((sweet_uim_p1_slot & 2) && res == 0 && (p1s.dms_mode == 1 || p1s.dms_mode == 5)) {
+			LOG("P1 boot check: DMS mode %d (%s) -> sending SetOperatingMode(ONLINE)\n",
+			    p1s.dms_mode, p1_dms_mode_name(p1s.dms_mode));
 			p1s.st = P1_DMS_ONLINE;
 		} else {
 			p1s.st = P1_DONE;
@@ -7133,7 +7137,7 @@ sysctl_uim_p1_slot SYSCTL_HANDLER_ARGS
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_uim_p1_slot, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_p1_slot, "I",
-    "TEL-02: bit 0 (1, default) = ensure UIM Logical Slot 1 maps to Physical Slot 1 (nano-SIM tray) before SweetABP READY; bit 1 (2) = also send DMS SetOperatingMode(ONLINE) if modem boots in LPM (1); 0 = off");
+    "TEL-02/TEL-05: bit 0 (1) = ensure UIM Logical Slot 1 maps to Physical Slot 1 (nano-SIM tray) before SweetABP READY; bit 1 (2) = send DMS SetOperatingMode(ONLINE) if modem reports LPM (1) or shutting-down (5); default 3; 0 = off");
 
 static int
 sysctl_uim_p1_status SYSCTL_HANDLER_ARGS
