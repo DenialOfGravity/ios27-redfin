@@ -579,4 +579,8 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_scangate_queue, CTLTYPE_INT | CTLFLAG_RW | CT
 SYSCTL_PROC(_kern, OID_AUTO, sweet_scangate_tribuf, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     (void *)1, 0, sysctl_sweet_scangate, "I", "SWEET SCANOUT: SwapWait polls 1 busy until latched (0996), 2 until off screen (1109; default 2 since 1112)");
 
+extern int sweet_fast_abstime;
+SYSCTL_INT(_kern, OID_AUTO, sweet_fast_abstime, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_fast_abstime, 0,
+    "GPU-26: 1 = answer EL0 mach_absolute_time / mach_continuous_time traps in locore.s");
+
 #endif /* ARM64_BOARD_CONFIG_SWEET */

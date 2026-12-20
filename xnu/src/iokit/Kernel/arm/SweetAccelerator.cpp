@@ -1109,14 +1109,17 @@ SweetAcceleratorUserClient::v2Method(uint32_t method, const void *in, uint32_t i
 		for (uint64_t off = 0; r == kIOReturnSuccess && off < bo->bytes;) {
 			uint32_t n = 0;
 			uint64_t start = off;
-			for (; n < SWEET_V2_PAGEBUF && off < bo->bytes; n++, off += 4096) {
+			/* GPU-26: walk each contiguous physical segment once instead of 1 virtual call per 4K page */
+			while (n < SWEET_V2_PAGEBUF && off < bo->bytes) {
 				IOByteCount seg = 0;
 				addr64_t pa = bo->md->getPhysicalSegment(off, &seg, kIOMemoryMapperNone);
-				if (pa == 0 || (pa & 4095)) {
+				if (pa == 0 || (pa & 4095) || seg < 4096) {
 					r = kIOReturnVMError;
 					break;
 				}
-				fPageBuf[n] = pa;
+				for (; seg >= 4096 && n < SWEET_V2_PAGEBUF && off < bo->bytes; n++, off += 4096, pa += 4096, seg -= 4096) {
+					fPageBuf[n] = pa;
+				}
 			}
 			if (r == kIOReturnSuccess && sweet_gpu_map_at(rq->iova + start, fPageBuf, n)) {
 				r = kIOReturnNoResources;
