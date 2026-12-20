@@ -49,4 +49,4 @@ Known remaining stutter candidates carried forward from `GPU-24`'s `owner-home-1
 - The video shows a display/panel-level artifact (e.g. panel self-refresh, DSI/TE slip, or scanout glitch) that disagrees with kernel `INTF_FRAME_COUNT` / `SCAN_LATCH` timestamps — report immediately before tuning userland/GPU.
 
 ## Result log
-
+- 2026-12-20 01:13 GPU-25/antigravity [r27-161 (ADCE4FE3)]: starting: created task/GPU-25 worktree, located 240fps 8x slow-motion clip PXL_20261219_235407550.mp4 (11598 frames = 48.3s real-time, recorded 2026-12-20 00:54-00:55 CET on r27-161); read learnings display (L1-L19), perf (L1-L9, L36-L42), hmetal (L36-L38), tooling (L23-L34). Next: extract 12+ spread-out overview frames and run PWM-immune programmatic frame-pacing cadence analysis across 12 sampled windows.
