@@ -3,11 +3,16 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## todo (7)
+## blocked (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-25](GPU-25.md) | Analyze slow-motion stutter video and fix remaining UI frame drops | unassigned | tier 1 of 4 | 5/5 (grounds remaining perceived UI stutter directly in high-speed slow-motion video frame cadence and correlates visible hitches with kdebug/GPU/display telemetry) / 3/5 | medium (trace capture, optional replay of `owner-home-1` slices, A/B verification) | yes (provide the slow-motion video clip and confirm hands-on smoothness after fixes) | GPU-24 |
+
+## todo (6)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
 | [GPU-26](GPU-26.md) | Port cross-project stutter, frame-pacing, Metal, and scheduling fixes from iDroid and XNU ports | unassigned | tier 1 of 4 | 5/5 (ports the highest-leverage stutter, frame-pacing, Metal CPU/GPU, and AMP scheduling fixes proven across `iDroid` v0.11.0, `ios-guacamole`/Project Relish, `hakios`/`arcturus`, and `UniXNU` directly onto Pixel 5's `GPU-25` bottlenecks) / 4/5 | heavy (`pa27 cycle` RAM boots, `realuse-bench.py`, `transition-bench.py`, `pa27 trace --pace`, `pa27 framecap`, `sweet-cpu.py`, `tsample`, UBWC-off `pa27 shot`) | yes (hands-on smoothness confirmation across Home, App Library, App Switcher, Settings, and Control Center after landing) | GPU-25 (coordinate or rebase after `GPU-25` merges before editing `SweetFramebuffer.cpp` / `sweet_clpc.c` / `HMPlugin*`) |
 | [PWR-03](PWR-03.md) | Deeper Wi-Fi sleep: eliminate WCN3990 CE RX wake storms during AOSS system sleep | unassigned | tier 2 of 4 | 4/5 (cuts unplugged sleep wakeups from ~1.5/s WCN3990 CE RX bursts to multi-minute uninterrupted AOSS sleep, substantially improving unplugged standby battery life) / 3/5 | medium (unplugged AOSS sleep soak tests, WCN3990 WMI/WoWLAN/PS mode experiments, `kern.sweet_syssleep_stats` + `SWEET BATTERY` drain A/B via `pa27`) | optional (hands-on unplugged overnight/multi-hour standby soak to confirm real-world battery drain and push/network recovery on wake) | PWR-01 |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
