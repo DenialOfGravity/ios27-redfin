@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | KRN-13/antigravity |
 | Branch | `task/KRN-13` (worktree `~/wt27/KRN-13`) |
 | Priority | tier 3 of 4 |
@@ -76,3 +76,4 @@ Implement only the minimal, toggleable, data-driven kernel compatibility stand-i
 - 2026-12-20 13:38 KRN-13/antigravity [r27-169 (E8A82F18)]: Built clean (9 s, ISA ok, 15fe5e73) -> builds/xnu/task_KRN-13-46aca3f921/kernel.development.sweet.gz and queued in pa27 train (subs=['store']). Waiting for GPU-26 perf lease release to boot/test.
 - 2026-12-20 14:05 KRN-13/antigravity [rtr-0013 (8E173DD2)]: Rebased onto b373a19 (GPU-26 779ebd3) as 14f0c02, built clean (9 s, ISA ok, 5e2ee49c), booted in train rtr-0013 (8E173DD2, panic 0, CRASH 0, 7154 klog lines). Live check: akd/accountsd/keybagd/securityd/mobileactivationd healthy with 0 exits, 0 FairPlay lookups, 0 akd/accountsd AKS errors; observed unimplemented keybagd sel 107, profiled sel 31, sharingd sel 57, SpringBoard sel 135 (all 0xe00002c7) and priv 1002 denials on accountsd/nfcd. Next: decide on sel 107/31/57/135 & sel 26/27 live exercise test before merge.
 - 2026-12-20 14:14 KRN-13/antigravity [rtr-0014 (FE81868B)]: Implemented kAKSSeSupportInRmIsSet (sel 107 / 0x6b -> 0) in SweetKeyStore.cpp (3efc593); verified live on rtr-0014 ([58.838] keybagd sel 107 arg0 0 in 0/0 out 1/0 -> 0x0). Mapped sel 31 (config backoff delay) and sel 57 (decode_peer_state) as unsupported. Next: optional sel 26/27 exercise test, then merge-check and merge KRN-13.
+- 2026-12-20 14:23 KRN-13/antigravity [rtr-0015 (02CCE120)]: merged: task/KRN-13 (3efc593) into main (7998e72); verified live on rtr-0014 (keybagd sel 107 -> 0x0, 0 FairPlay lookups, 0 akd/accountsd exits/AKS errors). Optional SweetFairPlay/ADT synth-id/priv grants not needed yet.
