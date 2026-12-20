@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | done |
 | Owner | GPU-26/antigravity |
 | Branch | `task/GPU-26` (worktree `~/wt27/GPU-26`) |
 | Priority | tier 1 of 4 |
@@ -129,3 +129,4 @@ Implement, same-boot A/B verify, and land the highest-ROI cross-project stutter 
 - 2026-12-20 05:36 GPU-26/antigravity [r27-169 (E8A82F18)]: Stage 2 + 3 verified on r27-169 (d8f6026, E8A82F18, merge-check ok): RelbufInfo type 7 (-34.2% kern_SwapWait/frame, display off 0, direct scanout locked); FrameInfo v2 opt-in (16/32/64/128, IOSharedDataQueue shq_drop=0) with default fi=1/shift_us=0 after r27-168 appmain-matched AB (fi=49 2.9% vs fi=51 4.7-5.9% hitch3+); Stage 2 HakiosMetal + Clock 1 Hz active (userland + UBWC-off shots verified). Next: owner hands-on check / merge Stage 2+3 to main; optional CA_DISABLE_THROTTLE (OPT[216]) or Stage 4.
 - 2026-12-20 13:51 GPU-26/antigravity [r27-169 (E8A82F18)]: Merged Stage 2+3 into main (aaec6d3, owner confirmed feel good). Tested CA_DISABLE_THROTTLE=1 (OPT[216], b04c244, HakiosMetal sha eb6fc00984132bb1) + FrameInfo v2 sends on r27-169 (userland + klog): OPT[216]=1 reverses the FrameInfo v2 hitch3+/4+v/p95max regression (fi=51 sh=2500 p95max 77.9->44.5ms, 4+v 38->30, switcher 1v 68.5% vs 62.8/65.2%, cc s2l p50 15.8 vs 18.6/18.8ms), with slight transition-bench 1v/frames dip (80.1%->77.6%). Leaving dt=1 + fi=51 sh=2500 live (temp) for owner feel check before promoting defaults / merging b04c244.
 - 2026-12-20 13:58 GPU-26/antigravity [r27-170 (2394F156)]: Promoted CA_DISABLE_THROTTLE=1 (OPT[216], hm-env.default) + FrameInfo v2 defaults (fi=51, shift_us=2500) in b04c244/cf01e2e; verified on r27-170 (2394F156, merge-check ok, userland+klog: disable-throttle readback 1, type 3/7 on, shq_drop 0, Clock 1 Hz active, 41.1C idle, panic 0, CRASH 0). Owner confirmed feel may be better ('go with this for now'); rollback documented in display L28. Ready to merge b04c244/cf01e2e to main; only optional Stage 4 items remain (10 scratch-clear/fetch audit, 11 arcturus draw-state grouping, 13 spare GPU buffers). [no new learnings: Rollback mechanism and OPT[216]+fi=51 data already recorded in display L28.]
+- 2026-12-20 13:59 GPU-26/antigravity [r27-170 (2394F156)]: merged: task/GPU-26 (779ebd3) Stage 2+3 (aaec6d3) + CA_DISABLE_THROTTLE=1 / FrameInfo v2 fi=51 shift_us=2500 defaults (r27-170, 2394F156, merge-check ok); owner human-verified ('the feel is good', 'i do think this may feel better'); optional items 10/11/13 spun off to GPU-29. [no new learnings: All Stage 1-3 and OPT[216] learnings already recorded (power L5, perf, display L25 contradiction/L27 contradiction/L28, userland Clock 1 Hz).]
