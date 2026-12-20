@@ -859,19 +859,30 @@ def pace_report(a, T, threads, sw, calls, wakes, slices, msgs, fences, disp, app
         ('flip', 'fence and SwapEnd before the edge, flip after it (flip poll / queue)'),
         ('other', 'not classified'),
     ])
-    # gestures: touch reports less than 100 ms apart; a swipe window runs until 700 ms after the last report
+    # gestures: touch reports less than 100 ms apart; drag_win is strict finger-down, swin adds 700 ms decel tail
     tt = sorted(e[0] for e in sw['TOUCH'])
-    swin = []
+    drag_win = []
     for t in tt:
-        if swin and t - swin[-1][1] < 100 * MS:
-            swin[-1][1] = t
+        if drag_win and t - drag_win[-1][1] < 100 * MS:
+            drag_win[-1][1] = t
         else:
-            swin.append([t, t])
-    swin = [(s0, s1 + 700 * MS) for s0, s1 in swin]
+            drag_win.append([t, t])
+    drag_win = [(s0, s1) for s0, s1 in drag_win]
+    swin = [(s0, s1 + 700 * MS) for s0, s1 in drag_win]
+    in_drag = lambda t: any(s0 <= t <= s1 for s0, s1 in drag_win)
     in_sw = lambda t: any(s0 <= t <= s1 for s0, s1 in swin)
     cnt_sw = collections.Counter()
     ivs_sw = collections.Counter()
     gpu_sw = []
+    active_stalls = []          # GPU-24 BS1: gaps >= 100 ms during swipes (never silently dropped)
+    judder_sw = 0               # GPU-24 BS2: 1v <-> 2v+ cadence flips between consecutive swipe frames
+    judder_sw_pairs = 0
+    cur_late_run = 0
+    max_late_run_sw = 0
+    prev_sw_dn = None
+    stale_drag_latches = 0      # GPU-24 BS3: finger-down latches with no new app commit
+    drag_latches = 0
+    coalesced_drag_commits = 0  # GPU-24 BS3: >1 app commit merged into a single latch
     cnt = collections.Counter()
     cnt_idle = collections.Counter()    # late frames carrying the first app commit after > 200 ms (idle -> gesture)
     cnt_idle_sw = collections.Counter()
@@ -888,15 +899,39 @@ def pace_report(a, T, threads, sw, calls, wakes, slices, msgs, fences, disp, app
             prev = fr
             continue
         dn = fr['n'] - prev['n']
-        if dn > 30:              # idle: nothing changed for a while
+        sw_ = in_sw(fr['F'])
+        spans_sw = sw_ or any(s0 <= fr['F'] and prev['F'] <= s1 for s0, s1 in swin)
+        if dn > 30 and not (spans_sw and dn * Pms < 2000.0):   # genuine idle gap outside active swipes
             prev = fr
+            prev_sw_dn = None
+            cur_late_run = 0
             continue
         ivs[min(dn, 4)] += 1
-        sw_ = in_sw(fr['F'])
         if sw_:
             ivs_sw[min(dn, 4)] += 1
             if fr['gpu'] is not None and fr['newsub']:
                 gpu_sw.append(fr['gpu'])
+            if prev_sw_dn is not None:
+                judder_sw_pairs += 1
+                if (prev_sw_dn == 1) != (dn == 1):
+                    judder_sw += 1
+            prev_sw_dn = dn
+            if dn >= 2:
+                cur_late_run += 1
+                if cur_late_run > max_late_run_sw:
+                    max_late_run_sw = cur_late_run
+            else:
+                cur_late_run = 0
+        else:
+            prev_sw_dn = None
+            cur_late_run = 0
+        # BS3: track whether finger-down latches actually carried a new app commit
+        if in_drag(fr['F']) and in_drag(prev['F']):
+            drag_latches += 1
+            if fr['Cb'] is None or fr['Cb'] == prev.get('Cb'):
+                stale_drag_latches += 1
+            elif prev.get('Cb') is not None and fr['Cb'] - prev['Cb'] > 1:
+                coalesced_drag_commits += fr['Cb'] - prev['Cb'] - 1
         if dn >= 2:
             D = edge(prev['n'] + 1, fr['F'])        # the edge this frame missed (the first after the previous one)
             why = 'other'
@@ -948,6 +983,10 @@ def pace_report(a, T, threads, sw, calls, wakes, slices, msgs, fences, disp, app
             late.append((fr, prev, D, why, dn))
             if sw_:
                 cnt_sw[why] += 1
+                if dn * Pms >= 100.0:
+                    active_stalls.append({'t_ms': round(at(fr['F']), 1), 'dn': dn,
+                                          'gap_ms': round(dn * Pms, 1), 'why': why,
+                                          'swap': fr['swap'], 'in_drag': in_drag(fr['F'])})
             # idle start: this frame carries a new app commit that came > 200 ms after the app's previous commit (the
             # first frame after a gesture starts from idle): not app cadence, grouped on its own
             # (a frame without a new commit counts from the last commit before its SwapBegin)
@@ -967,6 +1006,66 @@ def pace_report(a, T, threads, sw, calls, wakes, slices, msgs, fences, disp, app
     tsw = sum(ivs_sw.values())
     pr(f'  during the {len(swin)} swipes (touch .. 700 ms after the finger left): '
           + ', '.join(f'{k}{"+" if k == 4 else ""}v {ivs_sw[k]}' for k in sorted(ivs_sw)) + f' (of {tsw})')
+    if tsw:
+        v1p = 100.0 * ivs_sw.get(1, 0) / tsw
+        v2p = 100.0 * ivs_sw.get(2, 0) / tsw
+        l2p = 100.0 * sum(v for k, v in ivs_sw.items() if k >= 2) / tsw
+        h3p = 100.0 * sum(v for k, v in ivs_sw.items() if k >= 3) / tsw
+        jp = 100.0 * judder_sw / judder_sw_pairs if judder_sw_pairs else 0.0
+        st_max = max((s['gap_ms'] for s in active_stalls), default=0.0)
+        pr(f'    swipe smoothness (BS1/BS2): 1v {v1p:.1f}% | 2v {v2p:.1f}% (45 Hz) | late>=2v {l2p:.1f}% | '
+           f'hitch3+ {h3p:.1f}% | stalls>=100ms {len(active_stalls)} (max {st_max:.1f} ms) | '
+           f'judder 1v<->2v+ {judder_sw}/{judder_sw_pairs} ({jp:.1f}%) | max late run {max_late_run_sw}')
+    if active_stalls:
+        pr('    active stalls >= 100 ms during swipes (never dropped): ' +
+           ', '.join(f"t={s['t_ms']:.0f}ms {s['gap_ms']:.0f}ms({s['dn']}v,{s['why']}{',drag' if s['in_drag'] else ''})"
+                     for s in sorted(active_stalls, key=lambda x: -x['gap_ms'])[:8]))
+    # BS3: app (SpringBoard) commit cadence vs backboardd latch cadence during swipes
+    app_c_ivs = collections.Counter()
+    app_c_stalls = []
+    app_c_ms = []
+    prev_cb = None
+    for b in bursts:
+        b0, b1 = b[0], b[1]
+        if not in_sw(b1):
+            prev_cb = None
+            continue
+        if prev_cb is not None and in_sw(prev_cb):
+            dt = ms(b1 - prev_cb)
+            if dt < 2000.0:
+                app_c_ms.append(dt)
+                k = max(1, round(dt / Pms))
+                app_c_ivs[min(k, 4)] += 1
+                if dt >= 100.0:
+                    app_c_stalls.append((round(at(b1), 1), round(dt, 1)))
+        prev_cb = b1
+    ac_tot = sum(app_c_ivs.values())
+    if ac_tot or drag_latches:
+        ac1 = 100.0 * app_c_ivs.get(1, 0) / ac_tot if ac_tot else 0.0
+        ac2 = 100.0 * app_c_ivs.get(2, 0) / ac_tot if ac_tot else 0.0
+        ac3 = 100.0 * (app_c_ivs.get(3, 0) + app_c_ivs.get(4, 0)) / ac_tot if ac_tot else 0.0
+        ac_fps = (1000.0 * ac_tot / sum(app_c_ms)) if app_c_ms and sum(app_c_ms) > 0 else 0.0
+        stale_p = 100.0 * stale_drag_latches / drag_latches if drag_latches else 0.0
+        pr(f'    content vs latch (BS3): app commits in swipes {ac_tot} ({ac_fps:.1f} Hz): '
+           f'1v {ac1:.1f}% 2v {ac2:.1f}% 3+v {ac3:.1f}% stalls>=100ms {len(app_c_stalls)} | '
+           f'stale/no-commit latches during drag {stale_drag_latches}/{drag_latches} ({stale_p:.1f}%) | '
+           f'coalesced commits {coalesced_drag_commits}')
+    # BS5: per-touch kdebug touch->latch latency (every TOUCH report -> next latched frame carrying a post-touch commit or flip)
+    fl_times = sorted((fr['L'] if fr.get('L') is not None else fr['F']) for fr in frames)
+    touch_to_latch = []
+    for t in tt:
+        k = bisect.bisect_left(fl_times, t)
+        if k < len(fl_times):
+            dt = ms(fl_times[k] - t)
+            if dt < 500.0:
+                touch_to_latch.append(dt)
+    if touch_to_latch:
+        touch_to_latch.sort()
+        pr(f'    touch->next-latch kdebug (BS5, n={len(touch_to_latch)}): '
+           f'p50 {touch_to_latch[len(touch_to_latch)//2]:.1f} '
+           f'p90 {touch_to_latch[min(len(touch_to_latch)-1, len(touch_to_latch)*9//10)]:.1f} '
+           f'p95 {touch_to_latch[min(len(touch_to_latch)-1, len(touch_to_latch)*95//100)]:.1f} '
+           f'max {touch_to_latch[-1]:.1f} ms')
     # per-swipe frame rate: frames on the panel inside each swipe window / (last - first on-panel edge)
     swipe_fps = []
     for s0, s1 in swin:
@@ -1080,13 +1179,36 @@ def pace_report(a, T, threads, sw, calls, wakes, slices, msgs, fences, disp, app
         slope = (dm - Pms) / Pms * 1000
         pr(f'  app timer period median {dm:.4f} ms ({len(d)} intervals) vs panel {Pms:.4f} ms: phase moves '
               f'{slope:+.2f} ms per second, one full period every {abs(Pms / slope) if slope else float("inf"):.1f} s')
+    # BS5: summarize bb SwapBegin phase drift relative to panel edge (catches free-running CA phase crossing TE)
+    bb_phase_series = []
+    for b in range(nb):
+        lo_, hi_ = T.start_abs + b * 500 * MS, T.start_abs + (b + 1) * 500 * MS
+        bp_ = [phase(fr['B']) for fr in frames if lo_ <= fr['B'] < hi_]
+        mb = circ_med(bp_)
+        if mb is not None:
+            bb_phase_series.append((b * 500 + 250, mb))
+    bb_phase_wraps = 0
+    for i in range(1, len(bb_phase_series)):
+        dp = bb_phase_series[i][1] - bb_phase_series[i - 1][1]
+        if abs(dp) > Pms * 0.5:
+            bb_phase_wraps += 1
+    if len(bb_phase_series) >= 2:
+        vals = [x[1] for x in bb_phase_series]
+        pr(f'  bb SwapBegin phase vs panel edge (BS5, {len(vals)}x500ms bins): '
+           f'min {min(vals):.2f} max {max(vals):.2f} span {max(vals) - min(vals):.2f} ms | '
+           f'TE-wrap crossings {bb_phase_wraps}')
     return {'frames': frames, 'late': late, 'cnt': cnt, 'by_iv': by_iv, 'cnt_sw': cnt_sw, 'ivs': ivs, 'ivs_sw': ivs_sw,
-            'in_sw': in_sw, 'swin': swin, 'P': P, 'Pms': Pms, 'edge': edge, 'frame_at': frame_at, 'bursts': bursts,
-            'vsend': vsend, 'gpu_sw': gpu_sw, 'rate_by': rate_by, 'rate_by_sw': rate_by_sw, 'CAUSES': CAUSES,
-            'app_period': app_period, 'cnt_idle': cnt_idle, 'cnt_idle_sw': cnt_idle_sw,
+            'in_sw': in_sw, 'swin': swin, 'drag_win': drag_win, 'P': P, 'Pms': Pms, 'edge': edge, 'frame_at': frame_at,
+            'bursts': bursts, 'vsend': vsend, 'gpu_sw': gpu_sw, 'rate_by': rate_by, 'rate_by_sw': rate_by_sw,
+            'CAUSES': CAUSES, 'app_period': app_period, 'cnt_idle': cnt_idle, 'cnt_idle_sw': cnt_idle_sw,
             'swipe_fps': swipe_fps, 'tick_lag': s_lag[n // 2], 'path': path, 'gate_gap': gate_gap,
             'swapwaits': swapwaits, 'subs': subs, 'sbegin': sbegin, 'send_': send_, 'swap_fence': swap_fence,
-            'flips': flips}
+            'flips': flips, 'active_stalls': active_stalls, 'judder_sw': judder_sw,
+            'judder_sw_pairs': judder_sw_pairs, 'max_late_run_sw': max_late_run_sw,
+            'stale_drag_latches': stale_drag_latches, 'drag_latches': drag_latches,
+            'coalesced_drag_commits': coalesced_drag_commits, 'app_c_ivs': app_c_ivs,
+            'app_c_stalls': app_c_stalls, 'touch_to_latch': touch_to_latch,
+            'bb_phase_wraps': bb_phase_wraps}
 
 
 MSG_IDS = {0: 'empty message (mk_timer / port wake-up)', 53: 'IOKit notification (kOSNotificationMessageID: IOMFB vsync)',
@@ -1631,6 +1753,18 @@ def summary(a, T, label, basics, PR, CH, ipc_rows):
         S['idle_start_by_cause'] = dict(ci)
         S['swipe_fps'] = PR.get('swipe_fps')
         S['late_intervals_swipe'] = sum(v for k, v in PR['ivs_sw'].items() if k >= 2)
+        S['active_stalls_swipe'] = PR.get('active_stalls', [])
+        S['judder_swipe'] = {'flips': PR.get('judder_sw', 0), 'pairs': PR.get('judder_sw_pairs', 0),
+                             'max_late_run': PR.get('max_late_run_sw', 0)}
+        S['content_vs_latch'] = {
+            'app_commit_vsyncs_swipe': iv(PR.get('app_c_ivs', {})),
+            'app_commit_stalls_swipe': len(PR.get('app_c_stalls', [])),
+            'stale_drag_latches': PR.get('stale_drag_latches', 0),
+            'drag_latches': PR.get('drag_latches', 0),
+            'coalesced_drag_commits': PR.get('coalesced_drag_commits', 0),
+        }
+        S['touch_to_latch_ms'] = _st(PR.get('touch_to_latch', []))
+        S['bb_phase_te_wraps'] = PR.get('bb_phase_wraps', 0)
         S['app_cadence_by_waker'] = dict(PR['rate_by'])
         S['app_cadence_by_waker_swipe'] = dict(PR['rate_by_sw'])
     if CH:

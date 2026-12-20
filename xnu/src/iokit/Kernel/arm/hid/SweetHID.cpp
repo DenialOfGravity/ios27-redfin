@@ -584,6 +584,8 @@ extern "C" void sweet_pace_trace_touch(int finger, bool down, bool was, uint64_t
 /* 1044: the newest two touch event times (IRQ time with sectouchx 0x1), for SweetFramebuffer's touch -> latch */
 extern "C" volatile uint64_t sweet_hid_touch_abs[2];
 volatile uint64_t sweet_hid_touch_abs[2];
+extern "C" volatile uint32_t sweet_hid_touch_down;      /* GPU-24: non-zero while any finger is down */
+volatile uint32_t sweet_hid_touch_down;
 
 void
 SweetHIDTouch::touch(int finger, bool down, int x, int y, uint64_t stamp)
@@ -703,6 +705,7 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y, uint64_t stamp)
 		fX[finger] = nx;
 		fY[finger] = ny;
 	}
+	sweet_hid_touch_down = any ? 1 : 0;
 	collection->setFixedValue(kIOHIDEventFieldDigitizerX, nx);
 	collection->setFixedValue(kIOHIDEventFieldDigitizerY, ny);
 	collection->setIntegerValue(kIOHIDEventFieldDigitizerRange, any);

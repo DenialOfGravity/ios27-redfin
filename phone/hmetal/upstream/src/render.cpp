@@ -699,6 +699,7 @@ namespace {
 constexpr int kEnvUnread = INT_MIN;
 std::atomic<int> gEnvDeadFill{kEnvUnread}, gEnvCull{kEnvUnread}, gEnvDd{kEnvUnread}, gEnvSkipCull{kEnvUnread};
 std::atomic<int> gEnvClearDce{kEnvUnread};   // (GPU-33) HM_CLEAR_DCE
+std::atomic<int> gEnvCullSplit{kEnvUnread};  // (GPU-24) HM_CULL_SPLIT: partial scissor-trim / IB2 hole-punch under HM_CULL>=2
 bool envCacheOn() {
     static const bool on = [] {
         const char* e = getenv("HM_ENV_CACHE");
@@ -745,10 +746,19 @@ int parseClearDce() {
     const int v = e != nullptr && e[0] != 0 ? atoi(e) : 1;   // (GPU-33) default ON (0 disables)
     return v <= 0 ? 0 : v;
 }
+int parseCullSplit() {
+    const char* e = getenv("HM_CULL_SPLIT");
+#ifdef __APPLE__
+    const int v = e != nullptr && e[0] != 0 ? atoi(e) : 1;   // (GPU-24) default ON on A620 (0 disables; >1 = custom min saved px)
+#else
+    const int v = e != nullptr && e[0] != 0 ? atoi(e) : 0;
+#endif
+    return v <= 0 ? 0 : v;
+}
 }  // namespace
 namespace render {
 void reloadDrawEnvForTesting() {
-    for (std::atomic<int>* s : {&gEnvDeadFill, &gEnvCull, &gEnvDd, &gEnvSkipCull, &gEnvClearDce}) {
+    for (std::atomic<int>* s : {&gEnvDeadFill, &gEnvCull, &gEnvDd, &gEnvSkipCull, &gEnvClearDce, &gEnvCullSplit}) {
         s->store(kEnvUnread);
     }
     reloadFetchEnv();
@@ -3961,6 +3971,154 @@ void CommandBuffer::cullResolve() {
         }
     }
     const auto [dceW, dceH] = render::windowOf(open_->pass);
+    // (GPU-24) HM_CULL_SPLIT: partial occlusion culling for sysmem passes under HM_CULL>=2.
+    // Subtracts later opaque covers (with the same intervening-reader invariant as HM_CULL) from each surviving victim's
+    // active scissor/bounds box into 0..4 disjoint rectangles:
+    //   0 rects -> multi-cover full occlusion: CP_NOP the draw completely;
+    //   1..4 rects (saving >= threshold pixels) -> replace CP_DRAW_INDX_OFFSET in-place with an IB2 sub-stream that
+    //     draws each surviving disjoint strip with its tightened GRAS_SC_SCREEN_SCISSOR_TL/BR and restores the original
+    //     hardware scissor on exit so subsequent draws (which may inherit scissor via RegShadow) are unaffected.
+    const int splitCfg = cachedEnv(gEnvCullSplit, parseCullSplit);
+    if (splitCfg > 0 && level >= 2 && !open_->gmem && !v.empty()) {
+        const uint64_t minTrimPx = splitCfg == 1 ? 65536ull : uint64_t(splitCfg);
+        const uint64_t minSplitPx = splitCfg == 1 ? 200000ull : uint64_t(splitCfg);
+        const uint64_t minPerStripPx = splitCfg == 1 ? 80000ull : 1ull;
+        constexpr size_t kMaxSplitRects = 8;
+        const uint32_t scReg = a6xx::regGrasScScreenScissor(a6xx::REG_A6XX_GRAS_SC_SCREEN_SCISSOR_TL, 0);
+        // Track exact hardware GRAS_SC_SCREEN_SCISSOR_TL/BR active at each draw (including dead draws whose register
+        // writes still executed before their CP_NOP'd draw packet).
+        std::vector<uint32_t> curTl(v.size()), curBr(v.size());
+        uint32_t runTl = a6xx::scissorXY(0u, 0u);
+        uint32_t runBr = a6xx::scissorXY(dceW > 0 ? dceW - 1u : 0u, dceH > 0 ? dceH - 1u : 0u);
+        for (size_t i = 0; i < v.size(); i++) {
+            if (v[i].hasSc && v[i].scBr < dst.size()) {
+                runTl = dst.words()[v[i].scTl];
+                runBr = dst.words()[v[i].scBr];
+            }
+            curTl[i] = runTl;
+            curBr[i] = runBr;
+        }
+        struct SplitRect { int32_t x0, y0, x1, y1; };
+        struct CoverCand { uint64_t area; int32_t c[4]; };
+        std::vector<CoverCand> cands;
+        std::vector<SplitRect> rects, next;
+        for (size_t ei = 0; ei < v.size(); ei++) {
+            PassCullNote& f = v[ei];
+            if (f.dead || !f.victim || (f.writes & 1u) == 0 || f.nAt != 1 || f.r[0] >= f.r[2] || f.r[1] >= f.r[3]) continue;
+            const uint32_t pktAt = f.at[0];
+            if (pktAt >= dst.size()) continue;
+            const pm4::Header dh = pm4::decode(dst.words()[pktAt]);
+            if (dh.kind != pm4::Header::kCommand || dh.opcode != a6xx::CP_DRAW_INDX_OFFSET || dh.count < 3 ||
+                pktAt + 1u + dh.count > dst.size()) {
+                continue;
+            }
+            const int32_t sx0 = int32_t(curTl[ei] & 0x7fffu), sy0 = int32_t((curTl[ei] >> 16) & 0x7fffu);
+            const int32_t sx1 = int32_t(curBr[ei] & 0x7fffu) + 1, sy1 = int32_t((curBr[ei] >> 16) & 0x7fffu) + 1;
+            const int32_t bx0 = std::max(f.r[0], sx0), by0 = std::max(f.r[1], sy0);
+            const int32_t bx1 = std::min(f.r[2], sx1), by1 = std::min(f.r[3], sy1);
+            if (bx0 >= bx1 || by0 >= by1) continue;
+            cands.clear();
+            for (size_t di = ei + 1; di < v.size(); di++) {
+                const PassCullNote& o = v[di];
+                if (o.dead || !o.cover || (f.writes & ~o.over) != 0) continue;
+                const int32_t ix0 = std::max(bx0, o.c[0]), iy0 = std::max(by0, o.c[1]);
+                const int32_t ix1 = std::min(bx1, o.c[2]), iy1 = std::min(by1, o.c[3]);
+                if (ix0 >= ix1 || iy0 >= iy1) continue;
+                bool keep = false;
+                for (size_t m = ei + 1; m < di && !keep; m++) {
+                    const PassCullNote& q = v[m];
+                    if (q.dead) continue;
+                    if ((q.readsFull & f.writes) != 0) {
+                        keep = true;
+                        break;
+                    }
+                    if (!(q.fetch || (level < 3 && q.blends)) || (q.writes & ~o.over) == 0) continue;
+                    keep = q.r[0] < ix1 && ix0 < q.r[2] && q.r[1] < iy1 && iy0 < q.r[3];
+                }
+                if (keep) continue;
+                cands.push_back({uint64_t(ix1 - ix0) * uint64_t(iy1 - iy0), {o.c[0], o.c[1], o.c[2], o.c[3]}});
+            }
+            if (cands.empty()) continue;
+            std::sort(cands.begin(), cands.end(), [](const CoverCand& a, const CoverCand& b) { return a.area > b.area; });
+            rects.clear();
+            rects.push_back({bx0, by0, bx1, by1});
+            for (const CoverCand& cv : cands) {
+                next.clear();
+                bool tooMany = false;
+                uint64_t cutPx = 0;
+                for (const SplitRect& r : rects) {
+                    const int32_t cx0 = std::max(r.x0, cv.c[0]), cy0 = std::max(r.y0, cv.c[1]);
+                    const int32_t cx1 = std::min(r.x1, cv.c[2]), cy1 = std::min(r.y1, cv.c[3]);
+                    if (cx0 >= cx1 || cy0 >= cy1) {
+                        next.push_back(r);
+                        continue;
+                    }
+                    cutPx += uint64_t(cx1 - cx0) * uint64_t(cy1 - cy0);
+                    if (cy0 > r.y0) next.push_back({r.x0, r.y0, r.x1, cy0});
+                    if (cy1 < r.y1) next.push_back({r.x0, cy1, r.x1, r.y1});
+                    if (cx0 > r.x0) next.push_back({r.x0, cy0, cx0, cy1});
+                    if (cx1 < r.x1) next.push_back({cx1, cy0, r.x1, cy1});
+                    if (next.size() > kMaxSplitRects) {
+                        tooMany = true;
+                        break;
+                    }
+                }
+                if (!tooMany && cutPx > 0) {
+                    const size_t added = next.size() > rects.size() ? next.size() - rects.size() : 0;
+                    if (next.empty() || added == 0 || cutPx >= uint64_t(added) * minPerStripPx) {
+                        rects.swap(next);
+                        if (rects.empty()) break;
+                    }
+                }
+            }
+            const uint64_t origPx = uint64_t(bx1 - bx0) * uint64_t(by1 - by0);
+            uint64_t remPx = 0;
+            for (const SplitRect& r : rects) remPx += uint64_t(r.x1 - r.x0) * uint64_t(r.y1 - r.y0);
+            if (remPx >= origPx) continue;
+            const uint64_t savedPx = origPx - remPx;
+            if (rects.empty()) {
+                f.dead = true;
+                dst.patch(pktAt, pm4::type7(pm4::kNop, dh.count));
+                gCull[0].fetch_add(1, std::memory_order_relaxed);
+                gCull[1].fetch_add(origPx, std::memory_order_relaxed);
+                gCull[4].fetch_add(1, std::memory_order_relaxed);
+                if (dd) {
+                    cullDd("dd: cullsplit: nopped " + f.name + " " + std::to_string(bx1 - bx0) + "x" +
+                           std::to_string(by1 - by0) + "@" + std::to_string(bx0) + "," + std::to_string(by0) +
+                           " under multi-cover");
+                }
+                continue;
+            }
+            const uint64_t thresh = rects.size() == 1 ? minTrimPx : minSplitPx;
+            if (savedPx < thresh) continue;
+            pm4::Stream sub;
+            const uint32_t* drawPayload = &dst.words()[pktAt + 1];
+            for (const SplitRect& r : rects) {
+                const uint32_t scVals[2] = {a6xx::scissorXY(uint32_t(r.x0), uint32_t(r.y0)),
+                                            a6xx::scissorXY(uint32_t(r.x1 - 1), uint32_t(r.y1 - 1))};
+                sub.registers(scReg, scVals, 2);
+                sub.packet(dh.opcode, drawPayload, dh.count);
+            }
+            const uint32_t restoreVals[2] = {curTl[ei], curBr[ei]};
+            sub.registers(scReg, restoreVals, 2);
+            Piece ib;
+            std::string why;
+            if (!piece(4 * sub.size(), &ib, &why)) continue;
+            std::memcpy(ib.contents(), sub.words().data(), 4 * sub.size());
+            dst.patch(pktAt + 0, pm4::type7(pm4::kIndirectBuffer, 3));
+            dst.patch(pktAt + 1, uint32_t(ib.gpuAddress()));
+            dst.patch(pktAt + 2, uint32_t(ib.gpuAddress() >> 32));
+            dst.patch(pktAt + 3, uint32_t(sub.size()));
+            if (dh.count > 3) {
+                dst.patch(pktAt + 4, pm4::type7(pm4::kNop, dh.count - 4));
+            }
+            gCull[1].fetch_add(savedPx, std::memory_order_relaxed);
+            if (dd) {
+                cullDd("dd: cullsplit: " + f.name + " " + std::to_string(bx1 - bx0) + "x" + std::to_string(by1 - by0) +
+                       " -> " + std::to_string(rects.size()) + " strip(s), saved " + std::to_string(savedPx) + " px");
+            }
+        }
+    }
     // (GPU-35/GPU-16) HM_CLEAR_DCE>=2: elide color0's initial LoadAction::kClear when an opaque full-target cover overwrites
     // color0 before any surviving draw reads or blends it (sysmem CP_BLIT or GMEM tile clear when H is granule-aligned).
     const bool c0SysSpan = open_->memlessClears[0].end > open_->memlessClears[0].start && open_->memlessClears[0].end <= stream_.size();

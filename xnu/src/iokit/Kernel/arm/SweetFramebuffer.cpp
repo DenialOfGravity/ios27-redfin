@@ -8847,24 +8847,31 @@ sweet_scan_corners(AppleCLCD *fb, SweetSurface *s)
  * Second line of the 5 s report: SWEET SCANOUT: 5s frames: ...
  */
 extern "C" volatile uint64_t sweet_hid_touch_abs[2];   /* iokit/Kernel/arm/hid/SweetHID.cpp: newest, previous */
+extern "C" volatile uint32_t sweet_hid_touch_down;     /* GPU-24: non-zero while any finger is down */
 
 /*
- * 1107: kern.sweet_touch_trace (default 1; bsd/dev/sweet_gpu.c): touch -> latch in stages. One touch event at a time is
- * followed (the next is taken once it has latched, or after 200 ms: abandoned): its time (the sample's IRQ time, SweetHID)
- * -> its HID event dispatched (SweetHID::touch, dispatchEvent returned: queued for backboardd) -> the swapper's first GPU
- * submit after that (sweet_gpu_submit_v2 entry, before the scanout gate) -> the first direct SwapEnd after that submit ->
- * that swap's (or a later one's) latch. Also per vsync notification: -> the swapper's first submit, -> its first SwapEnd
- * (CA's tick-to-work timing). 0.2 ms bins to 200 ms (50 ms for the vsync pair); p50/p95 in the 5 s line SWEET TOUCH.
- * No locks taken: a try-lock word; a busy one drops the sample. Cost: a few loads and stores per event/submit/swap/latch.
+ * 1107 / GPU-24: kern.sweet_touch_trace (default 1; bsd/dev/sweet_gpu.c): touch -> latch in stages.
+ * Up to SWEET_TT_SLOTS (16) concurrent in-flight touch events are followed (avoiding single-slot decimation
+ * during 180 Hz drags; any slot older than 200 ms is expired as abandoned): IRQ time (SweetHID) -> HID event
+ * dispatched (queued for backboardd) -> swapper's next GPU submit (sweet_gpu_submit_v2 entry) -> first direct
+ * SwapEnd after that submit -> that swap's (or a later one's) latch. Also per vsync notification: -> submit/SwapEnd.
+ * 0.2 ms bins to 200 ms (50 ms for the vsync pair); p50/p95 in the 5 s line SWEET TOUCH.
+ * No locks taken: a try-lock word; a busy one drops the sample.
  */
 extern "C" uint32_t sweet_touch_trace;
 uint32_t sweet_touch_trace = 1;
 #define SWEET_TT_BINS   1000            /* 0.2 ms */
+#define SWEET_TT_SLOTS  16
+struct sweet_tt_slot {
+	uint32_t state;                 /* 0 free, 1 dispatched, 2 submitted, 3 swapped */
+	uint32_t swapId;
+	uint64_t irq, hid, sub, swap;
+};
 static struct {
 	volatile SInt32 busy;
-	uint32_t state;                 /* 0 free, 1 dispatched, 2 submitted, 3 swapped */
-	uint64_t irq, hid, sub, swap;
-	uint32_t swapId, n, abandoned;
+	volatile uint32_t nDispatched, nSubmitted, nSwapped;
+	struct sweet_tt_slot sl[SWEET_TT_SLOTS];
+	uint32_t n, abandoned;
 	uint16_t h[5][SWEET_TT_BINS];   /* irq->hid, hid->submit, submit->swapend, swapend->latch, total */
 	volatile uint64_t tick;
 	volatile bool tickSub, tickSwap;
@@ -8910,18 +8917,32 @@ sweet_touch_trace_event(uint64_t irq, uint64_t hid)
 	if (!sweet_tt_take()) {
 		return;
 	}
-	if (sweet_tt.state != 0) {
-		uint64_t lim;
-		nanoseconds_to_absolutetime(200 * NSEC_PER_MSEC, &lim);
-		if (hid > sweet_tt.hid && hid - sweet_tt.hid > lim) {
+	uint64_t lim;
+	nanoseconds_to_absolutetime(200 * NSEC_PER_MSEC, &lim);
+	int freeIdx = -1;
+	for (int i = 0; i < SWEET_TT_SLOTS; i++) {
+		struct sweet_tt_slot *s = &sweet_tt.sl[i];
+		if (s->state != 0 && hid > s->hid && hid - s->hid > lim) {
+			if (s->state == 1 && sweet_tt.nDispatched) {
+				sweet_tt.nDispatched--;
+			} else if (s->state == 2 && sweet_tt.nSubmitted) {
+				sweet_tt.nSubmitted--;
+			} else if (s->state == 3 && sweet_tt.nSwapped) {
+				sweet_tt.nSwapped--;
+			}
 			sweet_tt.abandoned++;
-			sweet_tt.state = 0;
+			s->state = 0;
+		}
+		if (s->state == 0 && freeIdx < 0) {
+			freeIdx = i;
 		}
 	}
-	if (sweet_tt.state == 0 && irq != 0 && hid >= irq) {
-		sweet_tt.irq = irq;
-		sweet_tt.hid = hid;
-		sweet_tt.state = 1;
+	if (freeIdx >= 0 && irq != 0 && hid >= irq) {
+		struct sweet_tt_slot *s = &sweet_tt.sl[freeIdx];
+		s->irq = irq;
+		s->hid = hid;
+		s->state = 1;
+		sweet_tt.nDispatched++;
 	}
 	sweet_tt_give();
 }
@@ -8941,10 +8962,17 @@ sweet_touch_trace_submit(int pid, uint64_t now)
 			sweet_tt_give();
 		}
 	}
-	if (sweet_tt.state == 1 && sweet_tt_take()) {
-		if (sweet_tt.state == 1 && now >= sweet_tt.hid) {
-			sweet_tt.sub = now;
-			sweet_tt.state = 2;
+	if (sweet_tt.nDispatched != 0 && sweet_tt_take()) {
+		for (int i = 0; i < SWEET_TT_SLOTS; i++) {
+			struct sweet_tt_slot *s = &sweet_tt.sl[i];
+			if (s->state == 1 && now >= s->hid) {
+				s->sub = now;
+				s->state = 2;
+				if (sweet_tt.nDispatched) {
+					sweet_tt.nDispatched--;
+				}
+				sweet_tt.nSubmitted++;
+			}
 		}
 		sweet_tt_give();
 	}
@@ -8964,11 +8992,18 @@ sweet_tt_swap(uint32_t id, uint64_t now)
 			sweet_tt_give();
 		}
 	}
-	if (sweet_tt.state == 2 && sweet_tt_take()) {
-		if (sweet_tt.state == 2 && now >= sweet_tt.sub) {
-			sweet_tt.swap = now;
-			sweet_tt.swapId = id;
-			sweet_tt.state = 3;
+	if (sweet_tt.nSubmitted != 0 && sweet_tt_take()) {
+		for (int i = 0; i < SWEET_TT_SLOTS; i++) {
+			struct sweet_tt_slot *s = &sweet_tt.sl[i];
+			if (s->state == 2 && now >= s->sub) {
+				s->swap = now;
+				s->swapId = id;
+				s->state = 3;
+				if (sweet_tt.nSubmitted) {
+					sweet_tt.nSubmitted--;
+				}
+				sweet_tt.nSwapped++;
+			}
 		}
 		sweet_tt_give();
 	}
@@ -8977,17 +9012,23 @@ sweet_tt_swap(uint32_t id, uint64_t now)
 static void
 sweet_tt_latch(uint32_t swapId, uint64_t now)
 {
-	if (sweet_tt.state != 3 || (int32_t)(swapId - sweet_tt.swapId) < 0 || !sweet_tt_take()) {
+	if (sweet_tt.nSwapped == 0 || !sweet_tt_take()) {
 		return;
 	}
-	if (sweet_tt.state == 3 && (int32_t)(swapId - sweet_tt.swapId) >= 0 && now >= sweet_tt.swap) {
-		sweet_tt_bin(sweet_tt.h[0], SWEET_TT_BINS, sweet_tt.hid - sweet_tt.irq);
-		sweet_tt_bin(sweet_tt.h[1], SWEET_TT_BINS, sweet_tt.sub - sweet_tt.hid);
-		sweet_tt_bin(sweet_tt.h[2], SWEET_TT_BINS, sweet_tt.swap - sweet_tt.sub);
-		sweet_tt_bin(sweet_tt.h[3], SWEET_TT_BINS, now - sweet_tt.swap);
-		sweet_tt_bin(sweet_tt.h[4], SWEET_TT_BINS, now - sweet_tt.irq);
-		sweet_tt.n++;
-		sweet_tt.state = 0;
+	for (int i = 0; i < SWEET_TT_SLOTS; i++) {
+		struct sweet_tt_slot *s = &sweet_tt.sl[i];
+		if (s->state == 3 && (int32_t)(swapId - s->swapId) >= 0 && now >= s->swap) {
+			sweet_tt_bin(sweet_tt.h[0], SWEET_TT_BINS, s->hid - s->irq);
+			sweet_tt_bin(sweet_tt.h[1], SWEET_TT_BINS, s->sub - s->hid);
+			sweet_tt_bin(sweet_tt.h[2], SWEET_TT_BINS, s->swap - s->sub);
+			sweet_tt_bin(sweet_tt.h[3], SWEET_TT_BINS, now - s->swap);
+			sweet_tt_bin(sweet_tt.h[4], SWEET_TT_BINS, now - s->irq);
+			sweet_tt.n++;
+			s->state = 0;
+			if (sweet_tt.nSwapped) {
+				sweet_tt.nSwapped--;
+			}
+		}
 	}
 	sweet_tt_give();
 }
@@ -9695,7 +9736,9 @@ sweet_pt_line(void)
 static struct {
 	uint64_t lastLatch, prevIntv;
 	uint32_t per[4], pauses, repeats, n, tn;
-	uint64_t jitAbs, maxAbs;
+	uint32_t stalls, judder;                        /* GPU-24: active >=100ms stalls, 1v<->2v+ cadence flips */
+	uint8_t prevPer;
+	uint64_t jitAbs, maxAbs, maxStallAbs;
 	uint16_t hist[SWEET_SF_BINS];
 	uint16_t thist[200];                            /* touch -> latch, 1 ms bins */
 } sweet_sf;
@@ -9716,16 +9759,36 @@ sweet_scan_frame_latched(AppleCLCD *fb, uint64_t now, uint64_t swapAbs)
 			sweet_sf.tn++;
 		}
 	}
+	bool touchAct = sweet_hid_touch_down != 0;
+	if (!touchAct && t0 != 0 && now > t0) {
+		uint64_t tns = 0;
+		absolutetime_to_nanoseconds(now - t0, &tns);
+		if (tns < 700 * NSEC_PER_MSEC) {
+			touchAct = true;
+		}
+	}
 	if (sweet_sf.lastLatch != 0 && now > sweet_sf.lastLatch) {
 		uint64_t iv = now - sweet_sf.lastLatch;
 		absolutetime_to_nanoseconds(iv, &ns);
 		if (ns >= 100 * NSEC_PER_MSEC) {
 			sweet_sf.pauses++;
 			sweet_sf.prevIntv = 0;
+			sweet_sf.prevPer = 0;
+			if (touchAct && ns < 2000 * NSEC_PER_MSEC) {
+				sweet_sf.stalls++;
+				if (iv > sweet_sf.maxStallAbs) {
+					sweet_sf.maxStallAbs = iv;
+				}
+			}
 		} else {
 			uint64_t k = (iv + per / 2) / per;
-			sweet_sf.per[k <= 1 ? 0 : (k >= 4 ? 3 : k - 1)]++;
+			uint8_t curPer = k <= 1 ? 1 : (k >= 4 ? 4 : (uint8_t)k);
+			sweet_sf.per[curPer - 1]++;
 			sweet_sf.repeats += k >= 3;
+			if (sweet_sf.prevPer != 0 && ((sweet_sf.prevPer == 1) != (curPer == 1))) {
+				sweet_sf.judder++;
+			}
+			sweet_sf.prevPer = curPer;
 			sweet_sf.hist[ns / 100000]++;
 			sweet_sf.n++;
 			if (iv > sweet_sf.maxAbs) {
@@ -9759,18 +9822,23 @@ sweet_sf_line_locked(void)
 	uint32_t n = sweet_sf.n;
 	uint32_t p50 = sweet_sf_pct(sweet_sf.hist, SWEET_SF_BINS, n, 50), p95 = sweet_sf_pct(sweet_sf.hist, SWEET_SF_BINS, n, 95);
 	uint32_t t50 = sweet_sf_pct(sweet_sf.thist, 200, sweet_sf.tn, 50), t95 = sweet_sf_pct(sweet_sf.thist, 200, sweet_sf.tn, 95);
-	uint64_t mx = 0, jit = 0;
+	uint64_t mx = 0, jit = 0, mxs = 0;
 	absolutetime_to_nanoseconds(sweet_sf.maxAbs, &mx);
 	absolutetime_to_nanoseconds(sweet_sf.jitAbs, &jit);
+	absolutetime_to_nanoseconds(sweet_sf.maxStallAbs, &mxs);
 	jit = n > 1 ? jit / 1000 / (n - 1) : 0;
 	IOLog("SWEET SCANOUT: 5s frames: latches %u | vsyncs 1:%u 2:%u 3:%u 4+:%u | p50 %u.%u p95 %u.%u max %llu.%llu ms | "
-	    "jitter %llu us | repeats>=3 %u | pauses %u | touch->latch n %u p50 %u p95 %u ms\n", n, sweet_sf.per[0],
+	    "jitter %llu us | repeats>=3 %u | pauses %u | touch->latch n %u p50 %u p95 %u ms | "
+	    "stalls>=100ms %u max %llu.%llu ms | judder %u\n", n, sweet_sf.per[0],
 	    sweet_sf.per[1], sweet_sf.per[2], sweet_sf.per[3], p50 / 10, p50 % 10, p95 / 10, p95 % 10, mx / 1000000,
-	    mx / 100000 % 10, jit, sweet_sf.repeats, sweet_sf.pauses, sweet_sf.tn, t50, t95);
+	    mx / 100000 % 10, jit, sweet_sf.repeats, sweet_sf.pauses, sweet_sf.tn, t50, t95,
+	    sweet_sf.stalls, mxs / 1000000, mxs / 100000 % 10, sweet_sf.judder);
 	uint64_t last = sweet_sf.lastLatch, prev = sweet_sf.prevIntv;
+	uint8_t prevp = sweet_sf.prevPer;
 	bzero(&sweet_sf, sizeof(sweet_sf));
 	sweet_sf.lastLatch = last;
 	sweet_sf.prevIntv = prev;
+	sweet_sf.prevPer = prevp;
 }
 
 static void
