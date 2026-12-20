@@ -15,7 +15,9 @@
 #define QSEE_HAT_LEN            69
 
 #define FPC_SENSOR_LEN          0x58
-#define FPC_TA_BUSY             (-12)
+/* Pixel 5 vendor-fpc-hal g_5420 error table: -12 is FPC_ERROR_RESET_HARDWARE (not generic busy). */
+#define FPC_ERROR_RESET_HARDWARE (-12)
+#define FPC_TA_BUSY             FPC_ERROR_RESET_HARDWARE
 #define FPC_MAX_FINGERS         5
 #define FPC_EARLY_WAKE_MS       60
 #define FPC_STORM_IRQS          200
