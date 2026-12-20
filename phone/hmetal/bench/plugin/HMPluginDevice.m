@@ -352,7 +352,7 @@ hm_boot_arg_set(const char *what)
  * iconservicesagent, WidgetRenderer_Default, SpringBoard, poster extensions (MercuryPosterExtension
  * Celosia scene, AegirPoster, CollectionsPoster, etc.), SBRendererService (aborts without Metal),
  * and core first-party apps. metal_procs=, metal_all=1, and metal_not= boot-args can still override. */
-#define HM_POSTERS "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,GradientBackgroundPosterExtension,PhotosPosterProvider,PhotosClockPoster,PhotosMemoriesPoster,ClockPosterExtension,ExtragalacticPoster,WeatherPoster,UnityPoster,Unity2025Poster"
+#define HM_POSTERS "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,GradientBackgroundPosterExtension,PhotosPosterProvider,PhotosClockPoster,PhotosMemoriesPoster,ClockPosterExtension,ExtragalacticPoster,WeatherPoster,WeatherFace,KaleidoscopePoster,UnityPoster,Unity2025Poster"
 #define HM_SHOWN   "iconservicesagent,Weather,Maps," HM_POSTERS ",SBRendererService,WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
 
 static bool
@@ -2995,6 +2995,12 @@ hm_refuse_sampler(NSString *why)
 - (id)newArgumentEncoderWithArguments:(NSArray *)arguments
 {
 	return [[HakiosMetalArgumentEncoder alloc] initWithDevice:self arguments:arguments];
+}
+
+/* a set as a pipeline's reflection lays it out (hm_refl_bindings): VFX encodes its materials' sets so */
+- (id)newArgumentEncoderWithBufferBinding:(id)binding
+{
+	return hm_refl_buffer_encoder(binding, self);
 }
 
 /* What a heap has to hold a texture or a buffer made from it: the core's plan of the texture, the same one creation
