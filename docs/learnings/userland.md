@@ -137,3 +137,7 @@ Evidence: applekeystore-all.c:2727,14854,16036; rtr-0014 logs/klog.txt [58.838] 
 ### L33 · 2026-12-20 14:22 · SYS-06/antigravity · rtr-0015 (02CCE120) · observed
 On iOS 27.3 (24C69, rtr-0015), widening gw_dl_buf to 1028 B (2+1024+2 for 10-bit HDLL frames) and answering HDLL 0xa7 with status 0x00 lets NFRestoreService complete the full virtual PN552 FW download sequence (0xc0 writes 0x0226..0x0206, GET_SESSION_STATE, GET_VERSION, CHECK_INTEGRITY, 0xa7) and close com.apple.uart.stockholm cleanly with 0 failures (sent up 92, failed 0).
 Evidence: rtr-0015 logs/klog.txt t=98.386..101.472; task/SYS-06 e2541c7
+
+### L34 · 2026-12-20 14:53 · SYS-06/antigravity · rtr-0018 (C2BA1911) · observed
+On iOS 27.3 (24C69) sweet_nfc.c, three persona requirements unblock nfcd past ReInit #1 and NFDriverSetExpressConfig: (1) sel 13 (NFHardwareGPIOSetPowerToggle) must toggle VEN low->delay->high instead of returning kIOReturnUnsupported; (2) CFG_N must be >=32 and persona_set_config() must mirror standard ids (<0xa000, e.g. 0032=20, 0080=01, 0081=01) or _NFDriverValidateEEPROM fails Step 4 (error 0x1) and triggers NFRestoreService; (3) RF_GET_LISTEN_MODE_ROUTING (0x2102) must echo the saved RF_SET_LISTEN_MODE_ROUTING (0x2101) payload rather than [00 00] or nfcd spins in a tight 2101/2102 retry loop (~16k/10s). After 2f 14 -> 4f 14 01 00, nfcd[401/427] exits with SIGSEGV (pc 0x1a0a05000, lr 0x2e1e80914, EXC_RESOURCE 8 MB HWM) on rtr-0018.
+Evidence: rtr-0016/0017/0018 klog + oslogshow nfcd; task/SYS-06 fa89407, ac0fa9e, a4af24d; kern.sweet_nfc_persona 0f14:16 crc on
