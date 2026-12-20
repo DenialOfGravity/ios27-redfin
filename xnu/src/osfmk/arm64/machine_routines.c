@@ -480,6 +480,8 @@ ml_feature_supported(uint64_t feature_bit)
 int sweet_tb24 = 0;
 /* GPU-26: 1 = answer EL0 mach_absolute_time / mach_continuous_time traps in locore.s */
 int sweet_fast_abstime = 1;
+/* USR-08: mirrors rtclock_base_abstime so locore.s keeps fast clock traps active across sleep/wake */
+uint64_t sweet_rtclock_base = 0;
 
 static inline uint64_t
 sweet_tb_up(uint64_t hw)

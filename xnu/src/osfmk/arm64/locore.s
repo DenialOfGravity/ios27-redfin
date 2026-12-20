@@ -986,7 +986,8 @@ el0_synchronous_vector_64_long:
 	 * mach_absolute_time (x16 = -3) and mach_continuous_time (x16 = -4) directly
 	 * at the EL0 sync vector when sweet_tb24=1 and sweet_fast_abstime=1, avoiding
 	 * full exception save/restore, ASTs, and kdebug overhead on every timestamp read.
-	 * cpu_timebase_init() clears sweet_fast_abstime if rtclock_base_abstime != 0.
+	 * USR-08: add sweet_rtclock_base (mirrors rtclock_base_abstime) so the shortcut
+	 * stays exact and enabled after AOSS sleep/wake.
 	 */
 	stp		x0, x1, [sp, #-16]!
 	mrs		x0, ESR_EL1
@@ -1012,6 +1013,10 @@ Lsweet_fast_time_ok:
 	isb							// non-speculative, as nonspeculative_timebase()
 	mrs		x0, CNTVCT_EL0
 	add		x0, x0, x0, lsr #2				// floor(hw * 5 / 4), matches sweet_tb_up()
+	adrp		x1, EXT(sweet_rtclock_base)@page
+	add		x1, x1, EXT(sweet_rtclock_base)@pageoff
+	ldr		x1, [x1]
+	add		x0, x0, x1
 	cmn		x16, #4
 	b.ne		Lsweet_fast_time_ret
 	adrp		x1, EXT(mach_absolutetime_asleep)@page
