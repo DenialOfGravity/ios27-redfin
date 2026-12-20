@@ -56,4 +56,4 @@ decode H.264/HEVC on Venus, with the torch still working.
 - **Minor (`phone/tools/venus_h264.c:11-24, 41-47, 104-119, 141-158`):** synchronize `crc_tab` lazy init in `crc32_buf()` (check `venusd`/`venusc` callers), add overflow guards in `sps_parse()` (`wmb * 16`, `hmu * 16`, `(l + rr) * ux`) plus `cx + cw <= w` / `cy + ch <= h`, and avoid `uint32_t` truncation of `alen` in `split_aus()`.
 
 ## Result log
-
+- 2026-12-20 04:05 RE/antigravity [r27-165 (8990739E)]: decomps ready for SYS-04: ~/redfin27-work/re/{cmcapture,videotoolbox}/ANALYSIS.md (zword v0.2.3 full sweeps: CMCapture 39,409 fns, VideoToolbox 9,263 fns; 0 failed)
