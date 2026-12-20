@@ -96,6 +96,7 @@ Evidence: ~/redfin27-work/re/akd/ANALYSIS.md, ~/redfin27-work/re/accountsd/ANALY
 ### L23 · 2026-12-20 04:33 · RE/antigravity · r27-166 (800BD665) · observed
 On iOS 27.3 (24C69), AppleKeyStore.framework aks_assert_hold (0x247e16cf8) calls selector 0x1a (26) with [type, timeout, (int32_t)handle] (3 scalar in, 0 scalar out), aks_assert_drop (0x247e16d8c) calls selector 0x1b (27) with [type, (int32_t)handle] (2 in, 0 out), and aks_sik_{attest,collection,status} encode DER dicts routed through _aks_operation() (0x247e160a8) on selector 0x2b (43) with [handle] and up to 0x8000 B DER input.
 Evidence: ~/redfin27-work/re/applekeystore/ANALYSIS.md, applekeystore-all.c:3116,3752,3810
+- confirmed 2026-12-20 13:35 by KRN-13/antigravity on r27-169 (E8A82F18)
 
 ### L24 · 2026-12-20 04:41 · RE/antigravity · r27-167 (800BD665) · observed
 On Pixel 5 (UP1A.231105.001.B2), camera.lito.so drives CamX via /dev/media* (CAM_QUERY_CAP, CAM_ACQUIRE_DEV) and CSL wrappers (CSLHWICPKMDAcquire, CSLHwCPASKMDQueryCap, CSLHwCSIPhyKmdQueryCapability, CSLHwActuatorKMDAcquire) for imx355/imx363/imx481 with tuning blobs in vendor.img:/lib64/camera/. Venus video HALs (libqcodec2_v4l2codec.so, libOmxVdec.so) open /dev/video32 (dec) and /dev/video33 (enc), support NV12_512/NV12_UBWC/TP10_UBWC/P010_UBWC/P010_VENUS and HEVC/VP8/VP9, and enforce buffer size alignment plus HDR10+/histogram extradata.
