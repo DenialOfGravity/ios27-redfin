@@ -303,11 +303,18 @@ def publish_train_ref(repo: str, work_dir: str, train_name: str, head_sha: str) 
 
 
 def default_base_image(repo: str) -> str:
-    """Prefer `[boot].image` from `git:main:state/redfin.toml` (has current bootargs/ADT), else `pa flashed --name`."""
+    """Prefer `[boot].image` from `git:main:state/redfin.toml`, then `state/booted.json`, else `pa flashed --name`."""
     try:
         raw = subprocess.run(['git', '-C', repo, 'show', 'main:state/redfin.toml'], capture_output=True, check=True).stdout
         m = tomllib.loads(raw.decode())
         bimg = (m.get('boot') or {}).get('image', '')
+        if bimg and os.path.isfile(os.path.join(PF, bimg, f'redfin-{bimg}.img')):
+            return bimg
+    except Exception as e:
+        print(f'train.py: warning: failed to read main:state/redfin.toml ({e}); trying state/booted.json', file=sys.stderr)
+    try:
+        with open(os.path.join(PF, 'state', 'booted.json')) as f:
+            bimg = str(json.load(f).get('image') or '').strip()
         if bimg and os.path.isfile(os.path.join(PF, bimg, f'redfin-{bimg}.img')):
             return bimg
     except Exception:
