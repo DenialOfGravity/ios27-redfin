@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | paused |
 | Owner | SYS-06/antigravity |
 | Branch | `task/SYS-06` (worktree `~/wt27/SYS-06`) |
 | Priority | tier 3 of 4 |
@@ -54,3 +54,4 @@ Stand up the minimal IOKit/NCI contract that lets iOS 27.3 `nfcd` attach cleanly
 - 2026-12-20 14:05 SYS-06/antigravity [rtr-0013 (8E173DD2)]: Rebased onto b373a19 (GPU-26 779ebd3) as 106bd5b, built clean (9 s, ISA ok, 95a3a70b), booted in train rtr-0013 (8E173DD2, panic 0, CRASH 0). Live test (kern.sweet_nfc_p1=1, fwif_fmt=0x2C5D10, reverted to 0 / 0x16C5D10): nfcd opened AppleStockholmControl + com.apple.uart.stockholm, called sel 13 PowerToggle(15000) -> kIOReturnUnsupported fallback to Power(0/1)+DeviceWake(0/1), and NFRestoreService completed HDLL GET_SESSION_STATE/GET_VERSION/CHECK_INTEGRITY before unanswered frame [00 08 a2 00 40 00 80 1f 20 00 1f 15]. Next: handle HDLL 0xa2 (or check fwif_fmt 0x16C5D10) and test passive tag read + owner tap.
 - 2026-12-20 14:14 SYS-06/antigravity [rtr-0014 (FE81868B)]: Implemented HDLL 0xa2 READ in sweet_nfc.c (verified via libNFC_Comet 0x2cddaf1b4, 2023677173); verified live on rtr-0014 with default fwif_fmt=0x16C5D10 (kern.sweet_nfc_p1=1, reverted to 0): 0xa2 answered OK, NFRestoreService advanced to 0xc0 WRITE (0x00e4, 0x00e2, then 0x0226 = 550 B exceeding 516 B gw_dl_buf) and 0xa7. Next: widen gw_dl_buf to 1028 B + handle 0xa7 to complete download sequence.
 - 2026-12-20 14:22 SYS-06/antigravity [rtr-0015 (02CCE120)]: Widened gw_dl_buf to 1028 B and answered HDLL 0xa7 status 00 (e2541c7); verified live on rtr-0015 (kern.sweet_nfc_p1=1, reverted to 0): NFRestoreService completed all 0x0226/0x0206 WRITE frames + CHECK_INTEGRITY + 0xa7 + final GET_VERSION/CHECK_INTEGRITY and closed com.apple.uart.stockholm cleanly (host pkts 6, sent up 92, failed 0). Next: check nfcd NCI reader-mode reopen + physical tag tap (OWNER ACTION).
+- 2026-12-20 14:53 SYS-06/antigravity [rtr-0018 (C2BA1911)]: Paused after rtr-0018 (task/SYS-06@a4af24d, unmerged on main): sel 13 PowerToggle, CFG_N=32 + mirror all SET_CONFIG ids, and 0x2102 RF_GET_LISTEN_MODE_ROUTING echoing saved 0x2101 payload passed ReInit #1, _NFDriverValidateEEPROM, routing (110 B), 2f 14, and NFDriverSetExpressConfig (kern.sweet_nfc_persona reached 0f14:16 crc on). Remaining blocker: nfcd[401/427] exits signal 11 (pc 0x1a0a05000, lr 0x2e1e80914, EXC_RESOURCE 8 MB HWM) right after 2f 14. Reverted kern.sweet_nfc_p1 to 0 on phone. Next: resolve lr 0x2e1e80914 in DSC/objdump, fix crash, verify nfcd stays up and kern.sweet_nfc_rdr activates, then merge task/SYS-06 and test physical tag tap. (Read userland L27/L28/L30/L33.)
