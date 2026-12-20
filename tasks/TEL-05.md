@@ -34,3 +34,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 
 ## Result log
 - 2026-12-20 17:35 TEL-05/antigravity [r27-usr08 (F5A46A18)]: read cellular L1-L12; confirmed root cause on r27-usr08 (CommCenter[93] & [2627] stalled in kLowPowerStalled on dms_mode=5 shutting-down, owner verified Airplane Mode ON/OFF recovered LTE). Committed sweet_qmux.c fix on task/TEL-05; next: build xnu and RAM-boot r27-tel05
+- 2026-12-20 17:40 TEL-05/antigravity [r27-tel05 (1AE9F287)]: verified (driver+userland): r27-tel05 (fe5eca6) booted clean (panic 0, CRASH 0, merge-check ok). P1 boot check transitioned DMS 5 (shutting-down) -> 0 (online) res=0 err=0x0 at 54.188s; CommCenter[93] saw kOnline from startup (zero kOffline/kLowPowerStalled/RF disabled). Wi-Fi nettest HTTP 200. SIM is kSimStateLocked with no PIN cache (cleared by earlier SIGTERM to CommCenter[93] during diagnosis). Waiting for owner SIM PIN entry to verify registration before merging task/TEL-05.
