@@ -9,7 +9,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [GPU-26](GPU-26.md) | Port cross-project stutter, frame-pacing, Metal, and scheduling fixes from iDroid and XNU ports | GPU-26/antigravity | tier 1 of 4 | 5/5 (ports the highest-leverage stutter, frame-pacing, Metal CPU/GPU, and AMP scheduling fixes proven across `iDroid` v0.11.0, `ios-guacamole`/Project Relish, `hakios`/`arcturus`, and `UniXNU` directly onto Pixel 5's `GPU-25` bottlenecks) / 4/5 | heavy (`pa27 cycle` RAM boots, `realuse-bench.py`, `transition-bench.py`, `pa27 trace --pace`, `pa27 framecap`, `sweet-cpu.py`, `tsample`, UBWC-off `pa27 shot`) | yes (hands-on smoothness confirmation across Home, App Library, App Switcher, Settings, and Control Center after landing) | GPU-25 (coordinate or rebase after `GPU-25` merges before editing `SweetFramebuffer.cpp` / `sweet_clpc.c` / `HMPlugin*`) |
 
-## todo (12)
+## todo (13)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -25,6 +25,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [SYS-05](SYS-05.md) | Audit Touch ID / FPC / QSEE / Keymaster 4 against Pixel 5 vendor HAL decomps and test enrollment | unassigned | tier 3 of 4 | 4/5 (closes `touchid = partial` in `devices/redfin/device.conf` by validating Pixel 5's exact FPC/QSEE/Gatekeeper/Keymaster 4 contracts before/during live enrollment) / 3/5 | medium (`pa27 cycle` opt-in `sweettouchid`/`sweetpasscode`, `klog`, Settings Touch ID & Passcode test) | yes (hands-on finger enrollment & unlock test on the rear FPC sensor) | nothing |
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | unassigned | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
+| [GPU-28](GPU-28.md) | Audit WebKit/WebCore/libANGLE/WebGPU GPU & tiled-UI paths against HakiosMetal on Adreno 620 | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (75)
 
