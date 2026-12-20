@@ -99,3 +99,7 @@ Evidence: ~/redfin27-work/re/applekeystore/ANALYSIS.md, applekeystore-all.c:3116
 ### L24 · 2026-12-20 04:41 · RE/antigravity · r27-167 (800BD665) · observed
 On Pixel 5 (UP1A.231105.001.B2), camera.lito.so drives CamX via /dev/media* (CAM_QUERY_CAP, CAM_ACQUIRE_DEV) and CSL wrappers (CSLHWICPKMDAcquire, CSLHwCPASKMDQueryCap, CSLHwCSIPhyKmdQueryCapability, CSLHwActuatorKMDAcquire) for imx355/imx363/imx481 with tuning blobs in vendor.img:/lib64/camera/. Venus video HALs (libqcodec2_v4l2codec.so, libOmxVdec.so) open /dev/video32 (dec) and /dev/video33 (enc), support NV12_512/NV12_UBWC/TP10_UBWC/P010_UBWC/P010_VENUS and HEVC/VP8/VP9, and enforce buffer size alignment plus HDR10+/histogram extradata.
 Evidence: ~/redfin27-work/re/vendor-camera-lito/ANALYSIS.md, ~/redfin27-work/re/vendor-qcodec2-v4l2/ANALYSIS.md
+
+### L25 · 2026-12-20 05:23 · GPU-26/antigravity · r27-168 (2394F156) · observed
+On iOS 27.3 (24C69) SpringBoardHome, SBHClockApplicationIconImageView drives the Home screen Clock icon second hand via CADisplayLink in -_resetDisplayLink (~11.4 Hz idle frames even when static). Swizzling -_resetDisplayLink to invalidate the displayLink and call -_resetTickTimer drops idle Home screen frame rate from 11.2-11.6 Hz to 1.00 Hz (-91% wakeups); opt-out via kern.sweet_fps bit 16 or SWEET_FPS_CLOCK=0.
+Evidence: ipsw class-dump SpringBoardHome; r27-165/r27-167 SweetFPS.dylib (73e61e9) kern.sweet_fb_frames 26153->26163 in 10s (1.00 Hz), klog Clock icon 1 Hz hook active
