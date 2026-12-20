@@ -137,3 +137,7 @@ Evidence: GPU-23 2026-12-19: realuse-bench.py commits 3cc4f8f..1c27e8c + state.p
 ### L34 · 2026-12-20 00:40 · GPU-24/antigravity · r27-161 (ADCE4FE3) · observed
 Running tsample at 5 ms intervals (tsample PID N 5 0) on SpringBoard during live UI drags starves SpringBoard because each task_suspend()/task_resume() sample takes ~4.9 ms, collapsing home-full to 1v 11.9% (59 latches) and producing 300+ consecutive identical samples; use the non-intrusive kernel PC sampler (p prof start SpringBoard 1000 8 + pmem-dump + sweet-prof.py) for SpringBoard CPU profiling under motion.
 Evidence: r27-160 sb-gpu24-p1.ts (328-375 identical _stat64 samples, home-full 1v 11.9%) vs sb-kprof.bin (p prof 1000 Hz, 1822 samples, 0 dropped, home-full 1v 85.6%)
+
+### L35 · 2026-12-20 04:41 · RE/antigravity · r27-167 (800BD665) · observed
+In the Pixel 5 factory zip (redfin-up1a.231105.001.b2-factory-4e5a2679.zip), vendor.img inside image-redfin-*.zip is already a raw ext2 image (756 MB, not Android sparse and not inside super.img), so /usr/sbin/debugfs can list and dump /lib64/* HALs directly without simg2img or lpunpack.
+Evidence: file vendor.raw.img -> Linux rev 1.0 ext2 filesystem data, debugfs dump into ~/redfin27-work/vendor-extracted/
