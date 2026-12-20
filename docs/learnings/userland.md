@@ -125,3 +125,7 @@ Evidence: rtr-0013 (8E173DD2) logs/klog.txt (7154 lines, panic 0, CRASH 0); task
 ### L30 · 2026-12-20 14:14 · SYS-06/antigravity · rtr-0014 (FE81868B) · observed
 On iOS 27.3 (24C69, rtr-0014), answering HDLL 0xa2 READ with [0x00, 0x00, len_lo, len_hi, data...] advances NFRestoreService directly to 0xc0 WRITE (0x00e4, 0x00e2, then 0x0226 = 550 bytes which overflows sweet_nfc.c's 516-byte gw_dl_buf) and then HDLL 0xa7 [00 0d a7 00..00 71 ac].
 Evidence: rtr-0014 logs/klog.txt t=99.722..115.090; libNFC_Comet 0x2cddaf1b4; task/SYS-06 2023677173
+
+### L31 · 2026-12-20 14:14 · SYS-05/antigravity · rtr-0014 (FE81868B) · observed
+ios27-redfin already has the full ios-redfin Touch ID kernel stack (sweet_fpc, sweet_qsee, sweet_fpcd, sweet_passcode, SweetACM, SweetMesa, sweettouchid=1) and Pixel 5 fpctzappfingerprint.{mdt,b00..b07} exists locally, but iOS 27.3 D421AP (iPhone12,3) ships only Face ID (libBKDM2.dylib + com.apple.biometrickitd.pearl.plist) with no libBKDM1.dylib; ios-redfin's libBKDM1.dylib came from de-caching an iOS 16 iPhone 8 IPSW (arm64, incompatible with iOS 27.3 arm64e).
+Evidence: ~/ios-redfin/phone/fpc/README-touchid.md; ~/redfin27-work/dsc listing (libBKDM2.dylib only); /mnt/d/ClaudeProjects/iOS_Pixel5/logs/research/fingerprint-bkdm1-relink-2026-11-18.md; task/SYS-05 8e334d8aa9
