@@ -180,14 +180,14 @@ def node(name, props=(), children=()):
 # body 144.7 x 70.4 mm, ~3.56 mm top bezel). Power button and volume rocker are ALL on the right edge (edge=1).
 # libMobileGestalt ButtonRects.c (0x1afe68bdc / 0x1afe68f24) reads the 24-byte <6I form:
 #   (display_w, display_h, offset_from_top, length, scale, edge) where edge: 0=top, 1=right, 2=bottom, 3=left.
-# Starting estimates from Pixel 5 body dimensions + replacement button CAD (~7.8 mm power cap); refine against live UI.
+# Calibrated from live Pixel 5 side-rail photos on r27-dsp21b (1D homography vs Home Screen icon rows; ~0.2 mm residual).
 PIXEL5_BUTTONS_DEFAULT = {
     'w': 63500,
     'h': 137583,
     'scale': 1000,
-    'power': (42500, 8500, 1),    # y = 0.309..0.371 (right edge)
-    'volup': (59000, 10500, 1),   # y = 0.429..0.505 (right edge)
-    'voldown': (70000, 10500, 1), # y = 0.509..0.585 (right edge)
+    'power': (28800, 11400, 1),   # y = 0.209..0.292 (right edge, center 0.251, 11.4 mm)
+    'volup': (51300, 10500, 1),   # y = 0.373..0.449 (right edge, center 0.411, 10.5 mm)
+    'voldown': (62200, 10500, 1), # y = 0.452..0.528 (right edge, center 0.490, 10.5 mm)
 }
 
 
