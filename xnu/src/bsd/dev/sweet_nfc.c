@@ -646,7 +646,7 @@ static volatile bool gw_session, gw_rx_running;
 static volatile bool gw_dl_mode;
 static unsigned gw_dl_n;
 static uint32_t gw_dl_frames;
-static uint8_t gw_dl_buf[2 + 512 + 2];  /* [LEN_hi LEN_lo | payload | CRC16] */
+static uint8_t gw_dl_buf[2 + 1024 + 2]; /* [LEN_hi LEN_lo | payload | CRC16]; 10-bit HDLL len <= 1023 */
 static uint32_t nfc_dl_ver = 0x6a01;    /* 1154: PN552_FW_02_01_6A passes nfrestore's check (was 0x015a) */    /* 1150: kern.sweet_nfc_dl_ver, HDLL GET_VERSION data[7]=hi data[8]=lo */
 static struct {
 	bool connected, rf_active;
@@ -3783,6 +3783,10 @@ gw_dl_reply_other(u_int32_t unit, const uint8_t *pl, unsigned plen)
 		return true;
 	case 0xc0:
 		gw_dl_send(unit, st_ok, 1, "dnld <persona WRITE status 00 (virtual; nothing written)");
+		return true;
+	case 0xa7:
+		/* iOS 27.3 libNFC_Comet 0x2cddaf1b4 (L_2cddaf35c): status byte at frame+2, optional data at frame+3. */
+		gw_dl_send(unit, st_ok, 1, "dnld <persona 0xa7 status 00");
 		return true;
 	default:
 		return false;
