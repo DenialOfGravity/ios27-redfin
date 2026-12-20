@@ -107,3 +107,7 @@ Evidence: ipsw class-dump SpringBoardHome; r27-165/r27-167 SweetFPS.dylib (73e61
 ### L26 · 2026-12-20 13:35 · SYS-05/antigravity · r27-169 (E8A82F18) · observed
 On Pixel 5 (UP1A.231105.001.B2) vendor-fpc-hal g_5420 error table, -12 is FPC_ERROR_RESET_HARDWARE (not generic TA busy); keymaster64 GET_AUTH_TOKEN_KEY is {0x205,2} (0x40 req / 0x3c0 rsp), FPC init_hw_auth is {3,5}, authorize_enrol is {3,3} (sub_f84c len 0x45), and GatekeeperHalDevice::verify_legacy is 0x1002 (non-SPU, sb 0xa000), all matching sweet_qsee.c byte-for-byte.
 Evidence: ~/redfin27-work/re/vendor-fpc-hal/vendor-fpc-hal-all.c:4852-4980,4653,1473; llvm-objdump 0xf84c,0xfee8; vendor-gatekeeper-all.c:148; task/SYS-05 00ea3c7
+
+### L27 · 2026-12-20 13:35 · SYS-06/antigravity · r27-169 (E8A82F18) · observed
+On iOS 27.3 (24C69), libNFC_HAL.dylib (186 fns) still matches AppleStockholmControl + IONameMatched='nfc,primary,gpio' (fallback AppleStockholmSPMI/'nfc,primary,spmi'), and adds four AppleStockholmControlUserClient scalar selectors past iOS 16's 0..8: 9 (NFCCBootMeasurements), 10 (SEBootMeasurements), 11 (SPMIvGPIO), and 13 (PowerToggle); all take 1 scalar input via sub_2cddfe9dc.
+Evidence: ~/redfin27-work/re/libnfc-hal/ANALYSIS.md; libnfc-hal-all.c:4043,11052-11456,12295; task/SYS-06 ddd743f
