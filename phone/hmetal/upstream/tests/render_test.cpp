@@ -10247,6 +10247,71 @@ TEST(gpu35_fetch_barrier_and_c0_clear_dce) {
         }
     }
 
+    // 2b. (GPU-29, iDroid #3375 audit) Multi-attachment color0/color1 hazard under HM_FETCH_ORDER=3
+    //     (fbReadOrdered=false matches UBWC targets where sysOrdered is disabled in render_encode.cpp:2226):
+    //     Draw 1 writes color0 in R0; Draw 2 fetches color0 and writes color1 in R0 (barrier fires,
+    //     resets dirty list, then records R0 for color1); Draw 3 fetches color0+color1 in R0 (must
+    //     still emit a barrier because Draw 2 dirtied R0); Draw 4 fetches in disjoint R1 (elided).
+    {
+        Rig r;
+        auto c0 = target(r, 256, 256, kTextureUsageRenderTarget | kTextureUsageRead);
+        auto c1 = target(r, 256, 256, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kRGBA16Float);
+        CHECK(c0 != nullptr && c1 != nullptr);
+        if (c0 != nullptr && c1 != nullptr) {
+            c1->setMemoryless(true);
+            Program wr0 = flatProgram();
+            Program fb0To1{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "fb0_to_c1"};
+            // Mark fb0To1 as writing color1 while reading color0 (fbTarget=1)
+            fb0To1.fs.numColorOutputs = 2;
+            fb0To1.fs.colorRegid[1] = fb0To1.fs.colorRegid[0];
+            fb0To1.fs.colorRegid[0] = a6xx::kRegidNone;
+            Program fb1{kernels::tri_flat_vs_air, kernels::tri_fb_fs_air, Linkage{}, "fb1_read"};
+            for (uint32_t i = 0; i < fb1.fs.k.numTextureSlots; i++) {
+                if (fb1.fs.k.textures[i].fbTarget != 0) fb1.fs.k.textures[i].fbTarget = 2;
+            }
+            wr0.fs.k.constlen = fb0To1.fs.k.constlen;
+
+            RenderPass rp{};
+            rp.color0 = c0.get();
+            rp.load = LoadAction::kClear;
+            rp.store = StoreAction::kStore;
+            rp.more[0].texture = c1.get();
+            rp.more[0].load = LoadAction::kClear;
+            rp.more[0].store = StoreAction::kDontCare;
+            RenderPass rpLoad = rp;
+            rpLoad.load = LoadAction::kLoad;
+            rpLoad.more[0].load = LoadAction::kLoad;
+
+            uint64_t fc0[3] = {}, fc1[3] = {};
+            render::fetchCounts(fc0);
+
+            Draw dR0 = wholeDraw(3, 256, 256);
+            dR0.scissor = Scissor{0, 0, 32, 32};
+            Draw dR1 = wholeDraw(3, 256, 256);
+            dR1.scissor = Scissor{192, 192, 32, 32};
+
+            render::Options o;
+            o.gmem = false;
+            o.fbReadOrdered = false;
+            auto cb = r.queue->commandBuffer();
+            CHECK(cb->draw(wr0, rp, dR0, Bindings{}, Bindings{}, o));
+            CHECK(cb->draw(fb0To1, rpLoad, dR0, Bindings{}, Bindings{}, o));
+            CHECK(cb->draw(fb1, rpLoad, dR0, Bindings{}, Bindings{}, o));
+            CHECK(cb->draw(fb1, rpLoad, dR1, Bindings{}, Bindings{}, o));
+            cb->encoderEnd();
+            cb->commit();
+            cb->waitUntilCompleted();
+            render::fetchCounts(fc1);
+
+            if (r.fake->stats().faults != 0u) std::printf("       gpu29_3375 lastFault: %s\n", r.fake->stats().lastFault.c_str());
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            CHECK_EQ(r.fake->stats().faults, 0u);
+            // Draw 2 (fb0To1 in R0): barrier; Draw 3 (fb1 in R0): barrier (no stale color1); Draw 4 (R1): elided
+            CHECK_EQ(fc1[0] - fc0[0], 2u);
+            CHECK_EQ(fc1[1] - fc0[1], 1u);
+        }
+    }
+
     // 3. HM_CLEAR_DCE=2: full-target opaque fixed_vert_lph_spc cover CP_NOPs color0 LoadAction::kClear,
     //    while a surviving blended draw keeps LoadAction::kClear intact.
     {
