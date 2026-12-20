@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-28` (worktree `~/wt27/GPU-28`) |
 | Priority | tier 2 of 4 |
@@ -46,3 +46,4 @@ Verify which WebKit/WebGL/WebGPU/tiled-UI assumptions break, stall, or over-allo
 - A `WebKit` / `libANGLE` workaround requires changing shared `QuartzCore` / `SpringBoard` `HakiosMetal` defaults in a way that regresses `GPU-26` benchmarks.
 
 ## Result log
+- 2026-12-20 18:02 GPU-28/antigravity [r27-tel05 (1AE9F287)]: done (audit clean, no code change needed): read hmetal L41/L47/surface L2, audited DisplayMtl::initialize (0x2c46547ac) + ensureCapsInitialized (0x2c4655dd0) via zword+llvm-objdump: HakiosMetalDevice (featureProfile=1, Apple2) safely disables unimplemented Apple3+/explicit-barrier/VRR/PC-vendor paths, supports hasEvents/air.stencil/air.sample_mask; WebGPU ICBs remain unsupported. Verified (userland) MobileSafari support.apple.com UBWC-off screenshot (gpu28-safari.png, DMA0 +0x30 0x000237ff -> restored 0x800237ff), 0 crashes/panics/Metal aborts. Recorded hmetal learning.
