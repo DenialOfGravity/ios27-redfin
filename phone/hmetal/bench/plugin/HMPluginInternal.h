@@ -411,16 +411,21 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (instancetype)initWithDevice:(id)device descriptor:(MTLHeapDescriptor *)descriptor;
 @end
 
-/* An argument encoder (MTLArgumentEncoder) over the layout the AIR front end reads back (nir_air.h, air_argbuf): eight
- * bytes a member, an array member eight bytes an element, the members in order of their [[id(n)]] -- a buffer's GPU
- * address plus its offset, a texture's or sampler's gpuResourceID. A draw or dispatch reads those words when it is
- * recorded (hakios-metal's bindArgumentBuffers) and binds what they name. What this layout cannot hold -- inlined
- * constant data, nested argument buffers, indirect command buffers -- is refused by name where it is asked for. */
+/* An argument encoder (MTLArgumentEncoder) over the layout the AIR front end reads back (nir_air.h, air_argbuf): the
+ * set as the struct it is in the shader, its members in order of their [[id(n)]] at their natural alignment -- a
+ * descriptor eight bytes (a buffer's GPU address plus its offset, a texture's or sampler's gpuResourceID), a number its
+ * own size (constantDataAtIndex:, which the shader reads out of the set itself: WeatherUI's VFX scene keeps `dt` and
+ * `time` so). A draw or dispatch reads the descriptor words when it is recorded (hakios-metal's bindArgumentBuffers)
+ * and binds what they name, and binds the set itself for the numbers. Nested argument buffers and indirect command
+ * buffers are refused by name where they are asked for. */
 @interface HakiosMetalArgumentEncoder : NSObject {
 	id<MTLDevice> _device;
 	NSString *_label;
 	NSUInteger _count;
 	NSUInteger *_ids, *_offsets, *_lengths;   /* by position, sorted by id: the member's id, byte offset, array length */
+	NSUInteger *_strides;                     /* bytes an element: eight for a descriptor, a number's own size */
+	BOOL *_data;                              /* a number (constantDataAtIndex:), not a descriptor */
+	NSUInteger _alignment;                    /* the widest member's: the set's own */
 	NSUInteger _length;
 	id _buffer;
 	NSUInteger _base;
@@ -429,6 +434,9 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (instancetype)initWithDevice:(id)device arguments:(NSArray *)arguments;
 - (void)hakiosSetSource:(const char *)source;
 - (instancetype)initWithDevice:(id)device ids:(const unsigned *)ids offsets:(const unsigned *)offsets count:(NSUInteger)count;
+- (instancetype)initWithDevice:(id)device ids:(const NSUInteger *)ids offsets:(const NSUInteger *)offsets strides:(const NSUInteger *)strides
+			lengths:(const NSUInteger *)lengths data:(const BOOL *)data count:(NSUInteger)count length:(NSUInteger)length
+		      alignment:(NSUInteger)alignment;
 @end
 
 @interface HakiosMetalDepthStencilState : NSObject <MTLDepthStencilState> {
@@ -968,6 +976,7 @@ void hm_fps_set_last_tpidr(uint64_t tpidr);
 NSMethodSignature *hm_signature(Class cls, SEL sel);
 MTLRenderPipelineReflection *hm_refl_render(MTLRenderPipelineDescriptor *descriptor);
 MTLComputePipelineReflection *hm_refl_compute(id function);
+id hm_refl_buffer_encoder(id binding, id device);
 
 static inline BOOL
 hm_layered(unsigned type)

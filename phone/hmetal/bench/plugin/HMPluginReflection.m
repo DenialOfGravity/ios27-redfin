@@ -146,12 +146,23 @@
 	MTLDataType _dataType;
 	MTLStructType *_struct;
 	MTLPointerType *_pointer;
+	BOOL _isSet;
+	NSUInteger _setCount;
+	NSUInteger *_ids, *_offsets, *_strides, *_lengths;
+	BOOL *_data;
 }
+- (void)hakiosLayOut:(NSArray *)members;
+- (id)hakiosEncoderWithDevice:(id)device;
 @end
 
 @implementation HakiosReflBufferBinding
 - (void)dealloc
 {
+	free(_ids);
+	free(_offsets);
+	free(_strides);
+	free(_lengths);
+	free(_data);
 	[_struct release];
 	[_pointer release];
 	[super dealloc];
@@ -161,6 +172,65 @@
 - (MTLDataType)bufferDataType { return _dataType; }
 - (MTLStructType *)bufferStructType { return _struct; }
 - (MTLPointerType *)bufferPointerType { return _pointer; }
+
+static BOOL
+hm_refl_descriptor(MTLDataType type)
+{
+	return type == MTLDataTypeTexture || type == MTLDataTypeSampler || type == MTLDataTypePointer;
+}
+
+/* the set's members as an encoder lays them out: a member a row; a struct member that holds descriptors -- VFX's
+ * texture2d_wrapper -- its members, each a row at the struct's offset plus its own (their ids are already absolute),
+ * as the front end flattens it (argbuf_members) */
+- (void)hakiosLayOut:(NSArray *)members
+{
+	NSUInteger cap = 0;
+
+	for (HakiosReflMember *m in members) {
+		cap += 1 + (m->_struct != nil ? [[m->_struct members] count] : 0);
+	}
+	_isSet = YES;
+	_ids = calloc(cap + 1, sizeof(NSUInteger));
+	_offsets = calloc(cap + 1, sizeof(NSUInteger));
+	_strides = calloc(cap + 1, sizeof(NSUInteger));
+	_lengths = calloc(cap + 1, sizeof(NSUInteger));
+	_data = calloc(cap + 1, sizeof(BOOL));
+	_setCount = 0;
+	for (HakiosReflMember *m in members) {
+		const MTLDataType element = m->_array != nil ? [m->_array elementType] : m->_dataType;
+		const NSUInteger length = m->_array != nil ? [m->_array arrayLength] : 1;
+		BOOL inner = NO;
+
+		if (m->_struct != nil) {
+			for (HakiosReflMember *i in [m->_struct members]) inner |= hm_refl_descriptor(i->_dataType);
+		}
+		if (inner) {
+			for (HakiosReflMember *i in [m->_struct members]) {
+				const BOOL descriptor = hm_refl_descriptor(i->_dataType);
+
+				_ids[_setCount] = i->_argumentIndex;
+				_offsets[_setCount] = m->_offset + i->_offset;
+				_strides[_setCount] = descriptor ? 8 : i->_size;
+				_lengths[_setCount] = 1;
+				_data[_setCount] = !descriptor;
+				_setCount++;
+			}
+			continue;
+		}
+		_ids[_setCount] = m->_argumentIndex;
+		_offsets[_setCount] = m->_offset;
+		_strides[_setCount] = hm_refl_descriptor(element) ? 8 : m->_size;
+		_lengths[_setCount] = length;
+		_data[_setCount] = !hm_refl_descriptor(element);
+		_setCount++;
+	}
+}
+
+- (id)hakiosEncoderWithDevice:(id)device
+{
+	return [[HakiosMetalArgumentEncoder alloc] initWithDevice:device ids:_ids offsets:_offsets strides:_strides lengths:_lengths
+							       data:_data count:_setCount length:_dataSize alignment:_alignment];
+}
 @end
 
 @interface HakiosReflTextureBinding : HakiosReflBinding <MTLTextureBinding> {
@@ -437,6 +507,7 @@ hm_refl_bindings(NSData *air, NSString *function)
 			p->_argumentBuffer = tag == 'A';
 			p->_struct = [b->_struct retain];
 			b->_pointer = p;
+			if (tag == 'A') [b hakiosLayOut:members];
 			[bindings addObject:b];
 			[b release];
 		} else if (tag == 'T' && [f count] >= 7) {
@@ -517,4 +588,16 @@ hm_refl_compute(id function)
 	r = [[[HakiosReflCompute alloc] init] autorelease];
 	r->_bindings = [bindings retain];
 	return r;
+}
+
+/* a set as a pipeline's reflection lays it out (hm_refl_bindings): VFX encodes its materials' sets so */
+id
+hm_refl_buffer_encoder(id binding, id device)
+{
+	if (![binding isKindOfClass:[HakiosReflBufferBinding class]] || !((HakiosReflBufferBinding *)binding)->_isSet) {
+		hm_print("refused: -newArgumentEncoderWithBufferBinding: %s, which is not an argument buffer of this device's reflection; "
+			 "it returns nil\n", [[binding description] UTF8String]);
+		return nil;
+	}
+	return [(HakiosReflBufferBinding *)binding hakiosEncoderWithDevice:device];
 }
