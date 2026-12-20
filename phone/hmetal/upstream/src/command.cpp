@@ -496,7 +496,7 @@ uint64_t CommandQueue::trim(bool force) {
     return freed;
 }
 
-std::shared_ptr<Buffer> CommandQueue::takeBuffer(uint64_t bytes, std::string* why) {
+std::shared_ptr<Buffer> CommandQueue::takeBuffer(uint64_t bytes, std::string* why, bool zero) {
     const uint64_t size = sizeClass(bytes);
     std::shared_ptr<Buffer> b;
     lastPoolUseNs_.store(poolNowNs());
@@ -511,7 +511,7 @@ std::shared_ptr<Buffer> CommandQueue::takeBuffer(uint64_t bytes, std::string* wh
     }
     if (b == nullptr) return newBuffer(gpu_, size, why, kPoolPieces);
     gBuffersReused++;
-    memset(b->contents(), 0, size);   // (as a new one comes from the kernel)
+    if (zero) memset(b->contents(), 0, size);   // (as a new one comes from the kernel; callers overwriting all bytes pass zero=false)
     return b;
 }
 
@@ -525,7 +525,7 @@ void CommandQueue::giveBuffer(std::shared_ptr<Buffer> b) {
     freeBuffers_[b->length()].push_back(std::move(b));
 }
 
-std::shared_ptr<Buffer> CommandQueue::takeSlab(uint64_t bytes, std::string* why) { return takeBuffer(bytes, why); }
+std::shared_ptr<Buffer> CommandQueue::takeSlab(uint64_t bytes, std::string* why, bool zero) { return takeBuffer(bytes, why, zero); }
 
 size_t CommandQueue::quarantinedCount() {
     std::lock_guard<std::mutex> g(lock_);
@@ -574,7 +574,7 @@ struct SurfaceEntry {
 };
 std::map<std::pair<const Gpu*, uint32_t>, SurfaceEntry> gSurfaceIds;
 std::vector<std::pair<const Gpu*, std::shared_ptr<Buffer>>> gRecentSurfaces;
-constexpr size_t kRecentSurfaces = 4;
+constexpr size_t kRecentSurfaces = 16;
 std::atomic<uint64_t> gSurfaceHandovers{0};
 
 void keepRecent(const Gpu* gpu, const std::shared_ptr<Buffer>& b, std::vector<std::shared_ptr<Buffer>>* dropped) {
@@ -697,7 +697,7 @@ bool CommandBuffer::fail(const std::string& why) {
 void CommandBuffer::stamp(uint32_t slot) {
     if (profileStamps_ == nullptr) {
         std::string why;
-        profileStamps_ = queue_.takeBuffer(16 * kMaxProfiled, &why);
+        profileStamps_ = queue_.takeBuffer(16 * kMaxProfiled, &why, false);
         if (profileStamps_ == nullptr) {
             profile_ = tuning_ = false;
             return;
@@ -839,7 +839,7 @@ void CommandBuffer::stampEnd() {
 void CommandBuffer::drawStamp(uint32_t slot) {
     if (drawStamps_ == nullptr) {
         std::string why;
-        drawStamps_ = queue_.takeBuffer(16 * kMaxProfiledDraws, &why);
+        drawStamps_ = queue_.takeBuffer(16 * kMaxProfiledDraws, &why, false);
         if (drawStamps_ == nullptr) {
             profileDraws_ = false;
             return;
@@ -871,7 +871,7 @@ std::vector<CommandBuffer::DrawTime> CommandBuffer::drawTimes() const {
 void CommandBuffer::traceStamp(uint32_t slot) {
     if (traceStamps_ == nullptr) {
         std::string why;
-        traceStamps_ = queue_.takeBuffer(8 * kMaxTraceDraws, &why);
+        traceStamps_ = queue_.takeBuffer(8 * kMaxTraceDraws, &why, false);
         if (traceStamps_ == nullptr) {
             traceDrawMode_ = traceDrawMode_ != 0 ? 1 : 0;
             return;
@@ -1961,7 +1961,7 @@ uint16_t CommandBuffer::perfStamp(bool idle) {
     const uint32_t rec = 1 + uint32_t(perfRegs_.size());
     if (perfStamps_ == nullptr) {
         std::string why;
-        perfStamps_ = queue_.takeBuffer(8ull * rec * kPerfSlots, &why);
+        perfStamps_ = queue_.takeBuffer(8ull * rec * kPerfSlots, &why, false);
         if (perfStamps_ == nullptr) {
             perfDead_ = true;
             return 0xffff;
@@ -2100,7 +2100,7 @@ uint32_t CommandBuffer::capStampBefore(bool gmem) {
     const size_t stride = 2 + 2 * nCtrs;
     if (capStamps_ == nullptr) {
         std::string why;
-        capStamps_ = queue_.takeBuffer(8ull * stride * kCapMaxSlots, &why);
+        capStamps_ = queue_.takeBuffer(8ull * stride * kCapMaxSlots, &why, false);
         if (capStamps_ == nullptr) {
             capDead_ = true;
             return 0xffffffffu;
