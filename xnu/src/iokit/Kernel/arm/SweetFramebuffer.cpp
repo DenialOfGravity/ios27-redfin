@@ -3847,6 +3847,8 @@ extern "C" bool sweet_spi_route_any(uint32_t intid);
 extern "C" void sweet_spi_mask(uint32_t intid, bool masked);
 extern "C" uint32_t sweet_vsync_irq;
 uint32_t sweet_vsync_irq;
+extern "C" uint32_t sweet_scan_latch_irq;
+uint32_t sweet_scan_latch_irq = 1;
 static bool sweet_virq_attached, sweet_virq_any;
 static volatile uint64_t sweet_virq_n, sweet_virq_empty, sweet_virq_stuck;
 static volatile uint32_t sweet_virq_empty_run;
@@ -3882,7 +3884,7 @@ static const char *const sweet_fi_keys[] = {
 	"Min_FrameTime", "Max_FrameTime", "Vbl_FrameTime", "Last_Fence_or_Event_Time",
 };
 #define SWEET_FI_KEYS   (sizeof(sweet_fi_keys) / sizeof(sweet_fi_keys[0]))
-static uint32_t sweet_fi_sent, sweet_fi_irq, sweet_fi_now, sweet_fi_back, sweet_fi_off;
+static uint32_t sweet_fi_sent, sweet_fi_irq, sweet_fi_now, sweet_fi_back, sweet_fi_off, sweet_fi_seq;
 extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
     thread_t *new_thread);
 
@@ -6759,7 +6761,7 @@ static struct {
 	struct { SweetSurface *s; sweet_scan_aux aux; uint32_t fence, swap; uint64_t seq, abs; } later[3];  /* 0991: gate 2 queue after next */
 	uint32_t      laterN, stQueued, stOverflow;
 	uint32_t      nextFence, nextSwap, flipSwap, flipFrame, flipFlushMask, shownSwap;
-	uint64_t      nextSeq, flipSeq, shownSeq, seq;
+	uint64_t      nextSeq, flipSeq, shownSeq, seq, flipVirqN;
 	uint64_t      nextAbs, flipSwapAbs, flipAbs;
 	uint32_t      seed[SWEET_SCAN_SLOTS];
 	uint32_t      slotRun;          /* 0979: slot frames in a row (direct only from 3: no switching every frame) */
@@ -9864,7 +9866,15 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		uint32_t frames = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT) - sweet_scan.flipFrame;
 		uint32_t chkMask = sweet_scan.flipFlushMask ? sweet_scan.flipFlushMask : MDP_FLUSH_VIG01;
 		bool bits = (sweet_mdp_rd(MDP_CTL(0) + MDP_CTL_FLUSH) & chkMask) == 0;
-		if (!(frames >= 2 || (frames >= 1 && bits))) {
+		/*
+		 * GPU-25: INTF_FRAME_COUNT increments at RD_PTR_IRQ - 1.43 ms (end of prior transfer),
+		 * while MDP_CTL_FLUSH clears at RD_PTR_IRQ + 0.70 ms (TE + 0.20 ms). Flips written in
+		 * [RD_PTR_IRQ - 1.43 ms, RD_PTR_IRQ] already see the bumped INTF_FRAME_COUNT (frames=0)
+		 * even though they latch at the upcoming TE (sweet_virq_n != flipVirqN && bits).
+		 */
+		bool vsyncPassed = sweet_scan_latch_irq != 0 && sweet_vsync_irq == 1 &&
+		    sweet_virq_n != sweet_scan.flipVirqN;
+		if (!(frames >= 2 || ((frames >= 1 || vsyncPassed) && bits))) {
 			return true;
 		}
 		sweet_scan.stLatchFc += !bits;
@@ -10053,6 +10063,7 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		sweet_mdp_wr(MDP_VIG(0) + SSPP_SRC0, (uint32_t)s->scanPA);
 		sweet_mdp_wr(MDP_VIG(1) + SSPP_SRC0, (uint32_t)s->scanPA);
 	}
+	sweet_scan.flipVirqN = sweet_virq_n;
 	sweet_scan.flipFrame = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
 	sweet_scan.flipFlushMask = fmask;
 	sweet_mdp_wr(MDP_CTL(0) + MDP_CTL_FLUSH, fmask | sweet_cm_flip_locked());    /* 1116: + DSPP0/1 PCC */
@@ -10222,34 +10233,61 @@ sweet_scan_thread(void *arg)
 		if (busy || sweet_scan.flipping != NULL || armed) {
 			uint64_t dl = 0;
 			if (sweet_scan.flipping != NULL && !armed) {
-				/*
-				 * PWR-02: during idle frames (no queued successor and >= 50 ms since the
-				 * previous latch, e.g. 11.4 Hz Home Clock icon), sleep directly to the
-				 * INTF_FRAME_COUNT latch window (~2.2 ms before sweet_virq_last + per)
-				 * instead of polling every 250 us. Keep 250 us polling during active
-				 * (< 50 ms) animations so overlapped swaps never miss a vsync edge.
-				 */
-				static uint64_t idleGap = 0;
-				if (__improbable(idleGap == 0)) {
-					nanoseconds_to_absolutetime(50 * NSEC_PER_MSEC, &idleGap);
-				}
-				bool idleFlip = sweet_scan.next == NULL && sweet_scan.laterN == 0 &&
-				    sweet_sf.lastLatch != 0 && now > sweet_sf.lastLatch &&
-				    (now - sweet_sf.lastLatch) >= idleGap;
-				if (idleFlip) {
+				if (sweet_scan_latch_irq != 0 && sweet_vsync_irq == 1 && !sweet_virq_masked) {
+					/*
+					 * GPU-25: MDP_CTL_FLUSH clears at RD_PTR_IRQ + 0.70 ms (TE + 0.20 ms), and
+					 * vsyncFired wakes us at RD_PTR_IRQ (~0.05 ms). Sleep directly to
+					 * sweet_virq_last + 0.75 ms (or next period + 0.75 ms) instead of polling
+					 * every 250 us across the entire 11.13 ms frame (~22x fewer wakeups).
+					 */
+					static uint64_t teOff = 0, teTail = 0;
+					if (__improbable(teOff == 0)) {
+						nanoseconds_to_absolutetime(750000ULL, &teOff);
+						nanoseconds_to_absolutetime(1500000ULL, &teTail);
+					}
 					uint64_t last = sweet_virq_last, per = fb->vsyncPeriodAbs();
-					if (sweet_vsync_irq == 1 && last != 0 && per != 0 && now >= last && now - last < per) {
-						uint64_t lead = 0;
-						nanoseconds_to_absolutetime(2200000ULL, &lead);
-						if (per > lead && now < last + per - lead) {
-							dl = last + per - lead;
+					if (last != 0 && per != 0 && now >= last && now - last < per) {
+						if (now < last + teOff) {
+							dl = last + teOff;
+						} else if (now < last + teTail && sweet_virq_n != sweet_scan.flipVirqN) {
+							clock_interval_to_deadline(200, kMicrosecondScale, &dl);
+						} else {
+							dl = last + per + teOff;
 						}
 					}
 					if (dl == 0) {
-						clock_interval_to_deadline(500, kMicrosecondScale, &dl);
+						clock_interval_to_deadline(250, kMicrosecondScale, &dl);
 					}
 				} else {
-					clock_interval_to_deadline(250, kMicrosecondScale, &dl);
+					/*
+					 * PWR-02: during idle frames (no queued successor and >= 50 ms since the
+					 * previous latch, e.g. 11.4 Hz Home Clock icon), sleep directly to the
+					 * INTF_FRAME_COUNT latch window (~2.2 ms before sweet_virq_last + per)
+					 * instead of polling every 250 us. Keep 250 us polling during active
+					 * (< 50 ms) animations so overlapped swaps never miss a vsync edge.
+					 */
+					static uint64_t idleGap = 0;
+					if (__improbable(idleGap == 0)) {
+						nanoseconds_to_absolutetime(50 * NSEC_PER_MSEC, &idleGap);
+					}
+					bool idleFlip = sweet_scan.next == NULL && sweet_scan.laterN == 0 &&
+					    sweet_sf.lastLatch != 0 && now > sweet_sf.lastLatch &&
+					    (now - sweet_sf.lastLatch) >= idleGap;
+					if (idleFlip) {
+						uint64_t last = sweet_virq_last, per = fb->vsyncPeriodAbs();
+						if (sweet_vsync_irq == 1 && last != 0 && per != 0 && now >= last && now - last < per) {
+							uint64_t lead = 0;
+							nanoseconds_to_absolutetime(2200000ULL, &lead);
+							if (per > lead && now < last + per - lead) {
+								dl = last + per - lead;
+							}
+						}
+						if (dl == 0) {
+							clock_interval_to_deadline(500, kMicrosecondScale, &dl);
+						}
+					} else {
+						clock_interval_to_deadline(250, kMicrosecondScale, &dl);
+					}
 				}
 			} else {
 				clock_interval_to_deadline(1000, kMicrosecondScale, &dl);
@@ -11425,6 +11463,9 @@ void
 AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint64_t now)
 {
 	if (!(sweet_frame_info & 2)) {
+		return;
+	}
+	if ((sweet_frame_info & 8) && (sweet_fi_seq++ & 15u) != 0) {
 		return;
 	}
 	bool any = false;

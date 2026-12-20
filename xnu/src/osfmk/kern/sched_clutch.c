@@ -1489,8 +1489,17 @@ sched_clutch_destroy(
 int sweet_edge_psets_report(char *buf, size_t len);
 void sweet_clpc_late_init(void);
 int sweet_edge_p_buckets = (1 << TH_BUCKET_FIXPRI) | (1 << TH_BUCKET_SHARE_FG);
-/* GPU-22: 1=guard P->E dst_load==0 spill (respect idle P & edge weight), 2=pin TH_SFLAG_SWEET_UI_MASK to P across voucher/steal */
-int sweet_edge_p_pin = 3;
+/* GPU-22/GPU-25: 1=guard P->E dst_load==0 spill, 2=pin backboardd UI threads to P, 4=pin SpringBoard/app main thread to P */
+int sweet_edge_p_pin = 7;
+
+static inline bool
+sweet_edge_pin_ui_thread(thread_t thread)
+{
+	int ppin = __atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED);
+	uint32_t mask = ((ppin & 2) ? TH_SFLAG_SWEET_UI_MASK : 0) |
+	    ((ppin & 4) ? TH_SFLAG_SWEET_UI_APPMAIN : 0);
+	return mask != 0 && (thread->sched_flags & mask) != 0;
+}
 
 pset_id_t sweet_edge_default_pset_for(struct thread_group *tg, sched_bucket_t bucket);
 pset_id_t
@@ -1564,8 +1573,7 @@ sched_edge_thread_preferred_pset(thread_t thread)
 		return sched_edge_thread_bound_pset_id(thread);
 	}
 #if defined(ARM64_BOARD_CONFIG_SWEET) && defined(SWEET_AMP) && SWEET_AMP
-	if ((__atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED) & 2) &&
-	    (thread->sched_flags & TH_SFLAG_SWEET_UI_MASK)) {
+	if (sweet_edge_pin_ui_thread(thread)) {
 		pset_node_t pnode = pset_node_for_pset_type(PSET_AMP_P);
 		int pid = pnode ? bitmap_first(&pnode->pset_map, MAX_PSETS) : -1;
 		if (pid >= 0) {
@@ -4321,7 +4329,7 @@ sched_edge_init(void)
 	PE_parse_boot_argn("sweetedgep", &sweet_edge_p_buckets, sizeof(sweet_edge_p_buckets));
 	sweet_edge_p_buckets &= 0x3f;
 	PE_parse_boot_argn("sweetedgeppin", &sweet_edge_p_pin, sizeof(sweet_edge_p_pin));
-	sweet_edge_p_pin &= 0x3;
+	sweet_edge_p_pin &= 0x7;
 #endif
 	assert3s(sched_num_psets, >, 0);
 	assert3s(sched_num_psets, <=, (int)MAX_PSETS);
@@ -4859,9 +4867,8 @@ sched_edge_pset_steal_thread(
 			sched_clutch_bucket_t clutch_bucket = priority_queue_max(steal_queue, struct sched_clutch_bucket, scb_stealqlink);
 			thread_t thread = priority_queue_max(&clutch_bucket->scb_thread_runq, struct thread, th_clutch_runq_link);
 #if defined(ARM64_BOARD_CONFIG_SWEET) && defined(SWEET_AMP) && SWEET_AMP
-			if ((__atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED) & 2) &&
-			    idle_pset->pset_type == PSET_AMP_E && steal_from_pset->pset_type == PSET_AMP_P &&
-			    (thread->sched_flags & TH_SFLAG_SWEET_UI_MASK)) {
+			if (idle_pset->pset_type == PSET_AMP_E && steal_from_pset->pset_type == PSET_AMP_P &&
+			    sweet_edge_pin_ui_thread(thread)) {
 				continue;
 			}
 #endif
@@ -5874,7 +5881,7 @@ sched_edge_migration_check(pset_id_t pset_id, processor_set_t preferred_pset,
 	bool sweet_skip_idle_spill = false;
 	if (preferred_pset->pset_type == PSET_AMP_P && dst_pset->pset_type == PSET_AMP_E) {
 		int ppin = __atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED);
-		if ((ppin & 2) && (thread->sched_flags & TH_SFLAG_SWEET_UI_MASK)) {
+		if (sweet_edge_pin_ui_thread(thread)) {
 			return false;
 		}
 		if (ppin & 1) {

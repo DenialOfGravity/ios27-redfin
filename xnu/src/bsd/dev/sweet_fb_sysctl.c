@@ -209,6 +209,9 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_vsync_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG
 extern uint32_t sweet_vsync_irq_lead;
 SYSCTL_UINT(_kern, OID_AUTO, sweet_vsync_irq_lead, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_vsync_irq_lead, 0,
     "SWEET FB: vsync IRQ tick this many us before TE (DSP-08, default 500; applied at the next 5 s line)");
+extern uint32_t sweet_scan_latch_irq;
+SYSCTL_UINT(_kern, OID_AUTO, sweet_scan_latch_irq, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_scan_latch_irq, 0,
+    "SWEET FB: RD_PTR_IRQ+750us phased latch sleep + flipVirqN [T_fc,TE] latch fix (GPU-25, default 1; 0=250us poll)");
 
 /*
  * DSP-08 step 5: kern.sweet_frame_info MASK (default 1): 1 = IOMFB sel 74 offers CoreAnimation's frame-info keys (read
@@ -216,11 +219,11 @@ SYSCTL_UINT(_kern, OID_AUTO, sweet_vsync_irq_lead, CTLFLAG_RW | CTLFLAG_LOCKED, 
  * the frame's Presentation_time (the panel TE edge), which feeds IOMFBDisplay::add_timing (CADisplayTimer phase).
  * Sends phase-lock CADisplayTimer to the panel but cost ~5 points of transition-bench hitch3+ at every phase tried
  * (r27-142/143), so they are off by default. 4 = the frame's TE is the first TE after its flush (else frame counter
- * + 1). Bits 2 and 4 are live; bit 1 only takes effect at the next backboardd launch.
+ * + 1). 8 = throttle sends to 1-in-16 latches. Bits 2/4/8 are live; bit 1 only takes effect at the next backboardd launch.
  */
 extern uint32_t sweet_frame_info;
 SYSCTL_UINT(_kern, OID_AUTO, sweet_frame_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info, 0,
-    "SWEET FB: CA frame info (DSP-08): 1 offer keys (sel 74), 2 send Presentation_time per latched frame, 4 TE = first after the flush");
+    "SWEET FB: CA frame info (DSP-08/GPU-25): 1 offer keys, 2 send Presentation_time, 4 TE=first after flush, 8 1-in-16 throttle");
 extern int32_t sweet_frame_info_shift_us;
 SYSCTL_INT(_kern, OID_AUTO, sweet_frame_info_shift_us, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info_shift_us, 0,
     "SWEET FB: report Presentation_time this many us earlier (signed; CA's CADisplayTimer phase follows, DSP-08)");
