@@ -3694,10 +3694,10 @@ gw_packet_done(unsigned need, uint8_t *out, unsigned *no, unsigned cap, bool *wa
 static void
 gw_dl_send(u_int32_t unit, const uint8_t *pl, unsigned n, const char *note)
 {
-	uint8_t r[2 + 40 + 2];
+	uint8_t r[2 + 260 + 2];
 	uint16_t c;
 
-	if (n > 40) {
+	if (n > 260) {
 		return;
 	}
 	r[0] = (uint8_t)(n >> 8);
@@ -3708,7 +3708,7 @@ gw_dl_send(u_int32_t unit, const uint8_t *pl, unsigned n, const char *note)
 	r[3 + n] = (uint8_t)c;
 	if (gw_ctl != NULL && ctl_enqueuedata(gw_ctl, unit, r, 4 + n, 0) == 0) {
 		gw_up_pkts++;
-		gw_hexlog("nfc-hci", r, 4 + n, note);
+		gw_hexlog("nfc-hci", r, (4 + n) > 24 ? 24 : (4 + n), note);
 	} else {
 		gw_up_fail++;
 		SAY("nfc-hci: persona: 1149: dnld reply send FAILED (%s)\n", note);
@@ -3739,9 +3739,9 @@ gw_dl_reply_getversion(u_int32_t unit)
 
 /* 1149: the other HDLL commands nfcd/nfrestore may send around the version read, answered only with
  * kern.sweet_nfc_fwif_fmt 0x80000 (else logged only, as 1146). Opcodes from NXP phDnldNfc: F0 RESET, F2
- * GET_SESSION_STATE, E0 CHECK_INTEGRITY, C0 WRITE. Returns true if answered. */
+ * GET_SESSION_STATE, E0 CHECK_INTEGRITY, C0 WRITE, A2 READ. Returns true if answered. */
 static bool
-gw_dl_reply_other(u_int32_t unit, uint8_t op)
+gw_dl_reply_other(u_int32_t unit, const uint8_t *pl, unsigned plen)
 {
 	static const uint8_t st_ok[1] = { 0x00 };
 	/* status, session 00 = closed (no interrupted download), (unused), life cycle 0x11 = phDnldNfc_LCOper */
@@ -3749,11 +3749,29 @@ gw_dl_reply_other(u_int32_t unit, uint8_t op)
 	/* status + 31 bytes; data[0] bits 0-6 set = user/trim/protected data, patch/function code, patch/function
 	 * table CRCs all OK (phLibNfc_VerifyCrcStatus) */
 	static const uint8_t integ[32] = { 0x00, 0x7f };
+	uint8_t op = pl[0];
 
 	if (!(nfc_fwif_fmt & 0x80000)) {
 		return false;
 	}
 	switch (op) {
+	case 0xa2: {
+		/* iOS 27.3 libNFC_Comet phDnldNfc_UpdateRsp (0x2cddaf1b4):
+		 * [status=0x00, 0x00, len_lo, len_hi, data[len]] (checked at frame+2, frame+4, frame+6). */
+		uint8_t rbuf[4 + 256];
+		if (plen < 4) {
+			return false;
+		}
+		unsigned rlen = (unsigned)pl[2] | ((unsigned)pl[3] << 8);
+		if (rlen > 256) {
+			return false;
+		}
+		bzero(rbuf, 4 + rlen);
+		rbuf[2] = (uint8_t)rlen;
+		rbuf[3] = (uint8_t)(rlen >> 8);
+		gw_dl_send(unit, rbuf, 4 + rlen, "dnld <persona READ status 00 (zeroed virtual bytes)");
+		return true;
+	}
 	case 0xf0:
 		gw_dl_send(unit, st_ok, 1, "dnld <persona RESET status 00");
 		return true;
@@ -3806,7 +3824,7 @@ gw_dl_capture(u_int32_t unit, mbuf_t m)
 					if (plen >= 3 && gw_dl_buf[2] == 0xf1 && gw_dl_buf[3] == 0x00 && gw_dl_buf[4] == 0x00) {
 						gw_hexlog("nfc-hci", gw_dl_buf, gw_dl_n, "dnld host> HDLL GET_VERSION");
 						gw_dl_reply_getversion(unit);
-					} else if (plen >= 1 && gw_dl_reply_other(unit, gw_dl_buf[2])) {
+					} else if (plen >= 1 && gw_dl_reply_other(unit, gw_dl_buf + 2, plen)) {
 						gw_hexlog("nfc-hci", gw_dl_buf, gw_dl_n > 24 ? 24 : gw_dl_n, "dnld host> HDLL frame (answered, 1149)");
 					} else {
 						gw_hexlog("nfc-hci", gw_dl_buf, gw_dl_n, "dnld host> HDLL frame (logged only, not forwarded, not answered)");
