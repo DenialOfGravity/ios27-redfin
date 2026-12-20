@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | SYS-05/antigravity |
 | Branch | `task/SYS-05` (worktree `~/wt27/SYS-05`) |
 | Priority | tier 3 of 4 |
 | Value / complexity | 4/5 (closes `touchid = partial` in `devices/redfin/device.conf` by validating Pixel 5's exact FPC/QSEE/Gatekeeper/Keymaster 4 contracts before/during live enrollment) / 3/5 |
@@ -45,3 +45,4 @@ Cross-check our `sweet_fpc` / `sweet_fpcd` / `sweet_qsee` / `sweet_passcode` imp
 - Testing requires clearing/overwriting existing passcode/keybag/owner data in `/private/var`: ask the owner explicitly first.
 
 ## Result log
+- 2026-12-20 13:35 SYS-05/antigravity [r27-169 (E8A82F18)]: Read userland L20/L22/L23, stability, tooling; audited Pixel 5 vendor-fpc-hal, vendor-gatekeeper, vendor-keymaster4 against sweet_qsee.c/sweet_qsee.h. All KM (0x205/2), FPC (3/5, 3/3, 3/1, 3/2, 3/4, 11/7..10), and GK (0x1002 sb 0xa000) contracts match byte-for-byte. Committed 00ea3c7 documenting FPC_ERROR_RESET_HARDWARE (-12). Next: once GPU-26 releases phone lease, boot opt-in sweettouchid/sweetpasscode and verify sensor probe + owner enrollment test.
