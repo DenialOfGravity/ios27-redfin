@@ -223,10 +223,13 @@ SYSCTL_UINT(_kern, OID_AUTO, sweet_scan_latch_irq, CTLFLAG_RW | CTLFLAG_LOCKED, 
  */
 extern uint32_t sweet_frame_info;
 SYSCTL_UINT(_kern, OID_AUTO, sweet_frame_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info, 0,
-    "SWEET FB: CA frame info (DSP-08/GPU-25): 1 offer keys, 2 send Presentation_time, 4 TE=first after flush, 8 1-in-16 throttle");
+    "SWEET FB: CA frame info: 1 offer, 2 send, 4 TE=first, 8 1/16, 16 2-key, 32 IOSharedDataQueue, 64 median15, 128 FramePhase");
 extern int32_t sweet_frame_info_shift_us;
 SYSCTL_INT(_kern, OID_AUTO, sweet_frame_info_shift_us, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info_shift_us, 0,
     "SWEET FB: report Presentation_time this many us earlier (signed; CA's CADisplayTimer phase follows, DSP-08)");
+extern uint32_t sweet_relbuf_info;
+SYSCTL_UINT(_kern, OID_AUTO, sweet_relbuf_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_relbuf_info, 0,
+    "GPU-26: 1 = send type-9 RelbufInfo (SupportRelbufInfoCb) so CA skips kern_SwapWait polling");
 
 /*
  * redfin 1049: kern.sweet_vsyncphase US (0 = off, default; boot-arg sweetvsyncphase): vsync ticks US us before CA's
