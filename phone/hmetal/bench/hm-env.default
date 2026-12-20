@@ -54,3 +54,7 @@ Maps:HM_BUF_CACHE=1
 # Photos (full-screen 1125x2436 depth/stencil pass into GMEM; Photos on iOS 27, MobileSlideShow on iOS 16)
 Photos,MobileSlideShow:HM_GMEM=auto,128
 Photos,MobileSlideShow:HM_GMEM_DEPTH=1
+
+# RenderBox (GPU-27: keep large 3x-Retina glyphs cached instead of render_glyph_paths; enable bit-1 draw reordering)
+SpringBoard,WidgetRenderer_Default:RB_MAX_GLYPH_MASK_AREA=262144
+SpringBoard,WidgetRenderer_Default:RB_SCHEDULER=7
