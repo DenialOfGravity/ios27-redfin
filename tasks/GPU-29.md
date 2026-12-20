@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-29` (worktree `~/wt27/GPU-29`) |
 | Priority | tier 2 of 4 |
@@ -59,3 +59,4 @@ Audit the remaining `HakiosMetal` clear/fetch/draw-state paths and only land cha
 ## Result log
 
 - 2026-12-20 13:59 GPU-26/antigravity: Spun off from `GPU-26` (items 10, 11, 13) when merging and closing `GPU-26` at `779ebd3` (`r27-170`).
+- 2026-12-20 18:02 GPU-29/antigravity [r27-tel05 (1AE9F287)]: merged: task/GPU-29 (461497f -> 1ad1c7f): read hmetal L23/L24/L27/L39; verified (driver) HM_FETCH_ORDER=3 safe against iDroid #3375 + added regression test (463 tests, 0 failed checks); verified CA_VIBRANT_CLAMP_LIMIT is QuartzCore float_values[76]; skipped arcturus draw-state grouping (cc GPU-bound at 10.36 ms/IB, max 12.46 ms, 0% little-core) and spare GPU buffer pool (no gem-new stalls, ~110 MB mem_free_mb headroom). Recorded hmetal learning.
