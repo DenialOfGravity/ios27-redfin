@@ -46,7 +46,7 @@ clear_hm_env(void)
 	if (environ != NULL) {
 		for (char **ep = environ; *ep != NULL && n < 256; ep++) {
 			const char *e = *ep;
-			if (strncmp(e, "HM_", 3) == 0 || strncmp(e, "HAKIOS_METAL_", 13) == 0 || strncmp(e, "CA_", 3) == 0) {
+			if (strncmp(e, "HM_", 3) == 0 || strncmp(e, "HAKIOS_METAL_", 13) == 0 || strncmp(e, "CA_", 3) == 0 || strncmp(e, "RB_", 3) == 0) {
 				const char *eq = strchr(e, '=');
 				if (eq != NULL && (size_t)(eq - e) < sizeof(keys[0])) {
 					memcpy(keys[n], e, (size_t)(eq - e));
@@ -95,8 +95,10 @@ main(void)
 	CHECK(hm_env_key_allowed("HM_UBWC_DISPLAY"));
 	CHECK(hm_env_key_allowed("HAKIOS_METAL_CACHE"));
 	CHECK(hm_env_key_allowed("CA_DISABLE_FRAMEBUFFER_COMPRESSION"));
+	CHECK(hm_env_key_allowed("RB_USE_HEAPS"));
 	CHECK(!hm_env_key_allowed("HM_"));
 	CHECK(!hm_env_key_allowed("CA_"));
+	CHECK(!hm_env_key_allowed("RB_"));
 	CHECK(!hm_env_key_allowed("HAKIOS_METAL_"));
 	CHECK(!hm_env_key_allowed("PATH"));
 	CHECK(!hm_env_key_allowed("DYLD_INSERT_LIBRARIES"));

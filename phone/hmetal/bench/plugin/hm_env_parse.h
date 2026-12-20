@@ -76,6 +76,7 @@ hm_env_key_allowed(const char *key)
 	if (strncmp(key, "HAKIOS_METAL_", 13) == 0) prefix = 13;
 	else if (strncmp(key, "HM_", 3) == 0) prefix = 3;
 	else if (strncmp(key, "CA_", 3) == 0) prefix = 3;
+	else if (strncmp(key, "RB_", 3) == 0) prefix = 3;
 	else return false;
 	if (key[prefix] == '\0') return false;
 	for (const char *p = key + prefix; *p != '\0'; p++) {
