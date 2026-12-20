@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | TEL-05/antigravity |
 | Branch | `task/TEL-05` (worktree `~/wt27/TEL-05`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-20 17:35 TEL-05/antigravity [r27-usr08 (F5A46A18)]: read cellular L1-L12; confirmed root cause on r27-usr08 (CommCenter[93] & [2627] stalled in kLowPowerStalled on dms_mode=5 shutting-down, owner verified Airplane Mode ON/OFF recovered LTE). Committed sweet_qmux.c fix on task/TEL-05; next: build xnu and RAM-boot r27-tel05
