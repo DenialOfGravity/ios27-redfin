@@ -9,7 +9,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [GPU-26](GPU-26.md) | Port cross-project stutter, frame-pacing, Metal, and scheduling fixes from iDroid and XNU ports | GPU-26/antigravity | tier 1 of 4 | 5/5 (ports the highest-leverage stutter, frame-pacing, Metal CPU/GPU, and AMP scheduling fixes proven across `iDroid` v0.11.0, `ios-guacamole`/Project Relish, `hakios`/`arcturus`, and `UniXNU` directly onto Pixel 5's `GPU-25` bottlenecks) / 4/5 | heavy (`pa27 cycle` RAM boots, `realuse-bench.py`, `transition-bench.py`, `pa27 trace --pace`, `pa27 framecap`, `sweet-cpu.py`, `tsample`, UBWC-off `pa27 shot`) | yes (hands-on smoothness confirmation across Home, App Library, App Switcher, Settings, and Control Center after landing) | GPU-25 (coordinate or rebase after `GPU-25` merges before editing `SweetFramebuffer.cpp` / `sweet_clpc.c` / `HMPlugin*`) |
 
-## todo (8)
+## todo (9)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -21,6 +21,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-27](GPU-27.md) | Analyze RenderBox hot paths and A/B test RB_* knobs on SpringBoard and WidgetRenderer | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [KRN-12](KRN-12.md) | Reduce SpringBoard 14.9% _posix_madvise CPU via kernel MADV_FREE_REUSABLE batching | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [SYS-05](SYS-05.md) | Audit Touch ID/FPC/QSEE/Keymaster 4 against Pixel 5 vendor HAL decomps and test enrollment | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [USR-11](USR-11.md) | Pull and analyze WeatherPoster/KaleidoscopePoster/WeatherFace crash loops (thermal level 2 bursts) | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (75)
 
