@@ -214,12 +214,22 @@ sweet_ui_choose_processor(processor_set_t pset, processor_t *hint, thread_t thre
 extern int sweet_edge_p_pin;
 
 static bool
-sweet_ui_is_bg_ext(const char *name)
+sweet_ui_is_non_app_fg(const char *name)
 {
-	return name != NULL &&
-	    (strnstr(name, "Poster", 32) != NULL ||
+	if (name == NULL) {
+		return true;
+	}
+	if (strncmp(name, "systemstatusd", sizeof("systemstatusd")) == 0 ||
+	    strncmp(name, "kbd", sizeof("kbd")) == 0 ||
+	    strncmp(name, "InputUI", sizeof("InputUI")) == 0 ||
+	    strncmp(name, "backboardd", sizeof("backboardd")) == 0) {
+		return true;
+	}
+	return strnstr(name, "Poster", 32) != NULL ||
 	    strnstr(name, "Widget", 32) != NULL ||
-	    strnstr(name, "Extension", 32) != NULL);
+	    strnstr(name, "Extension", 32) != NULL ||
+	    strnstr(name, "Service", 32) != NULL ||
+	    strnstr(name, "UIServer", 32) != NULL;
 }
 
 static void
@@ -241,7 +251,7 @@ sweet_ui_appmain_task_locked(task_t task, const char *why, bool sweep)
 	    strncmp(name, "SpringBoard", sizeof("SpringBoard")) == 0);
 	bool want_ppin = ppin_am &&
 	    (strncmp(name, "SpringBoard", sizeof("SpringBoard")) == 0 ||
-	    (role == TASK_FOREGROUND_APPLICATION && !sweet_ui_is_bg_ext(name)));
+	    (role == TASK_FOREGROUND_APPLICATION && !sweet_ui_is_non_app_fg(name)));
 	bool want = task->active && bp != NULL && (want_bc || want_ppin);
 	bool first = true;
 	thread_t t;
