@@ -121,6 +121,28 @@ Do not call something "working" or "done" at driver level only. Write it as "dri
 the next session knows what is left. Ask for a hands-on check (`OWNER ACTION`) only where only a human can judge
 (sound, feel, image quality, pairing with the owner's devices).
 
+## Reverse Engineering Apple Binaries
+
+Local CLI tools for inspecting iOS 27.3 (`24C69`) binaries in `~/redfin27-work/` and `~/redfin-work/ipsw-27.3/`
+(keep all outputs and caches outside git):
+
+- **`zword` (`~/bin/zword`)** — fast Rust decompiler & Apple format analyzer. Always pass
+  `--store ~/redfin27-work/tools/zword-store` so it never creates `.zword/` inside the repo.
+  - **Decompile:** `zword decompile --store ~/redfin27-work/tools/zword-store [--image <name> | --kext <bundle-id>] <path> <addr-or-name>`
+    (add `--evidence` for byte-level citations). Works directly on extracted dylibs (`~/redfin27-work/dsc27/`),
+    the split DSC (`~/redfin27-work/dsc/dyld_shared_cache_arm64e`), and the `24C69` `MH_FILESET` kernelcache.
+  - **Split DSC stubs/xrefs:** `zword dyld-cache --store ~/redfin27-work/tools/zword-store --image <name> ~/redfin27-work/dsc/dyld_shared_cache_arm64e <callees|callers|resolve|strings|stubs|objc> ...`
+    resolves `auth_got_load` / `slide_info_v5` / `export_trie` cross-image stubs without an `.a2s` cache.
+  - **Kernelcache tables & IOKit:** `zword kernel --store ~/redfin27-work/tools/zword-store --view <summary|kexts|syscalls|mach-traps|mig|classes|names|find|pointer|callers> [--query <q>] <kernelcache>`.
+  - **Caveats to verify against disassembly:** `decompile` does not inline resolved stub names (`sub_...` — pair with
+    `dyld-cache callees`/`resolve`), may miss `noreturn` functions like `___stack_chk_fail` and merge the next function
+    after them, emits scaled pointer arithmetic (read the `/* 0x.. bytes */` comment, not the raw index), and can leave
+    unsigned range checks unsimplified (e.g. `v - 1 >= v - 0x1001` for `v == 0 || v > 0x1000`).
+- **`ipsw` (`~/bin/ipsw`)** — `ipsw dyld extract`, `ipsw dyld a2s`, `ipsw class-dump`, `ipsw macho info/a2s/disass`.
+- **`llvm-objdump` / `llvm-nm` (`~/.local/share/swiftly/bin/`)** — ground-truth disassembly and local symbol tables on
+  extracted dylibs (`~/redfin27-work/dsc27/`) and kernel builds; use these to verify exact function boundaries,
+  instructions, selector numbers, and struct offsets cited from `zword`.
+
 ## Docs & Tracking
 
 - `docs/learnings/INDEX.md` — live topic index of hard-won iOS 27.3 bring-up hints (`pa27 learnings`);
