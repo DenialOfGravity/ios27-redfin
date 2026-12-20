@@ -2472,8 +2472,8 @@ hm_spec_nearest(NSDictionary *seen, NSData *key, char *out, size_t size)
 	}
 	if (start) {
 		dispatch_once(&once, ^{
-			dispatch_queue_attr_t attr = hm_spec_qos_on() ?   /* (redfin hm-cache) HM_SPEC_QOS */
-				dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0) : DISPATCH_QUEUE_SERIAL;
+			dispatch_queue_attr_t attr = hm_spec_qos_on() ?   /* (redfin hm-cache/GPU-26) HM_SPEC_QOS: background compiles stay UTILITY */
+				dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0) : DISPATCH_QUEUE_SERIAL;
 			dispatch_queue_attr_t uattr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
 			for (unsigned qi = 0; qi < HM_SPEC_QUEUES; qi++) {
 				compiling[qi] = dispatch_queue_create("hakios.metal.specialise", attr);

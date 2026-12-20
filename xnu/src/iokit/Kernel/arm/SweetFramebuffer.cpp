@@ -35,6 +35,7 @@
  * the first swap on (it still reaches the persistent log; panics draw).
  */
 #include "SweetSurface.h"
+#include <IOKit/IOSharedDataQueue.h>
 #ifndef kIOTimeOptionsSweetCritical
 #define kIOTimeOptionsSweetCritical 0
 #endif
@@ -385,7 +386,8 @@ sweet_swaptrace(char ev, uint32_t arg)
 #define SWEET_FB_LAYERS                 4
 #define SWEET_FB_NOTIFY_TYPES           16
 #define SWEET_FB_NOTIFY_VSYNC           5
-#define SWEET_FB_NOTIFY_FRAMEINFO       3       /* DSP-08: IOMobileFramebufferFrameInfo, delivery mode 0 */
+#define SWEET_FB_NOTIFY_FRAMEINFO       3       /* DSP-08: IOMobileFramebufferFrameInfo, delivery mode 0/1 */
+#define SWEET_FB_NOTIFY_RELBUF          7       /* GPU-26: RelbufInfo (SupportRelbufInfoCb), 5-scalar async notify (9 is ReqDCPReset!) */
 #define SWEET_FB_VSYNC_US               16667
 #define SWEET_FB_DOT_PITCH              458     /* ppi, as the iPhone X panel */
 /*
@@ -459,6 +461,7 @@ public:
 	void          refreshFromPeriod(uint64_t p, uint32_t frames, uint64_t t);   /* DSP-08 */
 	void          irqRefresh(void);
 	void          frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint64_t now);  /* DSP-08 (fLock) */
+	void          relbufInfo(uint32_t swapId, uint64_t ts1, uint64_t ts2);  /* GPU-26 (fLock) */
 	uint64_t      fcPeriodNs(void) const { uint64_t ns = 0; absolutetime_to_nanoseconds(fFcPeriod, &ns); return ns; }
 	IOWorkLoop    *vsyncWorkLoop(void) const { return fWorkLoop; }
 	void          vidleKick(void);        /* 1310: restart the ticks if fVsyncIdle (without the fLock held) */
@@ -632,6 +635,7 @@ static uint32_t sweet_virq_ch_fc;
 static bool sweet_virq_in_irq;
 extern "C" uint32_t sweet_vsync_irq;
 extern "C" uint32_t sweet_frame_info;      /* DSP-08 step 5 */
+extern "C" uint32_t sweet_relbuf_info;     /* GPU-26 */
 extern "C" int sweet_fb_vsync_irq(int mode);
 
 static AppleCLCD *sweet_fb_instance;    /* 0943: for the poke commands (p fc, p hz) */
@@ -649,12 +653,17 @@ public:
 	io_user_reference_t fFunc[SWEET_FB_NOTIFY_TYPES];
 	io_user_reference_t fRefcon[SWEET_FB_NOTIFY_TYPES];
 	uint64_t            fFrameInfoMask;  /* DSP-08: sel 73's key mask (bits = sweet_fi_keys indexes) */
+	IOSharedDataQueue  *fFrameInfoQueue; /* GPU-26: delivery mode 1 IOSharedDataQueue (0x4000 B) */
+	bool                fFrameInfoShq;   /* GPU-26: true when sel 74 offered delivery mode 1 */
+	bool                fFrameInfoTwoKey;/* GPU-26: true when sel 74 offered 2-key table */
 
 	bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
 	IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
 	IOReturn registerNotificationPort(mach_port_t port, UInt32 type,
 	    io_user_reference_t refCon) APPLE_KEXT_OVERRIDE;
+	IOReturn clientMemoryForType(UInt32 type, IOOptionBits *options,
+	    IOMemoryDescriptor **memory) APPLE_KEXT_OVERRIDE;
 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
 	    IOExternalMethodDispatch *dispatch, OSObject *target,
 	    void *reference) APPLE_KEXT_OVERRIDE;
@@ -2122,6 +2131,7 @@ AppleCLCD::start(IOService *provider)
 
 	setProperty(kIOUserClientClassKey, "IOMobileFramebufferUserClient");
 	setProperty("external", false);
+	setProperty("SupportRelbufInfoCb", 1ULL, 32);  /* GPU-26: enables IOMobileFramebufferRelbufInfo (type 9) */
 	/*
 	 * 0925: a dictionary, as on an iPhone's AppleCLCD. VideoToolbox's FigGetAlignmentForIOSurfaceOutputToDisplayService
 	 * takes CFDictionaryGetValue(property, "PlaneBaseAlignmentLinear"): on a number mediaserverd died
@@ -3876,15 +3886,31 @@ static bool sweet_virq_te_hold;
  * 4 = the frame's TE is the first TE after the flush (else the TE of frame counter flipFrame + 1).
  */
 extern "C" uint32_t sweet_frame_info;
-uint32_t sweet_frame_info = 1;  /* sends (2) off: r27-142/143 transition-bench hitch3+ ~28 % with them vs ~23 % */
+uint32_t sweet_frame_info = 1;  /* GPU-26: sends (bit 2) stay off by default (r27-168 AB: fi=49 2.9% hitch3+ vs fi=51 4.7-5.9% with appmain); 16/32/64/128 opt-in */
 extern "C" int32_t sweet_frame_info_shift_us;
-int32_t sweet_frame_info_shift_us;      /* Presentation_time this many us earlier (CA's timer phase follows it) */
+int32_t sweet_frame_info_shift_us = 0; /* Presentation_time shift (us); kept 0 with sends off */
+extern "C" uint32_t sweet_relbuf_info;
+uint32_t sweet_relbuf_info = 1;         /* GPU-26: send type-7 RelbufInfo so CA skips kern_SwapWait polling (-34.2% syscalls/frame) */
 static const char *const sweet_fi_keys[] = {
 	"Presentation_time", "Presentation_delta", "Requested_presentation", "Performance_headroom", "Thermal_throttle",
 	"Min_FrameTime", "Max_FrameTime", "Vbl_FrameTime", "Last_Fence_or_Event_Time",
 };
+static const char *const sweet_fi_keys2[] = {
+	"Presentation_time", "Requested_presentation",
+};
 #define SWEET_FI_KEYS   (sizeof(sweet_fi_keys) / sizeof(sweet_fi_keys[0]))
-static uint32_t sweet_fi_sent, sweet_fi_irq, sweet_fi_now, sweet_fi_back, sweet_fi_off, sweet_fi_seq;
+#define SWEET_FI_KEYS2  (sizeof(sweet_fi_keys2) / sizeof(sweet_fi_keys2[0]))
+static uint32_t sweet_fi_sent, sweet_fi_irq, sweet_fi_now, sweet_fi_back, sweet_fi_off, sweet_fi_seq, sweet_fi_shq_drop;
+static uint32_t sweet_relbuf_sent;
+/* GPU-26: 64-slot swapId -> Requested_presentation ring */
+static struct { uint32_t swapId; uint64_t reqAbs; } sweet_fi_req[64];
+/* GPU-26: 15-sample median lead smoothing + FramePhase 32-sample adaptive lead */
+static uint64_t sweet_fi_lead_ring[15];
+static uint32_t sweet_fi_lead_pos, sweet_fi_lead_n;
+static uint64_t sweet_fi_lead_cur, sweet_fi_last_told;
+static uint64_t sweet_fi_fp_ring[32];
+static uint32_t sweet_fi_fp_pos, sweet_fi_fp_n, sweet_fi_fp_step;
+static uint64_t sweet_fi_fp_lead, sweet_fi_fp_last_now;
 extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
     thread_t *new_thread);
 
@@ -4125,10 +4151,11 @@ sweet_virq_tick(uint64_t now, uint64_t period, bool panelOn)
 static void
 sweet_virq_line(bool powerOff)
 {
-	if ((sweet_frame_info & 2) && (sweet_fi_sent | sweet_fi_off) != 0) {   /* step 5: one line (the VIRQ one is full) */
-		IOLog("SWEET FINFO 5s: sent %u (edge irq %u latch %u, moved back %u) | no client %u\n", sweet_fi_sent,
-		    sweet_fi_irq, sweet_fi_now, sweet_fi_back, sweet_fi_off);
-		sweet_fi_sent = sweet_fi_irq = sweet_fi_now = sweet_fi_back = sweet_fi_off = 0;
+	if (((sweet_frame_info & 2) && (sweet_fi_sent | sweet_fi_off) != 0) || (sweet_relbuf_info && sweet_relbuf_sent != 0)) {
+		IOLog("SWEET FINFO 5s: sent %u (edge irq %u latch %u, moved back %u, shq_drop %u) | relbuf %u | no client %u | lead %llu\n",
+		    sweet_fi_sent, sweet_fi_irq, sweet_fi_now, sweet_fi_back, sweet_fi_shq_drop, sweet_relbuf_sent, sweet_fi_off,
+		    (unsigned long long)sweet_fi_fp_lead);
+		sweet_fi_sent = sweet_fi_irq = sweet_fi_now = sweet_fi_back = sweet_fi_off = sweet_fi_shq_drop = sweet_relbuf_sent = 0;
 	}
 	if (sweet_vsync_irq == 0) {
 		return;
@@ -9885,12 +9912,18 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		sweet_scan.shownAux = sweet_scan.flipAux;
 		sweet_scan.flipping = NULL;
 		sweet_scan_aux_clear(&sweet_scan.flipAux);
+		uint32_t prevSwap = sweet_scan.shownSwap;
 		sweet_scan.shownSeq = sweet_scan.flipSeq;
 		sweet_scan_word_locked((uint32_t)sweet_scan.shownSeq);     /* 0989: the CP's wait goes on */
 		sweet_scan.shownSwap = sweet_scan.flipSwap;
+		sweet_fi_req[sweet_scan.flipSwap & 63u].swapId = sweet_scan.flipSwap;
+		sweet_fi_req[sweet_scan.flipSwap & 63u].reqAbs = sweet_scan.flipSwapAbs;
 		uint64_t l = now - sweet_scan.flipSwapAbs;
 		sweet_scan_frame_latched(fb, now, sweet_scan.flipSwapAbs);    /* 1044 */
 		sweet_tt_latch(sweet_scan.flipSwap, now);       /* 1107 */
+		/* GPU-26: match sweet_scan_poll(): tribuf=1 releases on latch (flipSwap); pollRel holds shownSwap until replaced (prevSwap). */
+		uint32_t relSwap = sweet_scan.pollRel ? prevSwap : sweet_scan.flipSwap;
+		fb->relbufInfo(relSwap, now, now);
 		fb->frameInfo(sweet_scan.flipSwap, sweet_scan.flipFrame, sweet_scan.flipAbs, now);    /* DSP-08 */
 		if (__improbable(sweet_pace_trace)) {
 			uint64_t per = fb->fFcPeriod;   /* 1113: as sweet_scan_frame_latched */
@@ -11459,6 +11492,46 @@ AppleCLCD::irqRefresh(void)
  * frame flipFrame + 1. Its TE edge: from the newest IRQ (the rd_ptr line, (thresh - init) lines after the TE it
  * follows, and INTF_FRAME_COUNT moved ~1.5-2 ms before that TE, display L13), else the latch time. Never in the future: add_timing drops a time past now.
  */
+/* GPU-26: helper insertion sort for small lead windows (<= 32 samples). */
+static void
+sweet_fi_sort_u64(uint64_t *a, uint32_t n)
+{
+	for (uint32_t i = 1; i < n; i++) {
+		uint64_t v = a[i];
+		uint32_t j = i;
+		while (j > 0 && a[j - 1] > v) {
+			a[j] = a[j - 1];
+			j--;
+		}
+		a[j] = v;
+	}
+}
+
+/* GPU-26: type-7 RelbufInfo (5 scalars: swap_id, ts1_lo, ts1_hi, ts2_lo, ts2_hi), called with fLock. */
+void
+AppleCLCD::relbufInfo(uint32_t swapId, uint64_t ts1, uint64_t ts2)
+{
+	if (!sweet_relbuf_info || swapId == 0) {
+		return;
+	}
+	uint64_t vals[5] = {
+		swapId,
+		(uint32_t)ts1, (uint32_t)(ts1 >> 32),
+		(uint32_t)ts2, (uint32_t)(ts2 >> 32),
+	};
+	bool sent = false;
+	for (unsigned int i = 0; i < fClients->getCount(); i++) {
+		IOMobileFramebufferUserClient *c = (IOMobileFramebufferUserClient *)fClients->getObject(i);
+		if (c->fFunc[SWEET_FB_NOTIFY_RELBUF] != 0 && c->fPort != MACH_PORT_NULL) {
+			c->notify(SWEET_FB_NOTIFY_RELBUF, vals, 5);
+			sent = true;
+		}
+	}
+	if (sent) {
+		sweet_relbuf_sent++;
+	}
+}
+
 void
 AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint64_t now)
 {
@@ -11471,7 +11544,9 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 	bool any = false;
 	for (unsigned int i = 0; i < fClients->getCount(); i++) {
 		IOMobileFramebufferUserClient *c = (IOMobileFramebufferUserClient *)fClients->getObject(i);
-		any |= c->fFunc[SWEET_FB_NOTIFY_FRAMEINFO] != 0 && (c->fFrameInfoMask & 1) && c->fPort != MACH_PORT_NULL;
+		bool shqOk = c->fFrameInfoShq && c->fFrameInfoQueue != NULL;
+		bool asyncOk = !c->fFrameInfoShq && c->fFunc[SWEET_FB_NOTIFY_FRAMEINFO] != 0 && c->fPort != MACH_PORT_NULL;
+		any |= (shqOk || asyncOk) && (c->fFrameInfoMask & 1);
 	}
 	if (!any) {
 		sweet_fi_off++;
@@ -11504,6 +11579,77 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 		t = now;
 		sweet_fi_now++;
 	}
+	uint64_t reqT = t;
+	if (sweet_fi_req[swapId & 63u].swapId == swapId && sweet_fi_req[swapId & 63u].reqAbs != 0 &&
+	    sweet_vsync_irq != 0 && last != 0 && per != 0) {
+		uint64_t sabs = sweet_fi_req[swapId & 63u].reqAbs;
+		/* Target TE is the first TE after SwapEnd (so on-time frames have Presentation_time - Requested_presentation == 0). */
+		int64_t rk = ((int64_t)(sabs - t)) / (int64_t)per;
+		uint64_t rt = t + rk * (int64_t)per;
+		while (rt <= sabs) rt += per;
+		while (rt > sabs + per) rt -= per;
+		reqT = rt;
+	}
+	/* GPU-26 bit 128: FramePhase adaptive lead (32-sample window, sorted[30] + max(period/5, p90-p10), 3/4 EWMA, period/12 slew). */
+	uint64_t measLead = (now > t) ? (now - t) : 0;
+	if ((sweet_frame_info & 128) && per != 0) {
+		if (sweet_fi_fp_last_now != 0 && now > sweet_fi_fp_last_now + 6 * per) {
+			sweet_fi_fp_n = sweet_fi_fp_pos = sweet_fi_fp_step = 0;
+			sweet_fi_fp_lead = 0;
+		}
+		sweet_fi_fp_last_now = now;
+		uint64_t sample = (flipAbs != 0 && now > flipAbs) ? (now - flipAbs) : measLead;
+		if (sample > 4 * per) sample = 4 * per;
+		sweet_fi_fp_ring[sweet_fi_fp_pos++ & 31u] = sample;
+		if (sweet_fi_fp_n < 32) sweet_fi_fp_n++;
+		if (sweet_fi_fp_n >= 8 && (sweet_fi_fp_step++ & 7u) == 0) {
+			uint64_t tmp[32];
+			for (uint32_t i = 0; i < sweet_fi_fp_n; i++) tmp[i] = sweet_fi_fp_ring[i];
+			sweet_fi_sort_u64(tmp, sweet_fi_fp_n);
+			uint32_t hiIdx = sweet_fi_fp_n >= 32 ? 30 : (sweet_fi_fp_n - 1);
+			uint32_t p90Idx = (sweet_fi_fp_n * 9) / 10;
+			uint32_t p10Idx = sweet_fi_fp_n / 10;
+			if (p90Idx >= sweet_fi_fp_n) p90Idx = sweet_fi_fp_n - 1;
+			uint64_t jitter = tmp[p90Idx] > tmp[p10Idx] ? (tmp[p90Idx] - tmp[p10Idx]) : 0;
+			uint64_t margin = (per / 5 > jitter) ? (per / 5) : jitter;
+			uint64_t target = tmp[hiIdx] + margin;
+			uint64_t lo = per / 8;
+			uint64_t hi = (sample > lo) ? sample : per;
+			if (hi > per * 2) hi = per * 2;
+			if (target < lo) target = lo;
+			if (target > hi) target = hi;
+			if (sweet_fi_fp_lead == 0) {
+				sweet_fi_fp_lead = target;
+			} else {
+				uint64_t ewma = (sweet_fi_fp_lead * 3 + target) / 4;
+				uint64_t maxSlew = per / 12;
+				if (ewma > sweet_fi_fp_lead + maxSlew) ewma = sweet_fi_fp_lead + maxSlew;
+				else if (ewma + maxSlew < sweet_fi_fp_lead) ewma = sweet_fi_fp_lead - maxSlew;
+				sweet_fi_fp_lead = ewma;
+			}
+		}
+		if (sweet_fi_fp_lead != 0) {
+			t = (t > sweet_fi_fp_lead) ? (t - sweet_fi_fp_lead) : t;
+		}
+	} else if ((sweet_frame_info & 64) && per != 0) {
+		/* GPU-26 bit 64: 15-sample median lead smoothing with period/16 deadband. */
+		uint64_t raw = measLead;
+		if (raw > 2 * per) raw = 2 * per;
+		sweet_fi_lead_ring[sweet_fi_lead_pos] = raw;
+		sweet_fi_lead_pos = (sweet_fi_lead_pos + 1u) % 15u;
+		if (sweet_fi_lead_n < 15u) sweet_fi_lead_n++;
+		uint64_t tmp[15];
+		for (uint32_t i = 0; i < sweet_fi_lead_n; i++) tmp[i] = sweet_fi_lead_ring[i];
+		sweet_fi_sort_u64(tmp, sweet_fi_lead_n);
+		uint64_t med = tmp[sweet_fi_lead_n / 2];
+		uint64_t diff = med > sweet_fi_lead_cur ? (med - sweet_fi_lead_cur) : (sweet_fi_lead_cur - med);
+		if (sweet_fi_lead_cur == 0 || diff > per / 16) {
+			sweet_fi_lead_cur = med;
+		}
+		if (sweet_fi_lead_cur != 0 && now > sweet_fi_lead_cur) {
+			t = now - sweet_fi_lead_cur;
+		}
+	}
 	if (sweet_frame_info_shift_us != 0) {
 		uint64_t sh;
 		int64_t us = sweet_frame_info_shift_us;
@@ -11516,11 +11662,35 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 			t -= per;
 		}
 	}
-	uint64_t values[3] = { 1, swapId, t };  /* key mask (bit 0 Presentation_time; bit 31 clear: 64-bit values) */
+	if ((sweet_frame_info & (64 | 128)) && t < sweet_fi_last_told) {
+		t = sweet_fi_last_told;
+	}
+	if (t <= now) {
+		sweet_fi_last_told = t;
+	}
 	for (unsigned int i = 0; i < fClients->getCount(); i++) {
 		IOMobileFramebufferUserClient *c = (IOMobileFramebufferUserClient *)fClients->getObject(i);
-		if (c->fFrameInfoMask & 1) {
-			c->notify(SWEET_FB_NOTIFY_FRAMEINFO, values, 3);
+		if (!(c->fFrameInfoMask & 1)) {
+			continue;
+		}
+		uint64_t reqBit = c->fFrameInfoTwoKey ? 2ULL : 4ULL;
+		uint64_t sendMask = 1ULL;
+		uint64_t values[4];
+		uint32_t cnt = 0;
+		values[cnt++] = 0;      /* filled below */
+		values[cnt++] = swapId;
+		values[cnt++] = t;
+		if (c->fFrameInfoMask & reqBit) {
+			sendMask |= reqBit;
+			values[cnt++] = (reqT <= t) ? reqT : t;
+		}
+		values[0] = sendMask;
+		if (c->fFrameInfoShq && c->fFrameInfoQueue != NULL) {
+			if (!c->fFrameInfoQueue->enqueue(values, cnt * sizeof(uint64_t))) {
+				sweet_fi_shq_drop++;
+			}
+		} else {
+			c->notify(SWEET_FB_NOTIFY_FRAMEINFO, values, cnt);
 		}
 	}
 	sweet_fi_sent++;
@@ -12337,6 +12507,9 @@ IOMobileFramebufferUserClient::initWithTask(task_t owningTask, void *securityID,
 	}
 	fTask = owningTask;
 	fPid = proc_selfpid();  /* 0994 */
+	fFrameInfoQueue = NULL;
+	fFrameInfoShq = false;
+	fFrameInfoTwoKey = false;
 	return true;
 }
 
@@ -12371,7 +12544,10 @@ IOMobileFramebufferUserClient::clientClose(void)
 		IOLockLock(fFB->fLock);
 		mach_port_t old = fPort;
 		fPort = MACH_PORT_NULL;
+		IOSharedDataQueue *q = fFrameInfoQueue;
+		fFrameInfoQueue = NULL;
 		IOLockUnlock(fFB->fLock);
+		OSSafeReleaseNULL(q);
 		if (old != MACH_PORT_NULL) {
 			releaseNotificationPort(old);
 		}
@@ -12381,9 +12557,29 @@ IOMobileFramebufferUserClient::clientClose(void)
 }
 
 IOReturn
-IOMobileFramebufferUserClient::registerNotificationPort(mach_port_t port, __unused UInt32 type,
+IOMobileFramebufferUserClient::registerNotificationPort(mach_port_t port, UInt32 type,
     __unused io_user_reference_t refCon)
 {
+	if (type == SWEET_FB_NOTIFY_FRAMEINFO && fFrameInfoShq) {
+		IOSharedDataQueue *newQ = NULL;
+		IOLockLock(fFB->fLock);
+		bool need = (fFrameInfoQueue == NULL);
+		IOLockUnlock(fFB->fLock);
+		if (need) {
+			newQ = IOSharedDataQueue::withCapacity(0x4000);
+		}
+		IOLockLock(fFB->fLock);
+		if (fFrameInfoQueue == NULL && newQ != NULL) {
+			fFrameInfoQueue = newQ;
+			newQ = NULL;
+		}
+		if (fFrameInfoQueue != NULL) {
+			fFrameInfoQueue->setNotificationPort(port);
+		}
+		IOLockUnlock(fFB->fLock);
+		OSSafeReleaseNULL(newQ);
+		return kIOReturnSuccess;
+	}
 	mach_port_t old;
 	IOLockLock(fFB->fLock);
 	old = fPort;
@@ -12393,6 +12589,26 @@ IOMobileFramebufferUserClient::registerNotificationPort(mach_port_t port, __unus
 		releaseNotificationPort(old);
 	}
 	return kIOReturnSuccess;
+}
+
+IOReturn
+IOMobileFramebufferUserClient::clientMemoryForType(UInt32 type, __unused IOOptionBits *options,
+    IOMemoryDescriptor **memory)
+{
+	if (type == SWEET_FB_NOTIFY_FRAMEINFO) {
+		IOMemoryDescriptor *md = NULL;
+		IOLockLock(fFB->fLock);
+		if (fFrameInfoQueue != NULL) {
+			md = fFrameInfoQueue->getMemoryDescriptor();
+		}
+		IOLockUnlock(fFB->fLock);
+		if (md == NULL) {
+			return kIOReturnNotReady;
+		}
+		*memory = md;
+		return kIOReturnSuccess;
+	}
+	return kIOReturnUnsupported;
 }
 
 /* Called with the framebuffer lock held. */
@@ -12499,15 +12715,36 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 		}
 		break;
 	case kSweetFBSupportedFrameInfo:
-		/* DSP-08: InfoKeyInitialize asks index 0, 1, .. until the count; mode 0 = async notifications (type 3). */
-		if ((sweet_frame_info & 1) && args->scalarInputCount >= 1 && args->scalarInput[0] < SWEET_FI_KEYS &&
+		/* DSP-08/GPU-26: InfoKeyInitialize asks index 0, 1, .. until count; bit 16 = 2 keys, bit 32 = IOSharedDataQueue mode 1. */
+		if ((sweet_frame_info & 1) && args->scalarInputCount >= 1 &&
 		    args->structureOutputDescriptor == NULL && args->structureOutput != NULL && args->structureOutputSize >= 64) {
-			bzero(args->structureOutput, args->structureOutputSize);
-			strlcpy((char *)args->structureOutput, sweet_fi_keys[args->scalarInput[0]], 64);
-			structDone = true;
-			out[0] = SWEET_FI_KEYS;
-			out[1] = 0;
-			outCount = 2;
+			bool twoKey = (sweet_frame_info & 16) != 0;
+			bool shq = (sweet_frame_info & 32) != 0;
+			uint32_t kcount = twoKey ? (uint32_t)SWEET_FI_KEYS2 : (uint32_t)SWEET_FI_KEYS;
+			if (args->scalarInput[0] < kcount) {
+				const char *const *tbl = twoKey ? sweet_fi_keys2 : sweet_fi_keys;
+				if (shq && fFrameInfoQueue == NULL) {
+					IOSharedDataQueue *newQ = IOSharedDataQueue::withCapacity(0x4000);
+					IOLockLock(fFB->fLock);
+					if (fFrameInfoQueue == NULL && newQ != NULL) {
+						fFrameInfoQueue = newQ;
+						newQ = NULL;
+					}
+					IOLockUnlock(fFB->fLock);
+					OSSafeReleaseNULL(newQ);
+				}
+				IOLockLock(fFB->fLock);
+				fFrameInfoTwoKey = twoKey;
+				fFrameInfoShq = shq && (fFrameInfoQueue != NULL);
+				uint32_t mode = fFrameInfoShq ? 1u : 0u;
+				IOLockUnlock(fFB->fLock);
+				bzero(args->structureOutput, args->structureOutputSize);
+				strlcpy((char *)args->structureOutput, tbl[args->scalarInput[0]], 64);
+				structDone = true;
+				out[0] = kcount;
+				out[1] = mode;
+				outCount = 2;
+			}
 		}
 		break;
 	case kSweetFBChangeFrameInfo:

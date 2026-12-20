@@ -532,6 +532,9 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 		snprintf(_refused, sizeof(_refused), "the buffer at index %lu is not this device's", (unsigned long)index);
 		return;
 	}
+	if (_buffers[index] == buffer && _offsets[index] == offset) {
+		return;
+	}
 	[buffer retain];
 	[_buffers[index] release];
 	_buffers[index] = buffer;
@@ -1141,6 +1144,9 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 		snprintf(_refused, sizeof(_refused), "the %s buffer at index %lu is not this device's", stage, (unsigned long)index);
 		return;
 	}
+	if (table[index] == buffer && offsets[index] == offset) {
+		return;
+	}
 	[buffer retain];
 	[table[index] release];
 	table[index] = buffer;
@@ -1328,6 +1334,9 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 		return;
 	}
 	HakiosMetalSamplerState **table = vertex ? _vsSamplers : _fsSamplers;
+	if (table[index] == sampler) {
+		return;
+	}
 	unsigned *highest = vertex ? &_vsHighestSampler : &_fsHighestSampler;
 	[sampler retain];
 	[table[index] release];

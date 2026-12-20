@@ -551,20 +551,31 @@ hm_b3a8_surface(IOSurfaceRef s)
 	return f == 0x62336138u || f == 0x26623338u;   /* 'b3a8', '&b38' */
 }
 
-/* RA (a method's return address) is in QuartzCore's image */
+/* RA (a method's return address) is in QuartzCore's image (GPU-26: lock-free PC cache before dladdr) */
 BOOL
 hm_caller_is_quartzcore(const void *ra)
 {
 	static const void *base;
+	static uintptr_t cache[32];
 	Dl_info info;
 
-	if (ra == NULL || dladdr(ra, &info) == 0 || info.dli_fbase == NULL) return NO;
-	if (base != NULL) return info.dli_fbase == base;
-	if (info.dli_fname != NULL && strstr(info.dli_fname, "/QuartzCore.framework/QuartzCore") != NULL) {
-		base = info.dli_fbase;
-		return YES;
+	if (ra == NULL) return NO;
+	const uintptr_t pc = (uintptr_t)ra & 0x0000ffffffffffffULL;
+	const size_t slot = ((pc >> 2) ^ (pc >> 11)) & 31u;
+	const uintptr_t cached = __atomic_load_n(&cache[slot], __ATOMIC_ACQUIRE);
+	if ((cached & ~(uintptr_t)1u) == pc) return (cached & 1u) != 0;
+
+	if (dladdr(ra, &info) == 0 || info.dli_fbase == NULL) return NO;
+	const void *known = __atomic_load_n(&base, __ATOMIC_ACQUIRE);
+	BOOL is_qc = NO;
+	if (known != NULL) {
+		is_qc = (info.dli_fbase == known);
+	} else if (info.dli_fname != NULL && strstr(info.dli_fname, "/QuartzCore.framework/QuartzCore") != NULL) {
+		__atomic_store_n(&base, info.dli_fbase, __ATOMIC_RELEASE);
+		is_qc = YES;
 	}
-	return NO;
+	__atomic_store_n(&cache[slot], pc | (uintptr_t)(is_qc ? 1u : 0u), __ATOMIC_RELEASE);
+	return is_qc;
 }
 
 hakios_metal_texture *

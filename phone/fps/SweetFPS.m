@@ -21,6 +21,7 @@
  *               (and adaptive preferredFrameRateRange with max >= 60 and preferred in [20, target) -> target)
  *     bit 2 (4) also append log lines to /var/tmp/sweetfps.log (when writable)
  *     bit 3 (8) rewrite to 0 / CAFrameRateRangeDefault instead of target
+ *     bit 4 (16) disable the SpringBoard 1 Hz Clock icon hook (SBHClockApplicationIconImageView)
  */
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -279,6 +280,54 @@ sf_hook(void)
 	}
 }
 
+static void
+sf_hook_clock_1hz(void)
+{
+	const char *prog = getprogname();
+	if (prog == NULL || strcmp(prog, "SpringBoard") != 0) {
+		return;
+	}
+	const char *ce = getenv("SWEET_FPS_CLOCK");
+	if (ce != NULL && atoi(ce) == 0) {
+		return;
+	}
+	Class c = objc_getClass("SBHClockApplicationIconImageView");
+	if (c == Nil) {
+		return;
+	}
+	SEL sRdl = sel_registerName("_resetDisplayLink");
+	SEL sRtt = sel_registerName("_resetTickTimer");
+	SEL sDl = sel_registerName("displayLink");
+	SEL sSetDl = sel_registerName("setDisplayLink:");
+	Method m = class_getInstanceMethod(c, sRdl);
+	Method mtt = class_getInstanceMethod(c, sRtt);
+	if (m == NULL || mtt == NULL || !sf_types_match(m, "v@:", false) || !sf_types_match(mtt, "v@:", false)) {
+		NSLog(@"SweetFPS: skipping SBHClockApplicationIconImageView._resetDisplayLink (missing or unexpected encoding)");
+		return;
+	}
+	void (*orig)(id, SEL) = (void (*)(id, SEL))method_getImplementation(m);
+	IMP n = imp_implementationWithBlock(^(id self) {
+		if (sf_active_mode() & 16) {
+			orig(self, sRdl);
+			return;
+		}
+		if ([self respondsToSelector:sDl] && [self respondsToSelector:sSetDl]) {
+			CADisplayLink *dl = ((id (*)(id, SEL))objc_msgSend)(self, sDl);
+			if (dl != nil) {
+				[dl invalidate];
+				((void (*)(id, SEL, id))objc_msgSend)(self, sSetDl, nil);
+			}
+		}
+		((void (*)(id, SEL))objc_msgSend)(self, sRtt);
+	});
+	(void)method_setImplementation(m, n);
+	int fd = open("/dev/console", O_WRONLY | O_NOCTTY);
+	if (fd >= 0) {
+		dprintf(fd, "sweet: fps SpringBoard[%d]: Clock icon 1 Hz hook active (SBHClockApplicationIconImageView._resetDisplayLink)\n", getpid());
+		close(fd);
+	}
+}
+
 __attribute__((constructor)) static void
 sf_init(void)
 {
@@ -339,6 +388,7 @@ sf_init(void)
 		sf_file = fopen("/var/tmp/sweetfps.log", "a");
 	}
 	sf_hook();
+	sf_hook_clock_1hz();
 
 	const char *prog = getprogname();
 	if (prog != NULL && strcmp(prog, "SpringBoard") == 0) {

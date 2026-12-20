@@ -1023,11 +1023,11 @@ public:
     // A slab for draw tables (CommandBuffer::piece): one a completed command buffer gave back, zeroed as a new one comes,
     // or a new one. The kernel's making of a 256 KB buffer, once every 32 draws, was most of a draw's CPU time on the
     // phone (40 us a draw on a fast core, where the same encoding on the host takes 5).
-    std::shared_ptr<Buffer> takeSlab(uint64_t bytes, std::string* why);
+    std::shared_ptr<Buffer> takeSlab(uint64_t bytes, std::string* why, bool zero = true);
     void giveSlabs(std::vector<std::shared_ptr<Buffer>>* slabs);
     // ...and any other buffer a command buffer makes for itself (a large piece, its counter stamps): BYTES rounded up to
     // a power of two from 4 KB, zeroed; given back the same way, 32 MB of them kept at most
-    std::shared_ptr<Buffer> takeBuffer(uint64_t bytes, std::string* why);
+    std::shared_ptr<Buffer> takeBuffer(uint64_t bytes, std::string* why, bool zero = true);
     void giveBuffer(std::shared_ptr<Buffer> b);
     // whether GMEM passes may still be binned: no pass's visibility streams have overrun their pitch (render::kVscOverflowAt,
     // read by checkVsc once a buffer with a binned pass has completed)
