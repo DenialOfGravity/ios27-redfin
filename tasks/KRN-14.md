@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | KRN-14/antigravity |
 | Branch | `task/KRN-14` (worktree `~/wt27/KRN-14`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-20 18:12 KRN-14/antigravity [r27-tel05 (1AE9F287)]: read perf L46/L47/L48; confirmed libsystem_kernel mov w16, #-3/-4 zero-extends into x16 so locore.s cmn x16 always misses; committed f12e44b (cmn w16) + diff-audit pass; building kernel
