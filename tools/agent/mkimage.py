@@ -134,6 +134,169 @@ def avb_info(avbtool, img):
     return info
 
 
+def _adt_off(val):
+    return str(val).strip().lower() in ('', '0', 'off', 'none', 'false')
+
+
+def _load_adt_manifest(repo_dir):
+    """Read [adt] from REPO/state/redfin.toml (empty dict if absent or MKIMAGE_ADT_NO_MANIFEST=1)."""
+    if os.environ.get('MKIMAGE_ADT_NO_MANIFEST') == '1':
+        return {}, 'disabled'
+    path = os.path.join(repo_dir, 'state', 'redfin.toml')
+    if not os.path.isfile(path):
+        return {}, None
+    try:
+        import tomllib
+    except ImportError:
+        return {}, None
+    with open(path, 'rb') as f:
+        data = tomllib.loads(f.read().decode())
+    return dict(data.get('adt') or {}), path
+
+
+def _set_adt_prop(node, key, val):
+    """Set (key, 0, val) on node; return True if the property changed."""
+    if node.prop(key) == val:
+        return False
+    node.props = [p for p in node.props if p[0] != key] + [(key, 0, val)]
+    return True
+
+
+def _next_phandle(root):
+    mx = 0
+    stack = [root]
+    while stack:
+        n = stack.pop()
+        v = n.prop('AAPL,phandle')
+        if v and len(v) >= 4:
+            mx = max(mx, struct.unpack('<I', v[:4])[0])
+        stack += n.children
+    return struct.pack('<I', mx + 1)
+
+
+def apply_adt_edits(adt_bytes, mp_dir, repo_dir):
+    """Idempotently enforce [adt] from state/redfin.toml plus MKIMAGE_ADT_* env overrides.
+
+    Returns (new_adt_bytes, note_line).
+    """
+    manifest, msrc = _load_adt_manifest(repo_dir)
+    # Effective settings: explicit non-empty env var overrides [adt]; 0/off/none/false disables.
+    def _eff(env_key, m_key):
+        if env_key in os.environ and os.environ[env_key].strip() != '':
+            v = os.environ[env_key].strip()
+            mv = manifest.get(m_key, '')
+            ms = '' if mv is None else str(mv).strip()
+            return v, (v != ms)
+        v = manifest.get(m_key, '')
+        return ('' if v is None else str(v).strip()), False
+
+    eff_mesa, ov_mesa = _eff('MKIMAGE_ADT_MESA', 'mesa')
+    eff_soc, ov_soc = _eff('MKIMAGE_ADT_SOC_GEN', 'soc_generation')
+    eff_excl, ov_excl = _eff('MKIMAGE_ADT_EXCLAVES', 'exclaves')
+    eff_flash, ov_flash = _eff('MKIMAGE_ADT_FLASH', 'flash')
+    eff_bb, ov_bb = _eff('MKIMAGE_ADT_BB', 'baseband')
+    eff_btn, ov_btn = _eff('MKIMAGE_ADT_BUTTONS', 'buttons')
+    env_overrode = ov_mesa or ov_soc or ov_excl or ov_flash or ov_bb or ov_btn
+
+    edits = []
+    if eff_mesa == '1':
+        sys.path.insert(0, mp_dir)
+        import importlib
+        adt_mesa = importlib.import_module('adt-mesa')
+        new_b, mn = adt_mesa.edit(adt_bytes)
+        if new_b != adt_bytes:
+            adt_bytes = new_b
+            src_tag = 'MKIMAGE_ADT_MESA=1' if 'MKIMAGE_ADT_MESA' in os.environ else '[adt].mesa'
+            edits.append(f'{mn} ({src_tag})')
+
+    sys.path.insert(0, mp_dir)
+    import adt as adtlib
+    import mkadt
+
+    root, _ = adtlib.parse(adt_bytes)
+    changed = False
+
+    if eff_soc and eff_soc.lower() not in ('off', 'none', 'false'):
+        arm_io = next((c for c in root.children if c.name == 'arm-io'), None)
+        if arm_io is None:
+            die('adt soc_generation: the base ADT has no /arm-io')
+        want = eff_soc.encode('ascii') + b'\0'
+        if _set_adt_prop(arm_io, 'soc-generation', want):
+            changed = True
+            edits.append(f'/arm-io/soc-generation={eff_soc}')
+
+    if eff_excl != '' and eff_excl.lower() not in ('off', 'none', 'false'):
+        prod = next((c for c in root.children if c.name == 'product'), None)
+        if prod is None:
+            die('adt exclaves: the base ADT has no /product')
+        val = struct.pack('<I', int(eff_excl))
+        c1 = _set_adt_prop(prod, 'exclaves-enabled', val)
+        c2 = _set_adt_prop(prod, 'has-exclaves', val)
+        if c1 or c2:
+            changed = True
+            edits.append(f'/product/{{exclaves-enabled,has-exclaves}}={int(eff_excl)}')
+
+    if eff_flash == '1':
+        prod = next((c for c in root.children if c.name == 'product'), None)
+        if prod is None:
+            die('adt flash: the base ADT has no /product')
+        cam = next((c for c in prod.children if c.name == 'camera'), None)
+        if cam is None:
+            cam = adtlib.Node()
+            cam.props = [('name', 0, b'camera\0'), ('AAPL,phandle', 0, _next_phandle(root))]
+            prod.children.append(cam)
+            changed = True
+        if _set_adt_prop(cam, 'flash', struct.pack('<I', 1)):
+            changed = True
+            edits.append('/product/camera/flash=1')
+
+    if eff_bb and not _adt_off(eff_bb):
+        prod = next((c for c in root.children if c.name == 'product'), None)
+        if prod is None:
+            die('adt baseband: the base ADT has no /product')
+        want = eff_bb.encode('ascii') + b'\0'
+        if _set_adt_prop(prod, 'baseband-chipset', want):
+            changed = True
+            edits.append(f'/product/baseband-chipset={eff_bb}')
+
+    if eff_btn and not _adt_off(eff_btn):
+        prod = next((c for c in root.children if c.name == 'product'), None)
+        btns = next((c for c in root.children if c.name == 'buttons'), None)
+        if prod is None or btns is None:
+            die('adt buttons: the base ADT needs /product and /buttons')
+        before_props = (
+            prod.prop('side-button-location'),
+            prod.prop('volume-up-button-location'),
+            prod.prop('volume-down-button-location'),
+            btns.prop('opposed-power-vol-buttons'),
+        )
+        try:
+            note = mkadt.apply_pixel5_buttons(root, eff_btn)
+        except ValueError as e:
+            die(f'adt buttons: {e}')
+        after_props = (
+            prod.prop('side-button-location'),
+            prod.prop('volume-up-button-location'),
+            prod.prop('volume-down-button-location'),
+            btns.prop('opposed-power-vol-buttons'),
+        )
+        if after_props != before_props:
+            changed = True
+            edits.append(note)
+
+    if changed:
+        adt_bytes = adtlib.serialize(root)
+
+    if edits:
+        tag = ' ([adt]/env)' if msrc and msrc != 'disabled' else ''
+        return adt_bytes, 'ADT edit     ' + '; '.join(edits) + tag
+    if msrc and msrc != 'disabled':
+        if env_overrode:
+            return adt_bytes, 'ADT ok       unchanged (MKIMAGE_ADT_* override active)'
+        return adt_bytes, 'ADT ok       matches [adt] (state/redfin.toml)'
+    return adt_bytes, ''
+
+
 def main():
     a = sys.argv[1:]
     if not 2 <= len(a) <= 4:
@@ -213,68 +376,8 @@ def main():
         adt = bpay[adt_off:adt_off + adt_size]
         if b'RAMDisk' in adt:
             die(f'{base}: its payload carries a ramdisk (ADT memory-map RAMDisk): not supported')
-        adt_note = ''
-        if os.environ.get('MKIMAGE_ADT_MESA') == '1':
-            # SweetMesa (Touch ID persona) test images: the base ADT plus /arm-io/mesa (tools/adt-mesa.py)
-            sys.path.insert(0, mp_dir)
-            import importlib
-            adt_mesa = importlib.import_module('adt-mesa')
-            adt, adt_note = adt_mesa.edit(adt)
-            adt_note = 'ADT edit     ' + adt_note + ' (MKIMAGE_ADT_MESA=1)'
-        if os.environ.get('MKIMAGE_ADT_FLASH') == '1':
-            # SYS-03: /product/camera flash=1 (tools/mkadt.py --flash) = MobileGestalt camera-flash, which
-            # Control Centre's FlashlightModule requires (UIRequiredDeviceCapabilities). Images built on this
-            # one keep it (the ADT comes from the base).
-            sys.path.insert(0, mp_dir)
-            import adt as adtlib
-            root, _ = adtlib.parse(adt)
-            prod = next((c for c in root.children if c.name == 'product'), None)
-            if prod is None:
-                die('MKIMAGE_ADT_FLASH: the base ADT has no /product')
-            cam = next((c for c in prod.children if c.name == 'camera'), None)
-            if cam is None:
-                mx = 0
-                stack = [root]
-                while stack:
-                    n = stack.pop()
-                    v = n.prop('AAPL,phandle')
-                    if v and len(v) >= 4:
-                        mx = max(mx, struct.unpack('<I', v[:4])[0])
-                    stack += n.children
-                cam = adtlib.Node()
-                cam.props = [('name', 0, b'camera\0'), ('AAPL,phandle', 0, struct.pack('<I', mx + 1))]
-                prod.children.append(cam)
-            if cam.prop('flash') != struct.pack('<I', 1):
-                cam.props = [p for p in cam.props if p[0] != 'flash'] + [('flash', 0, struct.pack('<I', 1))]
-                adt = adtlib.serialize(root)
-                adt_note = (adt_note + '; ' if adt_note else 'ADT edit     ') + '/product/camera flash=1 (MKIMAGE_ADT_FLASH=1)'
-        bb_chip = os.environ.get('MKIMAGE_ADT_BB', '').strip()
-        if bb_chip:
-            # SYS-02: override /product/baseband-chipset (e.g. ice19 -> mav17) so MobileGestalt/locationd/CommCenter match SweetABP/QMUX.
-            sys.path.insert(0, mp_dir)
-            import adt as adtlib
-            root, _ = adtlib.parse(adt)
-            prod = next((c for c in root.children if c.name == 'product'), None)
-            if prod is None:
-                die('MKIMAGE_ADT_BB: the base ADT has no /product')
-            want = bb_chip.encode('ascii') + b'\0'
-            if prod.prop('baseband-chipset') != want:
-                prod.props = [p for p in prod.props if p[0] != 'baseband-chipset'] + [('baseband-chipset', 0, want)]
-                adt = adtlib.serialize(root)
-                adt_note = (adt_note + '; ' if adt_note else 'ADT edit     ') + f'/product/baseband-chipset={bb_chip} (MKIMAGE_ADT_BB={bb_chip})'
-        btn_spec = os.environ.get('MKIMAGE_ADT_BUTTONS', '').strip()
-        if btn_spec:
-            # DSP-21: set 24-byte <6I button-location props (explicit edge) + /buttons/opposed-power-vol-buttons.
-            sys.path.insert(0, mp_dir)
-            import adt as adtlib
-            import mkadt
-            root, _ = adtlib.parse(adt)
-            try:
-                note = mkadt.apply_pixel5_buttons(root, btn_spec)
-            except ValueError as e:
-                die(f'MKIMAGE_ADT_BUTTONS: {e}')
-            adt = adtlib.serialize(root)
-            adt_note = (adt_note + '; ' if adt_note else 'ADT edit     ') + f'{note} (MKIMAGE_ADT_BUTTONS={btn_spec})'
+        repo_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+        adt, adt_note = apply_adt_edits(adt, mp_dir, repo_dir)
         adt_override = os.environ.get('MKIMAGE_ADT', '').strip()
         if adt_override:
             adt_p = os.path.expanduser(adt_override)

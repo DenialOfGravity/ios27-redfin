@@ -18,6 +18,15 @@ kernel_uuid = "0A8E6889-C12F-3EE7-8A07-6733D4FC8DF5"
 cmdline_file = "cmdlines/r27-pwr01.cmdline"
 bootargs = "debug=0xc serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=2 sweetgov=4060 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1 sb_idle_normal=1"
 
+# Canonical ADT properties enforced idempotently by tools/agent/mkimage.py on every image repack.
+# Env vars (MKIMAGE_ADT_FLASH/BB/BUTTONS/MESA) override individual keys for one-off experiments (0/off disables).
+[adt]
+soc_generation = "H12"
+exclaves = 0
+flash = 1
+baseband = "mav17"
+buttons = "63500,137583,28800,11400,51300,10500,62200,10500,1000,1,1,1"
+
 # Paths state.py may write (roots) and how the dump is read. Outside roots or under firmware: apply refuses.
 [managed]
 roots = [

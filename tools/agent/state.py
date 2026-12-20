@@ -179,11 +179,12 @@ def tval(v):
     raise TypeError(type(v))
 
 
-SECTION_ORDER = ['meta', 'boot', 'flashed', 'managed', 'sysctl', 'sysctl_expect', 'process', 'file', 'bundle', 'link', 'flag',
+SECTION_ORDER = ['meta', 'boot', 'adt', 'flashed', 'managed', 'sysctl', 'sysctl_expect', 'process', 'file', 'bundle', 'link', 'flag',
                  'retired']
 COMMENTS = {
     'meta': 'Desired state of the redfin phone. Edit in git, then `state apply` (tools/agent/state.py, state/README.md).',
     'boot': 'What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.',
+    'adt': 'Canonical ADT properties enforced idempotently by tools/agent/mkimage.py on every image repack. Env vars (MKIMAGE_ADT_FLASH/BB/BUTTONS/MESA) override individual keys for one-off experiments (0/off disables).',
     'flashed': 'The boot slot: what a power press or a reset brings back. Changes only when the owner flashes (`pa27 flashed NAME --manifest FILE`); diff reports it apart from [boot], never as drift.',
     'managed': 'Paths state.py may write (roots) and how the dump is read. Outside roots or under firmware: apply refuses.',
     'sysctl': 'Applied at every boot if /var/local/bin/sweet-early.sh (org.iosonpixel.sweetearly) is installed; apply also sets the running value immediately with sctl. Empty on iOS 27: baseline values are kernel defaults tracked in [sysctl_expect].',
