@@ -997,9 +997,10 @@ el0_synchronous_vector_64_long:
 	and		w1, w0, #0xffff
 	cmp		w1, #0x80					// svc #0x80
 	b.ne		Lsweet_fast_time_out
-	cmn		x16, #3						// MACH_ARM_TRAP_ABSTIME
+	/* libsystem_kernel loads mov w16, #-3/-4 (zero-extended into x16); compare 32-bit w16. */
+	cmn		w16, #3						// MACH_ARM_TRAP_ABSTIME
 	b.eq		Lsweet_fast_time_ok
-	cmn		x16, #4						// MACH_ARM_TRAP_CONTTIME
+	cmn		w16, #4						// MACH_ARM_TRAP_CONTTIME
 	b.ne		Lsweet_fast_time_out
 Lsweet_fast_time_ok:
 	adrp		x0, EXT(sweet_fast_abstime)@page
@@ -1017,7 +1018,7 @@ Lsweet_fast_time_ok:
 	add		x1, x1, EXT(sweet_rtclock_base)@pageoff
 	ldr		x1, [x1]
 	add		x0, x0, x1
-	cmn		x16, #4
+	cmn		w16, #4
 	b.ne		Lsweet_fast_time_ret
 	adrp		x1, EXT(mach_absolutetime_asleep)@page
 	add		x1, x1, EXT(mach_absolutetime_asleep)@pageoff
