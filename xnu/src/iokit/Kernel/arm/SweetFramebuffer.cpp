@@ -606,7 +606,6 @@ OSDefineMetaClassAndStructors(AppleCLCD, IOMobileFramebuffer);
 static uint32_t get32(const uint8_t *p, uint32_t off);      /* 0994: the trace reads swap ids before its definition */
 static bool sweet_scan_live(void);
 static void sweet_scan_wake_locked(AppleCLCD *fb);
-static void sweet_scan_pp_kick(void);
 static bool sweet_scan_swap(AppleCLCD *fb, const uint8_t *rec, uint64_t now, uint32_t fence);
 static void sweet_scan_wait(AppleCLCD *fb, uint32_t id);
 static IOReturn sweet_scan_poll(AppleCLCD *fb, uint32_t id);    /* 0996 */
@@ -3840,10 +3839,6 @@ sweet_fb_vsync_lock(int on)
 #define MDP_INTF1_TEAR_INTR_STATUS      0x6e804u
 #define MDP_INTF1_TEAR_INTR_CLEAR       0x6e808u
 #define MDP_TEAR_INTR_RD_PTR            (1u << 2)
-#define MDP_TOP_INTR_EN                 0x01010u
-#define MDP_TOP_INTR_STATUS             0x01014u
-#define MDP_TOP_INTR_CLEAR              0x01018u
-#define MDP_TOP_INTR_PP0_DONE           (1u << 8)
 #define MDSS_HW_INTR_STATUS             0x10u
 #define SWEET_MDSS_INTID                115u
 #define INTF_TEAR_RD_PTR_IRQ            0x2a4
@@ -3854,9 +3849,6 @@ extern "C" uint32_t sweet_vsync_irq;
 uint32_t sweet_vsync_irq;
 extern "C" uint32_t sweet_scan_latch_irq;
 uint32_t sweet_scan_latch_irq = 1;
-static volatile uint32_t sweet_scan_pp_armed, sweet_scan_pp_fired;
-static volatile uint64_t sweet_virq_pp_n;
-static uint32_t sweet_scan_pp_hit, sweet_scan_pp_early;
 static bool sweet_virq_attached, sweet_virq_any;
 static volatile uint64_t sweet_virq_n, sweet_virq_empty, sweet_virq_stuck;
 static volatile uint32_t sweet_virq_empty_run;
@@ -3896,43 +3888,23 @@ static uint32_t sweet_fi_sent, sweet_fi_irq, sweet_fi_now, sweet_fi_back, sweet_
 extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
     thread_t *new_thread);
 
-/* Interrupt context (sleh_irq -> sweet_spi_dispatch): W1C INTF1 rd_ptr and MDP PP0_DONE (level line). */
+/* Interrupt context (sleh_irq -> sweet_spi_dispatch): W1C the INTF1 rd_ptr status (level line), note the edge time. */
 static void
 sweet_virq_handler(__unused void *arg)
 {
 	uint64_t now = mach_absolute_time();
 	uint32_t st = sweet_mdp_rd(MDP_INTF1_TEAR_INTR_STATUS) & sweet_mdp_rd(MDP_INTF1_TEAR_INTR_EN);
-	uint32_t mst = sweet_mdp_rd(MDP_TOP_INTR_STATUS) & sweet_mdp_rd(MDP_TOP_INTR_EN);
-	if (st == 0 && mst == 0) {
+	if (st == 0) {
 		sweet_virq_empty++;
 		if (++sweet_virq_empty_run > 1000) {
 			/* the line stays up with nothing of ours to clear: not our source, give up */
 			sweet_mdp_wr(MDP_INTF1_TEAR_INTR_EN, 0);
-			sweet_mdp_wr(MDP_TOP_INTR_EN, sweet_mdp_rd(MDP_TOP_INTR_EN) & ~MDP_TOP_INTR_PP0_DONE);
-			__atomic_store_n(&sweet_scan_pp_armed, 0, __ATOMIC_RELEASE);
 			sweet_spi_mask(SWEET_MDSS_INTID, true);
 			sweet_vsync_irq = 0;
 		}
 		return;
 	}
 	sweet_virq_empty_run = 0;
-	if (mst != 0) {
-		sweet_mdp_wr(MDP_TOP_INTR_CLEAR, mst);
-		if (mst & MDP_TOP_INTR_PP0_DONE) {
-			/* GPU-25: one-shot per flip — disarm PP0_DONE so idle frames take 0 extra IRQs. */
-			sweet_mdp_wr(MDP_TOP_INTR_EN, sweet_mdp_rd(MDP_TOP_INTR_EN) & ~MDP_TOP_INTR_PP0_DONE);
-			__atomic_store_n(&sweet_scan_pp_armed, 0, __ATOMIC_RELEASE);
-			__atomic_store_n(&sweet_scan_pp_fired, 1, __ATOMIC_RELEASE);
-			sweet_virq_pp_n++;
-			sweet_scan_pp_kick();
-		}
-	}
-	if (st == 0) {
-		if (sweet_mdp_rd(MDSS_HW_INTR_STATUS) & 1) {
-			sweet_virq_stuck++;
-		}
-		return;
-	}
 	sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, st);
 	if (sweet_mdp_rd(MDSS_HW_INTR_STATUS) & 1) {   /* the read also posts the clear before the EOI */
 		sweet_virq_stuck++;
@@ -4019,9 +3991,6 @@ AppleCLCD::vsyncIrqAction(OSObject *target, void *arg0 __unused, void *arg1 __un
 	uint64_t now = mach_absolute_time(), per = fb->fVsyncAbs;
 	if (timerOwns || per == 0) {
 		/* off / fade / pause / idle: the timer's, as before; quiet the line until a timer tick sees the panel on */
-		sweet_mdp_wr(MDP_TOP_INTR_EN, sweet_mdp_rd(MDP_TOP_INTR_EN) & ~MDP_TOP_INTR_PP0_DONE);
-		sweet_mdp_wr(MDP_TOP_INTR_CLEAR, MDP_TOP_INTR_PP0_DONE);
-		__atomic_store_n(&sweet_scan_pp_armed, 0, __ATOMIC_RELEASE);
 		sweet_spi_mask(SWEET_MDSS_INTID, true);
 		sweet_virq_masked = true;
 		sweet_virq_masks++;
@@ -4107,9 +4076,6 @@ sweet_fb_vsync_irq(int mode)
 		if (sweet_virq_attached) {
 			sweet_spi_mask(SWEET_MDSS_INTID, true);
 		}
-		sweet_mdp_wr(MDP_TOP_INTR_EN, sweet_mdp_rd(MDP_TOP_INTR_EN) & ~MDP_TOP_INTR_PP0_DONE);
-		sweet_mdp_wr(MDP_TOP_INTR_CLEAR, MDP_TOP_INTR_PP0_DONE);
-		__atomic_store_n(&sweet_scan_pp_armed, 0, __ATOMIC_RELEASE);
 		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_EN, 0);
 		sweet_mdp_wr(MDP_INTF1_TEAR_INTR_CLEAR, 0xf);
 	}
@@ -4205,16 +4171,14 @@ sweet_virq_line(bool powerOff)
 	absolutetime_to_nanoseconds(sweet_virq_tk_max, &tkm);
 	IOLog("SWEET VIRQ 5s: mode %u | irq +%llu fc +%u | since on: irq %llu fc %u diff %lld | interval avg %llu.%03llu "
 	    "min %llu.%03llu max %llu.%03llu ms | tick after edge avg %llu max %llu us (%llu ticks, %llu far) | ticks irq %llu "
-	    "timer %llu skip %llu | line %u lead %u us te-reset %u masks %u | chords %llu period %llu ns | pp0 %llu hit %u early %u | empty %llu stuck %llu "
+	    "timer %llu skip %llu | line %u lead %u us te-reset %u masks %u | chords %llu period %llu ns | empty %llu stuck %llu "
 	    "reenabled %u\n", sweet_vsync_irq,
 	    n - sweet_virq_win_n, fc - sweet_virq_win_fc, n - sweet_virq_base_n,
 	    fc - sweet_virq_base_fc, (long long)(n - sweet_virq_base_n) - (long long)(uint32_t)(fc - sweet_virq_base_fc),
 	    avg / 1000000, avg / 1000 % 1000, mn / 1000000, mn / 1000 % 1000, mx / 1000000, mx / 1000 % 1000, tka / 1000,
 	    tkm / 1000, sweet_virq_tk_n, sweet_virq_tk_far, sweet_virq_irq_ticks, sweet_virq_fb_ticks, sweet_virq_skip, rdl,
-	    sweet_vsync_irq_lead, sweet_virq_te_reset, sweet_virq_masks, sweet_virq_chords, fper, sweet_virq_pp_n,
-	    sweet_scan_pp_hit, sweet_scan_pp_early, sweet_virq_empty,
+	    sweet_vsync_irq_lead, sweet_virq_te_reset, sweet_virq_masks, sweet_virq_chords, fper, sweet_virq_empty,
 	    sweet_virq_stuck, sweet_virq_reen);
-	sweet_scan_pp_hit = sweet_scan_pp_early = 0;
 	sweet_virq_irq_ticks = sweet_virq_fb_ticks = sweet_virq_skip = 0;
 	sweet_virq_win_n = n;
 	sweet_virq_win_fc = fc;
@@ -6797,7 +6761,7 @@ static struct {
 	struct { SweetSurface *s; sweet_scan_aux aux; uint32_t fence, swap; uint64_t seq, abs; } later[3];  /* 0991: gate 2 queue after next */
 	uint32_t      laterN, stQueued, stOverflow;
 	uint32_t      nextFence, nextSwap, flipSwap, flipFrame, flipFlushMask, shownSwap;
-	uint64_t      nextSeq, flipSeq, shownSeq, seq;
+	uint64_t      nextSeq, flipSeq, shownSeq, seq, flipVirqN;
 	uint64_t      nextAbs, flipSwapAbs, flipAbs;
 	uint32_t      seed[SWEET_SCAN_SLOTS];
 	uint32_t      slotRun;          /* 0979: slot frames in a row (direct only from 3: no switching every frame) */
@@ -9902,19 +9866,16 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		uint32_t frames = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT) - sweet_scan.flipFrame;
 		uint32_t chkMask = sweet_scan.flipFlushMask ? sweet_scan.flipFlushMask : MDP_FLUSH_VIG01;
 		bool bits = (sweet_mdp_rd(MDP_CTL(0) + MDP_CTL_FLUSH) & chkMask) == 0;
-		bool ppFired = __atomic_exchange_n(&sweet_scan_pp_fired, 0, __ATOMIC_ACQ_REL) != 0;
-		if (!(frames >= 2 || (frames >= 1 && bits))) {
-			if (ppFired) {
-				sweet_scan_pp_early++;
-			}
+		/*
+		 * GPU-25: INTF_FRAME_COUNT increments at RD_PTR_IRQ - 1.43 ms (end of prior transfer),
+		 * while MDP_CTL_FLUSH clears at RD_PTR_IRQ + 0.70 ms (TE + 0.20 ms). Flips written in
+		 * [RD_PTR_IRQ - 1.43 ms, RD_PTR_IRQ] already see the bumped INTF_FRAME_COUNT (frames=0)
+		 * even though they latch at the upcoming TE (sweet_virq_n != flipVirqN && bits).
+		 */
+		bool vsyncPassed = sweet_scan_latch_irq != 0 && sweet_vsync_irq == 1 &&
+		    sweet_virq_n != sweet_scan.flipVirqN;
+		if (!(frames >= 2 || ((frames >= 1 || vsyncPassed) && bits))) {
 			return true;
-		}
-		if (ppFired) {
-			sweet_scan_pp_hit++;
-		}
-		if (__atomic_load_n(&sweet_scan_pp_armed, __ATOMIC_RELAXED)) {
-			sweet_mdp_wr(MDP_TOP_INTR_EN, sweet_mdp_rd(MDP_TOP_INTR_EN) & ~MDP_TOP_INTR_PP0_DONE);
-			__atomic_store_n(&sweet_scan_pp_armed, 0, __ATOMIC_RELEASE);
 		}
 		sweet_scan.stLatchFc += !bits;
 		SWEET_TRACE(SWT_SCAN_LATCH, sweet_scan.flipSwap, sweet_scan.flipSeq, now - sweet_scan.flipSwapAbs, frames);  /* 0994 */
@@ -10102,20 +10063,10 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		sweet_mdp_wr(MDP_VIG(0) + SSPP_SRC0, (uint32_t)s->scanPA);
 		sweet_mdp_wr(MDP_VIG(1) + SSPP_SRC0, (uint32_t)s->scanPA);
 	}
-	bool armPp = sweet_scan_latch_irq != 0 && sweet_vsync_irq == 1 && !sweet_virq_masked && !fb->fPowerOff;
-	if (armPp) {
-		__atomic_store_n(&sweet_scan_pp_fired, 0, __ATOMIC_RELAXED);
-		sweet_mdp_wr(MDP_TOP_INTR_CLEAR, MDP_TOP_INTR_PP0_DONE);
-	}
+	sweet_scan.flipVirqN = sweet_virq_n;
 	sweet_scan.flipFrame = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);
 	sweet_scan.flipFlushMask = fmask;
 	sweet_mdp_wr(MDP_CTL(0) + MDP_CTL_FLUSH, fmask | sweet_cm_flip_locked());    /* 1116: + DSPP0/1 PCC */
-	if (armPp) {
-		__atomic_store_n(&sweet_scan_pp_armed, 1, __ATOMIC_RELEASE);
-		sweet_mdp_wr(MDP_TOP_INTR_EN, sweet_mdp_rd(MDP_TOP_INTR_EN) | MDP_TOP_INTR_PP0_DONE);
-	} else {
-		__atomic_store_n(&sweet_scan_pp_armed, 0, __ATOMIC_RELAXED);
-	}
 	SWEET_TRACE(SWT_SCAN_FLIP, sSwap, sSeq, now - sAbs, sweet_scan.flipFrame);    /* 0994 */
 	sweet_scan.flipping = s;
 	sweet_scan.flipAux = sAux;
@@ -10282,13 +10233,31 @@ sweet_scan_thread(void *arg)
 		if (busy || sweet_scan.flipping != NULL || armed) {
 			uint64_t dl = 0;
 			if (sweet_scan.flipping != NULL && !armed) {
-				if (__atomic_load_n(&sweet_scan_pp_fired, __ATOMIC_ACQUIRE) != 0) {
-					continue;       /* GPU-25: PP0_DONE fired before sleep; check latch immediately */
-				}
-				if (__atomic_load_n(&sweet_scan_pp_armed, __ATOMIC_ACQUIRE) != 0 &&
-				    sweet_scan_latch_irq != 0 && sweet_vsync_irq == 1 && !sweet_virq_masked) {
-					/* GPU-25: interrupt-driven PP0_DONE latch wakeup (vsyncFired at RD_PTR_IRQ is +1.5 ms backstop). */
-					clock_interval_to_deadline(16, kMillisecondScale, &dl);
+				if (sweet_scan_latch_irq != 0 && sweet_vsync_irq == 1 && !sweet_virq_masked) {
+					/*
+					 * GPU-25: MDP_CTL_FLUSH clears at RD_PTR_IRQ + 0.70 ms (TE + 0.20 ms), and
+					 * vsyncFired wakes us at RD_PTR_IRQ (~0.05 ms). Sleep directly to
+					 * sweet_virq_last + 0.75 ms (or next period + 0.75 ms) instead of polling
+					 * every 250 us across the entire 11.13 ms frame (~22x fewer wakeups).
+					 */
+					static uint64_t teOff = 0, teTail = 0;
+					if (__improbable(teOff == 0)) {
+						nanoseconds_to_absolutetime(750000ULL, &teOff);
+						nanoseconds_to_absolutetime(1500000ULL, &teTail);
+					}
+					uint64_t last = sweet_virq_last, per = fb->vsyncPeriodAbs();
+					if (last != 0 && per != 0 && now >= last && now - last < per) {
+						if (now < last + teOff) {
+							dl = last + teOff;
+						} else if (now < last + teTail && sweet_virq_n != sweet_scan.flipVirqN) {
+							clock_interval_to_deadline(200, kMicrosecondScale, &dl);
+						} else {
+							dl = last + per + teOff;
+						}
+					}
+					if (dl == 0) {
+						clock_interval_to_deadline(250, kMicrosecondScale, &dl);
+					}
 				} else {
 					/*
 					 * PWR-02: during idle frames (no queued successor and >= 50 ms since the
@@ -10344,15 +10313,6 @@ sweet_scan_gpu_kick(void)
 {
 	AppleCLCD *fb = sweet_fb_instance;
 	if (fb != NULL && sweet_scan.thread && sweet_scan.on && sweet_scan.next != NULL) {
-		IOLockWakeup(fb->fLock, &sweet_scan, false);
-	}
-}
-
-static void
-sweet_scan_pp_kick(void)
-{
-	AppleCLCD *fb = sweet_fb_instance;
-	if (fb != NULL && sweet_scan.thread && sweet_scan.on) {
 		IOLockWakeup(fb->fLock, &sweet_scan, false);
 	}
 }

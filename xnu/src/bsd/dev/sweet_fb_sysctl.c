@@ -211,7 +211,7 @@ SYSCTL_UINT(_kern, OID_AUTO, sweet_vsync_irq_lead, CTLFLAG_RW | CTLFLAG_LOCKED, 
     "SWEET FB: vsync IRQ tick this many us before TE (DSP-08, default 500; applied at the next 5 s line)");
 extern uint32_t sweet_scan_latch_irq;
 SYSCTL_UINT(_kern, OID_AUTO, sweet_scan_latch_irq, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_scan_latch_irq, 0,
-    "SWEET FB: wake sweet_scan_thread via one-shot MDP PP0_DONE IRQ instead of 250 us poll (GPU-25, default 1)");
+    "SWEET FB: RD_PTR_IRQ+750us phased latch sleep + flipVirqN [T_fc,TE] latch fix (GPU-25, default 1; 0=250us poll)");
 
 /*
  * DSP-08 step 5: kern.sweet_frame_info MASK (default 1): 1 = IOMFB sel 74 offers CoreAnimation's frame-info keys (read

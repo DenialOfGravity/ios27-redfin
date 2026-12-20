@@ -222,14 +222,15 @@ sweet_ui_is_non_app_fg(const char *name)
 	if (strncmp(name, "systemstatusd", sizeof("systemstatusd")) == 0 ||
 	    strncmp(name, "kbd", sizeof("kbd")) == 0 ||
 	    strncmp(name, "InputUI", sizeof("InputUI")) == 0 ||
-	    strncmp(name, "backboardd", sizeof("backboardd")) == 0) {
+	    strncmp(name, "backboardd", sizeof("backboardd")) == 0 ||
+	    strncmp(name, "AccessibilityUI", 15) == 0) {
 		return true;
 	}
 	return strnstr(name, "Poster", 32) != NULL ||
 	    strnstr(name, "Widget", 32) != NULL ||
 	    strnstr(name, "Extension", 32) != NULL ||
 	    strnstr(name, "Service", 32) != NULL ||
-	    strnstr(name, "UIServer", 32) != NULL;
+	    strnstr(name, "UIServ", 32) != NULL;
 }
 
 static void
