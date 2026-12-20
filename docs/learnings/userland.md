@@ -113,3 +113,7 @@ Evidence: ~/redfin27-work/re/vendor-fpc-hal/vendor-fpc-hal-all.c:4852-4980,4653,
 ### L27 · 2026-12-20 13:35 · SYS-06/antigravity · r27-169 (E8A82F18) · observed
 On iOS 27.3 (24C69), libNFC_HAL.dylib (186 fns) still matches AppleStockholmControl + IONameMatched='nfc,primary,gpio' (fallback AppleStockholmSPMI/'nfc,primary,spmi'), and adds four AppleStockholmControlUserClient scalar selectors past iOS 16's 0..8: 9 (NFCCBootMeasurements), 10 (SEBootMeasurements), 11 (SPMIvGPIO), and 13 (PowerToggle); all take 1 scalar input via sub_2cddfe9dc.
 Evidence: ~/redfin27-work/re/libnfc-hal/ANALYSIS.md; libnfc-hal-all.c:4043,11052-11456,12295; task/SYS-06 ddd743f
+
+### L28 · 2026-12-20 14:05 · SYS-06/antigravity · rtr-0013 (8E173DD2) · observed
+On iOS 27.3 (24C69), nfcd calls AppleStockholmControlUserClient selector 13 PowerToggle(15000) right after DownloadRequest(0) and before Power(0)/Power(1); returning kIOReturnUnsupported makes it fall back cleanly to Power(0)/Power(1) and DeviceWake(0/1). NFRestoreService then opens com.apple.uart.stockholm, completes HDLL GET_SESSION_STATE/GET_VERSION/CHECK_INTEGRITY, and stops on unanswered HDLL frame [00 08 a2 00 40 00 80 1f 20 00 1f 15].
+Evidence: rtr-0013 (8E173DD2) klog t=170..187 with kern.sweet_nfc_p1=1, kern.sweet_nfc_fwif_fmt=0x2C5D10; task/SYS-06 106bd5b
