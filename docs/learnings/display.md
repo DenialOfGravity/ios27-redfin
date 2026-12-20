@@ -103,3 +103,7 @@ Evidence: ~/redfin27-work/re/quartzcore/ANALYSIS.md (24C69 QuartzCore: 0x184342c
 ### L25 · 2026-12-20 03:55 · RE/antigravity · r27-165 (8990739E) · observed
 On iOS 27.3 (24C69), IOMobileFramebufferRelbufInfo (0x22ff9e450) requires the driver IORegistry integer property "SupportRelbufInfoCb" (non-zero, g_26c0f0140) before enabling notification type 9; without it, it logs "API is not supported" and returns 0xe00002c7. RelbufinfoNotifyFunc (0x22ff6db20) requires exactly 5 scalars via sendAsyncResult64 ([swap_id, ts1_lo, ts1_hi, ts2_lo, ts2_hi]), reconstructing 64-bit timestamps and invoking IOMFBServer::relbuf_info_callback (0x18433cc80) to populate [entry+0xc8] for the zero-syscall SwapWait fast path.
 Evidence: ~/redfin27-work/re/iomobileframebuffer/ANALYSIS.md (zword v0.2.3 full sweep: 0x22ff9e450, 0x22ff6db20, SupportRelbufInfoCb at offset 0x453b4)
+
+### L26 · 2026-12-20 04:10 · RE/antigravity · r27-165 (8990739E) · observed
+On iOS 27.3 (24C69), CoreBrightness _CBU_IsHarmonySupported (0x230e8eaf0) reads sysctl kern.bootargs and returns 1 immediately if substring FORCE_HARMONY_SUPPORT is present, enabling True Tone/Harmony gating ahead of DisplaySetHarmonyEnabled (0x230eb45c0). Color ALS support is gated separately by _CBU_PlatformNativelySupportsColorALS (0x230e8ec04), and Night Shift goes through _CBU_IsNightShiftSupported (0x230e002b4) and _CFXEnableBlueLightReduction (0x230e0db00).
+Evidence: ~/redfin27-work/re/corebrightness/ANALYSIS.md (zword v0.2.3 full sweep: 0x230e8eaf0, 0x230eb45c0, 0x230e8ec04, 0x230e002b4, 0x230e0db00)
