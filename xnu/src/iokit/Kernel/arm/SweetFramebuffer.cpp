@@ -3886,9 +3886,9 @@ static bool sweet_virq_te_hold;
  * 4 = the frame's TE is the first TE after the flush (else the TE of frame counter flipFrame + 1).
  */
 extern "C" uint32_t sweet_frame_info;
-uint32_t sweet_frame_info = 1;  /* GPU-26: sends (bit 2) stay off by default (r27-168 AB: fi=49 2.9% hitch3+ vs fi=51 4.7-5.9% with appmain); 16/32/64/128 opt-in */
+uint32_t sweet_frame_info = 51; /* GPU-26: 1|2|16|32 (offer, send, 2-key, IOSharedDataQueue mode 1; paired with CA_DISABLE_THROTTLE=1). Rollback: sctl 1 + shift_us 0 + remove CA_DISABLE_THROTTLE. */
 extern "C" int32_t sweet_frame_info_shift_us;
-int32_t sweet_frame_info_shift_us = 0; /* Presentation_time shift (us); kept 0 with sends off */
+int32_t sweet_frame_info_shift_us = 2500; /* GPU-26: report Presentation_time 2.5 ms earlier with fi=51 + CA_DISABLE_THROTTLE=1 */
 extern "C" uint32_t sweet_relbuf_info;
 uint32_t sweet_relbuf_info = 1;         /* GPU-26: send type-7 RelbufInfo so CA skips kern_SwapWait polling (-34.2% syscalls/frame) */
 static const char *const sweet_fi_keys[] = {
