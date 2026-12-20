@@ -133,3 +133,7 @@ Evidence: ~/ios-redfin/phone/fpc/README-touchid.md; ~/redfin27-work/dsc listing 
 ### L32 · 2026-12-20 14:14 · KRN-13/antigravity · rtr-0014 (FE81868B) · observed
 On iOS 27.3 (24C69) AppleKeyStore.framework, selector 107 (0x6b) is aks_se_support_in_rm_is_set (0 in / 1 out bool), selector 31 (0x1f) reads der_key_config_backoff_delay (1 in / up to 0x8000 B DER out), and selector 57 (0x39) calls decode_peer_state (2 in / 0x1000 B out).
 Evidence: applekeystore-all.c:2727,14854,16036; rtr-0014 logs/klog.txt [58.838] keybagd sel 107 -> 0x0; task/KRN-13 3efc593d03
+
+### L33 · 2026-12-20 14:22 · SYS-06/antigravity · rtr-0015 (02CCE120) · observed
+On iOS 27.3 (24C69, rtr-0015), widening gw_dl_buf to 1028 B (2+1024+2 for 10-bit HDLL frames) and answering HDLL 0xa7 with status 0x00 lets NFRestoreService complete the full virtual PN552 FW download sequence (0xc0 writes 0x0226..0x0206, GET_SESSION_STATE, GET_VERSION, CHECK_INTEGRITY, 0xa7) and close com.apple.uart.stockholm cleanly with 0 failures (sent up 92, failed 0).
+Evidence: rtr-0015 logs/klog.txt t=98.386..101.472; task/SYS-06 e2541c7
