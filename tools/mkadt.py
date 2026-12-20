@@ -4,7 +4,7 @@
 Target identity is iPhone 11 Pro (iPhone12,3 / D421AP, A13 t8030), matching the 24C69 IPSW userland
 (1125x2436 @3x OLED, 60 Hz, no Dynamic Island, exclaves disabled). Pixel 5 SM7250 MMIO addresses and
 xiaomi,sweet / google,flame compat strings are kept for SweetPlatformExpert matching.
-Usage:  mkadt.py OUT.adt [--adt D421AP.adt] [--dump] [--qemu] [--highmem] [--camera] [--flash] [--backlight] [--gamut] [--mesa]
+Usage:  mkadt.py OUT.adt [--adt D421AP.adt] [--dump] [--qemu] [--highmem] [--camera] [--flash] [--backlight] [--gamut] [--mesa] [--pixel5-buttons]
 """
 import hashlib, os, struct, sys
 
@@ -176,7 +176,80 @@ def node(name, props=(), children=()):
     return n
 
 
-def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backlight=False, gamut=False, mesa=False, adt_path=None):
+# Pixel 5 (redfin) button geometry in micrometers (active OLED 1080x2340 @ 432 ppi = 63.500 x 137.583 mm;
+# body 144.7 x 70.4 mm, ~3.56 mm top bezel). Power button and volume rocker are ALL on the right edge (edge=1).
+# libMobileGestalt ButtonRects.c (0x1afe68bdc / 0x1afe68f24) reads the 24-byte <6I form:
+#   (display_w, display_h, offset_from_top, length, scale, edge) where edge: 0=top, 1=right, 2=bottom, 3=left.
+# Starting estimates from Pixel 5 body dimensions + replacement button CAD (~7.8 mm power cap); refine against live UI.
+PIXEL5_BUTTONS_DEFAULT = {
+    'w': 63500,
+    'h': 137583,
+    'scale': 1000,
+    'power': (42500, 8500, 1),    # y = 0.309..0.371 (right edge)
+    'volup': (59000, 10500, 1),   # y = 0.429..0.505 (right edge)
+    'voldown': (70000, 10500, 1), # y = 0.509..0.585 (right edge)
+}
+
+
+def parse_button_spec(spec=None):
+    """Parse None/'1'/'default' or 'W,H,poff,plen,vuoff,vulen,vdoff,vdlen[,scale[,pedge,vuedge,vdedge]]'."""
+    cfg = dict(PIXEL5_BUTTONS_DEFAULT)
+    if spec is None or str(spec).strip() in ('', '1', 'default', 'pixel5'):
+        return cfg
+    parts = [int(x.strip()) for x in str(spec).split(',')]
+    if len(parts) not in (8, 9, 12):
+        raise ValueError(f'bad button spec ({len(parts)} fields; expected 8, 9, or 12): {spec}')
+    w, h, poff, plen, vuoff, vulen, vdoff, vdlen = parts[:8]
+    if w <= 0 or h <= 0 or plen <= 0 or vulen <= 0 or vdlen <= 0:
+        raise ValueError(f'button spec dimensions must be > 0: {spec}')
+    scale = parts[8] if len(parts) >= 9 else 1000
+    pedge, vuedge, vdedge = parts[9:12] if len(parts) == 12 else (1, 1, 1)
+    for e in (pedge, vuedge, vdedge):
+        if e not in (0, 1, 2, 3):
+            raise ValueError(f'button edge must be 0..3 (got {e}): {spec}')
+    return {
+        'w': w, 'h': h, 'scale': scale,
+        'power': (poff, plen, pedge),
+        'volup': (vuoff, vulen, vuedge),
+        'voldown': (vdoff, vdlen, vdedge),
+    }
+
+
+def _set_prop(n, key, val):
+    n.props = [p for p in n.props if p[0] != key] + [(key, 0, val)]
+
+
+def apply_pixel5_buttons(root, spec=None):
+    """Update /product button-location props (24-byte <6I with explicit edge) and /buttons opposed-power-vol-buttons."""
+    cfg = parse_button_spec(spec)
+    prod = next((c for c in root.children if c.name == 'product'), None)
+    if prod is None:
+        raise ValueError('ADT has no /product node')
+    btns = next((c for c in root.children if c.name == 'buttons'), None)
+    if btns is None:
+        raise ValueError('ADT has no /buttons node')
+    w, h, scale = cfg['w'], cfg['h'], cfg['scale']
+    for prop_name, key in (
+        ('side-button-location', 'power'),
+        ('volume-up-button-location', 'volup'),
+        ('volume-down-button-location', 'voldown'),
+    ):
+        off, length, edge = cfg[key]
+        _set_prop(prod, prop_name, u32(w, h, off, length, scale, edge))
+    p_edge = cfg['power'][2]
+    same_side = (cfg['volup'][2] == p_edge and cfg['voldown'][2] == p_edge)
+    _set_prop(btns, 'opposed-power-vol-buttons', u32(0 if same_side else 1))
+    return (
+        f"buttons {w}x{h}/{scale} "
+        f"power=({cfg['power'][0]},{cfg['power'][1]},e{p_edge}) "
+        f"volup=({cfg['volup'][0]},{cfg['volup'][1]},e{cfg['volup'][2]}) "
+        f"voldown=({cfg['voldown'][0]},{cfg['voldown'][1]},e{cfg['voldown'][2]}) "
+        f"opposed={0 if same_side else 1}"
+    )
+
+
+def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backlight=False, gamut=False, mesa=False,
+          pixel5_buttons=False, adt_path=None):
     """qemu=True: same tree, but with QEMU virt's GIC addresses and CNTFRQ (tools/legacy/qemu-sweet.py).
     camera=True: /arm-io/isp (Camera.app on the home screen); flash=True: /product/camera flash
     (the flashlight in Control Center). See CAMERA below.
@@ -389,7 +462,7 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
     # Identity of iPhone 11 Pro (iPhone12,3 / D421AP) whose 24C69 userland runs here:
     # compatible[0] is hw.model/hw.target (D421AP), model is hw.machine/hw.product
     # (iPhone12,3). 'xiaomi,sweet' stays for SweetPlatformExpert matching.
-    return node('device-tree', [
+    root = node('device-tree', [
         ph(),
         ('compatible', cstr('D421AP') + cstr('iPhone12,3') + cstr('xiaomi,sweet') + cstr('google,flame') + cstr('qcom,sm8150') + cstr('AppleARM')),
         ('model', cstr('iPhone12,3')),
@@ -399,6 +472,9 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
     ], [chosen, defaults, cpus, arm_io, fbcon, buttons] + product + ([] if qemu else [ufs, pram]))
+    if pixel5_buttons and product_props:
+        apply_pixel5_buttons(root, pixel5_buttons if isinstance(pixel5_buttons, str) else None)
+    return root
 
 
 if __name__ == '__main__':
@@ -406,9 +482,16 @@ if __name__ == '__main__':
     if '--adt' in sys.argv:
         i = sys.argv.index('--adt')
         adt_path = sys.argv[i + 1]
+    btn_spec = False
+    if '--pixel5-buttons' in sys.argv:
+        i = sys.argv.index('--pixel5-buttons')
+        if i + 1 < len(sys.argv) and not sys.argv[i + 1].startswith('-'):
+            btn_spec = sys.argv[i + 1]
+        else:
+            btn_spec = True
     root = build(qemu='--qemu' in sys.argv, highmem='--highmem' in sys.argv,
                  camera='--camera' in sys.argv, flash='--flash' in sys.argv, backlight='--backlight' in sys.argv,
-                 gamut='--gamut' in sys.argv, mesa='--mesa' in sys.argv, adt_path=adt_path)
+                 gamut='--gamut' in sys.argv, mesa='--mesa' in sys.argv, pixel5_buttons=btn_spec, adt_path=adt_path)
     blob = adt.serialize(root)
     open(sys.argv[1], 'wb').write(blob)
     if '--dump' in sys.argv:

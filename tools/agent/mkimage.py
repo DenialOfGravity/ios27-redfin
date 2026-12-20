@@ -262,6 +262,19 @@ def main():
                 prod.props = [p for p in prod.props if p[0] != 'baseband-chipset'] + [('baseband-chipset', 0, want)]
                 adt = adtlib.serialize(root)
                 adt_note = (adt_note + '; ' if adt_note else 'ADT edit     ') + f'/product/baseband-chipset={bb_chip} (MKIMAGE_ADT_BB={bb_chip})'
+        btn_spec = os.environ.get('MKIMAGE_ADT_BUTTONS', '').strip()
+        if btn_spec:
+            # DSP-21: set 24-byte <6I button-location props (explicit edge) + /buttons/opposed-power-vol-buttons.
+            sys.path.insert(0, mp_dir)
+            import adt as adtlib
+            import mkadt
+            root, _ = adtlib.parse(adt)
+            try:
+                note = mkadt.apply_pixel5_buttons(root, btn_spec)
+            except ValueError as e:
+                die(f'MKIMAGE_ADT_BUTTONS: {e}')
+            adt = adtlib.serialize(root)
+            adt_note = (adt_note + '; ' if adt_note else 'ADT edit     ') + f'{note} (MKIMAGE_ADT_BUTTONS={btn_spec})'
         adt_override = os.environ.get('MKIMAGE_ADT', '').strip()
         if adt_override:
             adt_p = os.path.expanduser(adt_override)
