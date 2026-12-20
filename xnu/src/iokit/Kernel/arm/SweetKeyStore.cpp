@@ -70,6 +70,7 @@ enum {
 	kAKSNotifyStateSet   = 102,
 	kAKSNotifyStateIsSet = 103,
 	kAKSAssertConsume    = 101,     /* aks_assert_consume */
+	kAKSSeSupportInRmIsSet = 107,   /* iOS 27 0x6b: aks_se_support_in_rm_is_set (0 in / 1 out bool) */
 	kAKSGetInternalState = 142,     /* iOS 27 aks_get_internal_state -> decode_extended_state */
 };
 
@@ -587,7 +588,8 @@ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		args->scalarOutputCount = 1;
 		break;
 	case kAKSNotifyStateIsSet:
-		/* Nothing was ever set: answer "not set". */
+	case kAKSSeSupportInRmIsSet:
+		/* Nothing set / no SE in Recovery Mode: answer 0. */
 		if (out_scalars < 1) {
 			ret = kIOReturnBadArgument;
 			break;
