@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-27` (worktree `~/wt27/GPU-27`) |
 | Priority | tier 2 of 4 |
@@ -42,3 +42,4 @@ Determine how `RB::Config::debug_value` (`0x1b42e2b94`) reads `RB_*` knobs (unga
 - A `RB_*` knob causes `HakiosMetal` refusals, GPU/SMMU faults, or blank/corrupted Lock Screen digits/widgets.
 
 ## Result log
+- 2026-12-20 16:03 GPU-27/antigravity [r27-dsp21c (C2BA1911)]: verified (userland): read hmetal L41/L40/L39/L37/L36/L22/L16/L8/L1, perf L46/L44/L18/L10/L6, display L31/L30. Verified RB::Config::debug_value (0x1b42e2c54) calls _getenv(key) ungated; allowlisted RB_* in hm_env_parse.h (b6de224, hm_env_test ok, cache-seed key ok, built task_GPU-27-b6de224560). Confirmed live gpu_family=2 (1001,1002,3001). 3-sweep paired home-today A/B (matched L1 75.7-77.7 C, 2092/2188 MHz, crash=0): RB_MAX_GLYPH_MASK_AREA=262144 gave +9 to +21 pp 1v, -1.7 to -2.1 pp hitch3+, -6 to -24 pp judder (52.3-60.5% 1v vs 35.8-43.3% base); pairing RB_SCHEDULER=7 held 54.3% 1v / 4.2% hitch3+ / 32.1% judder. RB_DISABLE_SUBSURFACE=1 spiked WidgetRenderer_Default longIB to 132-181 ms; RB_UBER_SHADER=0 regressed (33.9% 1v, judder 60.6%); RB_USE_HEAPS=0 (verified suppresses makeAliasable), RB_BUFFER_SIZE=1048576, RB_DISABLE_SUBSURFACE_COPY=1 were neutral. Decoded WidgetRenderer_Default SEQ 96 primitive_gradient (10.82 ms, 1.62M px, SP:0=2x RBBM:0, UCHE=144/108/504) as purely ALU-bound. UBWC-off shots gpu27-vis-home-1220-160232.png and gpu27-vis-today-1220-160252.png pixel-clean; UBWC and original /var/local/hmetal/env (sha 049b28b70414d435) restored. Added RB_MAX_GLYPH_MASK_AREA=262144 and RB_SCHEDULER=7 to hm-env.default (8201c8c). Recorded hmetal L42-L44. Temp HakiosMetal.bundle override left on phone (matches b6de224).
