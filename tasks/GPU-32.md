@@ -74,3 +74,8 @@ The volume goes read-only, or a slumber wake logs FAILED (`kern.sweet_gpu_wake_f
 
 ## Result log
 
+- 2026-12-23: the `kernel_task` 96-99% `pa27 snap` readings on r27-gpu32-3 with `debug.noidle=0` are sleep flapping, not
+  the allocator. With the display off the phone slept 113 times in ~780 s (asleep 95% of it), awake ~0.3 s per cycle;
+  `kern.sweet_syssleep_stats`: usb 98, wlan 19, alarm 5 of 122 wakes. Awake with the display off and `noidle=1`:
+  `kernel_task` 2.0%, `cpu_avg` 1.1%; the APFS lock was never held longer than 62 ms. The 19 Wi-Fi wakes belong to PWR-03.
+  One APFS commit took 5.0 s (average 16 ms); its cause was not found.
