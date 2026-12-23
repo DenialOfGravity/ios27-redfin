@@ -169,3 +169,7 @@ Evidence: netlog 2026-12-23 12:33:35.996 spawn of Camera right after touch down 
 ### L42 · 2026-12-23 12:50 · CPU-01/claude-cpu · r27-gpu32-3 (AF98B793) · observed
 Kernel threads can be profiled from any sweettrace: each DBG_MACH_EXCP_INTR start event carries the interrupted PC (arg2) and user mode flag (arg3). tools/agent/irq-pc.py symbolises them per thread; xnu's nm lists kernel functions as type s/S, not t/T. Code running with interrupts masked shows up at _ml_set_interrupts_enabled_with_debug, the unmask point.
 Evidence: irq-pc.py on cpu01-idle: tid 260 = vm_page_lookup, vm_object_update, vnode_iterate, rw_push_cb
+
+### L43 · 2026-12-23 13:41 · CPU-01/claude · r27-cpu01-2 (3F1DE764) · observed
+With its display off a cabled phone is in AP system sleep about 95 % of the time, and every process is frozen with it: a sleep(4) can last minutes, a pa27 sh command times out with no output, and data a frozen program never wrote looks like lost writes after a reboot. pa27 awake on (kern.sweet_syssleep 0 as a temp override, then wake) keeps the CPUs running with the screen off; the screen itself still auto-locks.
+Evidence: pushck in r27-cpu01-2: uptime advanced 1.1 s in 18 s, round 4 never ran (last write 13:26:54.83, earliest possible 13:26:55.16); with awake on and the screen off 0 system sleeps in 25 s
