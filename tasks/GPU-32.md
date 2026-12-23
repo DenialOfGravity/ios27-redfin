@@ -73,7 +73,8 @@ build itself, the file system, CPU stalls, and the GPU's power-up path. All numb
 The volume goes read-only, or a slumber wake logs FAILED (`kern.sweet_gpu_wake_fast=0` restores the old waits).
 
 ## Result log
-
+- 2026-12-23 07:58 GPU-32/claude [r27-gpu32-3 (AF98B793)]: done: apfs run search, GPU wake 300->30 ms, lean kernel config, PMU + memlat tools, bench display-state fix; plan in tasks/GPU-32.md. Read learnings perf L1-L43, hmetal L1-L49, display L1-L28, apfs L1-L6. Levels: apfs + syscall verified (userland), GPU wake verified (driver) + bench; no frame-pacing gain claimed. r27-gpu32-3 (AF98B793) is RAM-running, no panic/CRASH. No userland changes. / next: owner frees disk (dsc-alt 6 GB), Wi-Fi check (never joined, same on base), hands-on, then merge
+- 2026-12-23 08:10 GPU-32/claude [r27-gpu32-3 (AF98B793)]: done: kernel_task 96% snaps explained (system sleep flapping, 98 of 122 wakes from USB; 2.0% when awake and idle, verified driver level); next: owner frees disk, Wi-Fi smoke, hands-on, merge
 - 2026-12-23: the `kernel_task` 96-99% `pa27 snap` readings on r27-gpu32-3 with `debug.noidle=0` are sleep flapping, not
   the allocator. With the display off the phone slept 113 times in ~780 s (asleep 95% of it), awake ~0.3 s per cycle;
   `kern.sweet_syssleep_stats`: usb 98, wlan 19, alarm 5 of 122 wakes. Awake with the display off and `noidle=1`:

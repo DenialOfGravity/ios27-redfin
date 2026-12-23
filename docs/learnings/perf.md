@@ -196,3 +196,15 @@ Evidence: task/USR-08 29fa100 on r27-usr08 (F5A46A18): 43 AOSS sleeps (psci aoss
 ### L48 · 2026-12-20 18:02 · KRN-12/antigravity · r27-tel05 (1AE9F287) · observed
 On iOS 27.3 r27-tel05 with kern.sweet_pmap_refmod_range=1 (GPU-24), SpringBoard _posix_madvise is 0/500 samples (0.0%) during home-full drags (krn12-sb.ts, 20 ms tsample, 1v 74.8%, hitch3+ 5.4%). Two remaining main-thread hotspots dominate instead: _mach_absolute_time_kernel 72/500 (14.4%: _HTSuspendHangTracing 29x, _HTUpdateHangTracing 14x, ___commpage_gettimeofday_internal 14x, _schedulerModeScheduling 9x despite kern.sweet_fast_abstime=1) and _thread_selfcounts 62/500 (12.4%: _schedulerStepScheduledMainSectionContinue 62x). Also note vm_object.c:2818 gates pmap_clear_refmod_range_options() on size > PAGE_SIZE (16384), so single-page 16 KB xzone MADV_FREE_REUSABLE calls still route through deactivate_a_chunk() with PMAP_OPTIONS_NOFLUSH + pmap_flush(pfc).
 Evidence: r27-tel05 krn12-prof2 home-full tsample krn12-sb.ts (slide 0x12938000, 500 samples @ 20 ms) + ipsw dyld a2s + xnu/src/osfmk/vm/vm_object.c:2818
+
+### L49 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
+The Adreno 620 slumber wake (a6_wake) was ~300 ms because of waits that can only time out: GMU_RSCC_ACK never answers on our path (inferred: only after an RSC sleep sequence, which a6_slumber does not run; 200 ms), and gpu_memnoc_gfx, gpu_snoc_dvm_gfx and hlos1_vote_gpu_smmu stay halted until the CX GDSC is on (10 ms each). The GMU itself boots in about 10 ms. kern.sweet_gpu_wake_fast=1 skips them; 0 restores the old waits.
+Evidence: klog r27-gpu32-3 wake: done in 28-40 ms (18 wakes) against 291-304 with 0; transition-bench key->GPU 35-53 against 283 ms; 533c56dc
+
+### L50 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
+SWEET kernels were built with the whole DEVELOPMENT option set (mach_assert, lock_stats, sched_hygiene_debug, iotracking, iocount_trace, precise user/kernel time through recount), which taxes every kernel entry: getppid 980 ns against 595 ns without them. It cannot be turned off by boot-arg here: the command line has 592 of 608 bytes in use and wdt=-1 makes XNU ignore the hygiene overrides.
+Evidence: phone/tools/memlat.c -s on r27-sys05-13 and r27-gpu32-1/3; config/MASTER.arm64.sweet.MacOSX on task/GPU-32
+
+### L51 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
+UI code on the A76 cores is bound by cache latency, not clocks: while paging Home cpu6/7 run at IPC 0.61-0.67 with ~40% front-end and ~32% back-end stall cycles and ~14 L3 misses per 1000 instructions; SpringBoard alone is at IPC 0.3. Raising the never-voted L3 clock from 1209.6 to 1516.8 MHz or keeping cores out of power collapse gains only 2-3% IPC each.
+Evidence: tools/agent/pmu.py --set 1 (kern.sweet_pmu) on r27-gpu32-2, ABBA with poke w 0x18321920 7/11 and kern.sweet_idle 2/0
