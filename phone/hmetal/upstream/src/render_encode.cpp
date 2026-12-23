@@ -1181,7 +1181,7 @@ int fetchOrderModeEnv() {
 // (redfin SYS-05) HM_FETCH_DBG: bits, to bisect a tile's framebuffer fetches: 1 a barrier before every fetching draw as
 // well as the raster order; 2 FLUSH_PER_OVERLAP_AND_OVERWRITE in tiles; 4 a WFI before the barrier's invalidate; 8 the
 // colour CCU flushed by the barrier; 16 every draw of a tiled pass in raster order; 32 a barrier before every draw
-static uint32_t fetchDbg() {
+uint32_t fetchDbg() {
     static const uint32_t v = [] { const char* e = getenv("HM_FETCH_DBG"); return e != nullptr ? uint32_t(strtoul(e, nullptr, 0)) : 0u; }();
     return v;
 }
@@ -3322,8 +3322,8 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
 
 bool gmemTiles(GmemPlan* plan, const uint32_t area[4]) {
     GmemPlan p = *plan;
-    p.x0 = area[0] & ~(chip().tileAlignW - 1);
-    p.y0 = area[1] & ~(chip().tileAlignH - 1);
+    p.x0 = (fetchDbg() & 8192) ? 0u : area[0] & ~(chip().tileAlignW - 1);
+    p.y0 = (fetchDbg() & 8192) ? 0u : area[1] & ~(chip().tileAlignH - 1);
     const uint32_t w = area[2] + 1 - p.x0, h = area[3] + 1 - p.y0;
     // The bin width is fixed once a plan has one: a framebuffer fetch's descriptor holds it as its pitch (encodeInPass,
     // written before the area was known), and a tile laid out narrower read through it as sheared rows (the screen in
@@ -3548,7 +3548,8 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
     // (tu6_emit_blit_scissor with align), single-sampled
     const uint32_t bx1 = std::min(alignUp(plan.area[2] + 1, chip().gmemAlignW), alignUp(W, chip().gmemAlignW)) - 1;
     const uint32_t by1 = std::min(alignUp(plan.area[3] + 1, chip().gmemAlignH), alignUp(H, chip().gmemAlignH)) - 1;
-    regs(stream, REG_A6XX_RB_BLIT_SCISSOR_TL, {regXY(plan.area[0] & ~(chip().gmemAlignW - 1), plan.area[1] & ~(chip().gmemAlignH - 1)), regXY(bx1, by1)});
+    if (fetchDbg() & 65536) regs(stream, REG_A6XX_RB_BLIT_SCISSOR_TL, {regXY(0, 0), regXY(alignUp(W, chip().gmemAlignW) - 1, alignUp(H, chip().gmemAlignH) - 1)});
+    else regs(stream, REG_A6XX_RB_BLIT_SCISSOR_TL, {regXY(plan.area[0] & ~(chip().gmemAlignW - 1), plan.area[1] & ~(chip().gmemAlignH - 1)), regXY(bx1, by1)});
     reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, 0);
     reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
     // one attachment's load or store (event_blit_run): its memory as the destination, its bin where RB_MRT's BASE_GMEM
@@ -3741,7 +3742,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                 event(stream, BLIT);
             }
             if (pass.depth != nullptr) {
-                if (o.gmemLoad && !((clear >> 8) & 1) && pass.depthLoad == LoadAction::kLoad) blitDepth(BLIT_EVENT_LOAD);
+                if (o.gmemLoad && !((clear >> 8) & 1) && pass.depthLoad == LoadAction::kLoad && !(fetchDbg() & 16384)) blitDepth(BLIT_EVENT_LOAD);
                 if ((clear >> 8) & 1) {
                     const a6xx_format dfmt = pass.depth->format() == PixelFormat::kDepth16Unorm ? FMT6_16_UNORM : FMT6_32_FLOAT;
                     const uint32_t dw = pass.depth->format() == PixelFormat::kDepth16Unorm
@@ -3756,7 +3757,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                 }
             }
             if (pass.stencil != nullptr) {
-                if (o.gmemLoad && !((clear >> 9) & 1) && pass.stencilLoad == LoadAction::kLoad) blitStencil(BLIT_EVENT_LOAD);
+                if (o.gmemLoad && !((clear >> 9) & 1) && pass.stencilLoad == LoadAction::kLoad && !(fetchDbg() & 32768)) blitStencil(BLIT_EVENT_LOAD);
                 if ((clear >> 9) & 1) {
                     reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(FMT6_8_UINT, TILE6_3, WZYX));
                     reg(stream, REG_A6XX_RB_BLIT_INFO, ((fetchDbg() & 64) ? rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf) : rbBlitInfo(BLIT_EVENT_CLEAR, true, 0xf, true)));

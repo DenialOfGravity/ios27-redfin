@@ -4539,7 +4539,8 @@ void CommandBuffer::closePass(bool lazy) {
         // the tiles": 1224468 of them)
         const uint32_t touched = (gmemOff_ & kGmemEveryAttachment) ? ~0u : (open_->written | open_->read | open_->clears);
         const bool shared = !(gmemOff_ & kGmemNoShare) && render::gmemShare(&plan, touched);
-        if (open_->area[0] <= open_->area[2] && open_->area[1] <= open_->area[3] && !(gmemOff_ & kGmemWholeArea) && open_->clears == 0) {
+        if (open_->area[0] <= open_->area[2] && open_->area[1] <= open_->area[3] && !(gmemOff_ & kGmemWholeArea) && open_->clears == 0 &&
+            !((render::fetchDbg() & 4096) && open_->pass.depth != nullptr && open_->pass.depthLoad == LoadAction::kLoad)) {
             render::gmemTiles(&plan, open_->area);
         } else if (shared) {
             const uint32_t whole[4] = {0, 0, W - 1, H - 1};
@@ -4548,6 +4549,13 @@ void CommandBuffer::closePass(bool lazy) {
         // (past the right edge the granules land in the row's own padding, which gmemPlan saw the pitch hold; only the
         // rows past the bottom may be another layer's or level's)
         (void)W;
+        if (render::fetchDbg() & 0x100000) {
+            char b[240];
+            std::snprintf(b, sizeof b, "gmem range: closes %ux%u area %u,%u-%u,%u clears %x written %x read %x skip %x unplanned %x grid %u,%u %ux%u of %ux%u bases %x %x %x depth %x stencil %x goesOn %d draws %u", W, H,
+                          open_->area[0], open_->area[1], open_->area[2], open_->area[3], open_->clears, open_->written, open_->read, plan.skip, plan.unplanned, plan.x0, plan.y0,
+                          plan.cols, plan.rows, plan.binW, plan.binH, plan.base[0], plan.base[1], plan.base[2], plan.depthBase, plan.stencilBase, int(open_->goesOn), open_->draws);
+            render::notify(b);
+        }
         uint32_t load = 0, store = 0;
         // (redfin memless) HM_MEMLESS: a memoryless attachment lives in the tiles alone. Not loaded when the pass is its
         // encoder's start (its load action DontCare or Clear, as Metal requires of one; the plug-in makes the later
