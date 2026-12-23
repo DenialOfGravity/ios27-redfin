@@ -2576,15 +2576,6 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     const uint32_t preWritten = open_->written, preRead = open_->read, preFetches = open_->fetches;
     if (open_->gmem) {
         uint32_t a[4];
-        if (render::fetchDbg() & 0x100000) {
-            char b[400];
-            const bool ok = render::drawArea(pass, d, a);
-            std::snprintf(b, sizeof b, "gmem range:   draw %u %s ok %d area %u,%u-%u,%u viewport %.1f,%.1f %.1fx%.1f z %.2f-%.2f scissor %u,%u %ux%u prim %u count %u inst %u writes %x fetch %x cull %d depth(cmp %d w %d) stencil %d", open_->draws,
-                          program.name != nullptr ? program.name : "?", int(ok), a[0], a[1], a[2], a[3], d.viewport.x, d.viewport.y, d.viewport.width, d.viewport.height, d.viewport.znear, d.viewport.zfar,
-                          d.scissor.x, d.scissor.y, d.scissor.width, d.scissor.height, unsigned(d.primitive), d.vertexCount, d.instanceCount,
-                          render::drawnAttachments(program, pass), render::gmemNeeds(program, pass), int(d.cullMode), int(d.depth.compare), int(d.depth.write), int(d.stencil.enabled));
-            render::notify(b);
-        }
         if (render::drawArea(pass, d, a)) {
             open_->area[0] = std::min(open_->area[0], a[0]);
             open_->area[1] = std::min(open_->area[1], a[1]);
@@ -4564,11 +4555,8 @@ void CommandBuffer::closePass(bool lazy) {
         // the tiles": 1224468 of them)
         const uint32_t touched = (gmemOff_ & kGmemEveryAttachment) ? ~0u : (open_->written | open_->read | open_->clears);
         const bool shared = !(gmemOff_ & kGmemNoShare) && render::gmemShare(&plan, touched);
-        if (open_->area[0] <= open_->area[2] && open_->area[1] <= open_->area[3] && !(gmemOff_ & kGmemWholeArea) && open_->clears == 0 &&
-            !((render::fetchDbg() & 4096) && open_->pass.depth != nullptr && open_->pass.depthLoad == LoadAction::kLoad)) {
-            const uint32_t all[4] = {0, 0, W - 1, H - 1};
-            render::gmemTiles(&plan, (render::fetchDbg() & 0x200000) ? all : open_->area);
-            if (render::fetchDbg() & 0x200000) std::memcpy(plan.area, open_->area, sizeof plan.area);   // (whole tiles, the area's blits)
+        if (open_->area[0] <= open_->area[2] && open_->area[1] <= open_->area[3] && !(gmemOff_ & kGmemWholeArea) && open_->clears == 0) {
+            render::gmemTiles(&plan, open_->area);
         } else if (shared) {
             const uint32_t whole[4] = {0, 0, W - 1, H - 1};
             render::gmemTiles(&plan, whole);
@@ -4576,13 +4564,6 @@ void CommandBuffer::closePass(bool lazy) {
         // (past the right edge the granules land in the row's own padding, which gmemPlan saw the pitch hold; only the
         // rows past the bottom may be another layer's or level's)
         (void)W;
-        if (render::fetchDbg() & 0x100000) {
-            char b[240];
-            std::snprintf(b, sizeof b, "gmem range: closes %ux%u area %u,%u-%u,%u clears %x written %x read %x skip %x unplanned %x grid %u,%u %ux%u of %ux%u bases %x %x %x depth %x stencil %x goesOn %d draws %u", W, H,
-                          open_->area[0], open_->area[1], open_->area[2], open_->area[3], open_->clears, open_->written, open_->read, plan.skip, plan.unplanned, plan.x0, plan.y0,
-                          plan.cols, plan.rows, plan.binW, plan.binH, plan.base[0], plan.base[1], plan.base[2], plan.depthBase, plan.stencilBase, int(open_->goesOn), open_->draws);
-            render::notify(b);
-        }
         uint32_t load = 0, store = 0;
         // (redfin memless) HM_MEMLESS: a memoryless attachment lives in the tiles alone. Not loaded when the pass is its
         // encoder's start (its load action DontCare or Clear, as Metal requires of one; the plug-in makes the later

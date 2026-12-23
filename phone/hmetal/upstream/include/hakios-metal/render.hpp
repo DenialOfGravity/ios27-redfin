@@ -618,7 +618,6 @@ bool gmemShare(GmemPlan* plan, uint32_t touched);
 // the pixels a draw can touch, X0 Y0 X1 Y1 inclusive: its viewport clamped to the window, within its scissor (both as
 // encodeInPass writes them); false for a draw it would refuse for them
 bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]);
-uint32_t fetchDbg();   // (redfin SYS-05) HM_FETCH_DBG
 // what CommandQueue::preferGmem knows a pass by: its window and its attachments' formats, hashed, never 0
 uint64_t tuneKeyOf(const RenderPass& pass);
 // the colour attachments a draw of PROGRAM writes into, as a mask: a slot the stage writes, with an attachment, and a

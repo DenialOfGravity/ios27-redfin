@@ -1178,9 +1178,6 @@ int fetchOrderModeEnv() {
 }
 // (GPU-35) HM_FETCH_LIGHT=1: match Turnip tu6_emit_flushes<A6XX> for sysmem fbRead barriers
 // (PC_CCU_FLUSH_COLOR_TS + CACHE_INVALIDATE + WFI; no leading WFI, no DRAM CP_WAIT_REG_MEM polling)
-// (redfin SYS-05) HM_FETCH_DBG: bits, to bisect a tile's framebuffer fetches: 1 a barrier before every fetching draw as
-// well as the raster order; 2 FLUSH_PER_OVERLAP_AND_OVERWRITE in tiles; 4 a WFI before the barrier's invalidate; 8 the
-// colour CCU flushed by the barrier; 16 every draw of a tiled pass in raster order; 32 a barrier before every draw
 int fetchLightModeEnv() {
     int v = gEnvFetchLight.load(std::memory_order_relaxed);
     if (v == -999) {
@@ -2231,14 +2228,11 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     bool ubwcTarget = pass.color0 != nullptr && pass.color0->compressed();
     for (const ColorAttachment& a : pass.more) ubwcTarget = ubwcTarget || (a.texture != nullptr && a.texture->compressed());
     const bool sysOrdered = fs.fbRead && o.fbReadOrdered && gmem == nullptr && fetchOrderModeEnv() > 0 && !ubwcTarget;
-    const bool ordered = ((fs.fbRead || (fetchDbg() & 16)) && o.fbReadOrdered && gmem != nullptr) || sysOrdered;
-    const bool barrier = (fs.fbRead && o.fbReadBarrier && !skipFbBarrier && (!ordered || !afterFetch || (gmem != nullptr && (fetchDbg() & 1)))) ||
-                         (gmem != nullptr && (fetchDbg() & 32));
+    const bool ordered = (fs.fbRead && o.fbReadOrdered && gmem != nullptr) || sysOrdered;
+    const bool barrier = fs.fbRead && o.fbReadBarrier && !skipFbBarrier && (!ordered || !afterFetch);
     if (fs.fbRead && gmem == nullptr) (barrier ? gFetchBarriers : gFetchOrdered).fetch_add(1, std::memory_order_relaxed);
     if (barrier && gmem != nullptr) {
         // (upstream 974c82ec1) CACHE_INVALIDATE pipelines behind prior draws (tu6_emit_flushes): no leading WFI needed
-        if (fetchDbg() & 4) stream.waitForIdle();
-        if (fetchDbg() & 8) eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, table + kTableFbReadFlushAt, kFbReadFlushValue, false);
         event(stream, CACHE_INVALIDATE);
         stream.waitForIdle();
     }
@@ -2868,7 +2862,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             bias ? fui(draw.depthBias.slope) : 0u, bias ? fui(draw.depthBias.constant) : 0u, bias ? fui(draw.depthBias.clamp) : 0u,
             ordered && gmem == nullptr   // (ws-hm-sbar) HM_FETCH_ORDER in sysmem
                 ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE)
-            : ordered ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE((fetchDbg() & 2) ? FLUSH_PER_OVERLAP_AND_OVERWRITE : FLUSH_PER_OVERLAP)
+            : ordered ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP)
             : sysmemFetchFlush(fs.fbRead != 0 && gmem == nullptr, pass, draw.primitive)
                 ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE)
                 : grasScCntlSysmem(),
@@ -3318,8 +3312,8 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
 
 bool gmemTiles(GmemPlan* plan, const uint32_t area[4]) {
     GmemPlan p = *plan;
-    p.x0 = (fetchDbg() & 8192) ? 0u : area[0] & ~(chip().tileAlignW - 1);
-    p.y0 = (fetchDbg() & 8192) ? 0u : area[1] & ~(chip().tileAlignH - 1);
+    p.x0 = area[0] & ~(chip().tileAlignW - 1);
+    p.y0 = area[1] & ~(chip().tileAlignH - 1);
     const uint32_t w = area[2] + 1 - p.x0, h = area[3] + 1 - p.y0;
     // The bin width is fixed once a plan has one: a framebuffer fetch's descriptor holds it as its pitch (encodeInPass,
     // written before the area was known), and a tile laid out narrower read through it as sheared rows (the screen in
@@ -3439,11 +3433,6 @@ bool gmemClearWords(const FormatInfo& f, const double rgba[4], uint32_t out[4]) 
     return false;
 }
 
-uint32_t fetchDbg() {
-    static const uint32_t v = [] { const char* e = getenv("HM_FETCH_DBG"); return e != nullptr ? uint32_t(strtoul(e, nullptr, 0)) : 0u; }();
-    return v;
-}
-
 bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {
     const auto [W, H] = windowOf(pass);
     const uint8_t rot = pass.rotation;
@@ -3559,8 +3548,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
     // (tu6_emit_blit_scissor with align), single-sampled
     const uint32_t bx1 = std::min(alignUp(plan.area[2] + 1, chip().gmemAlignW), alignUp(W, chip().gmemAlignW)) - 1;
     const uint32_t by1 = std::min(alignUp(plan.area[3] + 1, chip().gmemAlignH), alignUp(H, chip().gmemAlignH)) - 1;
-    if (fetchDbg() & 65536) regs(stream, REG_A6XX_RB_BLIT_SCISSOR_TL, {regXY(0, 0), regXY(alignUp(W, chip().gmemAlignW) - 1, alignUp(H, chip().gmemAlignH) - 1)});
-    else regs(stream, REG_A6XX_RB_BLIT_SCISSOR_TL, {regXY(plan.area[0] & ~(chip().gmemAlignW - 1), plan.area[1] & ~(chip().gmemAlignH - 1)), regXY(bx1, by1)});
+    regs(stream, REG_A6XX_RB_BLIT_SCISSOR_TL, {regXY(plan.area[0] & ~(chip().gmemAlignW - 1), plan.area[1] & ~(chip().gmemAlignH - 1)), regXY(bx1, by1)});
     reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, 0);
     reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
     // one attachment's load or store (event_blit_run): its memory as the destination, its bin where RB_MRT's BASE_GMEM
@@ -3753,14 +3741,14 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                 event(stream, BLIT);
             }
             if (pass.depth != nullptr) {
-                if (o.gmemLoad && !((clear >> 8) & 1) && pass.depthLoad == LoadAction::kLoad && !(fetchDbg() & 16384)) blitDepth(BLIT_EVENT_LOAD);
+                if (o.gmemLoad && !((clear >> 8) & 1) && pass.depthLoad == LoadAction::kLoad) blitDepth(BLIT_EVENT_LOAD);
                 if ((clear >> 8) & 1) {
                     const a6xx_format dfmt = pass.depth->format() == PixelFormat::kDepth16Unorm ? FMT6_16_UNORM : FMT6_32_FLOAT;
                     const uint32_t dw = pass.depth->format() == PixelFormat::kDepth16Unorm
                                             ? uint32_t(std::lround(std::clamp(pass.clearDepth, 0.0, 1.0) * 65535.0))
                                             : fui(float(pass.clearDepth));
                     reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(dfmt, TILE6_3, WZYX));
-                    reg(stream, REG_A6XX_RB_BLIT_INFO, ((fetchDbg() & 64) ? rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf) : rbBlitInfo(BLIT_EVENT_CLEAR, true, 0xf, true)));
+                    reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(BLIT_EVENT_CLEAR, true, 0xf, true));
                     reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.depthBase);
                     reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
                     regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {dw, 0, 0, 0});
@@ -3768,37 +3756,14 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                 }
             }
             if (pass.stencil != nullptr) {
-                if (o.gmemLoad && !((clear >> 9) & 1) && pass.stencilLoad == LoadAction::kLoad && !(fetchDbg() & 32768)) blitStencil(BLIT_EVENT_LOAD);
+                if (o.gmemLoad && !((clear >> 9) & 1) && pass.stencilLoad == LoadAction::kLoad) blitStencil(BLIT_EVENT_LOAD);
                 if ((clear >> 9) & 1) {
                     reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(FMT6_8_UINT, TILE6_3, WZYX));
-                    reg(stream, REG_A6XX_RB_BLIT_INFO, ((fetchDbg() & 64) ? rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf) : rbBlitInfo(BLIT_EVENT_CLEAR, true, 0xf, true)));
+                    reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(BLIT_EVENT_CLEAR, true, 0xf, true));
                     reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.stencilBase);
                     reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
                     regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {pass.clearStencil & 0xffu, 0, 0, 0});
                     event(stream, BLIT);
-                }
-            }
-            // (redfin SYS-05, HM_FETCH_DBG) what a DontCare leaves undefined, set: 128 stencil 0, 256 depth to its clear value,
-            // 512 the colours to 0, 1024 stencil 0xff, 2048 the colours to 1.0
-            if (const uint32_t dbg = fetchDbg(); (dbg & (128 | 256 | 512 | 1024 | 2048)) != 0) {
-                auto fill = [&](a6xx_format fmt, uint32_t at, const uint32_t (&w)[4]) {
-                    reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(fmt, TILE6_LINEAR, WZYX));
-                    reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf));
-                    reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, at);
-                    reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
-                    regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {w[0], w[1], w[2], w[3]});
-                    event(stream, BLIT);
-                };
-                if ((dbg & (128 | 1024)) && pass.stencil != nullptr && !((clear >> 9) & 1) && pass.stencilLoad != LoadAction::kLoad)
-                    fill(FMT6_8_UINT, plan.stencilBase, {(dbg & 1024) ? 0xffu : 0u, 0, 0, 0});
-                if ((dbg & 256) && pass.depth != nullptr && !((clear >> 8) & 1) && pass.depthLoad != LoadAction::kLoad && plan.depthBpp == 4)
-                    fill(FMT6_32_FLOAT, plan.depthBase, {fui(float(pass.clearDepth)), 0, 0, 0});
-                for (uint32_t i = 0; (dbg & (512 | 2048)) && i < kMaxColorOutputs; i++) {
-                    if (plan.bpp[i] == 0 || ((load | clear) >> i & 1)) continue;
-                    const double v = (dbg & 2048) ? 1.0 : 0.0, rgba[4] = {v, v, v, v};
-                    uint32_t w[4];
-                    const FormatInfo& cf = attachmentOf(pass, i).texture->info();
-                    if (gmemClearWords(cf, rgba, w)) fill(colorFmt(cf), plan.base[i], {w[0], w[1], w[2], w[3]});
                 }
             }
             // A framebuffer fetch reads GMEM through the texture caches, which still hold what the last tile's fetches
