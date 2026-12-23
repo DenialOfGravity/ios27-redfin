@@ -227,3 +227,7 @@ Evidence: HM_REUSE=2: 15-17 of ~90 pages 'differ' on TcimA2Xhfn_Ialp raw, 0 in 1
 ### L56 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
 HM_FS_TEX_BURST gains nothing on shaders of 4 taps or fewer (downsample_4, downsample_blur_2: TP L1 misses already at the 4 a pixel the taps need) and 12-26 % on downsample_6, _8 and downsample_blur_4; QuartzCore's glass_background_* schedules barely change under it (a few instructions in 1000-3000), so CoreAnimation's glass and icon passes have no compile-side sampling gain left.
 Evidence: blurbench --taps 104,106,108,202,204 warm, equal sums; ir3sweep default vs all:32, 24C69 default.metallib
+
+### L57 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · inferred
+iconservicesagent dies on its 15 MB idle limit because of ordinary malloc memory: at the kill it held 42.5 MB internal, 2 MB iokit_mapped and nothing in graphics or tagged, right after a run of icon drawing, against 2.4 MB for an instance that has drawn nothing. The GPU pool (50 MB held then) is not charged to it. So trimming the pool cannot help; what must go when idle is heap memory gained while drawing, the in-process shader compiler being the main suspect.
+Evidence: r27-next-1 klog 156.096 EXITMEM iconservicesagent[348]; footprint -p 654 on r27-pwr22-3 = 2369 KB
