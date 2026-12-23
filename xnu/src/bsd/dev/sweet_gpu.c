@@ -3718,6 +3718,10 @@ sysctl_sweet_gpu_llcc_info SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_llcc_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gpu_llcc_info, "A", "SWEET GPU: 1317 LLCC state");
 
+extern int a6_wake_fast;                /* sweet_a6xx.c */
+SYSCTL_INT(_kern, OID_AUTO, sweet_gpu_wake_fast, CTLFLAG_RW | CTLFLAG_LOCKED, &a6_wake_fast, 0,
+    "SWEET GPU: a slumber wake skips the waits that only ever time out (GPU-32, default 1)");
+
 static int
 sysctl_sweet_gpu_slumber SYSCTL_HANDLER_ARGS
 {

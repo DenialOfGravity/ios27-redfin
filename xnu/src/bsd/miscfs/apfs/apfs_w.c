@@ -468,9 +468,83 @@ bit_set(uint8_t *bm, uint64_t i, bool on)
 	}
 }
 
+/*
+ * (GPU-32) Free runs by 64-bit words, and per chunk an upper bound of its longest one (w->run_max). On a nearly full,
+ * fragmented volume every write asked every chunk, bit by bit, for a run none had, once per halving of its length
+ * (apfs_fsw.c), under the file system's lock: a whole little core, all the time, and every other writer waiting.
+ */
+
+/* The first bit from I on, before TO, that is VAL; TO if none. (BM is whole 64-bit words.) */
+static uint64_t
+bm_next(const uint8_t *bm, uint64_t i, uint64_t to, bool val)
+{
+	while (i < to) {
+		uint64_t word;
+
+		memcpy(&word, bm + (i >> 6) * 8, 8);
+		if (!val) {
+			word = ~word;
+		}
+		word >>= i & 63;
+		if (word != 0) {
+			i += (uint64_t)__builtin_ctzll(word);
+			return i < to ? i : to;
+		}
+		i = (i | 63) + 1;
+	}
+	return to;
+}
+
+/* The longest run of clear bits in chunk bitmap BM of BLOCKS bits */
+static uint64_t
+bm_longest_run(const uint8_t *bm, uint64_t blocks)
+{
+	uint64_t best = 0, i = 0;
+
+	while ((i = bm_next(bm, i, blocks, false)) < blocks) {
+		uint64_t e = bm_next(bm, i, blocks, true);
+
+		if (e - i > best) {
+			best = e - i;
+		}
+		i = e;
+	}
+	return best;
+}
+
+/* Blocks ADDR..+COUNT are free now (ALL: or some of them are): the bounds of their chunks follow */
+static void
+run_max_freed(struct apfs_w *w, uint64_t addr, uint64_t count, bool all)
+{
+	uint32_t bpc = SM(w)->sm_blocks_per_chunk;
+
+	for (uint64_t a = addr, end = addr + count; a < end;) {
+		uint64_t chunk = a / bpc, s = a % bpc, e = MIN(end - chunk * bpc, bpc);
+
+		if (chunk >= w->chunk_count) {
+			return;
+		}
+		if (!all || w->chunk_bm[chunk] == NULL) {
+			w->run_max[chunk] = 0;
+		} else if (w->run_max[chunk] != 0) {
+			const uint8_t *bm = w->chunk_bm[chunk]->data;
+			uint64_t run;
+
+			while (s > 0 && !bit_get(bm, s - 1)) {
+				s--;
+			}
+			run = bm_next(bm, e, bpc, true) - s;
+			if (run + 1 > w->run_max[chunk]) {
+				w->run_max[chunk] = (uint32_t)run + 1;
+			}
+		}
+		a = (chunk + 1) * bpc;
+	}
+}
+
 /* Blocks ADDR..+COUNT marked used (ON) or free in the main device's bitmaps, the counts kept */
 static int
-mark_main(struct apfs_w *w, uint64_t addr, uint64_t count, bool on, uint64_t *done_out)
+mark_main_bits(struct apfs_w *w, uint64_t addr, uint64_t count, bool on, uint64_t *done_out)
 {
 	uint32_t bpc = SM(w)->sm_blocks_per_chunk;
 	uint64_t done = 0;
@@ -512,6 +586,17 @@ mark_main(struct apfs_w *w, uint64_t addr, uint64_t count, bool on, uint64_t *do
 		*done_out = done;
 	}
 	return 0;
+}
+
+static int
+mark_main(struct apfs_w *w, uint64_t addr, uint64_t count, bool on, uint64_t *done_out)
+{
+	int err = mark_main_bits(w, addr, count, on, done_out);
+
+	if (!on) {      /* (blocks taken only make runs shorter: the bounds stay true) */
+		run_max_freed(w, addr, count, err == 0);
+	}
+	return err;
 }
 
 /* ---- the internal pool ---- */
@@ -769,7 +854,8 @@ apfs_w_open(struct apfs_w *w, const struct apfs_dev *dev)
 		w->chunk_count = d->sm_chunk_count;
 		w->cib = apfs_alloc(w->cib_count * sizeof(*w->cib));
 		w->chunk_bm = apfs_alloc(w->chunk_count * sizeof(*w->chunk_bm));
-		if (w->cib == NULL || w->chunk_bm == NULL) {
+		w->run_max = apfs_alloc(w->chunk_count * sizeof(*w->run_max));
+		if (w->cib == NULL || w->chunk_bm == NULL || w->run_max == NULL) {
 			err = ENOMEM;
 			goto out;
 		}
@@ -821,6 +907,9 @@ apfs_w_close(struct apfs_w *w)
 		}
 		apfs_free(w->chunk_bm, w->chunk_count * sizeof(*w->chunk_bm));
 	}
+	if (w->run_max != NULL) {
+		apfs_free(w->run_max, w->chunk_count * sizeof(*w->run_max));
+	}
 	if (w->cib != NULL) {
 		for (uint32_t c = 0; c < w->cib_count; c++) {
 			if (w->cib[c].data != NULL) {
@@ -855,35 +944,18 @@ apfs_w_close(struct apfs_w *w)
 static int64_t
 bm_find_run(const uint8_t *bm, uint64_t blocks, uint64_t from, uint64_t to, uint64_t count)
 {
-	uint64_t run = 0, i = from;
+	uint64_t i = from;
 
 	if (to > blocks) {
 		to = blocks;
 	}
-	while (i < to) {
-		if ((i & 63) == 0 && i + 64 <= to) {
-			uint64_t word;
+	while ((i = bm_next(bm, i, to, false)) < to) {
+		uint64_t end = MIN(to, i + count), e = bm_next(bm, i, end, true);
 
-			memcpy(&word, bm + i / 8, 8);
-			if (word == ~0ULL) {
-				run = 0;
-				i += 64;
-				continue;
-			}
-			if (word == 0) {
-				if (run + 64 >= count) {
-					return (int64_t)(i + (count - run) - count);
-				}
-				run += 64;
-				i += 64;
-				continue;
-			}
+		if (e - i == count) {
+			return (int64_t)i;
 		}
-		run = (bm[i / 8] >> (i % 8)) & 1 ? 0 : run + 1;
-		i++;
-		if (run == count) {
-			return (int64_t)(i - count);
-		}
+		i = e;
 	}
 	return -1;
 }
@@ -908,13 +980,14 @@ apfs_w_alloc_run(struct apfs_w *w, uint64_t count, uint64_t *addr)
 		uint64_t from = k == 0 ? start_off : 0, to = k == w->chunk_count ? start_off + count : ~0ULL;
 		int64_t at;
 
-		if (ci == NULL || ci->ci_free_count < count) {
+		if (ci == NULL || ci->ci_free_count < count || (w->run_max[c] != 0 && w->run_max[c] - 1 < count)) {
 			continue;
 		}
 		if ((err = chunk_bitmap(w, c, &bm)) != 0) {
 			return err;
 		}
 		if ((at = bm_find_run(bm->data, ci->ci_block_count, from, to, count)) < 0) {
+			w->run_max[c] = (uint32_t)bm_longest_run(bm->data, ci->ci_block_count) + 1;
 			continue;
 		}
 		*addr = (uint64_t)ci->ci_addr + (uint64_t)at;

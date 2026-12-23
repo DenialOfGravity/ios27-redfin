@@ -200,7 +200,7 @@ struct ipc_port {
 	uint32_t                        ip_made_pid;    /* for debugging */
 #endif  /* MACH_ASSERT */
 };
-#if DEVELOPMENT || DEBUG
+#if MACH_ASSERT /* GPU-32: SWEET is DEVELOPMENT without mach_assert */
 xnu_static_assert_struct_size(struct ipc_port, 160);
 #else /* DEVELOPMENT || DEBUG */
 xnu_static_assert_struct_size(struct ipc_port, 144);

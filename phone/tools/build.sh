@@ -15,6 +15,7 @@
 #   oslogshow FROM_EPOCH TO_EPOCH [-l] [PROC...]: the persisted unified log (log show)
 #   sctl     NAME [INT|0xHEX|STRING]: read/write a sysctl     mgask    KEY...: MobileGestalt answers
 #   autolock get|never|SECONDS: Settings > Auto-Lock          membw/memwarn  memory bandwidth / pressure probes
+#   memlat   cache/memory latency ladder, syscall (-s), instruction (-a) costs (GPU-32)
 #   pmem/pmemsnap  physical memory reads (/dev/pmem)          surfinuse  IOSurface use counts
 #   imgdump  shared-cache code / dlsym lookups                a2s      shared-cache address -> image+symbol (pstack)
 #   uiprobe  onscreen AX targets (pa ui)                      xtrafetch  GNSS XTRA download
@@ -47,7 +48,7 @@ build() {	# NAME SOURCE [FLAGS...]
 	sign "$name"
 }
 build mgask mgask.c -framework CoreFoundation
-for c in membw memwarn pimg pmem pmemsnap pstack pvm psx sctl sweetstate sweettrace tprobe tsample a2s; do build $c $c.c; done
+for c in membw memlat memwarn pimg pmem pmemsnap pstack pvm psx sctl sweetstate sweettrace tprobe tsample a2s; do build $c $c.c; done
 for m in autolock nettest openapp oslog oslogshow prefs xtrafetch; do build $m $m.m -fobjc-arc -framework Foundation; done
 build lsreg lsreg.m -fobjc-arc -framework Foundation -framework MobileCoreServices
 build netsvc netsvc.m -fobjc-arc -framework Foundation -framework SystemConfiguration
