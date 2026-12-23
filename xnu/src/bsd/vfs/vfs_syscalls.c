@@ -5395,6 +5395,12 @@ open_dprotected_np(__unused proc_t p, struct open_dprotected_np_args *uap, int32
 	           uap->class, uap->dpflags, AT_FDCWD, AUTH_OPEN_NOAUTHFD, UIO_USERSPACE, retval);
 }
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+/* SYS-05: boot-arg sweetdsc (bsd/dev/sweet_dsc.c) */
+extern bool sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen);
+extern void sweet_dsc_result(const char *path, int error);
+#endif
+
 static int
 openat_internal(vfs_context_t ctx, user_addr_t path, int flags, int mode,
     int fd, enum uio_seg segflg, int *retval, uint64_t *objidp, fsid_t *fsidp)
@@ -5429,6 +5435,20 @@ openat_internal(vfs_context_t ctx, user_addr_t path, int flags, int mode,
 		VATTR_SET(vap, va_fsid64, *fsidp);
 	}
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	char alt[160];
+	if (segflg == UIO_USERSPACE && !objidp && sweet_dsc_redirect(path, flags, alt, sizeof(alt))) {
+		NDINIT(ndp, LOOKUP, OP_OPEN, FOLLOW | AUDITVNPATH1,
+		    UIO_SYSSPACE, CAST_USER_ADDR_T(alt), ctx);
+		error = open1at(ctx, ndp, flags, vap, NULL, NULL, retval, AT_FDCWD, AUTH_OPEN_NOAUTHFD);
+		sweet_dsc_result(alt, error);
+		if (error == 0) {
+			goto out;
+		}
+		VATTR_INIT(vap);
+		VATTR_SET(vap, va_mode, cmode & ACCESSPERMS);
+	}
+#endif
 	NDINIT(ndp, LOOKUP, OP_OPEN, FOLLOW | AUDITVNPATH1,
 	    segflg, path, ctx);
 

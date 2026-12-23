@@ -2,6 +2,7 @@
 """gen-launchd-plist.py: the Pixel 5 iOS 27.3 (24C69) /System/Library/xpc/launchd.plist, from the stock one.
 
     gen-launchd-plist.py STOCK_PLIST OUT [--expect SHA256]
+    gen-launchd-plist.py --add-mesa DEPLOYED_PLIST MESA_JOB OUT
 
 STOCK_PLIST is the IPSW's untouched /System/Library/xpc/launchd.plist (24C69 system volume, kept outside git,
 e.g. apfs-fuse ~/redfin27-work/sys-os.dmg ~/redfin27-work/mnt-sys -> mnt-sys/root/System/Library/xpc/launchd.plist).
@@ -23,6 +24,9 @@ Edits, in the order they were made on the phone:
   5. PWR-02 idle heat: com.apple.lskdd (SEP-backed FairPlay LSKD, 36,868 pacstrip PAC insns -> SIGSEGV rc=139
      every 1.06 s with ThrottleInterval=0, 24k+ spawns/7.75 h) and com.apple.powerlogHelperd (SQLite ENOENT
      without dropped PerfPowerServices) dropped.
+
+--add-mesa (SYS-05, only for boot-arg sweetdsc=1, /var/local/dsc-alt/launchd.plist): the deployed plist plus the job
+com.apple.biometrickitd.mesa of a Touch ID device's 24C69 (iPhone19,4 or iPhone14,6), _LimitLoadToDeviceTree stripped.
 """
 import hashlib
 import plistlib
@@ -43,6 +47,7 @@ PWR02_DROP_LABELS = {
 }
 USR04_DROP_KEYS = {'/System/Library/LaunchDaemons/com.apple.CommCenter-noncellular.plist'}
 DROPBEAR_KEY = '/System/Library/LaunchDaemons/com.sweet.dropbear.plist'
+MESA_KEY = '/System/Library/LaunchDaemons/com.apple.biometrickitd.mesa.plist'
 DROPBEAR_JOB = {
     'Label': 'com.sweet.dropbear',
     # '-F' twice is what the deployed job has (harmless: foreground); kept so the sha matches
@@ -114,8 +119,25 @@ def generate(d):
     return counts
 
 
+def add_mesa(deployed, mesa, out):
+    with open(deployed, 'rb') as f:
+        d = plistlib.load(f)
+    with open(mesa, 'rb') as f:
+        job = plistlib.load(f)
+    job.pop('_LimitLoadToDeviceTree', None)
+    if job.get('Label') != 'com.apple.biometrickitd.mesa':
+        sys.exit(f'gen-launchd-plist: {mesa} is not the com.apple.biometrickitd.mesa job')
+    d['LaunchDaemons'][MESA_KEY] = job
+    data = plistlib.dumps(d, fmt=plistlib.FMT_BINARY)
+    with open(out, 'wb') as f:
+        f.write(data)
+    print(f'launchd.plist: + {MESA_KEY} -> {out} sha256 {hashlib.sha256(data).hexdigest()}')
+
+
 def main():
     a = sys.argv[1:]
+    if len(a) == 4 and a[0] == '--add-mesa':
+        return add_mesa(*a[1:])
     expect = None
     if '--expect' in a:
         i = a.index('--expect')

@@ -151,12 +151,13 @@ def product_camera_node(ph, flash):
 # IOServiceNameMatching("biosensor,mesa"). No interrupts, no function-* GPIO/power references and no reg:
 # nothing on this phone drives it; the kernel persona (SweetMesa, kern.sweet_mesa) is a separate object.
 # Timings copied from D20AP as found (no reader on our side; kept so property lookups see real values).
-def mesa_node(ph):
+def mesa_node(ph, mesa_type=2):
     return node('mesa', [
         ph(),
         ('compatible', cstr('biosensor,mesa')),
         ('device_type', cstr('mesa')),
-        ('mesaType', u32(1)),
+        ('mesaType', u32(mesa_type)),
+        ('sensor-id', cstr('X3' if mesa_type == 2 else 'R3')),
         ('dispatch-hid-events', u32(0)),
         ('spi-frequency', u32(0x7a1200)),
         ('time-between-scans', u32(0x20000)),

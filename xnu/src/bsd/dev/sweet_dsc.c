@@ -1,0 +1,81 @@
+/*
+ * SYS-05: boot with another dyld shared cache, without touching the deployed one.
+ *
+ * The D421AP cache has only libBKDM2 (Face ID). libBKDM1 (Touch ID) is in the iPhone14,6 cache of the same build
+ * (24C69), also plain arm64e. With the boot-arg sweetdsc=1, read-only opens of the cache directory (what dyld maps
+ * the shared region from) go to SWEET_DSC_ALT "dyld", and pid 1's open of launchd.plist to SWEET_DSC_ALT
+ * "launchd.plist" (the com.apple.biometrickitd.mesa job). Without the boot-arg nothing changes, so every other
+ * image, the flashed fallback included, keeps the stock cache and plist. If the alternative cannot be opened the
+ * caller (openat_internal, bsd/vfs/vfs_syscalls.c) opens the original path.
+ *
+ * kern.sweet_dsc: "enabled redirected-opens failed-redirects".
+ */
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/fcntl.h>
+#include <sys/proc.h>
+#include <sys/sysctl.h>
+#include <kern/startup.h>
+#include <libkern/libkern.h>
+#include <os/atomic_private.h>
+
+#define SWEET_DSC_ALT   "/private/var/local/dsc-alt/"
+
+bool sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen);
+void sweet_dsc_result(const char *path, int error);
+
+TUNABLE(int, sweet_dsc_on, "sweetdsc", 0);
+static uint32_t sweet_dsc_hits, sweet_dsc_fails;
+
+static const char *const sweet_dsc_dirs[] = {
+	"/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
+	"/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
+	"/System/Library/Caches/com.apple.dyld",
+};
+
+/* true: out holds the path to open instead of the user's path */
+bool
+sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen)
+{
+	char in[128];
+	size_t got = 0;
+
+	if (__probable(sweet_dsc_on != 1) || (flags & (O_ACCMODE | O_CREAT | O_TRUNC)) != O_RDONLY) {
+		return false;
+	}
+	if (copyinstr(path, in, sizeof(in), &got) != 0) {
+		return false;   /* longer than any path of ours, or a fault the real open reports */
+	}
+	if (proc_selfpid() == 1 && strcmp(in, "/System/Library/xpc/launchd.plist") == 0) {
+		return strlcpy(out, SWEET_DSC_ALT "launchd.plist", outlen) < outlen;
+	}
+	for (size_t i = 0; i < sizeof(sweet_dsc_dirs) / sizeof(sweet_dsc_dirs[0]); i++) {
+		size_t n = strlen(sweet_dsc_dirs[i]);
+		if (strncmp(in, sweet_dsc_dirs[i], n) == 0 && (in[n] == '/' || in[n] == '\0')) {
+			return snprintf(out, outlen, SWEET_DSC_ALT "dyld%s", in + n) < (int)outlen;
+		}
+	}
+	return false;
+}
+
+void
+sweet_dsc_result(const char *path, int error)
+{
+	uint32_t n = os_atomic_inc(error ? &sweet_dsc_fails : &sweet_dsc_hits, relaxed);
+	if (n <= 8) {
+		printf("SWEET DSC: pid %d: %s -> %d%s\n", proc_selfpid(), path, error,
+		    error ? " (stock path instead)" : "");
+	}
+}
+
+static int
+sysctl_sweet_dsc SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char buf[64];
+	snprintf(buf, sizeof(buf), "%d %u %u", sweet_dsc_on, os_atomic_load(&sweet_dsc_hits, relaxed),
+	    os_atomic_load(&sweet_dsc_fails, relaxed));
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_dsc, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_sweet_dsc, "A", "SYS-05: alternative dyld shared cache (boot-arg sweetdsc): on, redirected opens, failures");
