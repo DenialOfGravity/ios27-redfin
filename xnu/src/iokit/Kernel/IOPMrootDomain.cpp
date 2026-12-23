@@ -244,6 +244,9 @@ void sweet_wake_stage(int stage);
 int sweet_power_external(void);
 int sweet_power_external_refresh(void);
 extern volatile int sweet_sleep_on_ac;
+extern volatile uint64_t sweet_sleep_on_ac_end;
+uint64_t ml_get_hwclock(void);
+void sweet_pm_ac_eval(void);
 #endif
 IOReturn OSKextSystemSleepOrWake( UInt32 );
 }
@@ -3236,7 +3239,8 @@ IOPMrootDomain::powerChangeDone( unsigned long previousPowerState )
 		if (sweet_keys_consume_rd_wake()) {
 			reportUserInput();
 		}
-		sweet_power_external_refresh(); /* PWR-20: its poll stood still; a change since comes back as a notification */
+		sweet_power_external_refresh(); /* PWR-20: its poll stood still while we slept */
+		sweet_pm_ac_eval();
 #endif
 
 		clock_get_uptime(&gIOLastWakeAbsTime);
@@ -13603,14 +13607,21 @@ sweet_pm_notify_display_changed(bool off)
  * PWR-20: no AP system sleep while a cable supplies power. The kernel driver assertion any driver would take:
  * its idle bit cancels a sleep under way and keeps the idle timer from starting one, its CPU bit also stops the
  * dark-wake and demand paths. Low battery and thermal emergencies still win, as for every assertion.
- * kern.sweet_sleep_on_ac=1 drops it, so sleep can be tested on the cable.
+ * kern.sweet_sleep_on_ac=N drops it for N seconds, so sleep can be tested on the cable; 1 drops it until reset.
  */
 static LCK_GRP_DECLARE(sweet_ac_grp, "sweet_ac_awake");
 static LCK_MTX_DECLARE(sweet_ac_mtx, &sweet_ac_grp);
 static IOPMDriverAssertionID sweet_ac_assertion;
 static bool sweet_ac_held;
 
-extern "C" void sweet_pm_ac_eval(void);
+static thread_call_t sweet_ac_timer;
+
+static void
+sweet_pm_ac_timer(__unused thread_call_param_t a, __unused thread_call_param_t b)
+{
+	sweet_pm_ac_eval();
+}
+
 extern "C" void
 sweet_pm_ac_eval(void)
 {
@@ -13619,6 +13630,17 @@ sweet_pm_ac_eval(void)
 		return;
 	}
 	lck_mtx_lock(&sweet_ac_mtx);
+	uint64_t now = ml_get_hwclock(), end = sweet_sleep_on_ac_end;
+	if (end != 0 && now >= end) {
+		sweet_sleep_on_ac_end = 0;
+		sweet_sleep_on_ac = 0;
+	} else if (end != 0) {
+		if (sweet_ac_timer == NULL) {
+			sweet_ac_timer = thread_call_allocate_with_options(sweet_pm_ac_timer, NULL,
+			    THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
+		}
+		thread_call_enter_delayed(sweet_ac_timer, mach_absolute_time() + (end - now));
+	}
 	int ext = sweet_power_external();
 	bool want = ext != 0 && !sweet_sleep_on_ac;
 	const IOPMDriverAssertionType bits = kIOPMDriverAssertionCPUBit | kIOPMDriverAssertionPreventSystemIdleSleepBit;
@@ -13629,8 +13651,12 @@ sweet_pm_ac_eval(void)
 	    want ? kIOPMDriverAssertionLevelOn : kIOPMDriverAssertionLevelOff) == kIOReturnSuccess) {
 		sweet_ac_held = want;
 	}
-	IOLog("SWEET SYSSLEEP: external power %d, sleep_on_ac %d: system sleep %s\n", ext, sweet_sleep_on_ac,
-	    sweet_ac_held ? "held off" : "allowed");
+	static int logged = -1;
+	if (logged != sweet_ac_held) {
+		logged = sweet_ac_held;
+		IOLog("SWEET SYSSLEEP: external power %d, sleep_on_ac %d: system sleep %s\n", ext, sweet_sleep_on_ac,
+		    sweet_ac_held ? "held off" : "allowed");
+	}
 	lck_mtx_unlock(&sweet_ac_mtx);
 }
 

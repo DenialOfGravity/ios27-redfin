@@ -320,14 +320,18 @@ keys_test_run(int req)
 		printf("SWEET KEYS: test: no RTC\n");
 		return;
 	}
-	for (int i = 0; i < 1100; ++i) {                        /* the next second tick, to know when the alarm is due */
+	uint64_t tick = ml_get_hwclock(), last = tick, close = 0;
+	nanoseconds_to_absolutetime(5 * NSEC_PER_MSEC, &close);
+	for (int i = 0; i < 2500; ++i) {        /* a second tick seen within 5 ms (no sleep in between): when the alarm is due */
 		(void)keys_read(rtc, 0x6048, &b[0]);
-		if (b[0] != first) {
+		tick = ml_get_hwclock();
+		if (b[0] != first && tick - last < close) {
 			break;
 		}
+		first = b[0];
+		last = tick;
 		delay_for_interval(1, NSEC_PER_MSEC);
 	}
-	uint64_t tick = ml_get_hwclock();
 	(void)keys_read(rtc, 0x6049, &b[1]);
 	(void)keys_read(rtc, 0x604a, &b[2]);
 	(void)keys_read(rtc, 0x604b, &b[3]);
@@ -341,7 +345,7 @@ keys_test_run(int req)
 	keys_src[KSRC_RTC].live = ok;
 	ok = ok && keys_irq_wr(KSRC_RTC, 0x46, keys_irq_rd(KSRC_RTC, 0x46) | 0x80u);
 	uint64_t t = 0;
-	nanoseconds_to_absolutetime((uint64_t)req * NSEC_PER_SEC, &t);
+	nanoseconds_to_absolutetime(((uint64_t)req + 1) * NSEC_PER_SEC, &t);    /* it fires as that second ends */
 	keys_test_due_hw = tick + t;
 	printf("SWEET KEYS: test rtc: alarm at %u, in %d s: %s\n", at, req, ok ? "armed" : "FAILED");
 }

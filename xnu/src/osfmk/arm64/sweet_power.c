@@ -107,6 +107,7 @@ extern bool sweet_wdt_pet_nosleep(void);
 extern void sweet_pm_notify_syssleep_changed(void);
 extern uint32_t sweet_vtimer_intid;
 extern int sweet_tb24;
+extern volatile uint64_t sweet_sleep_on_ac_end;         /* PWR-20: sweet_cpufreq.c */
 
 /* Saved callee-saved registers + SP + TPIDR_EL1 for PSCI resume in sweet_power_asm.s */
 uint64_t sweet_syssleep_ctx[16] __attribute__((aligned(64)));
@@ -159,7 +160,7 @@ enum { SWEET_STAGE_ROOT, SWEET_STAGE_KEY, SWEET_STAGE_DISP, SWEET_STAGE_PANEL, S
 static struct sweet_slog {
 	uint64_t start, wake, due;
 	int64_t  timer_us;
-	uint32_t slept_ms, reason, intid;
+	uint32_t slept_ms, reason, intid, aoss, wfi;
 	uint64_t stage[SWEET_STAGE_COUNT];
 } sweet_slog[SWEET_SLOG_N];
 static volatile uint32_t sweet_slog_next;       /* sleeps logged; the newest is [next - 1] */
@@ -719,8 +720,8 @@ sweet_syssleep_log(char *buf, size_t len)
 			us[k] = e->stage[k] ? sweet_hw_us(e->wake, e->stage[k]) : -1;
 		}
 		at += (size_t)scnprintf(buf + at, len - at,
-		    "#%u %llds ago slept %u ms %s/%u timer_left %lld us | after wake us: root %lld key %lld disp %lld panel %lld",
-		    i + 1, sweet_hw_us(e->wake, now) / 1000000, e->slept_ms, sweet_wake_name(e->reason), e->intid,
+		    "#%u %llds ago slept %u ms (aoss %u wfi %u) %s/%u timer_left %lld us | after wake us: root %lld key %lld disp %lld panel %lld",
+		    i + 1, sweet_hw_us(e->wake, now) / 1000000, e->slept_ms, e->aoss, e->wfi, sweet_wake_name(e->reason), e->intid,
 		    e->timer_us, us[0], us[1], us[2], us[3]);
 		if (e->due && at + 1 < len) {
 			at += (size_t)scnprintf(buf + at, len - at, " | alarm->wake %lld us", sweet_hw_us(e->due, e->wake));
@@ -871,6 +872,8 @@ sweet_boot_cpu_sleep(void)
 	uint64_t wdt_pet_interval = 0;
 	nanoseconds_to_absolutetime(4ULL * NSEC_PER_SEC, &wdt_pet_interval);
 	int64_t timer_left_us = 0;
+	uint64_t aoss0 = syssleep_psci_aoss, wfi0 = syssleep_wfi_iters;
+	uint64_t test_end_hw = sweet_sleep_on_ac_end;   /* PWR-20: a timed sleep-on-cable test ends in sleep, too */
 
 	/* Stop per-CPU idle broadcast timer and clear stale idle deadlines. */
 	if (sweet_bc) {
@@ -956,6 +959,11 @@ sweet_boot_cpu_sleep(void)
 			break;
 		}
 
+		if (test_end_hw != 0 && now_hw >= test_end_hw) {
+			wake_reason = SWEET_WAKE_ALARM;
+			break;
+		}
+
 		/* Peek if a wake SPI is already pending (without acking it!). */
 		uint32_t pre_hppir = (uint32_t)(__builtin_arm_rsr64("ICC_HPPIR1_EL1") & 0xFFFFFFULL);
 		uint32_t pre_cls = sweet_syssleep_pmic_wake(pre_hppir, wake_mask);
@@ -980,6 +988,9 @@ sweet_boot_cpu_sleep(void)
 			if (delta_ticks == 0 || rem < delta_ticks) {
 				delta_ticks = rem;
 			}
+		}
+		if (test_end_hw > now_hw && (delta_ticks == 0 || test_end_hw - now_hw < delta_ticks)) {
+			delta_ticks = test_end_hw - now_hw;
 		}
 		if (wdt_armed && (delta_ticks == 0 || delta_ticks > wdt_pet_interval)) {
 			delta_ticks = wdt_pet_interval;
@@ -1131,6 +1142,7 @@ sweet_boot_cpu_sleep(void)
 	*e = (struct sweet_slog){
 		.start = sleep_start_hw, .wake = sleep_start_hw + slept_hw, .timer_us = timer_left_us,
 		.slept_ms = (uint32_t)slept_ms, .reason = wake_reason, .intid = wake_intid,
+		.aoss = (uint32_t)(syssleep_psci_aoss - aoss0), .wfi = (uint32_t)(syssleep_wfi_iters - wfi0),
 	};
 	if (wake_reason == SWEET_WAKE_PWRKEY && sweet_keys_test_due() > sleep_start_hw) {
 		e->due = sweet_keys_test_due();
