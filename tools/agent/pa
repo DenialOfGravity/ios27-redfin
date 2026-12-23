@@ -323,14 +323,19 @@ pa_snap() {
 	h=$(pick_host)
 	names=$(grep -vE '^\s*(#|$)' "$T/pa-snap.sysctls" 2>/dev/null | tr '\n' ' ')
 	now=$(curl -s -m 3 localhost:8765/api/now 2>/dev/null)
-	local fb; fb=$(HMFB_HOST=$h hmfb_run status 2>/dev/null | hmfb_render short 2>/dev/null)
-	ph=$(ssh_to "$h" "/var/local/bin/dash -s" <<EOF 2>&1
+	local fb fbs; fbs=$(hmfb_phone)	# both reads in one ssh session: the Metal fallback status after the @@hmfb line
+	# 30 s: ssh can stall while the phone cycles through maintenance sleep, and this holds the shared lock reboots wait for
+	ph=$(PA_SSH_TIMEOUT=${PA_SSH_TIMEOUT:-30} ssh_to "$h" "/var/local/bin/dash -s" <<EOF 2>&1
 for n in kern.uuid kern.osrelease kern.boottime $names; do o=\$(/var/local/bin/sctl \$n 2>/dev/null) && echo "\$o" || echo "\$n: (none)"; done
 [ -f /var/local/hmetal/env ] && echo "hmetal_env: \$($PTF sha256sum /var/local/hmetal/env | $PT cut -c1-8)"
 [ -f /var/local/sweetctl/boot.conf ] && echo "boot.conf: \$($PTF tr '\n' ' ' < /var/local/sweetctl/boot.conf)"
 echo "disk: \$($PT df -h /private/var | $PT tail -1)"
+echo @@hmfb
+set -- status; TAILN=6
+$fbs
 EOF
 )
+	fb=; case $ph in *@@hmfb*) fb=$(hmfb_render short <<<"${ph#*@@hmfb$'\n'}" 2>/dev/null); ph=${ph%%@@hmfb*};; esac
 	local u bt st
 	u=$(sed -n 's/^kern\.uuid: *\([0-9A-Fa-f-]\{36\}\).*/\1/p' <<<"$ph" | head -1)
 	bt=$(sed -n 's/^kern\.boottime: *\([0-9a-fA-F]\{16,\}\).*/\1/p' <<<"$ph" | head -1)
@@ -351,7 +356,18 @@ except Exception:
     _maj = 0
 os_label = f"iOS 27 (Darwin {osrel})" if _maj >= 25 else (f"WRONG OS: iOS 16 (Darwin {osrel})" if _maj > 0 else "unknown")
 out = {'boot': os.environ.get('ST', ''), 'os': os_label, 'host': host, 'phone': kv, 'metal': [l for l in os.environ.get('FB', '').splitlines() if l.strip()] or ['metal: unknown (no answer)']}
-if now:
+mon_why = ''     # the collector answers but has no session with the phone's daemon: say why, not a row of None
+if not now:
+    mon_why = 'sweetmon collector not answering: pa27 mon-start'
+elif not (now.get('link') or {}).get('authed'):
+    msg = (now.get('link') or {}).get('msg') or 'not connected'
+    mon_why = f'no live monitor data: {msg}'
+    if msg.startswith('auth refused'):
+        mon_why += " (the phone's key is not agent/sweetmon.key: pa27 mon install)"
+elif now.get('msg') or (now.get('age_s') or 0) > 15:   # 1 sample/s when alive; after a reboot these are the last boot's
+    mon_why = f"no live monitor data: {now.get('msg') or 'last sample %.0f s old (phone rebooting or asleep?)' % now['age_s']}"
+if mon_why: out['monitor_error'] = mon_why
+if now and not mon_why:
     link = now.get('link') or {}; mem = now.get('mem') or {}; cpu = now.get('cpu') or {}
     procs = now.get('procs') or {}
     out['monitor'] = {'stale': now.get('stale'), 'link': f"{link.get('via')} rtt {link.get('rtt_ms')} ms",
@@ -374,6 +390,13 @@ except Exception:
 try:
     tmp = json.load(open(os.path.join(os.environ['PF'], 'state', 'temp-overrides.json')))
     st['temp_overrides'] = ', '.join(tmp) or 'none'
+    if os.environ.get('SHORT') and len(tmp) > 4:
+        who = {}
+        for v in tmp.values():
+            w = (v.get('actor') or v.get('by') or v.get('owner')) if isinstance(v, dict) else None
+            who[w or 'unknown'] = who.get(w or 'unknown', 0) + 1
+        st['temp_overrides'] = f"{len(tmp)} on the phone ({', '.join(f'{k}: {n}' for k, n in who.items())}): " \
+                               f"{', '.join(list(tmp)[:2])}, ... (pa27 state diff)"
 except Exception:
     st['temp_overrides'] = 'none'
 out['state'] = st
@@ -387,7 +410,7 @@ elif os.environ.get('SHORT'):
     if m:
         print(f"  uptime {m.get('uptime_s')} s, link {m.get('link')}, temp max {m.get('temp_max')}, thermal {m.get('thermal')}, cpu {m.get('cpu_avg')}")
         print(f"  crashes: {m.get('crashes')}; hot: {m.get('hot')}")
-    else: print("  (sweetmon collector not answering: pa27 mon-start)")
+    else: print(f"  ({mon_why})")
     for k, v in st.items(): print(f"  {k}: {v}")
     print("  (full: pa27 snap)")
 else:
@@ -398,7 +421,7 @@ else:
     if not kv: print("  (no ssh answer)\n  " + ph[:300])
     for k, v in (out.get('monitor') or {}).items():
         if v not in (None, [], ''): print(f"  {k}: {v if not isinstance(v, list) else ', '.join(map(str, v))}")
-    if not now: print("  (sweetmon collector not answering: pa27 mon-start)")
+    if mon_why: print(f"  ({mon_why})")
     for k, v in st.items(): print(f"  {k}: {v}")
 EOF
 }
