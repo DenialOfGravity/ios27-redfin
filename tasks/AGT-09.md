@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/AGT-09` (worktree `~/wt27/AGT-09`) |
 | Priority | - |
@@ -35,4 +35,4 @@ Fix 1, 2 and 4; deprecate 3 but keep it working, because remote MCP clients may 
 shows live values from the phone.
 
 ## Result log
-
+- 2026-12-23 05:22 AGT-09/claude [r27-sys05-13 (7B239F18)]: merged: task/AGT-09 (ace6b1d). Read tooling L13 L20, usb L1 L4. verified (host): 6 test files pass, real workspace hashes unchanged; verified (live): pa27 snap --short shows monitor data on r27-sys05-13. MCP e2e test not run. ctx27 patches/patch/notes/fetch deprecated, still working. No iOS userland changes; pa27 mon install rewrote /var/local/sweetmon.key.
