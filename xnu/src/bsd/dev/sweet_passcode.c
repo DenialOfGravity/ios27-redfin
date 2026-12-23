@@ -578,10 +578,10 @@ sweet_pc_aks_state(uint32_t *ss, uint32_t *sls, uint32_t *sfa, uint32_t *sb)
 }
 
 /*
- * Passcode generation for aks_get_configuration ("cpg"). ManagedConfiguration files the keypad type of a passcode
- * (4/6 digits, digits, full keyboard) under this number and shows the full keyboard when it finds none, so it must
- * change with every new passcode and be the same after a reboot. The salt does both: 31 bits of its hash, never 0.
- * 0 = no passcode.
+ * Passcode generation for aks_get_configuration ("cpg"): 31 bits of the salt's hash, so it changes with every new
+ * passcode and is the same after a reboot; 0 = no passcode. NOT a counter: on a device with a SEP, profiled files the
+ * keypad type under the old number + 1 before the change, which this would break. Here MobileGestalt HasSEP is false,
+ * so the keypad type is stored without a number (see commpage_populate: it needs a current user).
  */
 uint32_t
 sweet_pc_generation(void)
