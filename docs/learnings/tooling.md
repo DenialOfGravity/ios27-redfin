@@ -149,3 +149,7 @@ Evidence: rtr-0009..rtr-0012 train boot failure (no base image r47a/redfin-r47a.
 ### L37 · 2026-12-23 05:22 · AGT-09/claude · r27-sys05-13 (7B239F18) · observed
 tools/agent/pf_env.py get_pf() (and pf-env.sh) takes PF27 from ~/.config/ios27-redfin/env before PF/P from the environment, so a host test that sandboxes only PF and P writes into the real workspace: fake sessions, boots and overrides in state/, and pa27 actions queued to the live agent. A sandbox must set PF27 and IOS27_PF too.
 Evidence: test_hk05.py wrote rtr-0001/uuid 11223344 into state/booted.json and test_agt03.py queued attach on 2026-12-23; with PF27 set all tests pass and state/ hashes are unchanged; ace6b1d
+
+### L38 · 2026-12-23 05:22 · AGT-09/claude · r27-sys05-13 (7B239F18) · observed
+The sweetmon collector logs in to the phone with agent/sweetmon.key, which must equal /var/local/sweetmon.key. mon_start makes a new key silently when the workspace has none, so a recreated workspace gets 'auth refused: bad token' (then 'auth throttled' from its own retries) and pa27 snap has no uptime, temperature or CPU. pa27 mon install copies the key over and restarts the daemon.
+Evidence: sha256 of the two keys differed on 2026-12-23; collector.log 'connected via usb' right after pa27 mon install
