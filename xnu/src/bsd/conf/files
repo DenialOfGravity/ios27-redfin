@@ -121,6 +121,7 @@ bsd/dev/sweet_a6xx.c			standard
 bsd/dev/sweet_gpool.c			standard
 bsd/dev/sweet_llcc.c			standard
 bsd/dev/sweet_mem.c			standard
+bsd/dev/sweet_pmu.c			standard
 bsd/dev/sweet_fb_sysctl.c		standard
 bsd/dev/sweet_sects.c			standard
 bsd/dev/sweet_keys.c			standard

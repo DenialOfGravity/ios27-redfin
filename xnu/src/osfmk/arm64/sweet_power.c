@@ -295,6 +295,9 @@ sweet_bc_fire(void *arg __unused)
 }
 
 /* From cpu_idle() with interrupts masked; true if the CPU idled (and woke) without WFI. */
+extern volatile int sweet_pmu_on;       /* GPU-32: bsd/dev/sweet_pmu.c */
+extern void sweet_pmu_idle(void);
+extern void sweet_pmu_resume(void);
 bool sweet_idle_enter(cpu_data_t *cdp);
 bool
 sweet_idle_enter(cpu_data_t *cdp)
@@ -355,6 +358,9 @@ sweet_idle_enter(cpu_data_t *cdp)
 	if (state == SWEET_IDLE_AOSS_SLEEP) {
 		sweet_rpmh_sw_pre_collapse();
 	}
+	if (__improbable(sweet_pmu_on)) {
+		sweet_pmu_idle();       /* GPU-32: a collapse loses the counters */
+	}
 	__builtin_arm_dsb(DSB_SY);
 	int64_t rc = sweet_psci(0xC4000001ULL, state, sweet_idle_entry_pa, cpu);
 	/* Back here: the core did not power down (a wake-up was pending), or an error. */
@@ -390,6 +396,9 @@ sweet_idle_resume(cpu_data_t *cdp)
 {
 	unsigned cpu = cdp->cpu_number;
 	sweet_gic_cpu_resume();
+	if (__improbable(sweet_pmu_on)) {
+		sweet_pmu_resume();
+	}
 	if (cpu < MAX_CPUS && sweet_bc) {
 		sweet_bc_lock_take();
 		uint32_t req_st = sweet_idle_req_state[cpu];
