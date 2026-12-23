@@ -276,6 +276,7 @@ std::shared_ptr<Texture> Texture::xrDecode(Gpu& gpu, std::string* why, bool now)
         return nullptr;
     }
     xrDecodeInto(out, copy->bytesPerRow());
+    copy->buffer()->cpuWrote();   // (GPU-33)
     return copy;
 }
 
@@ -426,6 +427,7 @@ bool Texture::xrDecodeLate(Texture& copy, uint64_t* sum) const {
     uint8_t* out = static_cast<uint8_t*>(copy.contents());
     if (out == nullptr || buffer_->contents() == nullptr || info_->xr == 0) return false;
     xrDecodeInto(out, copy.bytesPerRow());   // (drops this processor's lines of the rows first)
+    copy.buffer()->cpuWrote();   // (GPU-33)
     if (sum != nullptr) *sum = xrRowsSum();
     return true;
 }
@@ -586,7 +588,10 @@ std::shared_ptr<Texture::XrTarget> Texture::xrTarget(Gpu& gpu, bool load, std::s
     if (load && !t->live()) {
         std::lock_guard<std::mutex> g(t->wb);
         // (redfin hm-int5) the whole companion: every texture of the surface shares it
-        if (!t->live()) xrDecodeRect(static_cast<uint8_t*>(t->tex->contents()), t->tex->bytesPerRow(), cw, ch);
+        if (!t->live()) {
+            xrDecodeRect(static_cast<uint8_t*>(t->tex->contents()), t->tex->bytesPerRow(), cw, ch);
+            t->tex->buffer()->cpuWrote();   // (GPU-33)
+        }
     }
     xrTrace(*t, load);
     return t;   // (the caller marks the draw: XrTarget::drew)
@@ -1017,6 +1022,7 @@ bool Texture::ycbcrDecodeInto(Texture& copy) const {
     uint8_t* out = static_cast<uint8_t*>(copy.contents());
     const uint8_t* base = buffer_->contents() != nullptr ? static_cast<const uint8_t*>(buffer_->contents()) : nullptr;
     if (out == nullptr || base == nullptr || yc_.matrix == 0 || copy.width() < desc_.width || copy.height() < desc_.height) return false;
+    copy.buffer()->cpuWrote();   // (GPU-33)
     if (yc_.planes == 2) {
         const uint64_t outRow = copy.bytesPerRow();
         for (uint32_t y = 0; y < desc_.height; y++) {

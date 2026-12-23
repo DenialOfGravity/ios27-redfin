@@ -361,7 +361,7 @@ restart = "SpringBoard"
 [[file]]
 path = "/var/local/hmetal/cache-seed.key"
 source = "hmetal-cache-seed.key"
-sha256 = "9152c91f913817b0c55bfc58d79168e31933083624b6b7dca9a316393fbc7462"
+sha256 = "56f6a1f02daeacfe63b45b1f9684ad5831faf7ddfeea3e2e6d04f9f661a559df"
 mode = "644"
 owner = "0:0"
 
@@ -405,14 +405,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-32-3e78a5fe8f/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-33-396bca8d0f/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-32"
-sha = "3e78a5fe8f"
+ref = "task/GPU-33"
+sha = "396bca8d0f"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "deb9a90a202330e2a99de1b923fa7e62a30b98a57e6c50e895be1cb4ed059faf", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "a17568795b9b6b74afc03ea564ac64579fd813015a419ac1015baa5a8aa3d8da", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.
@@ -644,6 +644,7 @@ backboardd:HM_FETCH_ORDER=3
 backboardd:HM_BARRIER_LIGHT=1
 backboardd:HM_CLEAR_DCE=2
 backboardd:HM_CULL=3
+backboardd:HM_REUSE=1
 backboardd:CA_BACKDROP_SCALE=2
 
 # Safari / WebKit.GPU (never set HM_CA_B3A8=0 here)

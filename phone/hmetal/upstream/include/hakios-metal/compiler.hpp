@@ -48,6 +48,7 @@ struct Resource {
     // makes of it (after its function constants and ir3's own optimisation; ~0u when a load's offset is not bounded), 0
     // when not known. ir3 pushes whole groups of 4 vec4 on this chip (const_upload_unit), so its range can run past this.
     uint32_t readEnd = 0;
+    uint32_t reads[8] = {};   // (GPU-33) ...and which 2-byte pieces of its first 512 bytes they use (Program::cbReads); a stage's alone
 };
 constexpr uint32_t kArgbufWhole = ~0u;
 
@@ -113,6 +114,8 @@ struct CompiledStage {
     std::vector<std::string> varyingNames;   // the front end's names of the varyings, VS outputs or FS inputs, in slot order (VAR0 first)
     std::vector<std::pair<uint32_t, Sampler>> inlineSamplers;   // as CompiledKernel's
     uint32_t iboBase = 0;                    // compileStage's IBO_BASE, as it took effect (0 for a stage with no device buffers)
+    // (GPU-33) a VS's attribute n: the varyings (bit k: VARk) its value can reach, and bit 32 when it reaches anything else
+    std::vector<uint64_t> attributeReaches;
     bool writesMemory = true;                // the NIR stores to or does atomics on a device buffer (or global memory); false only when it was looked at and does not
     std::string name;
     std::string listing;

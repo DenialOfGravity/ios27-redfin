@@ -36,7 +36,7 @@ harvest)
 	n=0; for f in "$CACHE"/*.stage; do [ -f "$f" ] || continue; cp "$f" "$SEED/"; n=$((n + 1)); done
 	m=$(copy_masks)
 	if [ -f "$HERE/MESA_ID.txt" ]; then
-		printf 'hm-stage-format 8 mesa %s\n' "$(cat "$HERE/MESA_ID.txt")" > "$(dirname "$SEED")/$(basename "$SEED").key"
+		printf 'hm-stage-format %s mesa %s\n' "${HM_STAGE_FORMAT:-9}" "$(cat "$HERE/MESA_ID.txt")" > "$(dirname "$SEED")/$(basename "$SEED").key"
 	fi
 	echo "mkseed: $n stages, $m read-masks harvested into $SEED" ;;
 *) echo "mkseed.sh compile|harvest CACHE SEED"; exit 2 ;;

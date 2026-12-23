@@ -775,6 +775,10 @@ const char* elementOf(uint8_t e) { return e == kElemFloat ? "float" : e == kElem
 // differ -- QuartzCore's variable blur draws into a 576 x 80 target beside a 1152 x 160 one it does not write. Each
 // attachment keeps its own pitch and base; the window scissor keeps every write inside the smallest.
 }  // namespace
+uint32_t vertexFormatBytes(VertexFormat f) {   // (GPU-33) HM_REUSE
+    const VertexFormatInfo* i = vertexFormatInfo(f);
+    return i != nullptr ? i->bytes : 0;
+}
 std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass) {
     uint32_t w = ~0u, h = ~0u;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
