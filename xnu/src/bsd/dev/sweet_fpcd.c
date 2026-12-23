@@ -697,13 +697,14 @@ run_match(uint32_t gen)
 				break;
 			}
 			if (ist == 0) {
-				match_deliver_as(FPCD_EV_MATCH, 0, fid, score, attempts, hat);
+				int delivered = match_deliver_as(FPCD_EV_MATCH, 0, fid, score, attempts, hat);
 				/* Update template AFTER delivering match so unlock latency is not delayed */
 				lck_mtx_lock(&ta_mx);
 				int tpl_upd = bio_update_template();
 				lck_mtx_unlock(&ta_mx);
 				if (tpl_upd) ev_send(FPCD_EV_TEMPLATES, 0, fid, 0, 0, 0, 0);
-				if (!ext) return;
+				/* SYS-05: a withheld match reaches iOS as a no-match, so the op goes on as after one */
+				if (!ext && delivered) return;
 				/* Extend-enrolment (Settings phase 2): keep matching one result per touch until Cancel */
 				lck_mtx_lock(&st_mx);
 				last_up = S.up_seq;

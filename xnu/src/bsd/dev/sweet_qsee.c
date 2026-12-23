@@ -1542,8 +1542,8 @@ gk_verify_locked(uint32_t km_id, uint64_t challenge, const char *pw, uint8_t hat
 }
 
 /* ---- SYS-05: one-time Gatekeeper credential for the test uid (kern.sweet_gk_provision) ---- */
-static int
-write_file_0600(const char *dir, const char *tmp, const char *path, const uint8_t *data, size_t len)
+int
+sweet_qsee_write_file(const char *dir, const char *tmp, const char *path, const uint8_t *data, size_t len)
 {
 	vfs_context_t ctx = vfs_context_kernel();
 	vnode_t vp = NULLVP;
@@ -1621,7 +1621,7 @@ sweet_qsee_gk_provision(void)
 		}
 		bzero(rnd, sizeof(rnd));
 		plen = 32;
-		err = write_file_0600("/private/var/local/fpc", QSEE_GK_PW_PATH ".tmp", QSEE_GK_PW_PATH, (const uint8_t *)pw, plen);
+		err = sweet_qsee_write_file("/private/var/local/fpc", QSEE_GK_PW_PATH ".tmp", QSEE_GK_PW_PATH, (const uint8_t *)pw, plen);
 	}
 	if (err || plen < 8 || plen >= 64) {
 		QSAY("gk provision: password file error %d", err);
@@ -1659,7 +1659,7 @@ sweet_qsee_gk_provision(void)
 		err = EIO;
 		goto out;
 	}
-	err = write_file_0600("/private/var/local/tz/gk", QSEE_GK_HANDLE_PATH ".tmp", QSEE_GK_HANDLE_PATH, rsp + hoff, hlen);
+	err = sweet_qsee_write_file("/private/var/local/tz/gk", QSEE_GK_HANDLE_PATH ".tmp", QSEE_GK_HANDLE_PATH, rsp + hoff, hlen);
 	if (err) {
 		QSAY("gk provision: storing the handle failed (%d)", err);
 		goto out;

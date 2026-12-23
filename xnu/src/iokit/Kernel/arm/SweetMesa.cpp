@@ -164,6 +164,10 @@ extern "C" {
 extern "C" void sweet_touchid_init(void);
 extern "C" void sweet_fpcd_boot_start(void);
 extern "C" int sweet_fpcd_is_active(void);
+extern "C" int sweet_pc_locked(void);
+extern "C" int sweet_qsee_read_file(const char *path, uint8_t **buf_out, size_t *len_out, size_t max_len);
+extern "C" int sweet_qsee_write_file(const char *dir, const char *tmp, const char *path, const uint8_t *data,
+    size_t len);
 
 /* ---- bridge interface (phone/fpc/sweetmesa_bridge.h, part 1) ---- */
 #define SMB_DATA_MAX            16376
@@ -1390,6 +1394,10 @@ fpcd_translate_ex(const uint8_t *d, uint32_t len, bool replay)
 			SAY("match fid 0x%x: NOT delivered (kern.sweet_mesa_match=%d, HAT %s) -> no-match\n", fid, gMatch,
 			    verified ? "verified" : "NOT verified");
 		}
+		if (identity && !gMatchExtend && !gMatchAcm && !(gPcfg & 1) && sweet_pc_locked()) {
+			identity = false;       /* SYS-05: the user turned "iPhone Unlock" off */
+			SAY("match fid 0x%x: Touch ID unlock is turned off in Settings -> no-match\n", fid);
+		}
 		bool unlock_later = false;
 		bool acm_only = identity && !gMatchExtend && gAcmBind && gMatchAcm;
 		if (acm_only) {
@@ -2084,6 +2092,82 @@ mesa_catacomb(uint32_t cmd, const uint8_t *p, uint32_t plen, uint8_t *out, uint3
 	return r;
 }
 
+/*
+ * SYS-05: the user's Touch ID switches (47 SetProtectedConfig), kept in MESA_PCFG_FILE as "SWPF1 <hex digit>\n".
+ * Read at the first 46/47/48 (biometrickitd, so /var is up). No file: kern.sweet_mesa_pcfg's default, unlock on.
+ */
+#define MESA_PCFG_DIR           "/private/var/local/fpc"
+#define MESA_PCFG_FILE          MESA_PCFG_DIR "/mesa-pcfg.v1"
+static bool gPcfgLoaded;
+
+static void
+mesa_pcfg_load(void)
+{
+	if (gPcfgLoaded) {
+		return;
+	}
+	gPcfgLoaded = true;
+	uint8_t *b = NULL;
+	size_t n = 0;
+	if (sweet_qsee_read_file(MESA_PCFG_FILE, &b, &n, 64) != 0) {
+		return;
+	}
+	if (n >= 7 && memcmp(b, "SWPF1 ", 6) == 0) {
+		int c = b[6], v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+		if (v >= 0) {
+			gPcfg = v;
+			SAY("protected config 0x%x loaded (unlock %d)\n", v, v & 1);
+		}
+	}
+	if (b != NULL) {
+		IOFreeData(b, n);
+	}
+}
+
+/*
+ * libBKDM1 performSetProtectedConfigCommand:cfg:authData: (60 bytes): u32 user, 4 x i32 {unlock, identification,
+ * login, applePay} (-1 = leave alone), 40 bytes of authData. The SEP checks authData for a passcode; we cannot, so a
+ * switch is only turned on while the keybag is unlocked. Turning one off is always allowed (it only removes access).
+ */
+static IOReturn
+mesa_set_pcfg(const uint8_t *p, uint32_t plen, const char **how)
+{
+	if (plen < 20) {
+		*how = "short";
+		return kIOReturnBadArgument;
+	}
+	int old = gPcfg, v = old;
+	for (int i = 0; i < 4; i++) {
+		int32_t w = (int32_t)le32(p + 4 + 4 * i);
+		if (w == 0) {
+			v &= ~(1 << i);
+		} else if (w == 1) {
+			v |= 1 << i;
+		}
+	}
+	SAY("SetProtectedConfig user %d: unlock %d identification %d login %d Apple Pay %d (-1 = keep): 0x%x -> 0x%x\n",
+	    (int32_t)le32(p), (int32_t)le32(p + 4), (int32_t)le32(p + 8), (int32_t)le32(p + 12), (int32_t)le32(p + 16),
+	    old, v);
+	if ((v & ~old) != 0 && sweet_pc_locked()) {
+		*how = "refused (turning Touch ID on needs an unlocked phone)";
+		OSIncrementAtomic(&nRefused);
+		return kIOReturnNotPermitted;
+	}
+	if (v != old) {
+		char line[8] = { 'S', 'W', 'P', 'F', '1', ' ', "0123456789abcdef"[v & 15], '\n' };
+		int e = sweet_qsee_write_file(MESA_PCFG_DIR, MESA_PCFG_FILE ".tmp", MESA_PCFG_FILE, (const uint8_t *)line,
+		    sizeof(line));
+		if (e != 0) {
+			SAY("protected config: cannot store it (error %d)\n", e);
+			*how = "not stored";
+			return kIOReturnIOError;
+		}
+		gPcfg = v;
+	}
+	*how = "protected config set";
+	return kIOReturnSuccess;
+}
+
 /* ---- the persona: one bm_cmd ---- */
 static IOReturn
 mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint32_t *outLen, const char **how,
@@ -2153,6 +2237,7 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 	case 42:        /* GetLoggingType */
 		ANSWER(1); return kIOReturnSuccess;
 	case 48:        /* GetEnabledForUnlock (1202: follows kern.sweet_mesa_pcfg bit 0) */
+		mesa_pcfg_load();
 		ANSWER(1); out[0] = (gPcfg & 1) ? 1 : 0; return kIOReturnSuccess;
 	case 50:        /* GetTemplatesValidity: valid */
 		ANSWER(1); out[0] = 1; return kIOReturnSuccess;
@@ -2224,6 +2309,7 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 		 * "Touch ID for iPhone Unlock" off for the user. kern.sweet_mesa_pcfg bits 0-3 = unlock, identification,
 		 * login, Apple Pay (default 1: unlock only).
 		 */
+		mesa_pcfg_load();
 		ANSWER(32);
 		for (int i = 0; i < 4; i++) {
 			uint32_t on = (gPcfg >> i) & 1;
@@ -2300,7 +2386,10 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 			*how = "accepted, no-op (kern.sweet_mesa_lockout bit 2 off)";
 		}
 		return kIOReturnSuccess;
-	case 47: case 68:
+	case 47:
+		mesa_pcfg_load();
+		return mesa_set_pcfg(p, plen, how);
+	case 68:
 		*how = "refused (needs ACM authData)";
 		OSIncrementAtomic(&nRefused);
 		return kIOReturnNotPermitted;
@@ -3450,6 +3539,7 @@ sysctl_sweet_mesa_pcfg(__unused struct sysctl_oid *oidp, __unused void *arg1, __
 		return EINVAL;
 	}
 	gPcfg = v;
+	gPcfgLoaded = true;     /* this boot only: the stored switches stay as they are */
 	SAY("protected config set to 0x%x (unlock %d, identification %d, login %d, Apple Pay %d) (kern.sweet_mesa_pcfg)\n",
 	    v, v & 1, (v >> 1) & 1, (v >> 2) & 1, (v >> 3) & 1);
 	return 0;
@@ -4040,6 +4130,10 @@ mesa_prematch_event(uint32_t code, const uint8_t *d, uint32_t len)
 		OSIncrementAtomic(&nPmRefused);
 		SAY("prematch: fid 0x%x is not a deliverable match (kern.sweet_mesa_match=%d, HAT %s): no wake\n", fid,
 		    gMatch, verified ? "verified" : "NOT verified");
+		return;
+	}
+	if (!(gPcfg & 1)) {
+		SAY("prematch: fid 0x%x: Touch ID unlock is turned off in Settings: no wake\n", fid);
 		return;
 	}
 	const char *why = "";
