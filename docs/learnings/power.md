@@ -41,3 +41,7 @@ Evidence: r27-pwr21-1: 431 samples in 126 s mostly asleep; r27-pwr21-3 page 0x48
 ### L10 · 2026-12-23 18:36 · PWR-21/claude · r27-pwr20-3b (12810544) · observed
 SMB5 (PM7250B) does not power the phone from USB when the float voltage 0x1070 is below the cell's own voltage: CHGR_STATUS_1 0x1006 goes to 7 (disabled) with 0x1042=1 and the battery carries the whole load with the cable in. A charge policy that picks a voltage step must use the unloaded voltage (a full cell sags ~200 mV at 1.2 A), else a load spike strands it on battery until it drains to that step. With 0x1042=0 instead, USB carries the load and the battery stays at ~0 mA.
 Evidence: r27-pwr21-3: FV 4300 with cell 4312 mV open 4.39 V: -629 mA, state disabled, plugged; r27-pwr21-4: 0x1042=0 at pretended 56/47/5 C: +8 mA; fix 198d860
+
+### L11 · 2026-12-23 18:36 · PWR-21/claude · r27-pwr20-3b (12810544) · observed
+USBIN_CMD_IL 0x1340 bit 0 (USB input suspend) runs the Pixel 5 from its battery with the cable in: 0x1310 bit 4 (plugged) stays 1 and the USB data link stays up, so discharge can be tested over the same cable. kern.sweet_chg_suspend_s=N does it for a bounded time, but its timer needs awake CPUs.
+Evidence: r27-pwr21-3: kern.sweet_chg_suspend_s 25: ssh over USB alive, -570..-1249 mA, sweet_power_external 1, ended by itself at 25 s
