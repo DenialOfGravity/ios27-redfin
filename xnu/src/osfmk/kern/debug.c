@@ -2229,7 +2229,16 @@ telemetry_gather(user_addr_t buffer __unused, uint32_t *length __unused, bool ma
 
 #include <machine/machine_cpu.h>
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+/* GPU-32: Apple's own switches for the DEVELOPMENT-only checks, off by default (validation_disables=0 brings them back) */
+#define KF_SWEET_DEFAULT (KF_PMAPV_OVRD | KF_MATV_OVRD | KF_COMPRSV_OVRD | KF_INTERRUPT_MASKED_DEBUG_OVRD | \
+	KF_TRAPTRACE_OVRD | KF_IOTRACE_OVRD | KF_SCHED_HYGIENE_DEBUG_PMC_OVRD | KF_MACH_ASSERT_OVRD | \
+	KF_MADVISE_FREE_DEBUG_OVRD | KF_DISABLE_PROD_TRC_VALIDATION | KF_PREEMPTION_DISABLED_DEBUG_OVRD | \
+	KF_DISABLE_PROCREF_TRACKING_OVRD)
+TUNABLE(uint32_t, kern_feature_overrides, "validation_disables", KF_SWEET_DEFAULT);
+#else
 TUNABLE(uint32_t, kern_feature_overrides, "validation_disables", 0);
+#endif
 
 __startup_func
 static void
