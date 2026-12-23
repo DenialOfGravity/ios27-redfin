@@ -2,11 +2,14 @@
  * SYS-05: boot with another dyld shared cache, without touching the deployed one.
  *
  * The D421AP cache has only libBKDM2 (Face ID). libBKDM1 (Touch ID) is in the iPhone14,6 cache of the same build
- * (24C69), also plain arm64e. With the boot-arg sweetdsc=1, read-only opens of the cache directory (what dyld maps
- * the shared region from) go to SWEET_DSC_ALT "dyld", and pid 1's open of launchd.plist to SWEET_DSC_ALT
- * "launchd.plist" (the com.apple.biometrickitd.mesa job). Without the boot-arg nothing changes, so every other
- * image, the flashed fallback included, keeps the stock cache and plist. If the alternative cannot be opened the
- * caller (openat_internal, bsd/vfs/vfs_syscalls.c) opens the original path.
+ * (24C69), also plain arm64e. The boot-arg sweetdsc is a bit mask:
+ *   1  read-only opens of the cache directory (what dyld maps the shared region from) go to SWEET_DSC_ALT "dyld"
+ *   2  launchd.plist, as read by pid 1 and by launchd_cache_loader, is SWEET_DSC_ALT "launchd.plist" (it has the
+ *      com.apple.biometrickitd.mesa job). Both readers must get the same file: with only pid 1 redirected launchd
+ *      drops the cache the loader sent and aborts with "No service cache".
+ * Without the boot-arg nothing changes, so every other image, the flashed fallback included, keeps the stock cache
+ * and plist. If the alternative cannot be opened the caller (openat_internal, bsd/vfs/vfs_syscalls.c) opens the
+ * original path.
  *
  * kern.sweet_dsc: "enabled redirected-opens failed-redirects".
  */
@@ -40,14 +43,22 @@ sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen)
 	char in[128];
 	size_t got = 0;
 
-	if (__probable(sweet_dsc_on != 1) || (flags & (O_ACCMODE | O_CREAT | O_TRUNC)) != O_RDONLY) {
+	if (__probable(sweet_dsc_on == 0) || (flags & (O_ACCMODE | O_CREAT | O_TRUNC)) != O_RDONLY) {
 		return false;
 	}
 	if (copyinstr(path, in, sizeof(in), &got) != 0) {
 		return false;   /* longer than any path of ours, or a fault the real open reports */
 	}
-	if (proc_selfpid() == 1 && strcmp(in, "/System/Library/xpc/launchd.plist") == 0) {
-		return strlcpy(out, SWEET_DSC_ALT "launchd.plist", outlen) < outlen;
+	if ((sweet_dsc_on & 2) && strcmp(in, "/System/Library/xpc/launchd.plist") == 0) {
+		char name[32];
+		proc_selfname(name, (int)sizeof(name));
+		if (proc_selfpid() == 1 || strcmp(name, "launchd_cache_loader") == 0) {
+			return strlcpy(out, SWEET_DSC_ALT "launchd.plist", outlen) < outlen;
+		}
+		return false;
+	}
+	if (!(sweet_dsc_on & 1)) {
+		return false;
 	}
 	for (size_t i = 0; i < sizeof(sweet_dsc_dirs) / sizeof(sweet_dsc_dirs[0]); i++) {
 		size_t n = strlen(sweet_dsc_dirs[i]);
