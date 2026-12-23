@@ -908,11 +908,19 @@ static std::string capInputs(const Program& p, const RenderPass& pass, const Dra
         snprintf(tmp, sizeof tmp, fmt, a...);
         out += tmp;
     };
-    auto bytesAt = [](const Buffer* b, uint64_t off, uint64_t n) -> uint64_t {
+    std::string hex;
+    auto bytesAt = [&](const Buffer* b, uint64_t off, uint64_t n) -> uint64_t {
         if (b == nullptr || b->contents() == nullptr || b->length() <= off) return 0;
         std::vector<uint8_t> v(size_t(std::min(n, b->length() - off)));
         if (v.empty()) return 0;
         memcpy(v.data(), static_cast<const uint8_t*>(b->contents()) + off, v.size());
+        if (v.size() <= 320) {   // (small enough to look at: which bytes differ between two frames)
+            hex += hex.empty() ? " x=" : ",";
+            for (uint8_t c : v) {
+                snprintf(tmp, sizeof tmp, "%02x", c);
+                hex += tmp;
+            }
+        }
         return framecap::hashBytes(v.data(), v.size());
     };
     put(" rt=%llx:%u", pass.color0 != nullptr ? (unsigned long long)pass.color0->gpuAddress() : 0ull, unsigned(pass.load));
@@ -968,7 +976,7 @@ static std::string capInputs(const Program& p, const RenderPass& pass, const Dra
             if (t != nullptr) put("%llx.%llu.%u,", (unsigned long long)t->gpuAddress(), (unsigned long long)t->buffer()->writeGen(), t->surface());
         }
     }
-    return out;
+    return out + hex;
 }
 // HM_DD's line for a culled draw: the first 400, then at most 40 every 5 s
 void cullDd(const std::string& line) {
