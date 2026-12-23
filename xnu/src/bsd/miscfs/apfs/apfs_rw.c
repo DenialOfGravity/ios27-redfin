@@ -420,6 +420,7 @@ rw_changed(struct apfs_rwmount *rm, int error, const char *what)
 static int rw_commit(struct apfs_rwmount *rm, bool push);
 static int rw_push_cb(vnode_t vp, void *arg);
 static int rw_push_mode;
+static uint32_t rw_commit_age_ms = APFS_RW_COMMIT_AGE_MS;     /* kern.apfs_commit_age_ms */
 static uint64_t rw_push_walks, rw_push_pushed, rw_push_clean, rw_push_missed, rw_push_us;
 
 /*
@@ -609,14 +610,14 @@ rw_committer(void *arg, __unused wait_result_t wr)
 			uint64_t age_ns, left_ns;
 
 			absolutetime_to_nanoseconds(mach_absolute_time() - rm->rm_dirty_at, &age_ns);
-			if (rm->rm_commit_now || age_ns >= APFS_RW_COMMIT_AGE_MS * NSEC_PER_MSEC) {
+			if (rm->rm_commit_now || age_ns >= rw_commit_age_ms * NSEC_PER_MSEC) {
 				rm->rm_commit_now = false;
 				lck_mtx_unlock(&rm->rm_wake);
 				(void)rw_commit(rm, true);
 				lck_mtx_lock(&rm->rm_wake);
 				continue;
 			}
-			left_ns = APFS_RW_COMMIT_AGE_MS * NSEC_PER_MSEC - age_ns;
+			left_ns = rw_commit_age_ms * NSEC_PER_MSEC - age_ns;
 			ts.tv_sec = (long)(left_ns / NSEC_PER_SEC);
 			ts.tv_nsec = (long)(left_ns % NSEC_PER_SEC);     /* (never 0 and 0: that would be no time limit) */
 		}
@@ -2952,3 +2953,22 @@ apfs_push_stats_sysctl SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, apfs_push_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, apfs_push_stats_sysctl,
     "A", "CPU-01: the push walk: how many, how long, files pushed / known clean / clean but dirty (mode 2)");
+
+static int
+apfs_commit_age_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int value = 0, changed = 0;
+	int error = sysctl_io_number(req, (int)rw_commit_age_ms, sizeof(value), &value, &changed);
+
+	if (error || !changed) {
+		return error;
+	}
+	if (value < 100 || value > 60000) {
+		return EINVAL;
+	}
+	rw_commit_age_ms = (uint32_t)value;
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, apfs_commit_age_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, apfs_commit_age_sysctl, "I",
+    "CPU-01: how old a change may get before the committer writes it (ms); fsync does not wait for it");
