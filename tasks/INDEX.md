@@ -3,12 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (3)
+## paused (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
-| [PWR-20](PWR-20.md) | Sleep/wake: power key wakes instantly, no AP system sleep on external power | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [PWR-21](PWR-21.md) | Battery and charging: live calibrated gauge, temperature and charger state through Apple's power-source stack | PWR-21/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## todo (8)
@@ -24,7 +23,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [PWR-22](PWR-22.md) | Unplugged sleep: stop the modem ending AP sleep every 1-15 s, and the Wi-Fi scan stall after wake | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [PWR-23](PWR-23.md) | Battery health and history: present Apple's battery-pack service from the kernel | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
-## done (91)
+## done (92)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -117,5 +116,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-33](GPU-33.md) | Glass, icon and composite passes: same pixels, less GPU time | unassigned | - | ?/5 / ?/5 | none / light / heavy | hands-on test | nothing |
 | [KRN-14](KRN-14.md) | Fix sweet_fast_abstime cmn x16 vs w16 mismatch in locore.s | KRN-14/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [NET-02](NET-02.md) | Fix 60s wifid Not Primary Interface (1005) disassociate loop and iOS 27.3 Apple80211 event layouts | NET-02/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [PWR-20](PWR-20.md) | Sleep/wake: power key wakes instantly, no AP system sleep on external power | unassigned | - | ?/5 / ?/5 | heavy | yes: quick taps and plugging in, unplugged | nothing |
 | [TEL-05](TEL-05.md) | Bring modem online out of mode 5 (shutting-down) when CommCenter skips DMS SetOperatingMode(0) | TEL-05/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [USR-06](USR-06.md) | Fix Safari com.apple.WebKit.GPU SIGABRT ('a problem occurred') | USR-06/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
