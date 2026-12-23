@@ -28,13 +28,10 @@ bool sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen);
 void sweet_dsc_result(const char *path, int error);
 
 TUNABLE(int, sweet_dsc_on, "sweetdsc", 0);
-static uint32_t sweet_dsc_hits, sweet_dsc_fails;
+static uint32_t sweet_dsc_hits, sweet_dsc_fails, sweet_dsc_other;
 
-static const char *const sweet_dsc_dirs[] = {
-	"/System/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
-	"/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld",
-	"/System/Library/Caches/com.apple.dyld",
-};
+/* below "/", /System/Cryptexes/OS, /private/preboot/Cryptexes/OS or a directory fd; dyld may join with "//" */
+#define SWEET_DSC_DIR   "System/Library/Caches/com.apple.dyld"
 
 /* true: out holds the path to open instead of the user's path */
 bool
@@ -60,11 +57,23 @@ sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen)
 	if (!(sweet_dsc_on & 1)) {
 		return false;
 	}
-	for (size_t i = 0; i < sizeof(sweet_dsc_dirs) / sizeof(sweet_dsc_dirs[0]); i++) {
-		size_t n = strlen(sweet_dsc_dirs[i]);
-		if (strncmp(in, sweet_dsc_dirs[i], n) == 0 && (in[n] == '/' || in[n] == '\0')) {
-			return snprintf(out, outlen, SWEET_DSC_ALT "dyld%s", in + n) < (int)outlen;
+	size_t o = 0;
+	for (size_t i = 0; in[i] != '\0'; i++) {       /* "//" -> "/" */
+		if (in[i] != '/' || o == 0 || in[o - 1] != '/') {
+			in[o++] = in[i];
 		}
+	}
+	in[o] = '\0';
+	const char *d = strnstr(in, SWEET_DSC_DIR, sizeof(in));
+	if (d != NULL && (d == in || d[-1] == '/')) {
+		const char *rest = d + sizeof(SWEET_DSC_DIR) - 1;
+		if (*rest == '/' || *rest == '\0') {
+			return snprintf(out, outlen, SWEET_DSC_ALT "dyld%s", rest) < (int)outlen;
+		}
+	}
+	if (proc_selfpid() == 1 && strnstr(in, "dyld", sizeof(in)) != NULL &&
+	    os_atomic_inc(&sweet_dsc_other, relaxed) <= 12) {
+		printf("SWEET DSC: pid 1 opens %s: not redirected\n", in);
 	}
 	return false;
 }
