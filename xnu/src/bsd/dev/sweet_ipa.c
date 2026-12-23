@@ -229,6 +229,13 @@ static uint64_t dp_t0, ee1_seen;
 static uint64_t rx_buf_pa, tx_buf_pa, keep_at;
 static uint32_t rx_done, tx_wp, tx_done;
 static uint64_t last_ul_ms, last_traffic;
+/*
+ * PWR-22: the AP slept since iOS last sent a packet: no keep-alive until it sends again, its reply would end the next
+ * sleep. slp_seen: events were waiting when a sleep ended; dp_poll then counts what they were.
+ */
+static volatile bool keep_slept, slp_seen;
+static int keep_sleep_stop = 1;                 /* kern.sweet_pdp_keep_sleep: 1 = as above, 0 = keep sending */
+static uint32_t slp_n, slp_tx, slp_keep, slp_rx;
 static uint32_t keep_ip, keep_mux;              /* our address as iOS last used it, and its mux */
 static uint32_t gw_mux[256];
 
@@ -661,20 +668,10 @@ gsi_irq_attach(void)
 	}
 }
 
-bool sweet_ipa_syssleep_enter(void);
-bool
-sweet_ipa_syssleep_enter(void)
+/* is there an event the poll has not read? */
+static bool
+ev_waiting(void)
 {
-	if (dp_stage != 2 || !gsi_spi_ok) {
-		return false;
-	}
-	gsi_slp_type = gsi_rd(GSI_TYPE_IRQ_MSK);
-	gsi_wr(GSI_IEOB_IRQ_CLR, 1u << EV_SHARED);
-	gsi_wr(GSI_IEOB_IRQ_MSK, 1u << EV_SHARED);
-	gsi_wr(GSI_TYPE_IRQ_MSK, gsi_slp_type | 1u << 3);       /* IEOB */
-	(void)gsi_rd(GSI_TYPE_IRQ_MSK);
-	gsi_slp_armed = true;
-	sweet_spi_mask(GSI_INTID, false);
 	struct ring *r = &ev[EV_SHARED];
 	uint64_t at = r->pa + (uint64_t)(r->rp % r->cnt) * RING_ELEM;
 	dma_sync(at, RING_ELEM);
@@ -687,6 +684,24 @@ sweet_ipa_syssleep_enter(void)
 	return false;
 }
 
+bool sweet_ipa_syssleep_enter(void);
+bool
+sweet_ipa_syssleep_enter(void)
+{
+	if (dp_stage != 2 || !gsi_spi_ok) {
+		return false;
+	}
+	keep_slept = true;
+	gsi_slp_type = gsi_rd(GSI_TYPE_IRQ_MSK);
+	gsi_wr(GSI_IEOB_IRQ_CLR, 1u << EV_SHARED);
+	gsi_wr(GSI_IEOB_IRQ_MSK, 1u << EV_SHARED);
+	gsi_wr(GSI_TYPE_IRQ_MSK, gsi_slp_type | 1u << 3);       /* IEOB */
+	(void)gsi_rd(GSI_TYPE_IRQ_MSK);
+	gsi_slp_armed = true;
+	sweet_spi_mask(GSI_INTID, false);
+	return ev_waiting();
+}
+
 void sweet_ipa_syssleep_exit(void);
 void
 sweet_ipa_syssleep_exit(void)
@@ -695,6 +710,9 @@ sweet_ipa_syssleep_exit(void)
 		return;
 	}
 	gsi_slp_armed = false;
+	if (ev_waiting()) {
+		slp_seen = true;
+	}
 	gsi_wr(GSI_TYPE_IRQ_MSK, gsi_slp_type);
 	gsi_wr(GSI_IEOB_IRQ_MSK, 0);
 	gsi_wr(GSI_IEOB_IRQ_CLR, 1u << EV_SHARED);
@@ -1503,6 +1521,7 @@ tx_pump(void)
 		memcpy(&keep_ip, h + 12, 4);
 		keep_mux = mux & 0xff;
 		last_ul_ms = sbb_ms();
+		keep_slept = false;
 		tx_post_frame(idx, (uint8_t)mux, (uint32_t)len);
 	}
 }
@@ -1529,7 +1548,7 @@ keep_poll(uint64_t now)
 {
 	static uint16_t seq, ipid;
 	uint32_t gw = gw_mux[keep_mux & 0xff] ? gw_mux[keep_mux & 0xff] : gw_sysctl;
-	if (!keep_s || !keep_ip || !gw || !last_ul_ms || now - last_ul_ms >= 1000ull * keepidle_s || now < keep_at ||
+	if (!keep_s || (keep_slept && keep_sleep_stop) || !keep_ip || !gw || !last_ul_ms || now - last_ul_ms >= 1000ull * keepidle_s || now < keep_at ||
 	    tx_wp - tx_done > TX_BUFS - 3) {
 		return;
 	}
@@ -1573,6 +1592,8 @@ dp_poll(uint64_t now)
 {
 	struct gsi_evt e;
 	unsigned k = 0;
+	const bool slp = slp_seen;
+	const uint32_t rx0 = sx.rx_evts, kr0 = sx.keep_replies;
 	while (k++ < 256 && ev_read(EV_SHARED, &e) == 1) {
 		if (e.chid == CH_MDM_TX) {
 			tx_done++;
@@ -1584,6 +1605,17 @@ dp_poll(uint64_t now)
 			rx_event(&e);
 		} else {
 			sx.unk_evts++;
+		}
+	}
+	if (slp) {                      /* PWR-22: rx if anything but keep-alive replies came */
+		slp_seen = false;
+		slp_n++;
+		if (sx.rx_evts == rx0) {
+			slp_tx++;
+		} else if (sx.rx_evts - rx0 == sx.keep_replies - kr0) {
+			slp_keep++;
+		} else {
+			slp_rx++;
 		}
 	}
 	tx_pump();
@@ -2093,6 +2125,8 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_ipa_ee1, CTLFLAG_RW | CTLFLAG_LOCKED, &use_ee1
     "redfin 1076: 1 = also join when the modem's EE1 ch 7 has been started 5 s (reads one EE1 register; default 0)");
 SYSCTL_UINT(_kern, OID_AUTO, sweet_pdp_keep, CTLFLAG_RW | CTLFLAG_LOCKED, &keep_s, 0,
     "redfin 1076: keep-alive gateway echo period in s (wland p2keep=3; 0 off, max 30)");
+SYSCTL_INT(_kern, OID_AUTO, sweet_pdp_keep_sleep, CTLFLAG_RW | CTLFLAG_LOCKED, &keep_sleep_stop, 0,
+    "PWR-22: 1 (default) = no keep-alive after a system sleep until iOS sends a packet, 0 = keep sending");
 SYSCTL_UINT(_kern, OID_AUTO, sweet_pdp_keepidle, CTLFLAG_RW | CTLFLAG_LOCKED, &keepidle_s, 0,
     "redfin 1076: keep-alive only within this many s of the last iOS packet (wland p2keepidle=120)");
 SYSCTL_UINT(_kern, OID_AUTO, sweet_pdp_poll_us, CTLFLAG_RW | CTLFLAG_LOCKED, &poll_us, 0,
@@ -2162,12 +2196,12 @@ sysctl_ipa_stats SYSCTL_HANDLER_ARGS
 	snprintf(s, cap, "state %d qstep %d drv %d early %u/5%s | modem 0x31/2 %s %u:%x reg %d cmplt %d ind %d dpm %d | dp stage %d "
 	    "| rx evts %u pkts %llu bytes %llu err %u nombuf %u status %u qmap cmds %u bad %u | tx posted %u done %u evts %u pkts %llu "
 	    "bytes %llu drops prejoin %u full %u af %u size %u err %u | unk evts %u | keep %us idle %us ip %u.%u.%u.%u mux %u sent %u "
-	    "replies %u | qmi in %u dropped %u | mmio refused %u | arena %llu/%u B",
+	    "replies %u | qmi in %u dropped %u | after sleep %u: rx %u keep %u tx only %u | mmio refused %u | arena %llu/%u B",
 	    ipa_state, qstep, ipa_drv, sx.early_cmds, early_failed ? " FAILED" : "", m_up ? "up" : "-", m_node, m_port, reg_up,
 	    cmplt_seen, ind_sent, dpm_res, dp_stage, sx.rx_evts, sx.rx_pkts, sx.rx_bytes, sx.rx_err, sx.rx_drop_nombuf,
 	    sx.status_msgs, sx.qmap_cmds, sx.qmap_bad, tx_wp, tx_done, sx.tx_evts, sx.tx_pkts, sx.tx_bytes, sx.tx_drop_prejoin,
 	    sx.tx_drop_full, sx.tx_drop_af, sx.tx_drop_size, sx.tx_err, sx.unk_evts, keep_s, keepidle_s, k[0], k[1], k[2], k[3],
-	    keep_mux, sx.keep_sent, sx.keep_replies, sx.qmi_in, sx.qmi_dropped, refused_mmio,
+	    keep_mux, sx.keep_sent, sx.keep_replies, sx.qmi_in, sx.qmi_dropped, slp_n, slp_rx, slp_keep, slp_tx, refused_mmio,
 	    arena_va ? arena_next - arena_pa : 0, ARENA_SIZE);
 	int e = SYSCTL_OUT(req, s, strlen(s) + 1);
 	kfree_data(s, cap);
