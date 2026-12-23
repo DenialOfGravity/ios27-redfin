@@ -3748,7 +3748,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                                             ? uint32_t(std::lround(std::clamp(pass.clearDepth, 0.0, 1.0) * 65535.0))
                                             : fui(float(pass.clearDepth));
                     reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(dfmt, TILE6_3, WZYX));
-                    reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(BLIT_EVENT_CLEAR, true, 0xf, true));
+                    reg(stream, REG_A6XX_RB_BLIT_INFO, ((fetchDbg() & 64) ? rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf) : rbBlitInfo(BLIT_EVENT_CLEAR, true, 0xf, true)));
                     reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.depthBase);
                     reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
                     regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {dw, 0, 0, 0});
@@ -3759,7 +3759,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                 if (o.gmemLoad && !((clear >> 9) & 1) && pass.stencilLoad == LoadAction::kLoad) blitStencil(BLIT_EVENT_LOAD);
                 if ((clear >> 9) & 1) {
                     reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(FMT6_8_UINT, TILE6_3, WZYX));
-                    reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(BLIT_EVENT_CLEAR, true, 0xf, true));
+                    reg(stream, REG_A6XX_RB_BLIT_INFO, ((fetchDbg() & 64) ? rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf) : rbBlitInfo(BLIT_EVENT_CLEAR, true, 0xf, true)));
                     reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.stencilBase);
                     reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
                     regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {pass.clearStencil & 0xffu, 0, 0, 0});
