@@ -165,3 +165,7 @@ Evidence: stageCacheLoad (compiler_cache.cpp) uid check; first burst sweep gave 
 ### L41 · 2026-12-23 12:50 · CPU-01/claude-cpu · r27-gpu32-3 (AF98B793) · observed
 A page swipe sent while the Lock Screen is showing opens Camera, so pa27 trace --swipe pages from a locked phone measures Camera: leave the Lock Screen with swipe 540 2330 540 1100 first and check pa27 ui. pa27 swipe also starts ssh, dash and sctl on the phone for each gesture and its pace follows PC load; PA_POKE_WAIT=0 pa27 poke 'swipe ...' goes to the kernel command server only. A refused pa27 lease acquire does not stop a script: chain the measurement with &&.
 Evidence: netlog 2026-12-23 12:33:35.996 spawn of Camera right after touch down 900,1200; cpu01-pg-* traces; tools/agent/leg-ab.py
+
+### L42 · 2026-12-23 12:50 · CPU-01/claude-cpu · r27-gpu32-3 (AF98B793) · observed
+Kernel threads can be profiled from any sweettrace: each DBG_MACH_EXCP_INTR start event carries the interrupted PC (arg2) and user mode flag (arg3). tools/agent/irq-pc.py symbolises them per thread; xnu's nm lists kernel functions as type s/S, not t/T. Code running with interrupts masked shows up at _ml_set_interrupts_enabled_with_debug, the unmask point.
+Evidence: irq-pc.py on cpu01-idle: tid 260 = vm_page_lookup, vm_object_update, vnode_iterate, rw_push_cb
