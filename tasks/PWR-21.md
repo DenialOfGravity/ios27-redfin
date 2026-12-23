@@ -34,3 +34,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 
 ## Result log
 - 2026-12-23 17:16 PWR-21/claude [r27-cpu01-3 (3B55405B)]: started; read power L6/L7, ios16/power index. Done: interface commit 10406d2 (sweet_power_external etc.), building. Next: PMIC ADC battery temperature, gauge
+- 2026-12-23 17:19 PWR-21/claude [r27-cpu01-3 (3B55405B)]: interface commit 3b3751a on task/PWR-21 builds (weak no-op notify included): PWR-20 can cherry-pick it. Not booted yet
