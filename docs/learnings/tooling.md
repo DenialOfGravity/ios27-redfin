@@ -181,3 +181,7 @@ Evidence: GPU-33 2026-12-23: screenshots showed Notes' welcome page during an A/
 ### L45 · 2026-12-23 17:09 · GPU-33/claude · r27-cpu01-3 (3B55405B) · observed
 pa27 state revert file:REMOTE restores REMOTE.st-prev, the file the FIRST temp put replaced, not what the manifest on main names: after a merge that changed the manifest's bundle or env it brings the old driver back. To make a merged temp file permanent, pa27 put the manifest's source again and compare the sha256 on the phone. state apply would do it too, but it also installs every other task's drift (launchd.plist, SweetFPS).
 Evidence: 2026-12-23 17:02: after merge fad756e, revert file:/System/Library/Extensions/HakiosMetal.bundle/HakiosMetal gave deb9a90a (GPU-32), manifest a1756879
+
+### L46 · 2026-12-23 17:09 · CPU-01/claude · r27-cpu01-3 (3B55405B) · observed
+An exclusive pa27 lease blocks calls made under any other PA_ACTOR, your own second task included: they wait without a message and look like a hung phone (snap, sh). Before suspecting the kernel, run pa27 lease status and one raw read-only ssh 'date'; use the lease holder's PA_ACTOR for every call while it is held.
+Evidence: 2026-12-23 17:04: PA_ACTOR=CPU-01/claude pa27 sh timed out twice under the GPU-33 lease; raw ssh answered in 0.2 s; the same call as GPU-33/claude worked
