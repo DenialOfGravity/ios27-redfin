@@ -420,6 +420,8 @@ rw_changed(struct apfs_rwmount *rm, int error, const char *what)
 static int rw_commit(struct apfs_rwmount *rm, bool push);
 static int rw_push_cb(vnode_t vp, void *arg);
 static int rw_push_mode;
+static int rw_fsync_mode;
+static uint64_t rw_fsync_plain, rw_fsync_barrier, rw_fsync_full;
 static uint32_t rw_commit_age_ms = APFS_RW_COMMIT_AGE_MS;     /* kern.apfs_commit_age_ms */
 static uint64_t rw_push_walks, rw_push_pushed, rw_push_clean, rw_push_missed, rw_push_us;
 
@@ -1952,6 +1954,15 @@ apfs_rw_fsync(struct vnop_fsync_args *ap)
 	 */
 	if (ap->a_waitfor == MNT_WAIT && !vnode_isrecycled(vp) && !NODE(vp)->n_gone) {
 		rm->rm_fsyncs++;
+		os_atomic_inc(&rw_fsync_plain, relaxed);
+		/*
+		 * CPU-01: kern.apfs_fsync_mode 1 is what Apple's APFS does: fsync(2) writes the file's data and closes no
+		 * transaction (F_BARRIERFSYNC and F_FULLFSYNC do); its metadata goes with the next commit, here at most
+		 * kern.apfs_commit_age_ms later.
+		 */
+		if (os_atomic_load(&rw_fsync_mode, relaxed) == 1 && !rm->rm_broken) {
+			return 0;
+		}
 		return rw_commit(rm, false);
 	}
 	return 0;
@@ -2151,6 +2162,11 @@ apfs_rw_ioctl(struct vnop_ioctl_args *ap)
 			(void)cluster_push(ap->a_vp, IO_SYNC);
 		}
 		rm->rm_fsyncs++;
+		if (ap->a_command == F_FULLFSYNC) {
+			os_atomic_inc(&rw_fsync_full, relaxed);
+		} else {
+			os_atomic_inc(&rw_fsync_barrier, relaxed);
+		}
 		return rw_commit(rm, false);
 	case RAMFSIOC_GET_DOCID:
 	case RAMFSIOC_GET_GENCOUNT:
@@ -2941,6 +2957,38 @@ apfs_push_mode_sysctl SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, apfs_push_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, apfs_push_mode_sysctl, "I",
     "CPU-01: a commit's page push: 0 every file, 1 skip files known clean, 2 every file and count what 1 would miss");
+
+static int
+apfs_fsync_mode_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int value = 0, changed = 0;
+	int error = sysctl_io_number(req, rw_fsync_mode, sizeof(value), &value, &changed);
+
+	if (error != 0 || !changed) {
+		return error;
+	}
+	if (value < 0 || value > 1) {
+		return EINVAL;
+	}
+	os_atomic_store(&rw_fsync_mode, value, relaxed);
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, apfs_fsync_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, apfs_fsync_mode_sysctl, "I",
+    "CPU-01: 0 fsync(2) commits the transaction (default), 1 it writes the file's data only, as Apple's APFS");
+
+static int
+apfs_fsync_stats_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char s[128];
+	int n = snprintf(s, sizeof(s), "mode %d fsync %llu barrier %llu full %llu", rw_fsync_mode, rw_fsync_plain,
+	    rw_fsync_barrier, rw_fsync_full);
+
+	return SYSCTL_OUT(req, s, (size_t)n + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, apfs_fsync_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, apfs_fsync_stats_sysctl,
+    "A", "CPU-01: how many of each kind of file sync");
 
 static int
 apfs_push_stats_sysctl SYSCTL_HANDLER_ARGS
