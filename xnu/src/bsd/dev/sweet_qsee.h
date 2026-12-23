@@ -10,8 +10,8 @@
 
 #define QSEE_APP_NAME_MAX       64
 #define QSEE_GK_UID             0x7e000001u
-#define QSEE_GK_HANDLE_PATH     "/var/local/tz/gk/handle-7e000001"
-#define QSEE_GK_PW_PATH         "/var/local/fpc/gk-test.pw"
+#define QSEE_GK_HANDLE_PATH     "/private/var/local/tz/gk/handle-7e000001"
+#define QSEE_GK_PW_PATH         "/private/var/local/fpc/gk-test.pw"
 #define QSEE_HAT_LEN            69
 
 #define FPC_SENSOR_LEN          0x58

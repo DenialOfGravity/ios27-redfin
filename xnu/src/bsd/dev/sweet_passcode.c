@@ -53,7 +53,7 @@ void sweet_pc_hkdf32(const uint8_t *ikm, uint32_t ikml, const uint8_t *salt, uin
 extern int sweet_acm_resolve_secret(uint8_t *buf, uint32_t *len, uint32_t cap, int *ctxno);
 
 #define SAY(fmt, ...)   printf("SWEET PASSCODE: " fmt, ##__VA_ARGS__)
-#define PC_DIR          "/var/local/keystore"
+#define PC_DIR          "/private/var/local/keystore" /* real path: sweet_vfs_rename refuses the /var symlink (ELOOP) */
 #define PC_FILE         PC_DIR "/passcode.v1"
 #define PC_FILE_TMP     PC_DIR "/passcode.v1.tmp"
 #define PC_ITER         100000

@@ -1621,7 +1621,7 @@ sweet_qsee_gk_provision(void)
 		}
 		bzero(rnd, sizeof(rnd));
 		plen = 32;
-		err = write_file_0600("/var/local/fpc", QSEE_GK_PW_PATH ".tmp", QSEE_GK_PW_PATH, (const uint8_t *)pw, plen);
+		err = write_file_0600("/private/var/local/fpc", QSEE_GK_PW_PATH ".tmp", QSEE_GK_PW_PATH, (const uint8_t *)pw, plen);
 	}
 	if (err || plen < 8 || plen >= 64) {
 		QSAY("gk provision: password file error %d", err);
@@ -1659,7 +1659,7 @@ sweet_qsee_gk_provision(void)
 		err = EIO;
 		goto out;
 	}
-	err = write_file_0600("/var/local/tz/gk", QSEE_GK_HANDLE_PATH ".tmp", QSEE_GK_HANDLE_PATH, rsp + hoff, hlen);
+	err = write_file_0600("/private/var/local/tz/gk", QSEE_GK_HANDLE_PATH ".tmp", QSEE_GK_HANDLE_PATH, rsp + hoff, hlen);
 	if (err) {
 		QSAY("gk provision: storing the handle failed (%d)", err);
 		goto out;
