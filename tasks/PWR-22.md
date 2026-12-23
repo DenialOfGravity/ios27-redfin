@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-23 20:24 PWR-22/claude [r27-pwr21-5 (3CB13076)]: start: read power L3 L5 L7 L11-L18, cellular L7 L10, wifi L5, ios16/power L5 L11. Cause found by reading: CommCenter's QMI power save lists (CTL 0x0029/0x002a) are answered and ignored by our router. Image: psave in the router, Wi-Fi scan stop at sleep, cellular data wake (GSI), message counters. next: boot, before/after on one image
