@@ -177,3 +177,7 @@ Evidence: commit 7092eb4 (SweetMesa.cpp); enrollment works since r27-sys05-8
 ### L43 · 2026-12-23 05:26 · SYS-05/claude · r27-sys05-13 (7B239F18) · observed
 MobileGestalt keeps device-tree answers (button positions, Touch ID) in com.apple.MobileGestalt.plist and drops them only when the OS build changes, so a new device tree alone is not picked up. An image can carry /chosen sweet-mg-epoch (mkimage MKIMAGE_MG_EPOCH): the kernel reports a cache older than that time as absent and iOS rebuilds it. Going back to an image with another device tree needs its own newer epoch.
 Evidence: sweet_dsc.c, commit 1221715; r27-sys05-11
+
+### L44 · 2026-12-23 05:26 · SYS-05/claude · r27-sys05-13 (7B239F18) · observed
+keybagd removes the passcode through the same AppleKeyStore change-secret call: the new secret is a valid 16-byte ACM context that holds a 0-length passcode, and the kernel must treat that as removal and post a keybag status event. Settings reaches it only after canRemovePasscode: got 'not enrolled' and BiometricRatchetAuthentication was satisfied.
+Evidence: r27-sys05-13 klog 229.721-247.857: VerifyPolicy WithBiometrics NOT satisfied (type 3), ratchet satisfied, 'change (old len 6, new len 0) -> 0: passcode removed'; owner: 'yes it was removed as far as I can tell'
