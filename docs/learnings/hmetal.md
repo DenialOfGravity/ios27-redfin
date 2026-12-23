@@ -211,3 +211,19 @@ Evidence: blurbench on r27-gpu32-3: narrow_blur_19 V/H 1.80/1.62 -> 0.79/0.80 cy
 ### L52 · 2026-12-23 11:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
 HM_FS_MIN_REGS (raised FULLREGFOOTPRINT, fewer waves) only hides TP L1 thrashing, and its best value depends on the wave size and on how the samples are scheduled. narrow_blur_* in waves of 64: 12-14 registers is best, and the 24 that suits the downsamples loses nearly all of the gain because too few waves are left to hide texture latency. Once the samples are issued in one burst, L1 misses no longer change with the footprint, 8-16 registers measure the same and 24 costs 25-50 %: retune the footprint after any scheduling change.
 Evidence: blurbench sweeps 8..30 registers with and without HM_FS_TEX_BURST, r27-gpu32-3, sel RBBM:6,TP:7; commits b8ac6245bc, 3e78a5fe8f
+
+### L53 · 2026-12-23 12:57 · GPU-33/claude · r27-gpu32-3 (AF98B793) · inferred
+CoreAnimation (iOS 27.3) redraws the static wallpaper full screen, its 576x1280 copy (TimgA2Xhfue_Isrc) and that copy's blur in every frame of an App Library swipe, then covers it all with an opaque full-screen composite (TimgA3Xhfsn_IsrcCcl). Comparing raw input bytes makes the repeats look different: the 48-byte vertices hold stale memory at +24..31 and the wallpaper shader's 168-byte constants at +40..55 and +92..111 (stale rects, half floats). A reuse key must cover only declared vertex attributes and constant words the shader loads; cbReadEnd gives the end of the range, not the holes.
+Evidence: framecap g33x-page2-1223-125051, g33y-cc-1223-125331 (task/GPU-33 977cc72 capInputs), tools/agent/prof/repeats.py; holes inferred from the values, not yet from the shader's loads
+
+### L54 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
+QuartzCore 24C69 leaves uniform fields and vertex attributes that the paired shader does not use unwritten, so they hold whatever its buffer pool held before: two frames that draw the same pass almost never have equal bytes. Comparing or hashing CoreAnimation draws needs the compiler's view of what is read: per 2-byte piece of each constant buffer (nir load_ubo components read) and per vertex attribute (does it reach a varying the fragment stage has). Its pool buffers are also GPU-written now and then, so 'was ever GPU-written' says nothing; only a write still in flight does.
+Evidence: GPU-33 HM_REUSE diff logs on TimgA3Xhfs_IxrgN3 and A2Xhfu 737k; Resource::reads, CompiledStage::attributeReaches in 2be932539a, e10857d961
+
+### L55 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
+UBWC stores equal pixels as different bytes: a block that two triangles of a quad reach in a different order is compressed differently, so raw memory of a compressed render target cannot be compared. Copy it with the 2D engine into an uncompressed texture first (CommandBuffer::blit), then the bytes match.
+Evidence: HM_REUSE=2: 15-17 of ~90 pages 'differ' on TcimA2Xhfn_Ialp raw, 0 in 1740 checks after ac6d3362f0
+
+### L56 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
+HM_FS_TEX_BURST gains nothing on shaders of 4 taps or fewer (downsample_4, downsample_blur_2: TP L1 misses already at the 4 a pixel the taps need) and 12-26 % on downsample_6, _8 and downsample_blur_4; QuartzCore's glass_background_* schedules barely change under it (a few instructions in 1000-3000), so CoreAnimation's glass and icon passes have no compile-side sampling gain left.
+Evidence: blurbench --taps 104,106,108,202,204 warm, equal sums; ir3sweep default vs all:32, 24C69 default.metallib

@@ -161,3 +161,19 @@ Evidence: 2026-12-23 05:13-05:20 on r27-sys05-11: 'Connection timed out during b
 ### L40 · 2026-12-23 11:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
 A compiler change in HakiosMetal can be benched on the phone without building the driver: take a cache directory with src/ + bc/ from the phone, compile it on the PC with hm-seed linked to a private Mesa host build (HAKIOS_METAL_MESA_ID set to the phone bundle's key), and point HAKIOS_METAL_CACHE at the unpacked result: ~1 min against ~10. Two traps make every variant silently measure the phone's own compile instead: stage files not owned by root or the caller are ignored (tar --owner=0), and HAKIOS_METAL_CACHE_SEED defaults to /var/local/hmetal/cache-seed, so set it empty. Check that no .stage in the directory was rewritten after the run. PC and phone builds of the same source allocate registers differently, so .stage files never compare equal byte for byte.
 Evidence: stageCacheLoad (compiler_cache.cpp) uid check; first burst sweep gave 4 equal rows and rewritten .stage files, second 0 rewritten; GPU-32
+
+### L41 · 2026-12-23 12:50 · CPU-01/claude-cpu · r27-gpu32-3 (AF98B793) · observed
+A page swipe sent while the Lock Screen is showing opens Camera, so pa27 trace --swipe pages from a locked phone measures Camera: leave the Lock Screen with swipe 540 2330 540 1100 first and check pa27 ui. pa27 swipe also starts ssh, dash and sctl on the phone for each gesture and its pace follows PC load; PA_POKE_WAIT=0 pa27 poke 'swipe ...' goes to the kernel command server only. A refused pa27 lease acquire does not stop a script: chain the measurement with &&.
+Evidence: netlog 2026-12-23 12:33:35.996 spawn of Camera right after touch down 900,1200; cpu01-pg-* traces; tools/agent/leg-ab.py
+
+### L42 · 2026-12-23 12:50 · CPU-01/claude-cpu · r27-gpu32-3 (AF98B793) · observed
+Kernel threads can be profiled from any sweettrace: each DBG_MACH_EXCP_INTR start event carries the interrupted PC (arg2) and user mode flag (arg3). tools/agent/irq-pc.py symbolises them per thread; xnu's nm lists kernel functions as type s/S, not t/T. Code running with interrupts masked shows up at _ml_set_interrupts_enabled_with_debug, the unmask point.
+Evidence: irq-pc.py on cpu01-idle: tid 260 = vm_page_lookup, vm_object_update, vnode_iterate, rw_push_cb
+
+### L43 · 2026-12-23 13:41 · CPU-01/claude · r27-cpu01-2 (3F1DE764) · observed
+With its display off a cabled phone is in AP system sleep about 95 % of the time, and every process is frozen with it: a sleep(4) can last minutes, a pa27 sh command times out with no output, and data a frozen program never wrote looks like lost writes after a reboot. pa27 awake on (kern.sweet_syssleep 0 as a temp override, then wake) keeps the CPUs running with the screen off; the screen itself still auto-locks.
+Evidence: pushck in r27-cpu01-2: uptime advanced 1.1 s in 18 s, round 4 never ran (last write 13:26:54.83, earliest possible 13:26:55.16); with awake on and the screen off 0 system sleeps in 25 s
+
+### L44 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
+Injected page swipes past the App Library or a vertical swipe on a page can open an app (Notes, Camera) and every later swipe then stays in it, so a benchmark silently measures the app. Start each scene with 'pa27 key 3' (Home) and check that 'pa27 ui' says com.apple.springboard before and after; discard the run otherwise.
+Evidence: GPU-33 2026-12-23: screenshots showed Notes' welcome page during an A/B; App Library alone then measured -14 % GPU where the mixed run showed -6 %
