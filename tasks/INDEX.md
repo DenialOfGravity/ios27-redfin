@@ -3,18 +3,13 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [PWR-21](PWR-21.md) | Battery and charging: live calibrated gauge, temperature and charger state through Apple's power-source stack | PWR-21/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
-
-## paused (2)
+## paused (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
 | [PWR-20](PWR-20.md) | Sleep/wake: power key wakes instantly, no AP system sleep on external power | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [PWR-21](PWR-21.md) | Battery and charging: live calibrated gauge, temperature and charger state through Apple's power-source stack | PWR-21/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## todo (7)
 
