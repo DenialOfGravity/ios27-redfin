@@ -35,6 +35,7 @@ std::mutex gLock;                       // everything below, and each Buffer's C
 uint64_t gNextId = 0, gSerial = 0, gChecks = 0;
 constexpr uint64_t kMinPixels = 40000;   // a smaller pass costs less than its key
 constexpr uint32_t kMaxBytes = 4096;
+constexpr uint32_t kGammaLutSlot = 7, kGammaLutBytes = 0x20000;   // (reuseDraw)
 
 uint64_t mix(uint64_t h, uint64_t v) {
     h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
@@ -305,6 +306,15 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
             if (k.textures[i].fbTarget == 1 && st == 1) {
                 add(uint64_t(0xfb) << 32 | i);
                 continue;
+            }
+            // (CoreAnimation's gamma tables: CA::OGL::MetalContext::ensure_gamma_lut_buffer makes one buffer a context, fills
+            // it from fixed curves before its first use, and nothing writes it again. All hold the same bytes.)
+            if (k.textures[i].lutBuffer == kGammaLutSlot + 1 && ((bind.nullMask >> i) & 1) == 0 && kGammaLutSlot < bind.buffers.size()) {
+                const Binding& x = bind.buffers[kGammaLutSlot];
+                if (x.buffer != nullptr && x.offset == 0 && x.buffer->length() == kGammaLutBytes && !x.buffer->gpuWritten()) {
+                    add(uint64_t(0x10e) << 32 | i);
+                    continue;
+                }
             }
             if (k.textures[i].kind != kTexSampled || k.textures[i].fbTarget != 0 || k.textures[i].lutBuffer != 0 || t == nullptr || t->info().twoPlane ||
                 t->info().depth || t->samples() != 1) {
