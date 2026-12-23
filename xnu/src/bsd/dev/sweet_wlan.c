@@ -1872,6 +1872,7 @@ htc_rx(uint32_t c, const uint8_t *d, uint32_t len)
 #define WMI_EV_MGMT_RX           0x7001U
 #define WMI_CMD_INIT             0x1U
 #define CMD_START_SCAN           0x3001U
+#define CMD_STOP_SCAN            0x3002U
 #define CMD_SCAN_CHAN_LIST       0x3003U
 #define CMD_VDEV_CREATE          0x5001U
 #define TAG_ARRAY_UINT32         0x10U
@@ -1887,6 +1888,7 @@ htc_rx(uint32_t c, const uint8_t *d, uint32_t len)
 #define TAG_RESOURCE_CONFIG      0x4bU
 #define TAG_HOST_MEM_CHUNK       0x4cU
 #define TAG_START_SCAN_CMD       0x4dU
+#define TAG_STOP_SCAN_CMD        0x4eU
 #define TAG_SCAN_CHAN_LIST_CMD   0x4fU
 #define TAG_CHANNEL              0x50U
 #define TAG_VDEV_CREATE_CMD      0x56U
@@ -2087,7 +2089,36 @@ static uint32_t nbss, scans, scan_frames;
 static int scan_started, scanning;
 static uint64_t next_scan_ms;
 
+/*
+ * PWR-22: a scan in flight when the AP enters system sleep. The firmware goes on scanning, its completion event can get
+ * lost, and the driver then waits for it until the 20 s watchdog. So: stop the scan before the sleep (the completion
+ * event of the stopped scan ends it as usual, with the networks seen so far), start none until the wake, and if a scan
+ * is still open after the wake without an event, start it again. kern.sweet_wlan_scan_sleep 0 = the old behaviour.
+ */
+static int sw_scan_sleep = 1;
+static bool sw_slp_gate;                /* between sweet_wlan_syssleep(true) and (false): start no scan */
+static uint64_t sw_slp_check_ms;        /* after a wake with a scan still open: when to call it lost */
+static uint32_t sw_slp_salt;            /* makes the restarted scan's id differ from the lost one's */
+static uint32_t sw_slp_inflight, sw_slp_stopped, sw_slp_stop_tmo, sw_slp_restarts;
+
 static int w_pdev_param(uint32_t param, uint32_t value);
+
+static uint32_t
+scan_id(void)
+{
+	return 0xa000U | ((scans + 1 + sw_slp_salt) & 0xfffU);
+}
+
+static int
+scan_send_stop(void)
+{
+	uint8_t m[4 + 16], *c = put_tlv(m, TAG_STOP_SCAN_CMD, 16);
+	c = put32(c, 0xa000U | 1U);     /* requestor, as in scan_send_start() */
+	c = put32(c, scan_id());
+	c = put32(c, 0);                /* stop the one with this id */
+	put32(c, 0);                    /* vdev */
+	return wmi_send(CMD_STOP_SCAN, m, sizeof(m));
+}
 
 static int
 scan_send_start(void)
@@ -2098,7 +2129,7 @@ scan_send_start(void)
 
 	memset(m, 0, sizeof(m));
 	c = put_tlv(p, TAG_START_SCAN_CMD, 100);
-	c = put32(c, 0xa000U | (scans + 1));
+	c = put32(c, scan_id());
 	c = put32(c, 0xa000U | 1U);
 	c = put32(c, 0);
 	c = put32(c, 1);
@@ -2245,6 +2276,10 @@ scan_event(const uint8_t *t, uint32_t len)
 		return;
 	}
 	if (e[0] == 0x002 || e[0] == 0x040 || e[0] == 0x010) {
+		if (sw_slp_salt && e[4] != scan_id()) { /* PWR-22: the late end of a scan that was started again */
+			WLOG("scan: end of an older scan (id %#x, now %#x, ev %#x reason %u) ignored", e[4], scan_id(), e[0], e[1]);
+			return;
+		}
 		scanning = 0;
 		scan_start_ms = 0;
 		sw_scan_consec_tmo = 0;
@@ -2253,7 +2288,7 @@ scan_event(const uint8_t *t, uint32_t len)
 			sw_hello_pend = true;
 		}
 		next_scan_ms = scans < 3 ? now_ms() + 10000ULL : 0;
-		WLOG("scan %u done (ev %#x): %u bss, %u frames", scans, e[0], nbss, scan_frames);
+		WLOG("scan %u done (ev %#x reason %u): %u bss, %u frames", scans, e[0], e[1], nbss, scan_frames);
 	}
 }
 
@@ -4722,6 +4757,7 @@ wlfw_reset_state_soft(void)
 	scan_started = 0;
 	scanning = 0;
 	scan_start_ms = 0;
+	sw_slp_check_ms = 0;
 	next_scan_ms = 0;
 	sw_scan_consec_tmo = 0;
 	wmi_tx_wait_ms = 0;
@@ -4783,7 +4819,7 @@ sw_begin_join_locked(void)
 static void
 sw_process_reqs_and_timers_locked(uint64_t now)
 {
-	if (req_scan_pend) {
+	if (req_scan_pend && !sw_slp_gate) {
 		req_scan_pend = false;
 		if (!br_scan_pend) {
 			if (s_state == S_UP && now - br_last_bg_scan < 15000ULL) {
@@ -5227,7 +5263,18 @@ sweet_wlan_thread(void *arg __unused, wait_result_t wr __unused)
 					sw_recover_req = 1;
 				}
 			}
-			if (scan_started && !scanning && next_scan_ms && now >= next_scan_ms) {
+			if (sw_slp_check_ms && now >= sw_slp_check_ms) {        /* PWR-22 */
+				sw_slp_check_ms = 0;
+				if (scanning) {
+					(void)scan_send_stop();
+					sw_slp_salt++;
+					sw_slp_restarts++;
+					scanning = !scan_send_start();
+					scan_start_ms = scanning ? now : 0;
+					WLOG("scan: no end event after the wake: started again (%s)", scanning ? "ok" : "FAIL");
+				}
+			}
+			if (scan_started && !scanning && next_scan_ms && now >= next_scan_ms && !sw_slp_gate) {
 				next_scan_ms = 0;
 				if (s_state == S_IDLE && !s_join_asked && ap_state == AP_IDLE) {
 					scanning = !scan_send_start();
@@ -5278,6 +5325,61 @@ sweet_wlan_thread(void *arg __unused, wait_result_t wr __unused)
 		sw_wake_count++;
 	}
 }
+
+/*
+ * PWR-22: IOPMrootDomain, power management thread, right before the CPUs go down and right after they are back. The
+ * driver's thread still runs, so it takes the completion event of the scan stopped here.
+ */
+void sweet_wlan_syssleep(bool enter);
+void
+sweet_wlan_syssleep(bool enter)
+{
+	if (!sweet_wlan_on()) {
+		return;
+	}
+	lck_mtx_lock(&sw_lock);
+	if (!enter) {
+		sw_slp_gate = false;
+		if (scanning && ce_up) {
+			WLOG("scan: still open after the wake (started %llu ms ago)", now_ms() - scan_start_ms);
+			if (sw_scan_sleep) {
+				sw_slp_check_ms = now_ms() + 500ULL;
+			}
+		}
+		lck_mtx_unlock(&sw_lock);
+		sw_kick();
+		return;
+	}
+	bool stop = scanning && ce_up;
+	uint64_t t0 = now_ms();
+	if (stop) {
+		sw_slp_inflight++;
+		if (sw_scan_sleep) {
+			(void)scan_send_stop();
+		} else {
+			WLOG("scan: in flight at system sleep (started %llu ms ago)", t0 - scan_start_ms);
+		}
+	}
+	sw_slp_gate = sw_scan_sleep != 0;
+	sw_slp_check_ms = 0;
+	lck_mtx_unlock(&sw_lock);
+	if (!stop || !sw_scan_sleep) {
+		return;
+	}
+	sw_kick();
+	while (scanning && now_ms() - t0 < 200ULL) {
+		delay_for_interval(2, NSEC_PER_MSEC);
+	}
+	if (scanning) {
+		sw_slp_stop_tmo++;
+	} else {
+		sw_slp_stopped++;
+	}
+	WLOG("scan: stopped for system sleep: %s after %llu ms", scanning ? "NO end event" : "ended", now_ms() - t0);
+}
+
+SYSCTL_INT(_kern, OID_AUTO, sweet_wlan_scan_sleep, CTLFLAG_RW | CTLFLAG_LOCKED, &sw_scan_sleep, 0,
+    "PWR-22: 1 (default) = stop a running Wi-Fi scan before system sleep and restart a lost one after it; 0 = leave it");
 
 /* ---- Entry points called by flame_wlan.c ---- */
 
@@ -5669,14 +5771,16 @@ sysctl_sweet_wlan_stats SYSCTL_HANDLER_ARGS
 			ap_nsta++;
 		}
 	}
-	char buf[720];
+	char buf[800];
 	int n = snprintf(buf, sizeof(buf),
 	    "on %d smmu %d rails %d crypto %d wlfw %d/%d ce %d htc %d/%d wmi %d htt %u hello %d | state %u ht %d qos %d bss %u scans %u | tx %u/%u fail %u rx %u msdus %u qdrop %u rxdrop %u | sleep %u ms wakes %llu"
+	    " | slp scan %u stop %u tmo %u again %u"
 	    " | kick %llu tmo %llu | bk busy %llu up %llu off %llu setup %llu | irq %d/%#x/%llu | ps %d/%d/%u/%d | wow %d/%d/%d/%d bmiss %u/%u | rec %u wd %u/%u/%u | ap %d/%u ch %u stas %u tx %u rx %u",
 	    sweet_wlan_on() ? 1 : 0, sw_smmu_ok ? 1 : 0, sw_rails_ok ? 1 : 0, sw_crypto_ok ? 1 : 0,
 	    wlfw_up ? 1 : 0, wlfw_done ? 1 : 0, ce_up ? 1 : 0, htc_ready, htc_setup, wmi_ready, htt_state,
 	    sw_hello_sent ? 1 : 0, (unsigned)s_state, s_ht, s_qos, nbss, scans, tx_sent, tx_done, tx_fail,
 	    rx_up, htt_msdus, sw_q_drop, sw_rx_drop, sw_last_sleep_ms, (unsigned long long)sw_wake_count,
+	    sw_slp_inflight, sw_slp_stopped, sw_slp_stop_tmo, sw_slp_restarts,
 	    (unsigned long long)sw_wake_kick, (unsigned long long)sw_wake_tmo,
 	    (unsigned long long)sw_wake_bk[SW_BK_BUSY], (unsigned long long)sw_wake_bk[SW_BK_UP],
 	    (unsigned long long)sw_wake_bk[SW_BK_OFF], (unsigned long long)sw_wake_bk[SW_BK_SETUP],

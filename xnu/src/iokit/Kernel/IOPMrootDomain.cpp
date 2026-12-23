@@ -239,6 +239,7 @@ extern volatile int sweet_display_off;
 int sweet_syssleep_mode_get(void);
 bool sweet_keys_consume_rd_wake(void);
 void sweet_ipcc_syssleep_post_wake(void);
+void sweet_wlan_syssleep(bool enter);           /* PWR-22 (sweet_wlan.c) */
 static volatile uint64_t sweet_syssleep_demand_dl;
 void sweet_wake_stage(int stage);
 int sweet_power_external(void);
@@ -3228,11 +3229,15 @@ IOPMrootDomain::powerChangeDone( unsigned long previousPowerState )
 		}
 #endif
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		sweet_wlan_syssleep(true);      /* PWR-22: no Wi-Fi scan across the sleep */
+#endif
 		getPlatform()->sleepKernel();
 
 		// The CPU(s) are off at this point,
 		// Code will resume execution here upon wake.
 #if defined(ARM64_BOARD_CONFIG_SWEET)
+		sweet_wlan_syssleep(false);
 		sweet_syssleep_demand_dl = 0;
 		sweet_ipcc_syssleep_post_wake();
 		sweet_wake_stage(0);
