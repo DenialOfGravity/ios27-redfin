@@ -119,7 +119,8 @@ struct Snapshots {
     std::shared_ptr<Buffer> last;
     std::vector<std::shared_ptr<Buffer>> spare;
 };
-std::map<const Buffer*, Snapshots> gSnapshots;   // (HM_REUSE=2)
+// (HM_REUSE=2; never destroyed: at exit the Gpu its buffers came from may be gone already)
+std::map<const Buffer*, Snapshots>& gSnapshots = *new std::map<const Buffer*, Snapshots>();
 }  // namespace
 
 int reuseMode() {
@@ -132,7 +133,11 @@ int reuseMode() {
     }
     return v;
 }
-void reloadReuseEnvForTesting() { gMode = INT_MIN; }
+void reloadReuseEnvForTesting() {
+    gMode = INT_MIN;
+    std::lock_guard<std::mutex> g(gLock);
+    gSnapshots.clear();
+}
 void reuseStats(uint64_t out[8]) {
     for (int i = 0; i < 8; i++) out[i] = gStats[i].load(std::memory_order_relaxed);
 }
@@ -440,9 +445,9 @@ void CommandBuffer::reuseResolve() {
             c.id = whole ? mix(0x57, key) : mix(c.id, key);
             c.key = again ? key : 0;
         }
-        if (mode == 2 && p.after != nullptr) {
+        if (mode == 2) {
             Snapshots& s = gSnapshots[p.target];
-            if (same && s.last != nullptr && s.last != p.after && s.last->length() == p.after->length()) {
+            if (same && s.last != nullptr && p.after != nullptr && s.last != p.after && s.last->length() == p.after->length()) {
                 gStats[4]++;
                 const std::shared_ptr<Buffer> before = s.last, after = p.after;
                 const uint64_t phase = gChecks++ % 4;
