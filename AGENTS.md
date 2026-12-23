@@ -29,6 +29,12 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
   it can recognise from these rules, and edits to the hooks, `.claude/settings*.json` and `secret-scan.py` unless the
   owner started the agent with `REDFIN_GUARD_EDIT=1`. When it blocks something you need, ask the owner. It reads
   command text only, so the rules still bind where it cannot see.
+- **Kernel only, never modify iOS userland** (owner, 2026-12-23): make iOS work by changing the kernel or what the
+  kernel presents (drivers, device tree properties, sysctls, boot-args), so that stock userland picks it up. Do not
+  change iOS preferences, plists, caches or Apple binaries on the phone, even reversibly, without asking the owner
+  first. Unmodified Apple files the kernel redirects to are fine (SYS-05: the stock iPhone SE dyld cache).
+  `tools/xnu-diff-audit.py --check` before a merge counts modified lines in Apple's *kernel* files; its line budgets
+  are advisory. Nothing counts userland changes, so say in the checkpoint if a task made any.
 - **Kernel changes:** commit directly in `xnu/src/` on a `task/<ID>` worktree branch. Keep the
   `xnu-12377.121.6-base` tag intact so `git diff xnu-12377.121.6-base -- xnu/src/` stays clean.
 - **Worktrees:** keep `~/ios27-redfin` on `main`; do task work in `git worktree add ~/wt27/<ID> -b task/<ID> main`.
