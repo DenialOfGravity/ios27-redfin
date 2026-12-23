@@ -2700,7 +2700,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         if (open_->reuse >= 0) {   // (GPU-33) HM_REUSE
             reuseDraw(program, pass, d, *vsb, *fsb, !sideEffects(program, d) && !cn.fetch && cn.nAt != 0 && !cn.blends && (opaqueWrites(program, pass) & 1u) != 0);
             const char* no = sideEffects(program, d) ? "a draw with effects" : cn.fetch ? "a fetch" : cn.nAt == 0 ? "no draw packet" : nullptr;
-            if (no != nullptr) reusePasses_[size_t(open_->reuse)].refused = no;
+            if (no != nullptr && reusePasses_[size_t(open_->reuse)].refused == nullptr) reusePasses_[size_t(open_->reuse)].refused = no;
         }
     }
     if (isMlOnly) {

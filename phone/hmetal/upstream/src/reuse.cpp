@@ -215,6 +215,7 @@ void CommandBuffer::reuseOpen(const RenderPass& pass, bool given) {
 void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vs, const Bindings& fs, bool opaque) {
     ReusePass& p = reusePasses_[size_t(open_->reuse)];
     if (p.draws.size() > kReuseMaxDraws) return;
+    if (p.refused == nullptr && program.fs.k.name != nullptr) p.name = program.fs.k.name;   // (once refused: by this draw)
     p.draws.push_back(ReuseDraw{p.sources.size(), p.bytes.size(), p.indices.size(), p.state, opaque});
     if (p.draws.size() > kReuseMaxDraws) p.refused = "many draws";
     if (p.refused != nullptr) return;
@@ -227,7 +228,6 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
         p.refused = "an indirect or counting draw";
         return;
     }
-    if (p.draws.size() == 1 && program.name != nullptr) p.name = program.fs.k.name != nullptr ? program.fs.k.name : program.name;
     uint64_t h = mix(p.state, code);
     auto add = [&](uint64_t v) { h = mix(h, v); };
     const ColorBlend& b = program.blend;
@@ -302,7 +302,8 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
             const Texture* t = i < bind.textures.size() ? bind.textures[i] : nullptr;
             if (k.textures[i].kind != kTexSampled || k.textures[i].fbTarget != 0 || k.textures[i].lutBuffer != 0 || t == nullptr || t->info().twoPlane ||
                 t->info().depth || t->samples() != 1) {
-                p.refused = "a texture that is not plainly sampled";
+                p.refused = t == nullptr ? "an unbound texture" : k.textures[i].kind != kTexSampled ? "an image" : k.textures[i].fbTarget != 0 ? "an attachment" :
+                            k.textures[i].lutBuffer != 0 ? "a table" : t->info().twoPlane ? "a two-plane texture" : "a depth texture";
                 return;
             }
             add(uint64_t(st) << 32 | i);
@@ -458,7 +459,7 @@ void CommandBuffer::reuseResolve() {
         uint64_t key = 0;
         if (!p.keyed || !keyOf(p, &key)) {
             gStats[6]++;
-            if (logOn()) refusals[p.refused != nullptr ? p.refused : "bytes out of reach"]++;
+            if (logOn()) refusals[(p.refused != nullptr ? p.refused : "bytes out of reach") + (" " + p.name) + " " + std::to_string(p.px / 1000) + "k"]++;
             unknown(*p.target, serial);
             continue;
         }
@@ -538,9 +539,10 @@ void CommandBuffer::reuseResolve() {
         render::notify("reuse: " + std::to_string(s[0]) + " passes keyed, " + std::to_string(s[6]) + " not, " + std::to_string(s[1]) + " repeats, " + std::to_string(s[2]) +
                        " covered unread, " + std::to_string(s[3] / 1000000) + " Mpx; checked " + std::to_string(s[4]) + ", differing " + std::to_string(s[5]) +
                        ", forgotten " + std::to_string(s[7]));
-        std::string why;
-        for (const auto& [k, n] : refusals) why += (why.empty() ? "" : ", ") + k + " " + std::to_string(n);
-        render::notify("reuse: no key: " + why);
+        std::vector<std::pair<uint64_t, std::string>> top;
+        for (const auto& [k, n] : refusals) top.emplace_back(n, k);
+        std::sort(top.rbegin(), top.rend());
+        for (size_t i = 0; i < top.size() && i < 24; i++) render::notify("reuse: refused " + std::to_string(top[i].first) + "x " + top[i].second);
     }
 }
 
