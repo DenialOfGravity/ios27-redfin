@@ -631,6 +631,76 @@ ev_read(int e, struct gsi_evt *out)
 	return 1;
 }
 
+/*
+ * PWR-22: cellular data wakes the AP. The rings are polled while the AP is awake; only during system sleep the shared
+ * event ring (rx packets) may raise the GSI interrupt (dt: gsi-irq, SPI 432 = INTID 464, level), a wake source of
+ * sweet_power.c's sleep loop. Called on CPU0 with interrupts masked, the other CPUs off. enter: true = something came
+ * in meanwhile, do not sleep.
+ */
+#define GSI_INTID               464u
+#define GSI_TYPE_IRQ_MSK        0x12088u
+#define GSI_IEOB_IRQ_MSK        0x120b8u
+#define GSI_IEOB_IRQ_CLR        0x120c0u
+static bool gsi_spi_ok, gsi_slp_armed;
+static uint32_t gsi_slp_type;
+extern bool sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), void *arg);
+extern void sweet_spi_mask(uint32_t intid, bool masked);
+
+static void
+gsi_irq(__unused void *arg)
+{
+	sweet_spi_mask(GSI_INTID, true);        /* only the sleep loop uses it, without taking it */
+}
+
+static void
+gsi_irq_attach(void)
+{
+	if (!gsi_spi_ok) {
+		gsi_spi_ok = sweet_spi_attach(GSI_INTID, false, gsi_irq, NULL);
+		sweet_spi_mask(GSI_INTID, true);
+	}
+}
+
+bool sweet_ipa_syssleep_enter(void);
+bool
+sweet_ipa_syssleep_enter(void)
+{
+	if (dp_stage != 2 || !gsi_spi_ok) {
+		return false;
+	}
+	gsi_slp_type = gsi_rd(GSI_TYPE_IRQ_MSK);
+	gsi_wr(GSI_IEOB_IRQ_CLR, 1u << EV_SHARED);
+	gsi_wr(GSI_IEOB_IRQ_MSK, 1u << EV_SHARED);
+	gsi_wr(GSI_TYPE_IRQ_MSK, gsi_slp_type | 1u << 3);       /* IEOB */
+	(void)gsi_rd(GSI_TYPE_IRQ_MSK);
+	gsi_slp_armed = true;
+	sweet_spi_mask(GSI_INTID, false);
+	struct ring *r = &ev[EV_SHARED];
+	uint64_t at = r->pa + (uint64_t)(r->rp % r->cnt) * RING_ELEM;
+	dma_sync(at, RING_ELEM);
+	const uint8_t *b = (const uint8_t *)dva(at);
+	for (unsigned i = 0; i < RING_ELEM; i++) {
+		if (b[i] != 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void sweet_ipa_syssleep_exit(void);
+void
+sweet_ipa_syssleep_exit(void)
+{
+	if (!gsi_slp_armed) {
+		return;
+	}
+	gsi_slp_armed = false;
+	gsi_wr(GSI_TYPE_IRQ_MSK, gsi_slp_type);
+	gsi_wr(GSI_IEOB_IRQ_MSK, 0);
+	gsi_wr(GSI_IEOB_IRQ_CLR, 1u << EV_SHARED);
+	sweet_spi_mask(GSI_INTID, true);
+}
+
 static int
 gsi_check(void)
 {
@@ -1274,6 +1344,7 @@ dp_join(const char *why)
 	}
 	ch_doorbell(CH_MDM_RX);
 	rx_done = tx_wp = tx_done = 0;
+	gsi_irq_attach();               /* PWR-22 */
 	dp_stage = 2;
 	SAY("dp: up: %u rx buffers (%u bytes) posted, ch 2 + ch 7 on evt ring 2\n", RX_BUFS, RX_BUF_SZ);
 	return 0;

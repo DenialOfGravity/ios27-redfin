@@ -73,6 +73,7 @@
 #define SWEET_WAKE_USB           4u
 #define SWEET_WAKE_WLAN          5u
 #define SWEET_WAKE_OTHER         6u
+#define SWEET_WAKE_DATA          7u     /* PWR-22: cellular data (IPA GSI, INTID 464) */
 
 #define SWEET_PMIC_INTID         513u    /* PWR-20: SPMI PMIC interrupt (PDC pin 1), sweet_keys.c */
 
@@ -103,6 +104,8 @@ extern void sweet_spi_mask(uint32_t intid, bool masked);
 extern bool sweet_ipcc_pending_nosleep(void);
 extern void sweet_ipcc_syssleep_enter(void);
 extern void sweet_ipcc_syssleep_exit(void);
+extern bool sweet_ipa_syssleep_enter(void);     /* PWR-22 (sweet_ipa.c) */
+extern void sweet_ipa_syssleep_exit(void);
 extern bool sweet_wdt_pet_nosleep(void);
 extern void sweet_pm_notify_syssleep_changed(void);
 extern uint32_t sweet_vtimer_intid;
@@ -142,7 +145,7 @@ static volatile uint32_t sweet_syssleep_rel_alarm_s; /* relative alarm from slee
 
 static uint64_t syssleep_cnt, syssleep_total_ms, syssleep_last_ms;
 static uint32_t syssleep_last_wake, syssleep_last_intid;
-static uint64_t syssleep_w_pwr, syssleep_w_alm, syssleep_w_ipcc, syssleep_w_usb, syssleep_w_wlan, syssleep_w_other;
+static uint64_t syssleep_w_pwr, syssleep_w_alm, syssleep_w_ipcc, syssleep_w_usb, syssleep_w_wlan, syssleep_w_other, syssleep_w_data;
 static uint64_t syssleep_psci_aoss, syssleep_psci_cl, syssleep_wfi_iters, syssleep_psci_denied, syssleep_psci_err;
 static uint64_t syssleep_psci_skip;        /* PWR-11: PSCI skipped, non-wake interrupt pending -> WFI */
 static uint32_t syssleep_last_nonwake;     /* PWR-11: INTID of the last pending non-wake interrupt */
@@ -701,6 +704,7 @@ sweet_wake_name(uint32_t w)
 	case SWEET_WAKE_USB:    return "usb";
 	case SWEET_WAKE_WLAN:   return "wlan";
 	case SWEET_WAKE_OTHER:  return "other";
+	case SWEET_WAKE_DATA:   return "data";
 	default:                return "none";
 	}
 }
@@ -756,13 +760,13 @@ sweet_syssleep_stats(char *buf, size_t len)
 	}
 	snprintf(buf, len,
 	    "mode=%d wake=%#x poll=%dms sleeps=%llu total_ms=%llu last_ms=%llu last_wake=%s intid=%u | "
-	    "wakes pwr=%llu alm=%llu ipcc=%llu usb=%llu wlan=%llu oth=%llu | "
+	    "wakes pwr=%llu alm=%llu ipcc=%llu usb=%llu wlan=%llu oth=%llu data=%llu | "
 	    "psci aoss=%llu cl=%llu wfi=%llu den=%llu err=%llu(%d) | "
 	    "cpu off_e=%llu on_e=%llu aff_to=%llu | rpmh_fl=%llu alm_s=%llu | skip=%llu nwk=%u | wdt_off=%llu",
 	    sweet_syssleep_mode_get(), sweet_syssleep_wake_mask, sweet_syssleep_poll_ms,
 	    syssleep_cnt, syssleep_total_ms, syssleep_last_ms,
 	    sweet_wake_name(syssleep_last_wake), syssleep_last_intid,
-	    syssleep_w_pwr, syssleep_w_alm, syssleep_w_ipcc, syssleep_w_usb, syssleep_w_wlan, syssleep_w_other,
+	    syssleep_w_pwr, syssleep_w_alm, syssleep_w_ipcc, syssleep_w_usb, syssleep_w_wlan, syssleep_w_other, syssleep_w_data,
 	    syssleep_psci_aoss, syssleep_psci_cl, syssleep_wfi_iters, syssleep_psci_denied,
 	    syssleep_psci_err, syssleep_last_psci_err,
 	    syssleep_cpu_off_err, syssleep_cpu_on_err, syssleep_aff_to,
@@ -808,6 +812,9 @@ sweet_syssleep_classify_intid(uint32_t intid, uint32_t wake_mask)
 {
 	if (intid == 261 && (wake_mask & SWEET_SYSSLEEP_WAKE_MODEM)) {
 		return SWEET_WAKE_MODEM;
+	}
+	if (intid == 464 && (wake_mask & SWEET_SYSSLEEP_WAKE_MODEM)) {
+		return SWEET_WAKE_DATA;
 	}
 	if (intid == 272 && (wake_mask & SWEET_SYSSLEEP_WAKE_USB)) {
 		return SWEET_WAKE_USB;
@@ -924,6 +931,9 @@ sweet_boot_cpu_sleep(void)
 	if ((wake_mask & SWEET_SYSSLEEP_WAKE_MODEM) && sweet_ipcc_pending_nosleep()) {
 		wake_reason = SWEET_WAKE_MODEM;
 		wake_intid = 261;
+	} else if ((wake_mask & SWEET_SYSSLEEP_WAKE_MODEM) && sweet_ipa_syssleep_enter()) {
+		wake_reason = SWEET_WAKE_DATA;
+		wake_intid = 464;
 	} else if ((wake_mask & SWEET_SYSSLEEP_WAKE_PWRKEY) && sweet_keys_power_pressed_nosleep()) {
 		sweet_keys_mark_wake_pending(true);
 		wake_reason = SWEET_WAKE_PWRKEY;
@@ -1164,10 +1174,12 @@ sweet_boot_cpu_sleep(void)
 	case SWEET_WAKE_MODEM:  syssleep_w_ipcc++; break;
 	case SWEET_WAKE_USB:    syssleep_w_usb++; break;
 	case SWEET_WAKE_WLAN:   syssleep_w_wlan++; break;
+	case SWEET_WAKE_DATA:   syssleep_w_data++; break;
 	default:                syssleep_w_other++; break;
 	}
 
 	sweet_ipcc_syssleep_exit();
+	sweet_ipa_syssleep_exit();
 	sweet_gic_syssleep_exit();
 	sweet_wdt_pet_nosleep();
 
