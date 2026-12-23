@@ -812,7 +812,7 @@ private:
     void reuseDraw(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vs, const Bindings& fs, bool opaque);
     void reuseUndraw();
     void reuseClose(const std::vector<PassCullNote>& notes);
-    void reuseSnapshot(int32_t pass, const std::shared_ptr<Buffer>& target);
+    void reuseSnapshot(int32_t pass, const Texture& from);
     void reuseResolve();   // (under reuseLock, in the order the buffers reach the GPU)
     void reuseDrop(ReusePass& p);
     void reuseCompare(ReusePass& p);

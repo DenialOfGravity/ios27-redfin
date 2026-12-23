@@ -4673,9 +4673,9 @@ void CommandBuffer::closePass(bool lazy) {
     }
     perfClose();   // (ws-hm-perf) HM_PERF: the pass's HM_PASS, and the stamps that waited for its tiles
     const int32_t reuse = open_->reuse;
-    const std::shared_ptr<Buffer> reuseTarget = reuse >= 0 && reuseMode() == 2 && open_->pass.color0 != nullptr ? open_->pass.color0->buffer() : nullptr;
+    const Texture* reuseTarget = reuse >= 0 && reuseMode() == 2 ? open_->pass.color0 : nullptr;
     retirePass();
-    if (reuseTarget != nullptr) reuseSnapshot(reuse, reuseTarget);   // (GPU-33) HM_REUSE=2
+    if (reuseTarget != nullptr) reuseSnapshot(reuse, *reuseTarget);   // (GPU-33) HM_REUSE=2
 }
 
 std::unique_ptr<CommandBuffer::OpenPass> CommandBuffer::takePass() {

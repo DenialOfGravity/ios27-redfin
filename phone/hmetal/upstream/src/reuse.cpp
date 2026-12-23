@@ -140,7 +140,7 @@ void unknown(const Buffer& b, uint64_t serial) {
 
 struct Snapshots {
     std::vector<std::pair<uint64_t, std::shared_ptr<Buffer>>> last;   // (content id, the bytes), newest last
-    std::vector<std::shared_ptr<Buffer>> spare;
+    std::vector<std::pair<std::shared_ptr<Buffer>, std::shared_ptr<Texture>>> spare;   // (a texture's own Buffer, or a Buffer alone)
 };
 // (HM_REUSE=2; never destroyed: at exit the Gpu its buffers came from may be gone already)
 std::map<const Buffer*, Snapshots>& gSnapshots = *new std::map<const Buffer*, Snapshots>();
@@ -402,27 +402,48 @@ void CommandBuffer::reuseClose(const std::vector<PassCullNote>& notes) {
     }
 }
 
-// (HM_REUSE=2) the target's bytes after the pass, for the next one's comparison
-void CommandBuffer::reuseSnapshot(int32_t pass, const std::shared_ptr<Buffer>& target) {
+// (HM_REUSE=2) the target's pixels after the pass, for the next one's comparison. A compressed target is copied out of its
+// compression: the same pixels can be stored as different bytes, by which triangle reached a block first.
+void CommandBuffer::reuseSnapshot(int32_t pass, const Texture& from) {
+    const std::shared_ptr<Buffer> target = from.buffer();
     if (!reusePasses_[size_t(pass)].keyed || !target->owned() || target->contents() == nullptr) return;
     std::shared_ptr<Buffer> to;
+    std::shared_ptr<Texture> plain;
+    std::string why;
     {
         std::lock_guard<std::mutex> g(gLock);
         if (gSnapshots.size() > 24) gSnapshots.clear();
         Snapshots& s = gSnapshots[target.get()];
-        for (auto& b : s.spare) {
-            if (b.use_count() == 1 && b->length() == target->length()) to = b;
+        for (auto& [b, t] : s.spare) {
+            // (its own reference, and the texture's to it)
+            if (b.use_count() > (t != nullptr ? 2 : 1) || (t != nullptr) != from.compressed()) continue;
+            if (t != nullptr ? t->format() != from.format() || t->width() != from.width() || t->height() != from.height() : b->length() != target->length()) continue;
+            to = b, plain = t;
         }
         if (to == nullptr) {
-            std::string why;
-            to = newBuffer(queue_.gpu(), target->length(), &why, kPoolTable);
-            if (to == nullptr) return;
+            if (from.compressed()) {
+                TextureDesc d;
+                d.format = from.format(), d.width = from.width(), d.height = from.height();
+                d.usage = kTextureUsageRenderTarget | kTextureUsageRead;
+                plain = Texture::make(queue_.gpu(), d, &why);
+                if (plain != nullptr) to = plain->buffer();
+            } else {
+                to = newBuffer(queue_.gpu(), target->length(), &why, kPoolTable);
+            }
+            if (to == nullptr || to->contents() == nullptr) return;
+            memset(to->contents(), 0, to->length());   // (what no pixel covers)
             if (s.spare.size() >= 8) s.spare.clear();
-            s.spare.push_back(to);
+            s.spare.emplace_back(to, plain);
         }
     }
     keep(to);
-    if (copy(*target, 0, *to, 0, target->length() & ~3ull)) reusePasses_[size_t(pass)].after = to;
+    if (plain != nullptr) {
+        keepAlive(plain);
+        const render::BlitRect all{0, 0, from.width(), from.height()};
+        if (blit(from, 0, all, *plain, 0, all, false)) reusePasses_[size_t(pass)].after = to;
+    } else if (copy(*target, 0, *to, 0, target->length() & ~3ull)) {
+        reusePasses_[size_t(pass)].after = to;
+    }
 }
 
 // (HM_REUSE=2) P's result against the last one of the same content id: the same bytes, or an id says too much
