@@ -69,7 +69,7 @@ static uint16_t keys_find_apid(uint16_t ppid, uint32_t count);
  *   USBIN   PM7250B 0x13 bit 4  cable plugged in: ends AP sleep
  *   RTC     PM8150  0x61 bit 1  only for kern.sweet_keys_test: a press nobody has to make, over the same path
  * keys_irq() only masks the line and wakes keys_thread, which does the SPMI work under the bus lock and unmasks.
- * Boot-arg / sysctl kern.sweet_keys_irq (default 1); 0 = polling only, as before.
+ * Boot-arg sweetkeysirq (default 1); 0 = polling only, as before.
  */
 #define KEYS_CHNL_PA     0x0c600000u     /* + 0x10000 * APID */
 #define KEYS_INTR_PA     0x0e700000u     /* EE 0: accumulated status, one bit per APID */
