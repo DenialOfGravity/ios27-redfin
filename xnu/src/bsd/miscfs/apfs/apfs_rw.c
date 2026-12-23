@@ -59,6 +59,7 @@
 #include <sys/fcntl.h>
 #include <sys/fsctl.h>
 #include <sys/kauth.h>
+#include <sys/mman.h>
 #include <sys/mount_internal.h>
 #include <sys/namei.h>
 #include <sys/proc.h>
@@ -418,6 +419,8 @@ rw_changed(struct apfs_rwmount *rm, int error, const char *what)
 
 static int rw_commit(struct apfs_rwmount *rm, bool push);
 static int rw_push_cb(vnode_t vp, void *arg);
+static int rw_push_mode;
+static uint64_t rw_push_walks, rw_push_pushed, rw_push_clean, rw_push_missed, rw_push_us;
 
 /*
  * May an operation change the volume now, with BLOCKS of data besides? Called with the lock held exclusive, returns
@@ -557,8 +560,6 @@ rw_commit(struct apfs_rwmount *rm, bool push)
  * files, and a page-out from one that mode 1 would have skipped is counted as missed (kern.apfs_push_stats) and logged:
  * the proof mode 1 needs before anybody turns it on.
  */
-static int rw_push_mode;
-static uint64_t rw_push_walks, rw_push_pushed, rw_push_clean, rw_push_missed, rw_push_us;
 
 static void
 node_dirtied(struct apfs_rwnode *node)
