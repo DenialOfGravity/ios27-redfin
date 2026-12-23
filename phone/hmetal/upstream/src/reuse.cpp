@@ -437,6 +437,9 @@ void CommandBuffer::reuseResolve() {
     const uint64_t serial = ++gSerial;
     const int mode = reuseMode();
     static std::map<std::string, uint64_t>& refusals = *new std::map<std::string, uint64_t>();
+    struct Last { uint64_t state, sources, bytes, target; };   // (HM_REUSE_LOG: what a pass had that its like before had not)
+    static std::map<std::string, Last>& lasts = *new std::map<std::string, Last>();
+    uint64_t hSources = 0, hBytes = 0;
     // the bytes a pass is made of, as they are now
     auto keyOf = [&](const ReusePass& p, uint64_t* key) {
         uint64_t h = mix(p.state, p.targetShape);
@@ -448,11 +451,13 @@ void CommandBuffer::reuseResolve() {
             for (uint32_t i = 0; i < n; i += sizeof row) {
                 const uint32_t m = std::min<uint32_t>(sizeof row, n - i);
                 memcpy(row, from + i, m);
-                h = mixBytes(h, row, m);
+                hBytes = mixBytes(hBytes, row, m);
             }
             return true;
         };
-        for (const ReuseSource& s : p.sources) h = mix(mix(h, s.shape), known(*s.buffer, serial).id);
+        hSources = hBytes = 1;
+        for (const ReuseSource& s : p.sources) hSources = mix(mix(hSources, s.shape), known(*s.buffer, serial).id);
+        h = mix(h, hSources);
         for (const ReuseBytes& r : p.bytes) {
             if (r.index < 0) {
                 for (uint32_t i = 0; i < r.count; i++) {
@@ -471,6 +476,7 @@ void CommandBuffer::reuseResolve() {
                 if (!read(*r.buffer, r.offset + uint64_t(int64_t(v) + x.base) * r.stride, r.length)) return false;
             }
         }
+        h = mix(h, hBytes);
         *key = h < 1 ? 1 : h;
         return true;
     };
@@ -492,6 +498,19 @@ void CommandBuffer::reuseResolve() {
         Buffer::Content& c = known(*p.target, serial);
         const bool whole = p.clear || p.full, again = whole || p.opaque;   // (AGAIN: drawn twice it leaves what once did)
         const bool same = again && c.key == key;
+        if (logOn()) {
+            const std::string like = p.name + " " + std::to_string(p.px / 1000) + "k " + std::to_string(p.draws.size()) + " draws";
+            Last& l = lasts[like];
+            const Last n{p.state, hSources, hBytes, uint64_t(uintptr_t(p.target))};
+            std::string why = same ? "REPEAT" : !again ? "built on what was there" : "";
+            if (why.empty()) {
+                why = std::string(l.state != n.state ? " state" : "") + (l.sources != n.sources ? " sources" : "") + (l.bytes != n.bytes ? " bytes" : "") +
+                      (l.target != n.target ? " target" : "");
+                why = why.empty() ? "target reused in between" : "other" + why;
+            }
+            l = n;
+            refusals["keyed: " + like + ": " + why]++;
+        }
         if (same) {
             gStats[1]++;
             gStats[3] += p.px;
@@ -567,7 +586,7 @@ void CommandBuffer::reuseResolve() {
         std::vector<std::pair<uint64_t, std::string>> top;
         for (const auto& [k, n] : refusals) top.emplace_back(n, k);
         std::sort(top.rbegin(), top.rend());
-        for (size_t i = 0; i < top.size() && i < 24; i++) render::notify("reuse: refused " + std::to_string(top[i].first) + "x " + top[i].second);
+        for (size_t i = 0; i < top.size() && i < 48; i++) render::notify("reuse: " + std::to_string(top[i].first) + "x " + top[i].second);
     }
 }
 
