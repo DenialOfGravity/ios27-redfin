@@ -3,10 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
+## doing (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
+| [SYS-05](SYS-05.md) | Audit Touch ID / FPC / QSEE / Keymaster 4 against Pixel 5 vendor HAL decomps and test enrollment | SYS-05/claude | tier 3 of 4 | 4/5 (closes `touchid = partial` in `devices/redfin/device.conf` by validating Pixel 5's exact FPC/QSEE/Gatekeeper/Keymaster 4 contracts before/during live enrollment) / 3/5 | medium (`pa27 cycle` opt-in `sweettouchid`/`sweetpasscode`, `klog`, Settings Touch ID & Passcode test) | yes (hands-on finger enrollment & unlock test on the rear FPC sensor) | nothing |
 | [PWR-23](PWR-23.md) | Battery health and history: present Apple's battery-pack service from the kernel | PWR-23/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## paused (1)
@@ -27,7 +28,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-42](GPU-42.md) | Fancy default wallpaper flashes in places at random | unassigned | - | ?/5 / ?/5 | heavy | yes: when and where it flashes, and the final look | nothing |
 | [PWR-22](PWR-22.md) | Unplugged sleep: stop the modem ending AP sleep every 1-15 s, and the Wi-Fi scan stall after wake | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
-## done (93)
+## done (92)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -111,7 +112,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [KRN-09](KRN-09.md) | Fix fbcon_probe DT bounds (M11), sweet_emulate fault mapping (M14), and remaining minor kernel hygiene/races | unassigned | tier 3 of 4 | 3/5 (closes DT bounds/div-by-zero checks in early `fbcon_probe()`, corrects `SIGILL` vs `EXC_BAD_ACCESS` fault reporting in `sweet_emulate.c`, and cleans up the remaining minor kernel races and misleading panic text) / 2/5 | light (1 `pa27 cycle` RAM boot, sysctl bounds/smoke checks, early fbcon/console sanity check, short uptime watch) | no | nothing (`DSP-08` modifies `SweetFramebuffer.cpp` near `fFcSmoothNs`; defer that one item until `DSP-08` merges) |
 | [KRN-13](KRN-13.md) | Kernel compatibility stand-ins for account/keybag daemons (AKS assertions, FairPlayIOKit stub, ADT synth-id, entitlement privs) | KRN-13/antigravity | tier 3 of 4 | 3/5 (closes remaining kernel-side compatibility gaps surfaced by iOS 27.3 `akd`/`accountsd` analysis: AKS lock-assertion tracking, optional `FairPlayIOKit` stub, opt-in synthetic ADT identity, data-driven `sweet_priv_ents[]` grants) / 2/5 | light (1–2 `pa27 cycle` RAM boots, klog inspection of `SWEET AKS` / `SWEET Sandbox` / `SWEET FP` lines) | no | nothing |
 | [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
-| [SYS-05](SYS-05.md) | Audit Touch ID / FPC / QSEE / Keymaster 4 against Pixel 5 vendor HAL decomps and test enrollment | SYS-05/claude | tier 3 of 4 | 4/5 (closes `touchid = partial` in `devices/redfin/device.conf` by validating Pixel 5's exact FPC/QSEE/Gatekeeper/Keymaster 4 contracts before/during live enrollment) / 3/5 | medium (`pa27 cycle` opt-in `sweettouchid`/`sweetpasscode`, `klog`, Settings Touch ID & Passcode test) | yes (hands-on finger enrollment & unlock test on the rear FPC sensor) | nothing |
 | [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |
 | [AGT-09](AGT-09.md) | Fix pa27 snap and ctx27 rough edges, deprecate unused ctx27 commands | unassigned | - | ?/5 / ?/5 | light (snap; `mon install`) | no | nothing |
 | [CPU-01](CPU-01.md) | CPU performance audit: where cycles, stalls and wakeups go; fix plan | unassigned | - | ?/5 / ?/5 | light | yes: which plan rows to do, and a boot of the ready kernel | nothing |
