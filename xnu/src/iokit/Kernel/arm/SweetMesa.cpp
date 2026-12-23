@@ -2612,6 +2612,12 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 				cat_loaded("EnrollMode");
 			} else if (cmd == 13 || cmd == 72) {
 				cat_loaded(cmd == 13 ? "RemoveTemplate" : "RemoveUserData");
+				/*
+				 * SYS-05: biometrickitd asks for the state (60) within 1 ms of this answer and saves only if it
+				 * is dirty. sweetfpcd's TEMPLATES event came 5 ms later, so the removal was not saved and the
+				 * finger would come back with the old file at the next boot.
+				 */
+				cat_dirty(cmd == 13 ? "RemoveTemplate" : "RemoveUserData");
 			} else if (cmd == 49 && plen >= 4 && le32(p) != 0xffffffffu) {
 				cat_loaded("NoCatacomb for the user (no file)");
 			} else if (cmd == 49 && plen >= 4 && (gCat & CAT_MASTER)) {
