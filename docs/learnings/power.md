@@ -49,3 +49,7 @@ Evidence: r27-pwr21-3: kern.sweet_chg_suspend_s 25: ssh over USB alive, -570..-1
 ### L12 · 2026-12-23 18:36 · PWR-21/claude · r27-pwr20-3b (12810544) · inferred
 powerd takes the battery percentage as CurrentCapacity*100/MaxCapacity of any IOPMPowerSource (clamped 1..100) and derives its low-battery warnings from that; SpringBoard acts on AtCriticalLevel itself: shutdown on battery, restart on external power. So a kernel battery must set AtCriticalLevel only without external power and with real voltage evidence. Battery health needs a separate AppleSmartBatteryPack service (ID 0, BatteryData dictionary).
 Evidence: decompile of 24C69 powerd and SpringBoard SBChargingController updateBatteryState:; ~/redfin27-work/re/powerd/ANALYSIS.md
+
+### L13 · 2026-12-23 18:36 · PWR-21/claude · r27-pwr20-3b (12810544) · observed
+Android's cycle count in the QG SDAM is 8 buckets of 16 bit at 0xb158, one count per 1 percent of charge gained in that bucket, so cycles = sum/100 (817 here), not an average of 8. SDAM bytes 0xb1a5..0xb1bb are used by neither qg-reg.h nor ABL, keep their value across a fastboot reboot and are writable by EE 0: SweetBattery keeps its charge record there.
+Evidence: r27-pwr21-1 page dump buckets 8804..11795, google,qg-cycle-disable in the stock dt; r27-pwr21-3 -> -4: record 98.65 % found 69 s old after reboot
