@@ -936,4 +936,41 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_power_external, CTLFLAG_RD | CTLFLAG_LOCKED, &
     "PWR-21: cable supplies VBUS: 1 yes, 0 no, -1 not read yet (cached, 1 s)");
 SYSCTL_UINT(_kern, OID_AUTO, sweet_power_external_changes, CTLFLAG_RD | CTLFLAG_LOCKED, &ext_changes, 0,
     "PWR-21: times kern.sweet_power_external changed, first reading included");
+
+/*
+ * PWR-21: raw register pages for diagnosis, read only: kern.sweet_pmic_page=0x10 (SID 2 peripheral), then read
+ * kern.sweet_pmic_regs (256 bytes, 16 rows). Peripherals outside sweet_spmi_read()'s list show "??".
+ */
+static int pmic_page = 0x10;
+SYSCTL_INT(_kern, OID_AUTO, sweet_pmic_page, CTLFLAG_RW | CTLFLAG_LOCKED, &pmic_page, 0,
+    "PWR-21: PM7250B peripheral (address bits 15:8) shown by kern.sweet_pmic_regs");
+
+static int
+sysctl_sweet_pmic_regs SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	static char buf[16 * 56 + 1];
+	if (sweet_spmi_init() != 0) {
+		return ENXIO;
+	}
+	lck_mtx_lock(&k9_mtx);
+	int len = 0;
+	unsigned page = (unsigned)pmic_page & 0xffu;
+	for (unsigned o = 0; o < 0x100; o++) {
+		uint8_t v;
+		if ((o & 15) == 0) {
+			len += snprintf(buf + len, sizeof(buf) - len, "%s%02x%02x:", o ? "\n" : "", page, o);
+		}
+		if (chg_rd((page << 8) | o, &v)) {
+			len += snprintf(buf + len, sizeof(buf) - len, " %02x", v);
+		} else {
+			len += snprintf(buf + len, sizeof(buf) - len, " ??");
+		}
+	}
+	int err = SYSCTL_OUT(req, buf, (size_t)len + 1);
+	lck_mtx_unlock(&k9_mtx);
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_pmic_regs, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_pmic_regs, "A", "PWR-21: read-only dump of the PM7250B peripheral in kern.sweet_pmic_page");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

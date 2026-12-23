@@ -341,7 +341,9 @@ sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out)
 	bool batt = sid == 2 && (peripheral == 0x10 || peripheral == 0x11 ||
 	    peripheral == 0x12 || peripheral == 0x13 || peripheral == 0x48 ||
 	    /* 0960/PWR-08: Type-C (0x15), SMB misc/watchdog (0x16), BCL (0x1d), QG SDAM (0xb1): read only */
-	    peripheral == 0x15 || peripheral == 0x16 || peripheral == 0x1d || peripheral == 0xb1);
+	    peripheral == 0x15 || peripheral == 0x16 || peripheral == 0x1d || peripheral == 0xb1 ||
+	    /* PWR-21: DC input (0x14), ADC5 (0x31) */
+	    peripheral == 0x14 || peripheral == 0x31);
 	bool rtc = sid == 0 && peripheral == 0x60;
 	bool pon = sid == 0 && peripheral == 0x08;  /* 1129: PM8150 PON block, read only (reset forensics) */
 	if (!sp_ready || !out || addr > 0xffffu || !(batt || rtc || pon)) {
@@ -386,12 +388,13 @@ sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out)
 	return -1;
 }
 /* ---- 0967: the charger write path ---- */
-static const uint16_t sp_write_ok[] = { 0x1061, 0x1070, 0x1341, 0x1342, 0x1365, 0x1366, 0x1370 };
+static const uint16_t sp_write_ok[] = { 0x1061, 0x1070, 0x1341, 0x1342, 0x1365, 0x1366, 0x1370,
+	                                0x1042, 0x1340 /* PWR-21: bounded discharge test only */ };
 static int sp_wr_enabled = -1;
 static struct {
 	uint16_t apid;
 	vm_offset_t va;
-} sp_chnl[4];
+} sp_chnl[8];
 
 /* 1123: kern.sweet_chg=1 opens the same allow-listed path at run time (sweet_charger.c); 0 closes it again. */
 static int sp_wr_runtime;
@@ -433,24 +436,14 @@ sp_chnl_va(uint16_t apid)
 	return 0;
 }
 
-int
-sweet_spmi_write(unsigned sid, unsigned addr, uint8_t val)
+/* The transfer itself: 0 = done, -1 = refused or failed. Callers check their allow-list first. */
+static int
+sp_write_byte(unsigned sid, unsigned addr, uint8_t val)
 {
-	bool listed = false;
-	for (unsigned i = 0; i < sizeof(sp_write_ok) / sizeof(sp_write_ok[0]); ++i) {
-		listed = listed || addr == sp_write_ok[i];
-	}
-	if (!sweet_spmi_write_enabled() || sid != 2 || !listed) {
-		printf("SWEET CHG: write %u:%04x = %02x refused (%s)\n", sid, addr, val,
-		    (sp_wr_enabled > 0 || sp_wr_runtime) ? "not on the allow-list" : "sweetchg=0, kern.sweet_chg=0");
-		return -1;
-	}
-	uint8_t before = 0, after = 0;
-	if (sweet_spmi_read(sid, addr, &before) != 0) {
-		printf("SWEET CHG: write %u:%04x = %02x refused (cannot read it first)\n", sid, addr, val);
-		return -1;
-	}
 	unsigned peripheral = addr >> 8;
+	if (!sp_ready) {
+		return -1;
+	}
 	IOLockLock(sp_lock);
 	uint16_t apid = sp_find_apid((sid << 8) | peripheral);
 	unsigned owner = apid == SP_NO_APID ? 7 : (sp_rd(sp_cfg, 0x700u + 4u * apid) & 7u);
@@ -488,11 +481,48 @@ sweet_spmi_write(unsigned sid, unsigned addr, uint8_t val)
 		    (status & 1u) ? "" : " (APID disabled)");
 		return -1;
 	}
+	return 0;
+}
+
+int
+sweet_spmi_write(unsigned sid, unsigned addr, uint8_t val)
+{
+	bool listed = false;
+	for (unsigned i = 0; i < sizeof(sp_write_ok) / sizeof(sp_write_ok[0]); ++i) {
+		listed = listed || addr == sp_write_ok[i];
+	}
+	if (!sweet_spmi_write_enabled() || sid != 2 || !listed) {
+		printf("SWEET CHG: write %u:%04x = %02x refused (%s)\n", sid, addr, val,
+		    (sp_wr_enabled > 0 || sp_wr_runtime) ? "not on the allow-list" : "sweetchg=0, kern.sweet_chg=0");
+		return -1;
+	}
+	uint8_t before = 0, after = 0;
+	if (sweet_spmi_read(sid, addr, &before) != 0) {
+		printf("SWEET CHG: write %u:%04x = %02x refused (cannot read it first)\n", sid, addr, val);
+		return -1;
+	}
+	if (sp_write_byte(sid, addr, val) != 0) {
+		return -1;
+	}
 	int rb = sweet_spmi_read(sid, addr, &after);
 	bool same = rb == 0 && after == val;
 	printf("SWEET CHG: write %u:%04x = %02x (was %02x) -> reads %02x %s\n", sid, addr, val, before, after,
 	    same ? "ok" : "MISMATCH");
 	return same ? 0 : -2;
+}
+
+/*
+ * PWR-21: writes the fuel gauge needs, not tied to kern.sweet_chg and not logged one by one:
+ * the PM7250B ADC5 conversion set-up (0x3142-0x3147, measuring only) and the SDAM bytes 0xb1a5-0xb1bb, which
+ * qg-reg.h leaves unused (Android's QG data ends at 0xb1a4, its PON OCV is at 0xb1bc).
+ */
+int
+sweet_spmi_write_gauge(unsigned addr, uint8_t val)
+{
+	if (!((addr >= 0x3142 && addr <= 0x3147) || (addr >= 0xb1a5 && addr <= 0xb1bb))) {
+		return -1;
+	}
+	return sp_write_byte(2, addr, val);
 }
 /*
  * 1640 (PWR-06): PM8150 PON helpers for clean UI Shutdown (kPEHaltCPU) and Restart (kPERestartCPU).
