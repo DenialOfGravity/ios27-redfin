@@ -117,6 +117,11 @@
 #   pa27 wake                   iOS awake and the UI usable: power key only when iOS is asleep (its last own display
 #                             change says off), an up-swipe so press-to-wake doesn't re-sleep it ~6 s later (unlocks
 #                             the lock screen; no-op on home), then p disp on. Retried once. Taps work after it.
+#   pa27 awake on|off|status    keep the phone running while you work or measure: on = no AP system sleep
+#                             (kern.sweet_syssleep 0, a temp override: hold a lease), then pa27 wake; off = back to the
+#                             profile. Without it a cabled phone with its screen off sleeps ~95 % of the time, and
+#                             programs on it (sleep, writers, timers) stand still with it. The screen itself still
+#                             auto-locks after ~60 s without input: pa27 wake again before anything on screen
 #   pa27 sleep                  iOS's own sleep (power key, only when it is awake), then p disp off
 #   pa27 shot [NAME]            screenshot -> logs/shots/NAME-MMDD-HHMMSS.png + .thumb.jpg (360 px, cheap to look at);
 #                             finds what the display engine scans (direct slot surface or the panel buffer) first
@@ -671,6 +676,16 @@ wake_once() {	# the wake sequence: power key when iOS is asleep, a swipe, p disp
 	pk "p disp on" >/dev/null 2>&1                    # 1162: the panel shows frames whatever happens
 	sleep 0.3
 	[ "$(ios_state)" = on ]
+}
+
+pa_awake() {	# no AP system sleep while a session works on the phone: see the pa27 doc
+	case "${1:-status}" in
+	on) run "state set kern.sweet_syssleep 0 --temp" && pa_wake;;
+	off) run "state revert kern.sweet_syssleep";;
+	status) local o; o=$(PA_SSH_TIMEOUT=20 ssh_to "$(pick_host)" "/var/local/bin/sctl kern.sweet_syssleep; /var/local/bin/sctl kern.sweet_syssleep_stats" 2>&1)
+		echo "$o"; case "$o" in *"sweet_syssleep: 0"*) echo "awake: on (no system sleep)";; *) echo "awake: off (the phone may sleep when its screen is off)";; esac;;
+	*) echo "usage: pa27 awake on|off|status"; return 2;;
+	esac
 }
 
 pa_wake() {	# iOS awake + display on + UI usable (not just pixels): see the pa27 doc, "screen"
@@ -1230,6 +1245,7 @@ case $act in
 	tidy) python3 "$T/pa-tidy.py" "$@";;
 	disp) pa_disp "$@";;
 	wake) pa_wake;;
+	awake) pa_awake "$@";;
 	sleep) pa_sleep;;
 	shot) pa_shot "$@";;
 	ui) pa_ui "$@";;

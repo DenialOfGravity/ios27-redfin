@@ -19,6 +19,8 @@ every command is in docs/tools.md; this file has the details that don't fit ther
 - Journal and checked boots (phonelog.py): `pa27 log`, `pa27 note`, `pa27 flashed`; `pa27 boot`/`cycle` verify the kernel by
   kern.uuid, the agent re-checks whenever iOS reappears, `pa27 snap` prints the result first. See `pa27 help start`.
 - Installed as `~/bin/pa27` (symlink to `tools/agent/pa` in `~/ios27-redfin`, which stays on `main`). Runs natively inside WSL/Linux (`PA_MAX_LINES` output cap applies automatically when stdout is non-TTY and not piped/redirected).
+- `pa27 awake on|off|status`: keep the phone running during tests (no AP system sleep). With its screen off a cabled phone
+  otherwise sleeps ~95 % of the time and frozen programs look like lost writes or hangs. Hold a lease; `off` when done.
 - `pa27 wake` (final 2026-11-19): no input within 15 s of a backboardd start (its pid's line in the hm starts file;
   PA_WAKE_BBD_QUIET=N changes it), since an early touch leaves SpringBoard hanging the screen; after the wake it checks
   kern.sweet_fb_frames moves within 3 s of a no-op swipe (an idle screen draws nothing), else one real power off/on (key 0, pause, key 0) and checks again;
