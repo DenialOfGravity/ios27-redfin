@@ -1,0 +1,170 @@
+ir3: issue a blur's samples back to back (GPU-32)
+
+ir3_compiler::tex_burst = N (0: off, the default): in a block with four or more samples whose coordinates depend on no
+other sample, schedule every coordinate first, then up to N samples in the shader's order (ir3_sched.c), let a sample's
+result take the registers of its own coordinates so that none waits (ss) for the one before (ir3_ra.c), and keep that
+order after register allocation (ir3_postsched.c, which would otherwise start with the longest path to the end).
+
+Why: Adreno 620's 16 KB TP L1 is shared by all waves in flight. A wave whose samples are split by (ss) waits lets the
+others in between, and they evict the texels its next tap shares. No arithmetic changes: the same values are combined in
+the same order.
+
+--- a/src/freedreno/ir3/ir3_compiler.h
++++ b/src/freedreno/ir3/ir3_compiler.h
+@@ -57,6 +57,9 @@
+ };
+ 
+ struct ir3_compiler {
++   /* Samples to issue back to back, at most (ir3_sched.c sched_tex_burst); 0: off.  Set per compile by the owner. */
++   unsigned tex_burst;
++
+    struct fd_device *dev;
+    const struct fd_dev_id *dev_id;
+    uint8_t gen;
+--- a/src/freedreno/ir3/ir3_postsched.c
++++ b/src/freedreno/ir3/ir3_postsched.c
+@@ -601,6 +601,13 @@
+    struct util_dynarray inputs;
+    util_dynarray_init(&inputs, ctx->mem_ctx);
+ 
++   /* A burst of samples (ir3_sched.c sched_tex_burst) stays one: every coordinate before the first sample, and the
++    * samples in the order they have.  Otherwise the ones with the longest path to the end go first, which scatters
++    * neighbouring texels over the burst.
++    */
++   const bool tex_burst = ctx->v->compiler->tex_burst != 0;
++   struct ir3_instruction *last_tex = NULL;
++
+    /*
+     * Normal srcs won't be in SSA at this point, those are dealt with in
+     * calculate_forward_deps() and calculate_reverse_deps().  But we still
+@@ -610,6 +617,21 @@
+    foreach_instr (instr, &ctx->unscheduled_list) {
+       struct ir3_postsched_node *n = instr->data;
+ 
++      if (tex_burst && is_tex(instr)) {
++         if (last_tex) {
++            struct ir3_postsched_node *ln = last_tex->data;
++            dag_add_edge_max_data(&ln->dag, &n->dag, 0);
++         } else {
++            foreach_instr (prev, &ctx->unscheduled_list) {
++               if (prev == instr)
++                  break;
++               struct ir3_postsched_node *pn = prev->data;
++               dag_add_edge_max_data(&pn->dag, &n->dag, 0);
++            }
++         }
++         last_tex = instr;
++      }
++
+       foreach_ssa_src_n (src, i, instr) {
+          if (src->block != instr->block)
+             continue;
+--- a/src/freedreno/ir3/ir3_ra.c
++++ b/src/freedreno/ir3/ir3_ra.c
+@@ -1464,7 +1464,8 @@
+     * potentially avoids needing (ss) syncs for write after read hazards for
+     * SFU instructions:
+     */
+-   if (is_sfu(reg->instr) || is_alu(reg->instr)) {
++   if (is_sfu(reg->instr) || is_alu(reg->instr) ||
++       (ctx->compiler->tex_burst && is_tex(reg->instr))) {
+       physreg_t src_reg = try_allocate_src(ctx, file, reg);
+       if (src_reg != (physreg_t)~0)
+          return src_reg;
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -9,6 +9,7 @@
+ #include "util/dag.h"
+ #include "util/u_math.h"
+ 
++#include "util/set.h"
+ #include "ir3.h"
+ #include "ir3_compiler.h"
+ #include "ir3_ra.h"
+@@ -1153,6 +1154,77 @@
+    ctx->dag = NULL;
+ }
+ 
++/* Mark INSTR and everything in this block it still waits for.  False if that includes the result of a texture fetch. */
++static bool
++tex_burst_mark(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr,
++               struct set *marked)
++{
++   if (instr->block != ctx->block || is_scheduled(instr) ||
++       _mesa_set_search(marked, instr))
++      return true;
++   if (is_sy_producer(instr) || is_ss_producer(instr) || is_kill_or_demote(instr) ||
++       writes_addr0(instr) || writes_addr1(instr) || writes_pred(instr))
++      return false;
++   _mesa_set_add(marked, instr);
++   foreach_ssa_src (src, instr) {
++      if (!tex_burst_mark(ctx, src, marked))
++         return false;
++   }
++   return true;
++}
++
++/* A separable blur: many samples whose coordinates depend on no other sample.  Schedule all the coordinates first and
++ * then the samples back to back, in the shader's order.  With the result put over its own coordinates (ir3_ra.c) no
++ * sample waits for the one before (no (ss)), so a wave's whole neighbourhood goes to the texture unit in one piece
++ * instead of being interleaved with other waves', which is what empties its small L1 cache.
++ */
++static void
++sched_tex_burst(struct ir3_sched_ctx *ctx)
++{
++   unsigned max = ctx->compiler->tex_burst;
++   if (!max)
++      return;
++
++   while (true) {
++      struct set *marked = _mesa_pointer_set_create(ctx);
++      struct ir3_instruction *tex[32];
++      unsigned n = 0;
++
++      foreach_instr (instr, &ctx->unscheduled_list) {
++         if (!is_tex(instr) || n >= MIN2(max, ARRAY_SIZE(tex)))
++            continue;
++         bool ok = true;
++         foreach_ssa_src (src, instr)
++            ok = ok && tex_burst_mark(ctx, src, marked);
++         if (ok)
++            tex[n++] = instr;
++      }
++
++      if (n < 4) {
++         _mesa_set_destroy(marked, NULL);
++         return;
++      }
++
++      foreach_instr_safe (instr, &ctx->unscheduled_list) {
++         struct ir3_sched_node *node = instr->data;
++         if (_mesa_set_search(marked, instr) && node->dag.parent_count == 0)
++            schedule(ctx, instr);
++      }
++
++      unsigned done = 0;
++      for (unsigned i = 0; i < n; i++) {
++         struct ir3_sched_node *node = tex[i]->data;
++         if (node->dag.parent_count == 0) {
++            schedule(ctx, tex[i]);
++            done++;
++         }
++      }
++      _mesa_set_destroy(marked, NULL);
++      if (!done)
++         return;
++   }
++}
++
+ static void
+ sched_block(struct ir3_sched_ctx *ctx, struct ir3_block *block)
+ {
+@@ -1224,6 +1296,8 @@
+       if (instr->opc == OPC_PUSH_CONSTS_LOAD_MACRO)
+          schedule(ctx, instr);
+ 
++   sched_tex_burst(ctx);
++
+    while (!list_is_empty(&ctx->unscheduled_list)) {
+       struct ir3_sched_notes notes = {0};
+       struct ir3_instruction *instr;
