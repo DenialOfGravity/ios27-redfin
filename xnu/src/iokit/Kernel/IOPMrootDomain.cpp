@@ -9059,6 +9059,13 @@ IOPMrootDomain::handlePowerNotification( UInt32 msg )
 		}
 	}
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/* PWR-22: look at sleep again (display off, kern.sweet_syssleep changed); this XNU has no use for the message itself */
+	if (msg & kIOPMAllowSleep) {
+		evaluatePolicy( systemDarkWake ? kStimulusDarkWakeEvaluate : kStimulusAllowSystemSleepChanged );
+	}
+#endif
+
 	/*
 	 * Enable Clamshell (external display disappear)
 	 *
@@ -13602,8 +13609,13 @@ sweet_pm_notify_display_changed(bool off)
 	}
 	if (!off) {
 		rd->requestUserActive(rd, "SweetFramebuffer display on");
-	}
-	if (sweet_syssleep_mode_get() != 0) {
+		/*
+		 * PWR-22: that only tells powerd. A display lit in dark wake (after a modem or alarm wake, or kept awake by the
+		 * cable) must also make it a full wake: in dark wake evaluatePolicy() drops everything but its own stimuli,
+		 * so iOS ran on in dark wake and the next display off never led to sleep.
+		 */
+		rd->reportUserInput();
+	} else if (sweet_syssleep_mode_get() != 0) {
 		rd->receivePowerNotification(kIOPMAllowSleep);
 	}
 }
