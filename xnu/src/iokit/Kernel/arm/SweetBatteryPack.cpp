@@ -33,11 +33,41 @@ put(OSDictionary *dict, const char *key, int value)
 	}
 }
 
+/*
+ * thermalmonitord's charge limit for heat: AppleChargeRateLimitIndex = 0 (no limit) .. 7 (its ChargeLimitTable, by
+ * thermal level), written while IsCharging. It keeps the value it could set and writes again every 5 s until one is
+ * accepted; it starts from -1, so 0 always comes first. 0 asks for nothing, so it is accepted and no charger register
+ * is touched. What current 1..7 stand for is not known: refused, and sweet_charger.c goes on with its own
+ * temperature limits.
+ */
+static bool
+sweet_battery_rate_limit(OSDictionary *dict, IOReturn *result)
+{
+	static unsigned long long last = ~0ull;
+	OSNumber *index = dict->getCount() == 1 ?
+	    OSDynamicCast(OSNumber, dict->getObject("AppleChargeRateLimitIndex")) : NULL;
+	if (!index) {
+		return false;
+	}
+	unsigned long long value = index->unsigned64BitValue();
+	*result = value ? kIOReturnUnsupported : kIOReturnSuccess;
+	if (value != last) {
+		last = value;
+		IOLog("SWEET BATTERY: iOS charge rate limit index %llu %s\n", value,
+		    value ? "refused (the charger keeps its own temperature limits)" : "(none) accepted, nothing to change");
+	}
+	return true;
+}
+
 IOReturn
 sweet_battery_refuse(const char *who, OSObject *properties)
 {
 	static unsigned lines;
 	OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
+	IOReturn result;
+	if (dict && sweet_battery_rate_limit(dict, &result)) {
+		return result;
+	}
 	OSCollectionIterator *it = dict ? OSCollectionIterator::withCollection(dict) : NULL;
 	if (it) {
 		OSObject *key;
