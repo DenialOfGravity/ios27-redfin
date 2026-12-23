@@ -189,3 +189,4 @@ Evidence: 2026-12-23 17:04: PA_ACTOR=CPU-01/claude pa27 sh timed out twice under
 ### L47 · 2026-12-23 20:35 · PWR-22/claude · r27-pwr2021-1 (9F3B189A) · observed
 pa27 state revert all acts on every entry in the PC-side temp-overrides.json, whoever set it. A file:PATH entry is undone by moving PATH.st-prev back over PATH with no check that PATH still is the temp version, so a stale entry can replace a file that was since installed with a plain pa27 put. Revert by key (pa27 state revert KEY) and never use all while other sessions share the phone.
 Evidence: tools/agent/state.py cmd_revert; journal 2026-12-23: GPU-33 put env and HakiosMetal 17:02:16-19, PWR-22 'revert all' 20:33:31 printed 'previous file restored' for both; phone env afterwards 2350 bytes against 2372 in env.main
+- confirmed 2026-12-23 20:36 by PWR-22/claude on r27-pwr2021-1b (9F3B189A)
