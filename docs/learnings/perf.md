@@ -200,3 +200,7 @@ Evidence: r27-tel05 krn12-prof2 home-full tsample krn12-sb.ts (slide 0x12938000,
 ### L49 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
 The Adreno 620 slumber wake (a6_wake) was ~300 ms because of waits that can only time out: GMU_RSCC_ACK never answers on our path (inferred: only after an RSC sleep sequence, which a6_slumber does not run; 200 ms), and gpu_memnoc_gfx, gpu_snoc_dvm_gfx and hlos1_vote_gpu_smmu stay halted until the CX GDSC is on (10 ms each). The GMU itself boots in about 10 ms. kern.sweet_gpu_wake_fast=1 skips them; 0 restores the old waits.
 Evidence: klog r27-gpu32-3 wake: done in 28-40 ms (18 wakes) against 291-304 with 0; transition-bench key->GPU 35-53 against 283 ms; 533c56dc
+
+### L50 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
+SWEET kernels were built with the whole DEVELOPMENT option set (mach_assert, lock_stats, sched_hygiene_debug, iotracking, iocount_trace, precise user/kernel time through recount), which taxes every kernel entry: getppid 980 ns against 595 ns without them. It cannot be turned off by boot-arg here: the command line has 592 of 608 bytes in use and wdt=-1 makes XNU ignore the hygiene overrides.
+Evidence: phone/tools/memlat.c -s on r27-sys05-13 and r27-gpu32-1/3; config/MASTER.arm64.sweet.MacOSX on task/GPU-32
