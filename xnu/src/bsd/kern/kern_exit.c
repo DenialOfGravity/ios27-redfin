@@ -1678,6 +1678,16 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate, 
 				    exit_reason != OS_REASON_NULL ? exit_reason->osr_code : 0,
 				    desc ? ": " : "", desc ? desc : "", sut ? sut->uu_exception : 0,
 				    sut ? (unsigned long long)sut->uu_code : 0ULL, sut ? (unsigned long long)sut->uu_subcode : 0ULL, upc, ulr);
+				extern void sweet_exit_backtrace(const char *, int);
+				extern void sweet_exit_footprint(const char *, int);
+				if (current_proc() == p) {
+					int sig = WTERMSIG(rv);
+					if (sig == SIGABRT || sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGTRAP) {
+						sweet_exit_backtrace(sweet_nm, proc_getpid(p));
+					} else if (exit_reason != OS_REASON_NULL && exit_reason->osr_namespace == OS_REASON_JETSAM) {
+						sweet_exit_footprint(sweet_nm, proc_getpid(p));
+					}
+				}
 			} else {
 				printf("EXIT %s[%d] status %d\n", sweet_nm, proc_getpid(p), WEXITSTATUS(rv));
 			}

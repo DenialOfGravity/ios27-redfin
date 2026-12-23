@@ -216,4 +216,70 @@ sweet_thread_user_pc(thread_t th, uint64_t *pc, uint64_t *lr)
 	}
 }
 
+/*
+ * (SYS-05) the dying thread's own call chain, after its EXIT line: "EXITBT name[pid] slide .. mh .. bt ..". Runs in
+ * the thread that is exiting, so its map is the current one. Subtract slide for shared cache addresses.
+ */
+void
+sweet_exit_backtrace(const char *name, int pid)
+{
+	task_t task = current_task();
+	arm_saved_state_t *ss = find_user_regs(current_thread());
+	vm_shared_region_t sr = vm_shared_region_get(task);
+	uint64_t slide = 0, fp;
+	char line[480];
+	int n;
+
+	if (sr != NULL) {
+		slide = sr->sr_slide;
+		vm_shared_region_deallocate(sr);
+	}
+	if (ss == NULL || !is_saved_state64(ss)) {
+		return;
+	}
+	n = scnprintf(line, sizeof(line), "EXITBT %s[%d] slide 0x%llx mh 0x%llx bt", name, pid, slide,
+	    (uint64_t)task->mach_header_vm_address);
+	fp = get_saved_state_fp(ss);
+	for (int i = 0; i < 20 && fp != 0 && (fp & 7) == 0 && n < (int)sizeof(line) - 20; i++) {
+		uint64_t frame[2];
+		if (copyin((user_addr_t)fp, frame, sizeof(frame)) != 0) {
+			break;
+		}
+		n += scnprintf(line + n, sizeof(line) - (size_t)n, " 0x%llx", frame[1] & ((1ULL << 47) - 1));
+		if (frame[0] <= fp) {
+			break;
+		}
+		fp = frame[0];
+	}
+	printf("%s\n", line);
+}
+
+/* (SYS-05) what a task killed for its memory limit was charged for, in KB, after its EXIT line. */
+void
+sweet_exit_footprint(const char *name, int pid)
+{
+	ledger_t l = current_task()->ledger;
+	const struct { const char *nm; int idx; } e[] = {
+		{ "phys_footprint", task_ledgers.phys_footprint },
+		{ "internal", task_ledgers.internal },
+		{ "compressed", task_ledgers.internal_compressed },
+		{ "iokit_mapped", task_ledgers.iokit_mapped },
+		{ "alternate", task_ledgers.alternate_accounting },
+		{ "page_table", task_ledgers.page_table },
+		{ "tagged", task_ledgers.tagged_footprint },
+		{ "graphics", task_ledgers.graphics_footprint },
+		{ "purgeable_nv", task_ledgers.purgeable_nonvolatile },
+	};
+	char line[320];
+	int n = scnprintf(line, sizeof(line), "EXITMEM %s[%d] KB:", name, pid);
+
+	for (unsigned i = 0; i < sizeof(e) / sizeof(e[0]); i++) {
+		ledger_amount_t bal = 0;
+		if (ledger_get_balance(l, e[i].idx, &bal) == KERN_SUCCESS) {
+			n += scnprintf(line + n, sizeof(line) - (size_t)n, " %s %lld", e[i].nm, (long long)bal >> 10);
+		}
+	}
+	printf("%s\n", line);
+}
+
 #endif /* ARM64_BOARD_CONFIG_SWEET */
