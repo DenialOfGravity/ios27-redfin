@@ -173,3 +173,7 @@ Evidence: xnu/src/bsd/dev/sweet_dsc.c, tools/ios27root/gen-launchd-plist.py; com
 ### L42 · 2026-12-23 05:26 · SYS-05/claude · r27-sys05-13 (7B239F18) · observed
 iOS 27.3 libBKDM1 initSensor fails with 'Unable to activate Touch ID on this iPhone' unless AppleMesa cmd 53 GetSensorInfo answers 12 bytes whose u32 at +4 is 12 (the struct size, checked; +8 is the sensor type, and 8 makes it load a network for Apple's own sensor), and loadCalibrationData then needs byte +0x16 of the sensor info nonzero (calibration already loaded), else it searches for Apple factory data a non-Apple sensor does not have.
 Evidence: commit 7092eb4 (SweetMesa.cpp); enrollment works since r27-sys05-8
+
+### L43 · 2026-12-23 05:26 · SYS-05/claude · r27-sys05-13 (7B239F18) · observed
+MobileGestalt keeps device-tree answers (button positions, Touch ID) in com.apple.MobileGestalt.plist and drops them only when the OS build changes, so a new device tree alone is not picked up. An image can carry /chosen sweet-mg-epoch (mkimage MKIMAGE_MG_EPOCH): the kernel reports a cache older than that time as absent and iOS rebuilds it. Going back to an image with another device tree needs its own newer epoch.
+Evidence: sweet_dsc.c, commit 1221715; r27-sys05-11
