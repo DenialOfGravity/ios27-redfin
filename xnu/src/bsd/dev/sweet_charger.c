@@ -657,7 +657,10 @@ static bool
 k9_cell(bool hot)
 {
 	int mv = 0, ma = 0, c10 = 0;
-	uint8_t st1, fv, fcc;
+	uint8_t st1, fv, fcc, il;
+	if (chg_rd(0x1340, &il) && (il & 1)) {
+		return true;            /* discharge test: the charger has no input to decide about */
+	}
 	if (chg_mv_ma(&mv, &ma) || !chg_rd(0x1006, &st1) || !chg_rd(0x1070, &fv) || !chg_rd(0x1061, &fcc)) {
 		return false;
 	}

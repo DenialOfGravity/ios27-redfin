@@ -104,6 +104,8 @@ sweet_chg_reset(struct sweet_chg_step *s)
  * One poll (5 s). The step starts at the first voltage above the battery's and moves up after 3 polls within 30 mV
  * of its voltage with a current the next step allows, or when the charger terminates there. It is chosen again when
  * the temperature row changes, and when the battery has fallen 100 mV below the previous step.
+ * The choice uses the voltage without the load on it (130 mOhm): a float voltage under the cell's own makes the
+ * charger stand aside and the phone run from the battery with a cable in, and a full cell sags 200 mV at 1.2 A.
  * Without a temperature reading the 10..20 C row is used; the charger's own JEITA stop stays in force.
  */
 static inline struct sweet_chg_want
@@ -120,12 +122,14 @@ sweet_chg_next(struct sweet_chg_step *s, bool temp_ok, int c10, int mv, int ma, 
 		w.ma = 500;
 		return w;
 	}
-	if (s->step < 0 || (s->step > 0 && mv < sweet_chg_mv[s->step - 1] - 100)) {
+	int open_mv = ma < 0 ? mv - ma * 130 / 1000 : mv;
+	if (s->step < 0 || (s->step > 0 && open_mv < sweet_chg_mv[s->step - 1] - 100)) {
 		s->step = 0;
 		s->settle = 0;
-		while (s->step < SWEET_CHG_STEPS - 1 && mv >= sweet_chg_mv[s->step]) {
-			s->step++;
-		}
+	}
+	while (s->step < SWEET_CHG_STEPS - 1 && open_mv > sweet_chg_mv[s->step] + (ma > 0 ? 15 : 0)) {
+		s->step++;      /* 15 mV: the charger regulates to within that of the step it is on */
+		s->settle = 0;
 	}
 	const uint16_t *lim = sweet_chg_ma[row];
 	int next = s->step + 1;

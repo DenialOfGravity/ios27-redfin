@@ -128,6 +128,21 @@ cell(const char *name, int seedErr, double cap, int curveErr, double rScale, int
 	CHECK(worst < 8, "%s %.1f", name, worst);
 }
 
+/* A full cell under load must not get a float voltage below its own. */
+static void
+loaded(void)
+{
+	for (int ocv = 4000; ocv <= 4440; ocv += 10) {
+		for (int ma = -1500; ma <= 0; ma += 100) {
+			sweet_chg_step s;
+			sweet_chg_reset(&s);
+			sweet_chg_want w = {};
+			for (int i = 0; i < 5; i++) { w = sweet_chg_next(&s, true, 2500, ocv + ma * 130 / 1000, ma, false, 2000); }
+			CHECK((int)w.fv_mv >= ocv, "ocv %d %d mA: FV %u", ocv, ma, w.fv_mv);
+		}
+	}
+}
+
 static void
 empty(void)
 {
@@ -158,6 +173,7 @@ main(void)
 {
 	tables();
 	policy();
+	loaded();
 	empty();
 	cell("good", 0, 4148000 / 1000., 0, 1, 0, false);
 	cell("wrong seed (+20 %)", 2000, 4148, 0, 1, 0, false);

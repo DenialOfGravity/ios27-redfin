@@ -586,8 +586,8 @@ SweetBattery::poll(void)
 	bool idle = terminated && sweetbatt::absi(ma) < 40;
 	if (idle) {
 		int reading = ma * 1000 + fZeroUa;
-		fZeroUa = sweetbatt::clampi(fZeroKnown ? (fZeroUa * 15 + reading) / 16 : reading, -40000, 40000);
-		fZeroKnown = true;
+		fZeroUa = sweetbatt::clampi((fZeroUa * 15 + reading) / 16, -40000, 40000);
+		fZeroKnown = fRestSec > 120;
 		ma = 0;
 	}
 	if (ma > 100 || ma < -100) {
