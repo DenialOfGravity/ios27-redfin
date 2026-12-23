@@ -216,3 +216,4 @@ Evidence: tools/agent/wake-lat.py on logs/traces/cpu01-idle-1223-123215, cpu01-h
 ### L53 · 2026-12-23 12:50 · CPU-01/claude-cpu · r27-gpu32-3 (AF98B793) · observed
 SpringBoard commits every one of its 21 CAContexts in nearly each CATransaction, one mach message (msgh_id 40002) per context, mostly 36-64 bytes. Paging Home that is ~39 messages per displayed frame, and each wakes backboardd's com.apple.coreanimation.render-server thread, which often preempts SpringBoard's main thread on the same A76: thousands of preemptions there are IPC, not a placement fault. kdebug 0x31ca01dd/0x31ca01de bracket one context's commit (arg1 context id, arg3 transaction seed).
 Evidence: logs/traces/cpu01-home-i2-1223-123847: 13671 commits, 669 transactions, 631 with 21 contexts; sweet-trace.py --ipc
+- confirmed 2026-12-23 13:41 by CPU-01/claude on r27-cpu01-2 (3F1DE764)
