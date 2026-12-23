@@ -173,3 +173,7 @@ Evidence: irq-pc.py on cpu01-idle: tid 260 = vm_page_lookup, vm_object_update, v
 ### L43 · 2026-12-23 13:41 · CPU-01/claude · r27-cpu01-2 (3F1DE764) · observed
 With its display off a cabled phone is in AP system sleep about 95 % of the time, and every process is frozen with it: a sleep(4) can last minutes, a pa27 sh command times out with no output, and data a frozen program never wrote looks like lost writes after a reboot. pa27 awake on (kern.sweet_syssleep 0 as a temp override, then wake) keeps the CPUs running with the screen off; the screen itself still auto-locks.
 Evidence: pushck in r27-cpu01-2: uptime advanced 1.1 s in 18 s, round 4 never ran (last write 13:26:54.83, earliest possible 13:26:55.16); with awake on and the screen off 0 system sleeps in 25 s
+
+### L44 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
+Injected page swipes past the App Library or a vertical swipe on a page can open an app (Notes, Camera) and every later swipe then stays in it, so a benchmark silently measures the app. Start each scene with 'pa27 key 3' (Home) and check that 'pa27 ui' says com.apple.springboard before and after; discard the run otherwise.
+Evidence: GPU-33 2026-12-23: screenshots showed Notes' welcome page during an A/B; App Library alone then measured -14 % GPU where the mixed run showed -6 %
