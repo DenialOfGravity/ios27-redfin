@@ -732,6 +732,15 @@ sweet_syssleep_log(char *buf, size_t len)
 	}
 }
 
+/* PWR-22: what ended the last sleep (GIC INTID, 0 = timer), and the number of that sleep in kern.sweet_syssleep_log */
+uint32_t sweet_syssleep_last_wake(uint32_t *sleep_no);
+uint32_t
+sweet_syssleep_last_wake(uint32_t *sleep_no)
+{
+	*sleep_no = sweet_slog_next;
+	return syssleep_last_intid;
+}
+
 void sweet_syssleep_stats(char *buf, size_t len);
 void
 sweet_syssleep_stats(char *buf, size_t len)

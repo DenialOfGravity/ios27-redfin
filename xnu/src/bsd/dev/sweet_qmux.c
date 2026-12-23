@@ -2164,6 +2164,14 @@ ctl_answer(unsigned pipe, const uint8_t *s, uint32_t sn)
 	uint16_t res[2] = { 0, 0 };
 	int req_svc = -1;
 	note_seen(0, msg, "local", "CTL");
+	if (msg >= 0x28 && msg <= 0x2b) {       /* PWR-22: which indications CommCenter wants while the AP sleeps (ids, no data) */
+		static unsigned told;
+		if (told++ < 150) {
+			char h[3 * 96 + 8];
+			hexline(h, sizeof(h), tl, tn < 96 ? tn : 96);
+			LOG("%s/%u CTL %s (%u bytes): %s\n", pipe_name[pipe], cur_sess, ctl_name(msg), tn, h);
+		}
+	}
 	for (uint32_t i = 0; i + 3 <= tn;) {
 		unsigned t = tl[i], l = tl[i + 1] | (tl[i + 2] << 8);
 		if (t == 0x01 && l >= 1 && i + 3 + l <= tn) {
