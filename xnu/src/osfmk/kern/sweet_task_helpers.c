@@ -275,7 +275,7 @@ sweet_exit_footprint(const char *name, int pid)
 
 	for (unsigned i = 0; i < sizeof(e) / sizeof(e[0]); i++) {
 		ledger_amount_t bal = 0;
-		if (ledger_get_balance(l, e[i].idx, &bal) == KERN_SUCCESS) {
+		if (ledger_get_balance(l, e[i].idx, LEO_SETTLE, &bal) == KERN_SUCCESS) {
 			n += scnprintf(line + n, sizeof(line) - (size_t)n, " %s %lld", e[i].nm, (long long)bal >> 10);
 		}
 	}
