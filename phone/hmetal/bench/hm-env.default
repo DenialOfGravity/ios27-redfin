@@ -32,6 +32,7 @@ backboardd:HM_FETCH_ORDER=3
 backboardd:HM_BARRIER_LIGHT=1
 backboardd:HM_CLEAR_DCE=2
 backboardd:HM_CULL=3
+backboardd:HM_REUSE=1
 backboardd:CA_BACKDROP_SCALE=2
 backboardd:CA_DISABLE_THROTTLE=1
 

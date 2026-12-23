@@ -40,5 +40,6 @@ bool gmemR16fOn();
 bool gmemCullOn();
 int gmemIsolateMlMode();
 void reloadFetchEnv();
+uint32_t vertexFormatBytes(VertexFormat f);   // (GPU-33) 0: not served
 
 }  // namespace hakios::metal::rende

@@ -149,7 +149,7 @@
 #   pa27 handtrace start [LABEL] [--max-secs 120] | stop [--perfetto] | status
 #                             interactive start/stop real hand-swipe trace (tools/agent/hand-trace.py): zero injected
 #                             touches, captures kdebug + klog + all 5 GPU-24 blind-spot metrics on stop
-#   pa27 framecap NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC]
+#   pa27 framecap NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none|"X0 Y0 X1 Y1 MS"] [--ctr overview|SPEC]
 #                             arm HakiosMetal per-call frame capture via /var/tmp/hm-framecap-go, enable a6xx
 #                             hardware counters, pull LZ4-compressed .hmcap, analyse -> logs/framecap/NAME-*/
 #   pa27 session NAME [SECS] [--chunk S] [--shots S] [--pull auto|live|end] [--no-analyse] [--no-lock] [--no-rotate]
@@ -952,7 +952,7 @@ pa_perf() {	# on [--restart] | off [--restart] | status
 	esac
 }
 
-pa_trace() {	# NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]
+pa_trace() {	# NAME SECS [--swipe pages|cc|none|"X0 Y0 X1 Y1 MS"] [--procs LIST] [--app NAME]
 	local name=${1:-} secs=${2:-8} swipe=pages procs=backboardd,SpringBoard app=SpringBoard
 	[ -n "$name" ] || { echo "pa27 trace NAME SECS [--swipe pages|cc|round|none] [--procs LIST] [--app NAME]"; return 2; }
 	shift 2 2>/dev/null
@@ -1001,9 +1001,9 @@ pa_trace() {	# NAME SECS [--swipe pages|cc|none] [--procs LIST] [--app NAME]
 	echo "-> ${dir#$P/}/ (report.txt, summary.json, perfetto.json for ui.perfetto.dev)"
 }
 
-pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC] [--commit] [--wait SECS]
+pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none|"X0 Y0 X1 Y1 MS"] [--ctr overview|SPEC] [--commit] [--wait SECS]
 	local name=${1:-} proc=backboardd frames=1 ir3= swipe=pages ctr=overview commit=0 wait_s=10
-	[ -n "$name" ] || { echo "pa27 framecap NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none] [--ctr overview|SPEC] [--commit] [--wait SECS]"; return 2; }
+	[ -n "$name" ] || { echo "pa27 framecap NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pages|cc|none|"X0 Y0 X1 Y1 MS"] [--ctr overview|SPEC] [--commit] [--wait SECS]"; return 2; }
 	shift
 	while [ $# -gt 0 ]; do
 		case $1 in
@@ -1070,6 +1070,7 @@ pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pag
 		case $swipe in
 		pages) pk "swipe 900 1200 180 1200 220" >/dev/null 2>&1 || true;;
 		cc) pk "swipe 950 8 950 1250 220" >/dev/null 2>&1 || true;;
+		[0-9]*) pk "swipe $swipe" >/dev/null 2>&1 || true;;
 		*) ;;
 		esac
 	fi

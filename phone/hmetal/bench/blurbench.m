@@ -11,6 +11,7 @@
  *   BLUR taps dir us_min us_med  cycles/px  sum=...  [counter deltas per pixel, when kern.sweet_gpuperf_sel is set]
  * --taps 0 is the glass chain's variable_blur_downsample instead: a BGRA8 W x H source (--size 576x896 as on the home
  * screen; compressed or, with HM_UBWC_RT=0, linear) into one of half the size.
+ * --taps 104, 106, 108, 202, 204: downsample_4, _6, _8 and downsample_blur_2, _4 (GPU-33) into a quarter (202: half) of the size.
  * Ours, MIT.
  */
 #import <Foundation/Foundation.h>
@@ -245,10 +246,13 @@ int main(int argc, char **argv)
 		bool first = true;
 		for (char *save = NULL, *t = strtok_r(list, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
 			int n = atoi(t), pairs = (n + 1) / 4;
-			if (pairs < 1 || pairs > 8) continue;
+			const int down4 = n >= 100, div = !down4 ? 1 : n == 202 ? 2 : 4, dw = W / div, dh = H / div;
+			if (down4 ? n != 104 && n != 106 && n != 108 && n != 202 && n != 204 : pairs < 1 || pairs > 8) continue;
+			if (down4) pairs = 0;
 			MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
 			d.vertexFunction = vs;
-			d.fragmentFunction = [lib newFunctionWithName:[NSString stringWithFormat:@"narrow_blur_%d_frag_lph", n]];
+			d.fragmentFunction = [lib newFunctionWithName:down4 ? [NSString stringWithFormat:n < 200 ? @"downsample_%d_frag_lph" : @"downsample_blur_%d_frag_lph", n % 100]
+			    : [NSString stringWithFormat:@"narrow_blur_%d_frag_lph", n]];
 			d.vertexDescriptor = vd;
 			d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
 			id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:d error:&err];
@@ -261,8 +265,15 @@ int main(int argc, char **argv)
 				off[i] = 2 * i + b / (a + b);
 				sum += 2 * w[i];
 			}
-			for (int norm = 0; norm < norms; norm++) {
-				for (int dir = 0; dir < 2; dir++) {     /* 0: vertical, 1: horizontal */
+			id<MTLTexture> D = B;
+			if (down4) {
+				MTLTextureDescriptor *dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:dw height:dh mipmapped:NO];
+				dd.usage = td.usage;
+				dd.storageMode = MTLStorageModePrivate;
+				D = [dev newTextureWithDescriptor:dd];
+			}
+			for (int norm = 0; norm < (down4 ? 1 : norms); norm++) {
+				for (int dir = 0; dir < (down4 ? 1 : 2); dir++) {     /* 0: vertical, 1: horizontal */
 					struct blur_u u;
 					memset(&u, 0, sizeof(u));
 					for (int i = 0; i < pairs; i++) {
@@ -270,6 +281,11 @@ int main(int argc, char **argv)
 						u.w[i] = (__fp16)(w[i] / sum);
 					}
 					u.normalize = norm;
+					for (int i = 0; down4 && i < 8; i++) {     /* a grid of taps a texel and a half apart, as a 4x box takes them */
+						u.off[i][0] = ((i & 1) ? 1.f : -1.f) * (i < 4 ? 1 : 1.5f) / W;
+						u.off[i][1] = ((i & 2) ? 1.f : -1.f) * (i < 4 ? 1 : 1.5f) / H;
+						u.w[i] = (__fp16)(i < 4 ? 0.25f : 0.125f);
+					}
 					void (^draw)(id<MTLCommandBuffer>, id<MTLTexture>, id<MTLTexture>) = ^(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTexture> dst) {
 						MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
 						rp.colorAttachments[0].texture = dst;
@@ -301,7 +317,7 @@ int main(int argc, char **argv)
 						if (r == 0) nc = counters(c0, 24);
 						id<MTLCommandBuffer> cb = [q commandBuffer];
 						for (int i = 0; i < passes; i++)
-							draw(cb, A, B);
+							draw(cb, A, D);
 						[cb commit];
 						[cb waitUntilCompleted];
 						if (cb.status == MTLCommandBufferStatusError) { printf("BLUR %d failed: %s\n", n, cb.error.description.UTF8String); return 1; }
@@ -311,21 +327,21 @@ int main(int argc, char **argv)
 					qsort(us, rounds, sizeof(double), cmp_d);
 					id<MTLCommandBuffer> cb = [q commandBuffer];
 					id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
-					[b copyFromTexture:B sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(W, H, 1)
+					[b copyFromTexture:D sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(dw, dh, 1)
 						toBuffer:down destinationOffset:0 destinationBytesPerRow:row destinationBytesPerImage:row * H];
 					[b endEncoding];
 					[cb commit];
 					[cb waitUntilCompleted];
 					uint64_t f = 0xcbf29ce484222325ull;
 					const uint8_t *px = down.contents;
-					for (int y = 0; y < H; y++)
-						for (int x = 0; x < W * 8; x++)
+					for (int y = 0; y < dh; y++)
+						for (int x = 0; x < dw * 8; x++)
 							f = (f ^ px[row * y + x]) * 0x100000001b3ull;
-					const __fp16 *mid = (const __fp16 *)(px + row * (H / 2)) + (W / 2) * 4;
+					const __fp16 *mid = (const __fp16 *)(px + row * (dh / 2)) + (dw / 2) * 4;
 					printf("BLUR %2d %c%s min %7.1f med %7.1f us  %.3f cyc/px  sum=%016llx mid=%.3f,%.3f,%.3f,%.3f", n, dir ? 'H' : 'V', norm ? "n" : " ",
-					    us[0], us[rounds / 2], us[rounds / 2] * 1e-6 * GPU_HZ / ((double)W * H), f, mid[0], mid[1], mid[2], mid[3]);
+					    us[0], us[rounds / 2], us[rounds / 2] * 1e-6 * GPU_HZ / ((double)dw * dh), f, mid[0], mid[1], mid[2], mid[3]);
 					for (int i = 0; i < nc && nc == nc1; i++)
-						printf(" %s=%.3f", c0[i].name, (double)(c1[i].v - c0[i].v) / ((double)W * H * passes * rounds));
+						printf(" %s=%.3f", c0[i].name, (double)(c1[i].v - c0[i].v) / ((double)dw * dh * passes * rounds));
 					printf("\n");
 					fflush(stdout);
 					if (dumpDir)

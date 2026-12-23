@@ -762,6 +762,7 @@ void reloadDrawEnvForTesting() {
         s->store(kEnvUnread);
     }
     reloadFetchEnv();
+    reloadReuseEnvForTesting();
 }
 }  // namespace render
 // (redfin memless) HM_MEMLESS, HM_MEMLESS_LOG (render.hpp)
@@ -897,6 +898,87 @@ std::atomic<uint64_t> gSkipCullFixes{0};   // (ws-hm-int11) HLSQ_INVALIDATE_CMD 
 int cullLevelEnv() { return cachedEnv(gEnvCull, parseCull); }
 int deadFillMode() { return cachedEnv(gEnvDeadFill, parseDeadFill); }
 bool cullDdOn() { return cachedEnv(gEnvDd, parseDd) != 0; }
+// (GPU-33) framecap: what a draw's pixels are made of, for finding draws that repeat from one frame to the next
+// (tools/agent/prof/repeats.py): its target, state, geometry bytes, constants and textures (address and write generation).
+// ' @I rt=ADDR:LOAD st=HASH g=HASH b=STAGE.N.END.HASH,.. t=ADDR.GEN.SURFACE,..'; END 0: a buffer whose read range the
+// compiler does not know (its first 1 KB hashed). Only called while a capture is armed.
+static std::string capInputs(const Program& p, const RenderPass& pass, const Draw& d, const Bindings& vs, const Bindings& fs) {
+    char tmp[160];
+    std::string out = " @I";
+    auto put = [&](const char* fmt, auto... a) {
+        snprintf(tmp, sizeof tmp, fmt, a...);
+        out += tmp;
+    };
+    std::string hex;
+    auto bytesAt = [&](const Buffer* b, uint64_t off, uint64_t n) -> uint64_t {
+        if (b == nullptr || b->contents() == nullptr || b->length() <= off) return 0;
+        std::vector<uint8_t> v(size_t(std::min(n, b->length() - off)));
+        if (v.empty()) return 0;
+        memcpy(v.data(), static_cast<const uint8_t*>(b->contents()) + off, v.size());
+        if (v.size() <= 4096) {   // (small enough to look at: which bytes differ between two frames)
+            hex += hex.empty() ? " x=" : ",";
+            for (uint8_t c : v) {
+                snprintf(tmp, sizeof tmp, "%02x", c);
+                hex += tmp;
+            }
+        }
+        return framecap::hashBytes(v.data(), v.size());
+    };
+    put(" rt=%llx:%u", pass.color0 != nullptr ? (unsigned long long)pass.color0->gpuAddress() : 0ull, unsigned(pass.load));
+    std::vector<uint8_t> st;
+    auto add = [&](const void* q, size_t n) { st.insert(st.end(), static_cast<const uint8_t*>(q), static_cast<const uint8_t*>(q) + n); };
+    const double view[6] = {d.viewport.x, d.viewport.y, d.viewport.width, d.viewport.height, d.viewport.znear, d.viewport.zfar};
+    const uint32_t nums[] = {uint32_t(d.primitive), d.cullMode, d.winding, d.vertexCount, d.instanceCount, d.scissor.x, d.scissor.y,
+                             d.scissor.width, d.scissor.height};
+    add(view, sizeof view);
+    add(nums, sizeof nums);
+    put(" st=%llx", (unsigned long long)framecap::hashBytes(st.data(), st.size()));
+    // the vertices' bytes: the indexed (or drawn) range of every per-vertex layout, and the indices rebased to it
+    uint64_t geo = 0;
+    uint32_t lo = d.vertexStart, hi = d.vertexStart + d.vertexCount;
+    if (d.indexBuffer != nullptr && d.indexBuffer->contents() != nullptr) {
+        const uint32_t isz = d.indexType == 0 ? 2 : 4;
+        std::vector<uint8_t> ix(size_t(d.vertexCount) * isz);
+        if (d.indexOffset + ix.size() <= d.indexBuffer->length()) memcpy(ix.data(), static_cast<const uint8_t*>(d.indexBuffer->contents()) + d.indexOffset, ix.size());
+        std::vector<uint32_t> v(d.vertexCount);
+        lo = ~0u, hi = 0;
+        for (uint32_t i = 0; i < d.vertexCount; i++) {
+            uint32_t x = 0;
+            memcpy(&x, ix.data() + size_t(i) * isz, isz);
+            v[i] = x + uint32_t(d.baseVertex);
+            lo = std::min(lo, v[i]), hi = std::max(hi, v[i] + 1);
+        }
+        for (uint32_t& x : v) x -= lo;
+        geo = framecap::hashBytes(v.data(), v.size() * 4);
+    }
+    uint32_t vbs = 0;
+    for (uint32_t i = 0; i < p.vs.numAttributes && i < kMaxVertexAttributes; i++) {
+        const VertexAttribute& a = p.vertexDescriptor.attributes[i];
+        if (a.format != VertexFormat::kInvalid && a.bufferIndex < 32) vbs |= 1u << a.bufferIndex;
+    }
+    for (uint32_t n = 0; n < vs.buffers.size() && n < 32; n++) {
+        if ((vbs >> n & 1) == 0) continue;
+        const uint64_t stride = p.vertexDescriptor.layouts[n].stride;
+        if (hi > lo) geo = geo * 1099511628211ull ^ bytesAt(vs.buffers[n].buffer, vs.buffers[n].offset + lo * stride, (hi - lo) * stride);
+    }
+    put(" g=%llx b=", (unsigned long long)geo);
+    for (int sg = 0; sg < 2; sg++) {
+        const Bindings& b = sg == 0 ? vs : fs;
+        for (uint32_t n = 0; n < b.buffers.size() && n < 32; n++) {
+            if (b.buffers[n].buffer == nullptr || (sg == 0 && (vbs >> n & 1) != 0)) continue;
+            uint32_t end = n < kMaxUboBuffers ? p.cbReadEnd[sg][n] : 0;
+            if (end == ~0u) end = 0;
+            put("%d.%u.%u.%llx,", sg, n, end, (unsigned long long)bytesAt(b.buffers[n].buffer, b.buffers[n].offset, end != 0 ? end : 1024));
+        }
+    }
+    out += " t=";
+    for (const Bindings* b : {&vs, &fs}) {
+        for (const Texture* t : b->textures) {
+            if (t != nullptr) put("%llx.%llu.%u,", (unsigned long long)t->gpuAddress(), (unsigned long long)t->buffer()->writeGen(), t->surface());
+        }
+    }
+    return out + hex;
+}
 // HM_DD's line for a culled draw: the first 400, then at most 40 every 5 s
 void cullDd(const std::string& line) {
     static std::atomic<uint64_t> said{0}, window{0}, inWindow{0};
@@ -2014,7 +2096,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             if (cullDdOn()) cullDd(std::string("dd: deadfill2: taken back under the full-target ") + (program.name != nullptr ? program.name : "?"));
         }
         // (ws-hm-cull) its HM_CULL note goes with it
-        if (!open_->cull.empty() && open_->cull.back().start >= open_->df.start) open_->cull.pop_back();
+        if (!open_->cull.empty() && open_->cull.back().start >= open_->df.start) {
+            open_->cull.pop_back();
+            if (open_->reuse >= 0) reuseUndraw();   // (GPU-33)
+        }
         if (!open_->gmem && hangDumpOn() && !marks_.empty() && marks_.back().word == open_->df.end) {
             // (HM_HANG_DUMP's marks: the one of the draw taken back goes, this draw's starts where that one did)
             Mark cur = marks_.back();
@@ -2425,6 +2510,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         open_->kind = kind;
         open_->ordinal = ordinal;
         open_->memlessKey = memlessKey;   // (redfin memless)
+        if (reuseOn_) reuseOpen(pass, &pass == &passGiven);   // (GPU-33) HM_REUSE
         useAttachments(pass);
         counts_.passes++;
         {   // (ws-hm-int6) the UBWC pass classes
@@ -2611,6 +2697,11 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         } else {
             if (!cullFindDraws(into, cullStart, &cn)) cn.victim = false;
         }
+        if (open_->reuse >= 0) {   // (GPU-33) HM_REUSE
+            reuseDraw(program, pass, d, *vsb, *fsb, !sideEffects(program, d) && !cn.fetch && cn.nAt != 0 && !cn.blends && (opaqueWrites(program, pass) & 1u) != 0);
+            const char* no = sideEffects(program, d) ? "a draw with effects" : cn.nAt == 0 ? "no draw packet" : nullptr;
+            if (no != nullptr && reusePasses_[size_t(open_->reuse)].refused == nullptr) reusePasses_[size_t(open_->reuse)].refused = no;
+        }
     }
     if (isMlOnly) {
         RegShadow& rs = open_->gmem ? open_->bodyRegs : open_->regs;
@@ -2647,7 +2738,13 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             const Binding& x = b->buffers[i];
             if (x.buffer != nullptr) {
                 const bool writes = k->numSsbos != 0 && (i >= 64 || ((k->bufferWriteMask >> i) & 1ull) != 0);
-                use(*x.buffer, writes);
+                if (writes && !(program.ssboWrites & (k == &program.vs.k ? 1u : 2u))) {   // (GPU-33: declared so, but no store in its code)
+                    if (reuseOn_) reuseUse(*x.buffer, false);
+                    x.buffer->bumpWriteGen();
+                    useBo(x.buffer->bo(), true);
+                } else {
+                    use(*x.buffer, writes);
+                }
             }
         }
     }
@@ -2705,6 +2802,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         dr.args[5] = open_->gmem ? open_->plan.tiles() : 0u;
         dr.name = program.name != nullptr ? program.name : "";
         if (!open_->gmem && !gmemWhy_.empty()) dr.detail = gmemWhy_;
+        dr.detail += capInputs(program, pass, d, *vsb, *fsb);
         capLastCallIdx_ = cap_->addCall(std::move(dr));
     }
     return true;
@@ -2997,6 +3095,7 @@ bool CommandBuffer::append(CommandBuffer& other) {
     other.closeCompute();
     closePass();         // each pass ends in its own stream: nothing of this one's continues into the other's
     other.closePass();
+    reuseBroken_ = reuseBroken_ || other.reuseOn_ || reuseOn_;   // (GPU-33) HM_REUSE: what it recorded is not joined
     appendStream(stream_, other.stream_);
     other.stream_ = pm4::Stream{};
     uses_.insert(uses_.end(), other.uses_.begin(), other.uses_.end());
@@ -3915,6 +4014,11 @@ void CommandBuffer::cullResolve() {
     const bool gmemCull = open_->gmem && !open_->dual && render::gmemCullOn();
     if ((!open_->cullOk && mlDead == 0) || open_->dual || (open_->gmem && !gmemCull)) return;
     if (v.empty() && mlDead == 0) return;
+    struct AtEnd {   // (GPU-33) HM_REUSE: the notes as the culling leaves them
+        CommandBuffer* cb;
+        const std::vector<PassCullNote>& v;
+        ~AtEnd() { if (cb->open_->reuse >= 0) cb->reuseClose(v); }
+    } atEnd{this, v};
     pm4::Stream& dst = open_->gmem ? open_->bodies : stream_;
     const int level = open_->cullOk ? open_->cullLevel : 0;
     if (level != 0) gCull[2].fetch_add(1, std::memory_order_relaxed);
@@ -4568,7 +4672,10 @@ void CommandBuffer::closePass(bool lazy) {
                   t != nullptr ? t->height() : 0, t != nullptr ? uint32_t(t->format()) : 0, open_->draws, 0, 0, t, nullptr});
     }
     perfClose();   // (ws-hm-perf) HM_PERF: the pass's HM_PASS, and the stamps that waited for its tiles
+    const int32_t reuse = open_->reuse;
+    const Texture* reuseTarget = reuse >= 0 && reuseMode() == 2 ? open_->pass.color0 : nullptr;
     retirePass();
+    if (reuseTarget != nullptr) reuseSnapshot(reuse, *reuseTarget);   // (GPU-33) HM_REUSE=2
 }
 
 std::unique_ptr<CommandBuffer::OpenPass> CommandBuffer::takePass() {
@@ -4630,6 +4737,7 @@ void CommandBuffer::retirePass() {
         p->cullOk = false;
         p->dceOk = false;
         p->cull.clear();
+        p->reuse = -1;
         for (auto& mc : p->memlessClears) mc = {};
         p->tracePass = 0xffffffffu;
         p->capPassIdx = 0xffffffffu;

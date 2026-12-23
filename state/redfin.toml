@@ -9,14 +9,14 @@ note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-164"
-base = "r27-161"
-kernel_dir = "builds/xnu/task_GPU-25-8e95ff9a3a"
-kernel_branch = "task/GPU-25"
-kernel_sha = "8e95ff9a3a450b1162d6468005cff11d0eb6c9d0"
-kernel_uuid = "0A8E6889-C12F-3EE7-8A07-6733D4FC8DF5"
-cmdline_file = "cmdlines/r27-pwr01.cmdline"
-bootargs = "debug=0xc serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=2 sweetgov=4060 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1 sb_idle_normal=1"
+image = "r27-cpu01-3"
+base = "r27-main"
+kernel_dir = "builds/xnu/task_CPU-01-911b6f435e"
+kernel_branch = "task/CPU-01"
+kernel_sha = "911b6f435ecdc7a3fdefa9c5924ac25d17ac5468"
+kernel_uuid = "3B55405B-4517-3C86-9432-4FD196DC7814"
+cmdline_file = "cmdlines/r27-sys05-dsc3.cmdline"
+bootargs = "debug=12 serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=2 sweetgov=4060 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1 sb_idle_normal=1 sweettouchid=1 sweetdsc=3"
 
 # Canonical ADT properties enforced idempotently by tools/agent/mkimage.py on every image repack.
 # Env vars (MKIMAGE_ADT_FLASH/BB/BUTTONS/MESA) override individual keys for one-off experiments (0/off disables).
@@ -361,7 +361,7 @@ restart = "SpringBoard"
 [[file]]
 path = "/var/local/hmetal/cache-seed.key"
 source = "hmetal-cache-seed.key"
-sha256 = "9152c91f913817b0c55bfc58d79168e31933083624b6b7dca9a316393fbc7462"
+sha256 = "56f6a1f02daeacfe63b45b1f9684ad5831faf7ddfeea3e2e6d04f9f661a559df"
 mode = "644"
 owner = "0:0"
 
@@ -405,14 +405,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-32-3e78a5fe8f/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-33-396bca8d0f/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-32"
-sha = "3e78a5fe8f"
+ref = "task/GPU-33"
+sha = "396bca8d0f"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "deb9a90a202330e2a99de1b923fa7e62a30b98a57e6c50e895be1cb4ed059faf", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "a17568795b9b6b74afc03ea564ac64579fd813015a419ac1015baa5a8aa3d8da", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.
@@ -644,6 +644,7 @@ backboardd:HM_FETCH_ORDER=3
 backboardd:HM_BARRIER_LIGHT=1
 backboardd:HM_CLEAR_DCE=2
 backboardd:HM_CULL=3
+backboardd:HM_REUSE=1
 backboardd:CA_BACKDROP_SCALE=2
 
 # Safari / WebKit.GPU (never set HM_CA_B3A8=0 here)

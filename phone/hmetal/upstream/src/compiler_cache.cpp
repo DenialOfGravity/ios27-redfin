@@ -30,7 +30,7 @@ constexpr uint32_t kCacheMagic = 0x53434d48;   // "HMCS"
 // bundle swap no longer empties it. A forgotten bump is what HM_CACHE_VERIFY=N is for. HM_CACHE_KEY=build: the old
 // key, the hash of this file, the headers and the Mesa archives (HAKIOS_METAL_CACHE_BUILD), empty after any core change.
 #ifndef HAKIOS_METAL_CACHE_FORMAT
-#define HAKIOS_METAL_CACHE_FORMAT 8   // 2: hm-int3; 3: hm-int4; 4: GPU-18 (dense UBO compaction); 5: DSP-14 (KernelTexture::lutBuffer + GammaLUTs TP R16Uint lowering); 6: GPU-21 (FS varyingNames for by-name [[user(...)]]/generated(...) linkage); 7: GPU-26 (native in-place YCbCr format 500 + P010 NIR lowering); 8: GPU-03 (A620 reg_size_vec4=64 + Kernel::hasBarrier)
+#define HAKIOS_METAL_CACHE_FORMAT 9   // 2: hm-int3; 3: hm-int4; 4: GPU-18 (dense UBO compaction); 5: DSP-14 (KernelTexture::lutBuffer + GammaLUTs TP R16Uint lowering); 6: GPU-21 (FS varyingNames for by-name [[user(...)]]/generated(...) linkage); 7: GPU-26 (native in-place YCbCr format 500 + P010 NIR lowering); 8: GPU-03 (A620 reg_size_vec4=64 + Kernel::hasBarrier); 9: GPU-33 (Resource::reads + attributeReaches)
 #endif
 #ifndef HAKIOS_METAL_MESA_ID
 #define HAKIOS_METAL_MESA_ID "unknown-mesa"
@@ -227,6 +227,9 @@ std::string stageCacheBlob(const CompiledStage& s) {
         w.u32(is.first);
         w.raw(&is.second, sizeof(is.second));
     }
+    for (const Resource& r : s.resources) w.raw(r.reads, sizeof r.reads);
+    w.u32(uint32_t(s.attributeReaches.size()));
+    w.raw(s.attributeReaches.data(), s.attributeReaches.size() * 8);
     w.u32(s.iboBase);
     w.u32(s.writesMemory ? 1 : 0);
     w.str(s.name);
@@ -247,7 +250,9 @@ std::string stageCacheDigest(const CompiledStage& s) {
         w.u32(r.index);
         w.u32(r.sizeBytes);
         w.u32(r.readEnd);
+        w.raw(r.reads, sizeof r.reads);
     }
+    w.raw(s.attributeReaches.data(), s.attributeReaches.size() * 8);
     w.u32(uint32_t(s.varyingNames.size()));
     for (const std::string& v : s.varyingNames) w.str(v);
     const Kernel& k = s.stage.k;
@@ -296,6 +301,9 @@ std::unique_ptr<CompiledStage> stageCacheParse(const std::string& data) {
         is.first = r.u32();
         r.raw(&is.second, sizeof(is.second));
     }
+    for (Resource& res : s->resources) r.raw(res.reads, sizeof res.reads);
+    s->attributeReaches.resize(r.count(8));
+    r.raw(s->attributeReaches.data(), s->attributeReaches.size() * 8);
     s->iboBase = r.u32();
     s->writesMemory = r.u32() != 0;
     s->name = r.str();
