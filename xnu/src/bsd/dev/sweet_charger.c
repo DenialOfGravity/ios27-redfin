@@ -28,6 +28,10 @@
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <kern/locks.h>
+#include <kern/clock.h>
+#include <kern/sched_prim.h>
+#include <kern/thread.h>
+#include <mach/mach_time.h>
 #include "sweet_spmi.h"
 
 void sweet_charger_tick(void);
@@ -832,4 +836,104 @@ sysctl_sweet_batt SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_batt, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_batt, "A",
     "PM7250B battery voltage, current, and USBIN plug state");
+
+/*
+ * ---- PWR-21: external power signal (used by the sleep code, PWR-20) ----
+ *
+ * USBIN_INT_RT_STS 0x1310 bit 4 (USBIN_PLUGIN) is the comparator on the USBIN pin: it says whether a cable
+ * supplies VBUS, whatever the charger does with it (still 1 while charging or the USB input is suspended).
+ * A thread reads that one register once a second while the CPUs are awake and keeps the result here.
+ *
+ * sweet_power_external()          1 = VBUS present, 0 = none, -1 = not read yet. Any context: one atomic load.
+ * sweet_power_external_refresh()  the same after reading the register now. Thread context (SPMI, a mutex).
+ * sweet_pm_notify_external_changed(external)  called on every change, first reading included, from the thread
+ *                                 that saw it (the poll thread or a refresh caller) with no lock held.
+ */
+int sweet_power_external(void);
+int sweet_power_external_refresh(void);
+void sweet_power_external_start(void);
+extern void sweet_pm_notify_external_changed(int external);
+
+static LCK_MTX_DECLARE(ext_mtx, &k9_grp);
+static int ext_state = -1;
+static int ext_notified = -1;           /* ext_mtx */
+static bool ext_notifying;              /* ext_mtx: one thread delivers, so changes arrive in order */
+static int ext_started;
+static uint32_t ext_changes;
+
+/* Replaced by the real one in IOPMrootDomain.cpp (PWR-20). */
+__attribute__((weak, noinline)) void
+sweet_pm_notify_external_changed(__unused int external)
+{
+}
+
+int
+sweet_power_external(void)
+{
+	return __atomic_load_n(&ext_state, __ATOMIC_RELAXED);
+}
+
+int
+sweet_power_external_refresh(void)
+{
+	uint8_t usbin;
+	if (sweet_spmi_init() != 0) {
+		return sweet_power_external();
+	}
+	lck_mtx_lock(&ext_mtx);
+	if (chg_rd(0x1310, &usbin)) {   /* a failed read keeps the last state */
+		__atomic_store_n(&ext_state, (usbin & 0x10) ? 1 : 0, __ATOMIC_RELAXED);
+	}
+	if (!ext_notifying) {
+		ext_notifying = true;
+		while (ext_notified != ext_state) {
+			int now = ext_notified = ext_state;
+			ext_changes++;
+			lck_mtx_unlock(&ext_mtx);
+			printf("SWEET CHG: external power %s\n", now ? "present" : "gone");
+			sweet_pm_notify_external_changed(now);
+			lck_mtx_lock(&ext_mtx);
+		}
+		ext_notifying = false;
+	}
+	int ret = ext_state;
+	lck_mtx_unlock(&ext_mtx);
+	return ret;
+}
+
+static void
+ext_thread(__unused void *arg, __unused wait_result_t wr)
+{
+	static int chan;
+	for (;;) {
+		(void)sweet_power_external_refresh();
+		uint64_t deadline, leeway;
+		clock_interval_to_deadline(1000, NSEC_PER_MSEC, &deadline);
+		nanoseconds_to_absolutetime(250 * NSEC_PER_MSEC, &leeway);
+		(void)assert_wait_deadline_with_leeway(&chan, THREAD_UNINT, TIMEOUT_URGENCY_SYS_BACKGROUND, deadline,
+		    leeway);
+		thread_block(THREAD_CONTINUE_NULL);
+	}
+}
+
+/* Called once from SweetBattery::start(). */
+void
+sweet_power_external_start(void)
+{
+	thread_t thread;
+	if (__atomic_exchange_n(&ext_started, 1, __ATOMIC_ACQ_REL)) {
+		return;
+	}
+	if (kernel_thread_start(ext_thread, NULL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	} else {
+		__atomic_store_n(&ext_started, 0, __ATOMIC_RELEASE);
+		printf("SWEET CHG: no external power thread\n");
+	}
+}
+
+SYSCTL_INT(_kern, OID_AUTO, sweet_power_external, CTLFLAG_RD | CTLFLAG_LOCKED, &ext_state, 0,
+    "PWR-21: cable supplies VBUS: 1 yes, 0 no, -1 not read yet (cached, 1 s)");
+SYSCTL_UINT(_kern, OID_AUTO, sweet_power_external_changes, CTLFLAG_RD | CTLFLAG_LOCKED, &ext_changes, 0,
+    "PWR-21: times kern.sweet_power_external changed, first reading included");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

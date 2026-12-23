@@ -36,6 +36,7 @@ static const unsigned kPollMs = 5000;
 extern "C" int sweet_spmi_init(void);
 extern "C" int sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out);
 extern "C" int sweet_charger_get_adapter(unsigned *icl_ma, unsigned *vbus_mv, const char **desc);
+extern "C" void sweet_power_external_start(void);
 
 class SweetBattery : public IOPMPowerSource {
 	OSDeclareDefaultStructors(SweetBattery);
@@ -620,6 +621,7 @@ SweetBattery::start(IOService *provider)
 			IOLog("SWEET BATTERY: timer unavailable; static fallback\n");
 		}
 	}
+	sweet_power_external_start();
 	registerService();
 	return true;
 }
