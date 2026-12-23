@@ -897,6 +897,79 @@ std::atomic<uint64_t> gSkipCullFixes{0};   // (ws-hm-int11) HLSQ_INVALIDATE_CMD 
 int cullLevelEnv() { return cachedEnv(gEnvCull, parseCull); }
 int deadFillMode() { return cachedEnv(gEnvDeadFill, parseDeadFill); }
 bool cullDdOn() { return cachedEnv(gEnvDd, parseDd) != 0; }
+// (GPU-33) framecap: what a draw's pixels are made of, for finding draws that repeat from one frame to the next
+// (tools/agent/prof/repeats.py): its target, state, geometry bytes, constants and textures (address and write generation).
+// ' @I rt=ADDR:LOAD st=HASH g=HASH b=STAGE.N.END.HASH,.. t=ADDR.GEN.SURFACE,..'; END 0: a buffer whose read range the
+// compiler does not know (its first 1 KB hashed). Only called while a capture is armed.
+static std::string capInputs(const Program& p, const RenderPass& pass, const Draw& d, const Bindings& vs, const Bindings& fs) {
+    char tmp[160];
+    std::string out = " @I";
+    auto put = [&](const char* fmt, auto... a) {
+        snprintf(tmp, sizeof tmp, fmt, a...);
+        out += tmp;
+    };
+    auto bytesAt = [](const Buffer* b, uint64_t off, uint64_t n) -> uint64_t {
+        if (b == nullptr || b->contents() == nullptr || b->length() <= off) return 0;
+        std::vector<uint8_t> v(size_t(std::min(n, b->length() - off)));
+        if (v.empty()) return 0;
+        memcpy(v.data(), static_cast<const uint8_t*>(b->contents()) + off, v.size());
+        return framecap::hashBytes(v.data(), v.size());
+    };
+    put(" rt=%llx:%u", pass.color0 != nullptr ? (unsigned long long)pass.color0->gpuAddress() : 0ull, unsigned(pass.load));
+    std::vector<uint8_t> st;
+    auto add = [&](const void* q, size_t n) { st.insert(st.end(), static_cast<const uint8_t*>(q), static_cast<const uint8_t*>(q) + n); };
+    const double view[6] = {d.viewport.x, d.viewport.y, d.viewport.width, d.viewport.height, d.viewport.znear, d.viewport.zfar};
+    const uint32_t nums[] = {uint32_t(d.primitive), d.cullMode, d.winding, d.vertexCount, d.instanceCount, d.scissor.x, d.scissor.y,
+                             d.scissor.width, d.scissor.height};
+    add(view, sizeof view);
+    add(nums, sizeof nums);
+    put(" st=%llx", (unsigned long long)framecap::hashBytes(st.data(), st.size()));
+    // the vertices' bytes: the indexed (or drawn) range of every per-vertex layout, and the indices rebased to it
+    uint64_t geo = 0;
+    uint32_t lo = d.vertexStart, hi = d.vertexStart + d.vertexCount;
+    if (d.indexBuffer != nullptr && d.indexBuffer->contents() != nullptr) {
+        const uint32_t isz = d.indexType == 0 ? 2 : 4;
+        std::vector<uint8_t> ix(size_t(d.vertexCount) * isz);
+        if (d.indexOffset + ix.size() <= d.indexBuffer->length()) memcpy(ix.data(), static_cast<const uint8_t*>(d.indexBuffer->contents()) + d.indexOffset, ix.size());
+        std::vector<uint32_t> v(d.vertexCount);
+        lo = ~0u, hi = 0;
+        for (uint32_t i = 0; i < d.vertexCount; i++) {
+            uint32_t x = 0;
+            memcpy(&x, ix.data() + size_t(i) * isz, isz);
+            v[i] = x + uint32_t(d.baseVertex);
+            lo = std::min(lo, v[i]), hi = std::max(hi, v[i] + 1);
+        }
+        for (uint32_t& x : v) x -= lo;
+        geo = framecap::hashBytes(v.data(), v.size() * 4);
+    }
+    uint32_t vbs = 0;
+    for (uint32_t i = 0; i < p.vs.numAttributes && i < kMaxVertexAttributes; i++) {
+        const VertexAttribute& a = p.vertexDescriptor.attributes[i];
+        if (a.format != VertexFormat::kInvalid && a.bufferIndex < 32) vbs |= 1u << a.bufferIndex;
+    }
+    for (uint32_t n = 0; n < vs.buffers.size() && n < 32; n++) {
+        if ((vbs >> n & 1) == 0) continue;
+        const uint64_t stride = p.vertexDescriptor.layouts[n].stride;
+        if (hi > lo) geo = geo * 1099511628211ull ^ bytesAt(vs.buffers[n].buffer, vs.buffers[n].offset + lo * stride, (hi - lo) * stride);
+    }
+    put(" g=%llx b=", (unsigned long long)geo);
+    for (int sg = 0; sg < 2; sg++) {
+        const Bindings& b = sg == 0 ? vs : fs;
+        for (uint32_t n = 0; n < b.buffers.size() && n < 32; n++) {
+            if (b.buffers[n].buffer == nullptr || (sg == 0 && (vbs >> n & 1) != 0)) continue;
+            uint32_t end = n < kMaxUboBuffers ? p.cbReadEnd[sg][n] : 0;
+            if (end == ~0u) end = 0;
+            put("%d.%u.%u.%llx,", sg, n, end, (unsigned long long)bytesAt(b.buffers[n].buffer, b.buffers[n].offset, end != 0 ? end : 1024));
+        }
+    }
+    out += " t=";
+    for (const Bindings* b : {&vs, &fs}) {
+        for (const Texture* t : b->textures) {
+            if (t != nullptr) put("%llx.%llu.%u,", (unsigned long long)t->gpuAddress(), (unsigned long long)t->buffer()->writeGen(), t->surface());
+        }
+    }
+    return out;
+}
 // HM_DD's line for a culled draw: the first 400, then at most 40 every 5 s
 void cullDd(const std::string& line) {
     static std::atomic<uint64_t> said{0}, window{0}, inWindow{0};
@@ -2705,6 +2778,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         dr.args[5] = open_->gmem ? open_->plan.tiles() : 0u;
         dr.name = program.name != nullptr ? program.name : "";
         if (!open_->gmem && !gmemWhy_.empty()) dr.detail = gmemWhy_;
+        dr.detail += capInputs(program, pass, d, *vsb, *fsb);
         capLastCallIdx_ = cap_->addCall(std::move(dr));
     }
     return true;
