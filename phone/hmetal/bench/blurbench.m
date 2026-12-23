@@ -9,6 +9,8 @@
  * another without touching backboardd. Private render targets are compressed when HM_UBWC_RT=1 (set here by default, as
  * backboardd runs). Every line carries an FNV-1a checksum of the drawn pixels: a faster variant must print the same one.
  *   BLUR taps dir us_min us_med  cycles/px  sum=...  [counter deltas per pixel, when kern.sweet_gpuperf_sel is set]
+ * --taps 0 is the glass chain's variable_blur_downsample instead: a BGRA8 W x H source (--size 576x896 as on the home
+ * screen; compressed or, with HM_UBWC_RT=0, linear) into one of half the size.
  * Ours, MIT.
  */
 #import <Foundation/Foundation.h>
@@ -59,6 +61,8 @@ static int counters(struct ctr *c, int max)
 	return n;
 }
 
+static bool listHas0(const char *l) { return !strcmp(l, "0") || !strncmp(l, "0,", 2); }
+
 static NSData *metallib_slice(const char *path)
 {
 	NSData *d = [NSData dataWithContentsOfFile:@(path)];
@@ -84,6 +88,7 @@ int main(int argc, char **argv)
 			else if (!strcmp(argv[i], "--passes")) passes = atoi(argv[i + 1]);
 			else if (!strcmp(argv[i], "--rounds")) rounds = atoi(argv[i + 1]);
 			else if (!strcmp(argv[i], "--norms")) norms = atoi(argv[i + 1]);     /* 2: also the divide-by-alpha path */
+			else if (!strcmp(argv[i], "--lib")) libPath = argv[i + 1];     /* another metallib with these functions */
 			else if (!strcmp(argv[i], "--dump")) dumpDir = argv[i + 1];
 			else { fprintf(stderr, "blurbench: unknown option %s\n", argv[i]); return 2; }
 		}
@@ -157,6 +162,84 @@ int main(int argc, char **argv)
 		vd.attributes[1].offset = 16;
 		vd.layouts[0].stride = sizeof(struct vert);
 
+		/* --taps 0: the glass chain's first blur */
+		if (listHas0(taps)) {
+			struct { float lod, sx, sy, pad; float rect[4]; } vu = { 0, 1.0f / W, 1.0f / H, 0, { 0, 0, 1, 1 } };
+			MTLTextureDescriptor *bd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W height:H mipmapped:NO];
+			bd.usage = td.usage;
+			bd.storageMode = MTLStorageModePrivate;
+			id<MTLTexture> src = [dev newTextureWithDescriptor:bd];
+			bd.width = W / 2;
+			bd.height = H / 2;
+			id<MTLTexture> dst = [dev newTextureWithDescriptor:bd];
+			id<MTLRenderPipelineState> p[2];
+			NSString *fs[2] = { @"narrow_blur_7_frag_lph", @"variable_blur_downsample_frag_lph" };
+			for (int i = 0; i < 2; i++) {
+				MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+				d.vertexFunction = vs;
+				d.fragmentFunction = [lib newFunctionWithName:fs[i]];
+				d.vertexDescriptor = vd;
+				d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+				p[i] = [dev newRenderPipelineStateWithDescriptor:d error:&err];
+				if (!p[i]) { printf("BLUR var no pipeline: %s\n", err.description.UTF8String); return 1; }
+			}
+			struct blur_u u;
+			memset(&u, 0, sizeof(u));
+			u.w[0] = (__fp16)0.5f;
+			double us[200];
+			struct ctr c0[24], c1[24];
+			int nc = 0;
+			for (int r = -2; r < rounds; r++) {
+				if (r == 0) nc = counters(c0, 24);
+				id<MTLCommandBuffer> cb = [q commandBuffer];
+				for (int i = r == -2 ? 0 : 1; i < (r == -2 ? 1 : 1 + passes); i++) {
+					int k = r == -2 ? 0 : 1;     /* first the source, drawn, so that it is laid out as CA's is */
+					MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
+					rp.colorAttachments[0].texture = k ? dst : src;
+					rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+					rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+					id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
+					[e setRenderPipelineState:p[k]];
+					[e setVertexBuffer:vb offset:0 atIndex:0];
+					[e setVertexBytes:mvp length:sizeof(mvp) atIndex:2];
+					[e setVertexBytes:texmat length:sizeof(texmat) atIndex:3];
+					if (k) [e setFragmentBytes:&vu length:sizeof(vu) atIndex:1];
+					else [e setFragmentBytes:&u length:sizeof(u) atIndex:1];
+					[e setFragmentBytes:&edr length:sizeof(edr) atIndex:6];
+					[e setFragmentTexture:k ? src : L atIndex:3];
+					[e setFragmentSamplerState:smp atIndex:0];
+					[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+					[e endEncoding];
+				}
+				[cb commit];
+				[cb waitUntilCompleted];
+				if (cb.status == MTLCommandBufferStatusError) { printf("BLUR var failed: %s\n", cb.error.description.UTF8String); return 1; }
+				if (r >= 0) us[r] = (cb.GPUEndTime - cb.GPUStartTime) * 1e6 / passes;
+			}
+			int nc1 = counters(c1, 24);
+			qsort(us, rounds, sizeof(double), cmp_d);
+			const size_t r4 = ((size_t)W * 2 + 255) & ~(size_t)255;
+			id<MTLCommandBuffer> cb = [q commandBuffer];
+			id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+			[b copyFromTexture:dst sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(W / 2, H / 2, 1)
+				toBuffer:down destinationOffset:0 destinationBytesPerRow:r4 destinationBytesPerImage:r4 * (H / 2)];
+			[b endEncoding];
+			[cb commit];
+			[cb waitUntilCompleted];
+			uint64_t f = 0xcbf29ce484222325ull;
+			const uint8_t *px = down.contents;
+			for (int y = 0; y < H / 2; y++)
+				for (int x = 0; x < W / 2 * 4; x++)
+					f = (f ^ px[r4 * y + x]) * 0x100000001b3ull;
+			const uint8_t *m = px + r4 * (H / 4) + (W / 4) * 4;
+			const double n = (double)(W / 2) * (H / 2);
+			printf("BLUR  0 *  min %7.1f med %7.1f us  %.3f cyc/px  sum=%016llx mid=%u,%u,%u,%u", us[0], us[rounds / 2],
+			    us[rounds / 2] * 1e-6 * GPU_HZ / n, f, m[0], m[1], m[2], m[3]);
+			for (int i = 0; i < nc && nc == nc1; i++)
+				printf(" %s=%.3f", c0[i].name, (double)(c1[i].v - c0[i].v) / (n * passes * rounds));
+			printf("\n");
+			fflush(stdout);
+		}
 		char list[128];
 		snprintf(list, sizeof(list), "%s", taps);
 		bool first = true;
