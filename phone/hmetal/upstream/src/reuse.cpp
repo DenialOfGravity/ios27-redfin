@@ -180,9 +180,10 @@ void CommandBuffer::reuseOpen(const RenderPass& pass, bool given) {
     p.clear = pass.load == LoadAction::kClear;
     if (p.clear) p.state = mixBytes(mix(p.state, 2), pass.clearColor, sizeof pass.clearColor);
     if (open_->gmem) p.refused = "tiles";
-    for (const ColorAttachment& a : pass.more) {
-        if (a.texture != nullptr) p.refused = "more attachments";
-    }
+    // (other attachments, CoreAnimation's memoryless ones: they do not matter to a pass whose draws write colour 0
+    // alone, reuseClose, but for the window)
+    const auto [w, h] = render::windowOf(pass);
+    if (w != t.width() || h != t.height() || pass.depth != nullptr || pass.stencil != nullptr) p.refused = "a smaller window";
     open_->reuse = int32_t(reusePasses_.size());
     if (reuseTargets_.size() < 16 && std::find(reuseTargets_.begin(), reuseTargets_.end(), p.target) == reuseTargets_.end()) reuseTargets_.push_back(p.target);
     reuseEvents_.push_back(ReuseEvent{ReuseEvent::kPass, open_->reuse, p.target});
@@ -321,6 +322,10 @@ void CommandBuffer::reuseClose(const std::vector<PassCullNote>& notes) {
     if (p.refused != nullptr) return;
     for (size_t i = 0; i < notes.size(); i++) {
         const PassCullNote& n = notes[i];
+        if (n.writes != 1) {
+            p.refused = "writes other attachments";
+            return;
+        }
         p.opaque = p.opaque && p.draws[i].opaque;
         p.full = p.full || (!n.dead && n.cover && n.full && (n.over & 1u) != 0);
         for (uint32_t k = 0; k < n.nAt; k++) p.at.push_back(n.at[k]);

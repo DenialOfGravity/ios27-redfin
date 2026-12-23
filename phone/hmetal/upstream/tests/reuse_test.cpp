@@ -26,7 +26,7 @@ struct ReuseRig {
     std::unique_ptr<Gpu> gpu;
     std::shared_ptr<CommandQueue> queue;
     FakeGpu* fake = nullptr;
-    std::shared_ptr<Texture> image, screen[2], half, other;
+    std::shared_ptr<Texture> image, screen[2], half, other, second;   // (SECOND: an attachment nothing writes)
     std::shared_ptr<Buffer> quadVb, topVb, mat, triVb;
     Sampler smp;
     Program cover{kernels::tri_attr_vs_air, kernels::tri_color_fs_air, Linkage{}, "cover"};
@@ -97,6 +97,7 @@ struct ReuseRig {
     void fill(CommandBuffer& cb, const Texture& t, LoadAction load = LoadAction::kLoad, const Buffer* vb = nullptr) {
         RenderPass p;
         p.color0 = &t, p.load = load;
+        if (second != nullptr) p.more[0].texture = second.get();
         Draw d;
         d.vertexCount = 6;
         d.viewport = Viewport{0, 0, double(t.width()), double(t.height()), 0, 1};
@@ -233,6 +234,26 @@ TEST(reuse_drops_the_wallpaper_its_copy_no_longer_needs) {
 }
 
 // a reader between keeps the covered pass: another copy that is not a repeat, or a buffer copy
+// ...and with a second attachment that no draw writes, as CoreAnimation's main pass has
+TEST(reuse_allows_an_attachment_nothing_writes) {
+    ReuseRig r;
+    std::string why;
+    TextureDesc d;
+    d.format = PixelFormat::kRGBA8Unorm;
+    d.width = d.height = 512;
+    d.usage = kTextureUsageRenderTarget;
+    r.second = Texture::make(*r.gpu, d, &why);
+    auto frame = [&](int i) {
+        return r.run([&](CommandBuffer& cb) {
+            r.fill(cb, *r.screen[i & 1]);
+            r.blit(cb, *r.screen[i & 1], *r.half);
+            r.fill(cb, *r.screen[i & 1], LoadAction::kLoad, r.topVb.get());
+        });
+    };
+    CHECK_EQ(frame(0), 3u);
+    CHECK_EQ(frame(1), 1u);
+}
+
 TEST(reuse_keeps_a_covered_pass_something_reads) {
     ReuseRig r;
     std::string why;
