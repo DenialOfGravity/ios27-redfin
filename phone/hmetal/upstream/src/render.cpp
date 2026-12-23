@@ -2699,7 +2699,8 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         }
         if (open_->reuse >= 0) {   // (GPU-33) HM_REUSE
             reuseDraw(program, pass, d, *vsb, *fsb, !sideEffects(program, d) && !cn.fetch && cn.nAt != 0 && !cn.blends && (opaqueWrites(program, pass) & 1u) != 0);
-            if (sideEffects(program, d) || cn.fetch || cn.nAt == 0) reusePasses_[size_t(open_->reuse)].refused = "effects or a fetch";
+            const char* no = sideEffects(program, d) ? "a draw with effects" : cn.fetch ? "a fetch" : cn.nAt == 0 ? "no draw packet" : nullptr;
+            if (no != nullptr) reusePasses_[size_t(open_->reuse)].refused = no;
         }
     }
     if (isMlOnly) {
@@ -2737,7 +2738,13 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             const Binding& x = b->buffers[i];
             if (x.buffer != nullptr) {
                 const bool writes = k->numSsbos != 0 && (i >= 64 || ((k->bufferWriteMask >> i) & 1ull) != 0);
-                use(*x.buffer, writes);
+                if (writes && !(program.ssboWrites & (k == &program.vs.k ? 1u : 2u))) {   // (GPU-33: declared so, but no store in its code)
+                    if (reuseOn_) reuseUse(*x.buffer, false);
+                    x.buffer->bumpWriteGen();
+                    useBo(x.buffer->bo(), true);
+                } else {
+                    use(*x.buffer, writes);
+                }
             }
         }
     }

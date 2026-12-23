@@ -78,10 +78,14 @@ uint64_t codeOf(const Program& p) {
         for (uint32_t i = 0; i + 1 < k.numWords; i += 2) {
             const uint32_t hi = k.words[i + 1];
             if ((hi >> 29) != 6) continue;
-            const uint32_t op = (hi >> 22) & 0x1f;
-            if (op != 30 && op != 31 && op != 2 && op != 5) {   // ldc, ldlv, ldp, stp
+            // (ir3-cat6.xml, gen 6) opcode bits 54..58: ldp 2, stp 5 (private memory), stc 28, stsc 29 (the preamble's
+            // constants; stgb and stib of older chips), ldc 30, ldlv 31; or 0, gen 6's own form, whose bits 14..19 name it:
+            // ldc 30 (bits 52..53 not 0: ldg, a global load, has them 0)
+            const uint32_t op = (hi >> 22) & 0x1f, own = (k.words[i] >> 14) & 0x3f;
+            const bool ldc = op == 0 && own == 30 && ((hi >> 20) & 3) != 0;
+            if (!ldc && op != 2 && op != 5 && op != 28 && op != 29 && op != 30 && op != 31) {
                 pure = false;
-                why += " st" + std::to_string(st) + " cat6." + std::to_string(op) + "@" + std::to_string(i / 2);
+                why += " st" + std::to_string(st) + " cat6." + std::to_string(op) + "." + std::to_string(own) + "@" + std::to_string(i / 2);
             }
         }
         for (uint32_t j = 0; j < k.numUboRanges && j < kMaxUboRanges; j++) {   // (a block read that cbReadEnd does not know)
