@@ -74,3 +74,7 @@ Evidence: r27-pwr20-1a: phone unreachable 17:43-18:23 on 2026-12-23 with sleep_o
 ### L18 · 2026-12-23 20:21 · PWR-21/claude · r27-pwr21-5 (3CB13076) · observed
 On the Pixel 5 the stock v2 (discharge) OCV table with the z1 resistance gives a state of charge from voltage under a ~1.2 A load that stays within 2.7 percent of the QG charge count from 100 to 63 percent at 27..37 C. The v1 table is the charging one and reads about 6 percent low mid-range on discharge. After the load ended the voltage said 59.4 +-2.7 percent where the count, dividing by Android's learned 4148 mAh, said 62.9: the real capacity is probably nearer 3800 mAh, and the resting voltage has to correct the count as the cell empties.
 Evidence: r27-pwr21-5 (3CB13076), kern.sweet_chg_suspend_s run of 78 min, 1538 mAh; netlog-20261223-185942.txt SWEET BATTERY lines; tools/tests/battery_model_test.cpp worn-cell case
+
+### L19 · 2026-12-23 20:35 · PWR-22/claude · r27-pwr2021-1 (9F3B189A) · observed
+NAS indication 0x0051 (SigInfo) is what ends AP sleep every few seconds on cellular: 170 of 178 modem wakes began with it, all to one CommCenter NAS client. It is not in CommCenter's sleep list for NAS (0x3c 0x4c 0x74 0x85 0x10a 0x555f 0x5560). Its source switch is TLV 0x19 of NAS Register Indications 0x0003 (0x13 -> 0x24, 0x18 -> 0x4e, 0x1a -> 0x53).
+Evidence: kern.sweet_modem_wakes / sweet_modem_msgs on r27-pwr22-1, kern.uuid 5ACEBDB9, 385 sleeps over two 180 s windows
