@@ -26,7 +26,8 @@ Edits, in the order they were made on the phone:
      without dropped PerfPowerServices) dropped.
 
 --add-mesa (SYS-05, only for boot-arg sweetdsc=1, /var/local/dsc-alt/launchd.plist): the deployed plist plus the job
-com.apple.biometrickitd.mesa of a Touch ID device's 24C69 (iPhone19,4 or iPhone14,6), _LimitLoadToDeviceTree stripped.
+com.apple.biometrickitd.mesa of a Touch ID device's 24C69 (iPhone19,4 or iPhone14,6), _LimitLoadToDeviceTree stripped,
+minus com.apple.biometrickitd.pearl: with libBKDM1 in the cache that second biometrickitd drives the sensor too.
 """
 import hashlib
 import plistlib
@@ -47,6 +48,7 @@ PWR02_DROP_LABELS = {
 }
 USR04_DROP_KEYS = {'/System/Library/LaunchDaemons/com.apple.CommCenter-noncellular.plist'}
 DROPBEAR_KEY = '/System/Library/LaunchDaemons/com.sweet.dropbear.plist'
+PEARL_KEY = '/System/Library/LaunchDaemons/com.apple.biometrickitd.pearl.plist'
 MESA_KEY = '/System/Library/LaunchDaemons/com.apple.biometrickitd.mesa.plist'
 DROPBEAR_JOB = {
     'Label': 'com.sweet.dropbear',
@@ -128,6 +130,7 @@ def add_mesa(deployed, mesa, out):
     if job.get('Label') != 'com.apple.biometrickitd.mesa':
         sys.exit(f'gen-launchd-plist: {mesa} is not the com.apple.biometrickitd.mesa job')
     d['LaunchDaemons'][MESA_KEY] = job
+    d['LaunchDaemons'].pop(PEARL_KEY, None)
     data = plistlib.dumps(d, fmt=plistlib.FMT_BINARY)
     with open(out, 'wb') as f:
         f.write(data)
