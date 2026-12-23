@@ -243,3 +243,7 @@ Evidence: r27-next-1, ~/ios27-redfin-data/icons-20261223 (x = before, new = afte
 ### L60 · 2026-12-23 23:43 · SYS-05/claude · r27-next-4 (125081D5) · observed
 The live Clock icon on the home screen is not one of the cached icons: a dial with whole horizontal strips of its numbers and ticks missing (hands intact) was on screen while every clock in com.apple.IconsCache was intact, so clearing that cache does not cure it. The strips are the same row-wise damage as in cached icons such as Music.
 Evidence: owner screenshot 2026-12-23 23:28 on r27-next-2 with test_next-a6193f138b; ~/ios27-redfin-data/icons-20261223/{zoom29,clk}.png
+
+### L61 · 2026-12-24 00:45 · SYS-05/claude · r27-next-4 (125081D5) · observed
+A Clear in a sysmem pass fills depth memory with the 2D engine, past the depth CCU. If an earlier pass (HM_PASS_FLUSH=lazy) left depth dirty there, depthClearStream's own PC_CCU_FLUSH_DEPTH_TS writes the old depth over the fill, and later depth-tested draws fail. RenderBox clears the cells of its icon atlas with depth-tested plane draws, so one icon's lines stayed in the next. Dirty CCU ranges a pass clears, and any before a batch start (it invalidates both CCUs), need the full barrier first.
+Evidence: icostress reminders-84 after mobiletimer,mobilesafari,weather: 431 px off, 0 with HM_PASS_FLUSH=always or the fix; host test a_clear_of_what_a_lazy_pass_left_dirty_gets_the_flush_first
