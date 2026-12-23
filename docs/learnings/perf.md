@@ -208,3 +208,7 @@ Evidence: phone/tools/memlat.c -s on r27-sys05-13 and r27-gpu32-1/3; config/MAST
 ### L51 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
 UI code on the A76 cores is bound by cache latency, not clocks: while paging Home cpu6/7 run at IPC 0.61-0.67 with ~40% front-end and ~32% back-end stall cycles and ~14 L3 misses per 1000 instructions; SpringBoard alone is at IPC 0.3. Raising the never-voted L3 clock from 1209.6 to 1516.8 MHz or keeping cores out of power collapse gains only 2-3% IPC each.
 Evidence: tools/agent/pmu.py --set 1 (kern.sweet_pmu) on r27-gpu32-2, ABBA with poke w 0x18321920 7/11 and kern.sweet_idle 2/0
+
+### L52 · 2026-12-23 12:50 · CPU-01/claude-cpu · r27-gpu32-3 (AF98B793) · observed
+On SM7250 with kern.sweet_idle=2 an A76 (CPU6/7) idle for 2 ms or more is in PSCI rail collapse and a thread woken onto it starts only after 0.71-0.77 ms (median); CPU0 never collapses and takes ~0.02-0.04 ms. sweet_idle_enter picks the state from the next timer pop alone, so cores that will be woken by an IPI from the frame chain collapse too. On Home paging this does not reach the screen: ABBA against sweet_idle 0 gave equal 2-vsync share and touch->latch.
+Evidence: tools/agent/wake-lat.py on logs/traces/cpu01-idle-1223-123215, cpu01-home-i2/i0; tools/agent/leg-ab.py kern.sweet_idle --values 2,0 (46.0/45.8 ms touch->latch)
