@@ -3,12 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (2)
+## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
-| [CPU-01](CPU-01.md) | CPU performance audit: where cycles, stalls and wakeups go; fix plan | unassigned | - | ?/5 / ?/5 | light | yes: which plan rows to do, and a boot of the ready kernel | nothing |
 
 ## todo (6)
 
@@ -21,7 +20,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 | [GPU-42](GPU-42.md) | Fancy default wallpaper flashes in places at random | unassigned | - | ?/5 / ?/5 | heavy | yes: when and where it flashes, and the final look | nothing |
 
-## done (90)
+## done (91)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -108,6 +107,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [SYS-05](SYS-05.md) | Audit Touch ID / FPC / QSEE / Keymaster 4 against Pixel 5 vendor HAL decomps and test enrollment | SYS-05/claude | tier 3 of 4 | 4/5 (closes `touchid = partial` in `devices/redfin/device.conf` by validating Pixel 5's exact FPC/QSEE/Gatekeeper/Keymaster 4 contracts before/during live enrollment) / 3/5 | medium (`pa27 cycle` opt-in `sweettouchid`/`sweetpasscode`, `klog`, Settings Touch ID & Passcode test) | yes (hands-on finger enrollment & unlock test on the rear FPC sensor) | nothing |
 | [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |
 | [AGT-09](AGT-09.md) | Fix pa27 snap and ctx27 rough edges, deprecate unused ctx27 commands | unassigned | - | ?/5 / ?/5 | light (snap; `mon install`) | no | nothing |
+| [CPU-01](CPU-01.md) | CPU performance audit: where cycles, stalls and wakeups go; fix plan | unassigned | - | ?/5 / ?/5 | light | yes: which plan rows to do, and a boot of the ready kernel | nothing |
 | [DSP-21](DSP-21.md) | Align hardware button bezel animations with Pixel 5 right-edge buttons | DSP-21/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [GPU-32](GPU-32.md) | Performance and Metal driver audit: unmeasured limits (memory bus, kernel_task, memory pressure, driver CPU), new tooling, fix plan | claude | - | ?/5 / ?/5 | heavy | yes: disk space (P0), merge decision | nothing |
 | [GPU-33](GPU-33.md) | Glass, icon and composite passes: same pixels, less GPU time | unassigned | - | ?/5 / ?/5 | none / light / heavy | hands-on test | nothing |
