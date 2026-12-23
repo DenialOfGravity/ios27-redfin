@@ -153,3 +153,7 @@ Evidence: test_hk05.py wrote rtr-0001/uuid 11223344 into state/booted.json and t
 ### L38 · 2026-12-23 05:22 · AGT-09/claude · r27-sys05-13 (7B239F18) · observed
 The sweetmon collector logs in to the phone with agent/sweetmon.key, which must equal /var/local/sweetmon.key. mon_start makes a new key silently when the workspace has none, so a recreated workspace gets 'auth refused: bad token' (then 'auth throttled' from its own retries) and pa27 snap has no uptime, temperature or CPU. pa27 mon install copies the key over and restarts the daemon.
 Evidence: sha256 of the two keys differed on 2026-12-23; collector.log 'connected via usb' right after pa27 mon install
+
+### L39 · 2026-12-23 05:22 · AGT-09/claude · r27-sys05-13 (7B239F18) · inferred
+A new ssh connection to iOS 27.3 can stall before the banner while ping and the open sweetmon TCP session still work. A pa27 action stuck there holds the shared lock, and pa27 to-fastboot/boot of another session waits on it behind want-train. Seen while the klog showed Maintenance Sleep every ~5 s, which may be the cause.
+Evidence: 2026-12-23 05:13-05:20 on r27-sys05-11: 'Connection timed out during banner exchange'; pa27 holder showed SYS-05 on want-train until the stuck snap was killed
