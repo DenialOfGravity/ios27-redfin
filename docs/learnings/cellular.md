@@ -58,3 +58,7 @@ Evidence: r27-usr08 netlog-20261220-163733.txt (0x002e=0, modem srv none), CommC
 ### L14 · 2026-12-20 17:40 · TEL-05/antigravity · r27-tel05 (1AE9F287) · observed
 On iOS 27.3, sending SIGTERM to CommCenter runs its shutdown handler 'Clearing PIN cache upon shutdown' ([Clear] Clear pin cache on shutdown for ICCID), erasing the cached SIM PIN so subsequent boots log '[Validate] No PIN cache present' and wait for manual SIM PIN entry instead of auto-unlocking via UIM 0x0026.
 Evidence: r27-usr08 CommCenter[93] oslog 17:30:11.029/066 after kill 93, followed by r27-tel05 CommCenter[93] oslog 17:37:40.305 '[Validate] No PIN cache present' and no UIM 0x0026 in netlog-20261220-173727.txt
+
+### L15 · 2026-12-23 20:35 · PWR-22/claude · r27-pwr2021-1 (9F3B189A) · observed
+CommCenter tells the baseband which QMI indications may reach a sleeping AP: CTL 0x0029 per service (TLV 0x01 {u32 state, u8 service}, TLV 0x11 = u16[] allowed indication ids, empty = none), then CTL 0x002a (TLV 0x01 u32 state, 1 = low power, 0 = normal). On an iPhone the QMUX layer in the modem filters; QMI over QRTR on SM7250 has no such layer, so answering success without filtering lets every indication end AP sleep. WMS (0x05) got no list in the one capture, so SMS indications are not restricted.
+Evidence: klog CTL 0x28-0x2b payload log on r27-pwr22-1 (kern.uuid 5ACEBDB9); libATCommandStudioDynamic QMux::State::enterPowerMode_sync; sweet_qmux.c ps_config/ps_set

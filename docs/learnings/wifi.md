@@ -17,3 +17,7 @@ Evidence: wifid disass 0x1000822d0/0x100082340/0x10007e794/0x1000d1030, IO80211 
 ### L4 · 2026-12-20 04:10 · RE/antigravity · r27-165 (8990739E) · observed
 On iOS 27.3 (24C69), wifid WiFiManagerSetWoWState (0x10002bba4) tracks WoW (+0x498) vs LPAS (+0x4a8, APPLE80211_M_LPAS_STATE) and calls updateWowState:lpasState:lowPowerState:batterySaverState:. Host power-save entry is governed by WiFiDeviceAllowPowerSaveMode, WiFiDeviceManagerAllowPowerSaveMode, and __WiFiDeviceManagerPowerSaveDeferralTimerCallback; wifid also checks kern.wakereason and exposes internal test selectors __WiFiManagerSetWoWTestParams and __WiFiManagerSetStandAloneLPASTestMode.
 Evidence: ~/redfin27-work/re/wifid/ANALYSIS.md (zword v0.2.3 full sweep: 0x10002bba4, wifid-all.c lines 1045, 30677, 96136, 101376, 168874, 172462)
+
+### L5 · 2026-12-23 18:58 · PWR-20/claude · r27-pwr20-3b (7FB713C7) · inferred
+A Wi-Fi scan in flight when the AP goes into system sleep (WLAN not in the wake mask) can lose its completion: after the wake sweet_wlan.c still has scanning=1 and only its 20 s watchdog (counted in awake time, mach time stops in sleep) ends it with 'watchdog: scan stalled >20 s'. Two in a row would start a full WLAN recover (scan-stall).
+Evidence: r27-pwr20-3b klog 592.6 and 622.3, each about 20 s awake time after display off and a system sleep; scans completed again afterwards; Wi-Fi not associated on that boot

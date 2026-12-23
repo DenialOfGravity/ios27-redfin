@@ -185,3 +185,8 @@ Evidence: 2026-12-23 17:02: after merge fad756e, revert file:/System/Library/Ext
 ### L46 · 2026-12-23 17:09 · CPU-01/claude · r27-cpu01-3 (3B55405B) · observed
 An exclusive pa27 lease blocks calls made under any other PA_ACTOR, your own second task included: they wait without a message and look like a hung phone (snap, sh). Before suspecting the kernel, run pa27 lease status and one raw read-only ssh 'date'; use the lease holder's PA_ACTOR for every call while it is held.
 Evidence: 2026-12-23 17:04: PA_ACTOR=CPU-01/claude pa27 sh timed out twice under the GPU-33 lease; raw ssh answered in 0.2 s; the same call as GPU-33/claude worked
+
+### L47 · 2026-12-23 20:35 · PWR-22/claude · r27-pwr2021-1 (9F3B189A) · observed
+pa27 state revert all acts on every entry in the PC-side temp-overrides.json, whoever set it. A file:PATH entry is undone by moving PATH.st-prev back over PATH with no check that PATH still is the temp version, so a stale entry can replace a file that was since installed with a plain pa27 put. Revert by key (pa27 state revert KEY) and never use all while other sessions share the phone.
+Evidence: tools/agent/state.py cmd_revert; journal 2026-12-23: GPU-33 put env and HakiosMetal 17:02:16-19, PWR-22 'revert all' 20:33:31 printed 'previous file restored' for both; phone env afterwards 2350 bytes against 2372 in env.main
+- confirmed 2026-12-23 20:36 by PWR-22/claude on r27-pwr2021-1b (9F3B189A)
