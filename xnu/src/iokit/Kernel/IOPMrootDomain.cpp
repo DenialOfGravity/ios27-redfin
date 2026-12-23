@@ -9060,9 +9060,18 @@ IOPMrootDomain::handlePowerNotification( UInt32 msg )
 	}
 
 #if defined(ARM64_BOARD_CONFIG_SWEET)
-	/* PWR-22: look at sleep again (display off, kern.sweet_syssleep changed); this XNU has no use for the message itself */
+	/*
+	 * PWR-22: the display or kern.sweet_syssleep changed (this XNU has no use for the message itself). A display lit in
+	 * dark wake (after a modem or alarm wake, or kept awake by the cable) makes it a full wake: in dark wake
+	 * evaluatePolicy() drops everything but its own stimuli, so iOS ran on in dark wake and the next display off never
+	 * led to sleep. With the display off: look at sleep again.
+	 */
 	if (msg & kIOPMAllowSleep) {
-		evaluatePolicy( systemDarkWake ? kStimulusDarkWakeEvaluate : kStimulusAllowSystemSleepChanged );
+		if (!sweet_display_off) {
+			reportUserInput();      /* does nothing in full wake */
+		} else {
+			evaluatePolicy( systemDarkWake ? kStimulusDarkWakeEvaluate : kStimulusAllowSystemSleepChanged );
+		}
 	}
 #endif
 
@@ -13609,13 +13618,8 @@ sweet_pm_notify_display_changed(bool off)
 	}
 	if (!off) {
 		rd->requestUserActive(rd, "SweetFramebuffer display on");
-		/*
-		 * PWR-22: that only tells powerd. A display lit in dark wake (after a modem or alarm wake, or kept awake by the
-		 * cable) must also make it a full wake: in dark wake evaluatePolicy() drops everything but its own stimuli,
-		 * so iOS ran on in dark wake and the next display off never led to sleep.
-		 */
-		rd->reportUserInput();
-	} else if (sweet_syssleep_mode_get() != 0) {
+	}
+	if (sweet_syssleep_mode_get() != 0) {
 		rd->receivePowerNotification(kIOPMAllowSleep);
 	}
 }
