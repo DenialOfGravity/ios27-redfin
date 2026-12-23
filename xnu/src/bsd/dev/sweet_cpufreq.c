@@ -568,7 +568,7 @@ sysctl_sweet_syssleep_poll_ms SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_syssleep_poll_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_syssleep_poll_ms, "I",
-    "PWR-09: power-key poll interval during AP sleep in ms (0=IRQ-only, default 200)");
+    "PWR-09: power-key poll interval during AP sleep in ms (0 = the PMIC interrupt only, default; 200 is used when it is not live)");
 
 static int
 sysctl_sweet_syssleep_alarm_s SYSCTL_HANDLER_ARGS

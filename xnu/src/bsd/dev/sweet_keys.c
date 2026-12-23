@@ -108,6 +108,7 @@ static int keys_irq_want = 1;
 static volatile bool keys_irq_live;
 static volatile uint32_t keys_irq_flag;         /* the line fired; keys_thread has to look */
 static volatile uint32_t keys_busy;             /* keys_thread is between taking an event and reporting it */
+static volatile bool keys_power_down;           /* iOS was told the power key is down */
 static volatile uint64_t keys_off_press;        /* abs time of the last power press reported with the display off */
 static uint32_t keys_irqs, keys_foreign, keys_taps, keys_irq_errs;
 static volatile int keys_test_req;
@@ -435,7 +436,8 @@ bool sweet_keys_power_pressed_nosleep(void);
 bool
 sweet_keys_power_pressed_nosleep(void)
 {
-	if (keys_obs == 0 || keys_pon_apid == KEYS_NO_APID) {
+	/* PWR-20: held since before the sleep (a long press to lock): not a new press */
+	if (keys_obs == 0 || keys_pon_apid == KEYS_NO_APID || keys_power_down) {
 		return false;
 	}
 	uint32_t off = 0x80u * keys_pon_apid;
@@ -585,12 +587,20 @@ keys_thread(void *arg, wait_result_t result)
 		 * PWR-20: the latch is taken before the key is read, and in the same pass as the sleep code's note: one
 		 * press gives one tap whichever of the two reported it.
 		 */
-		__atomic_store_n(&keys_busy, 1u, __ATOMIC_RELEASE);
 		bool noted = __atomic_exchange_n(&keys_sleep_wake_pending, 0u, __ATOMIC_ACQ_REL) != 0;
+		if (noted || keys_irq_flag) {
+			__atomic_store_n(&keys_busy, 1u, __ATOMIC_RELEASE);
+		}
 		if (keys_irq_live && (noted || keys_irq_flag)) {
 			press |= keys_irq_service();
 		}
 		press |= noted;
+		if (noted && state[0]) {
+			/* Asleep since a press iOS still sees as held: a new press ended the sleep, so that one is over. */
+			state[0] = 0;
+			keys_power_down = false;
+			sweet_hid_key(0, 0);
+		}
 		bool pok = keys_read(keys_pon_apid, KEYS_PON_RT, &pon);
 		bool gok = keys_read(keys_gpio_apid, KEYS_GPIO_RT, &gpio);
 		int now[3] = {!!(pon & 1u), !(gpio & 1u), !!(pon & 2u)};
@@ -636,6 +646,9 @@ keys_thread(void *arg, wait_result_t result)
 		for (int k = 0; k < 3; ++k) {
 			if ((k == 1 ? gok : pok) && now[k] != state[k]) {
 				state[k] = now[k];
+				if (k == 0) {
+					keys_power_down = state[k] != 0;
+				}
 				printf("SWEET KEYS: key=%d down=%d pon=%#x volup:c110=%#x\n",
 				    k, state[k], pon, gpio);
 				if (k == 0 && state[k]) {

@@ -136,7 +136,7 @@ static int64_t sweet_psci_smode_feat, sweet_psci_smode_rc;
 static volatile int sweet_syssleep_on;
 static bool sweet_syssleep_inited;
 static volatile uint32_t sweet_syssleep_wake_mask = SWEET_SYSSLEEP_WAKE_ALL;
-static volatile int sweet_syssleep_poll_ms = 200;
+static volatile int sweet_syssleep_poll_ms;     /* PWR-20: 0: the PMIC interrupt reports the key; 200 without it */
 static volatile uint64_t sweet_syssleep_alarm_hw;    /* absolute CNTVCT_EL0 deadline, 0 = none */
 static volatile uint32_t sweet_syssleep_rel_alarm_s; /* relative alarm from sleep entry, 0 = none */
 
@@ -889,6 +889,7 @@ sweet_boot_cpu_sleep(void)
 	__builtin_arm_isb(ISB_SY);
 
 	int mode = sweet_syssleep_mode_get();
+	int poll_ms = sweet_syssleep_poll_ms;
 	uint32_t wake_mask = sweet_syssleep_wake_mask;
 
 	/* Resolve relative alarm once from this sleep entry. */
@@ -902,12 +903,6 @@ sweet_boot_cpu_sleep(void)
 		}
 		sweet_syssleep_alarm_hw = alarm_hw;
 		sweet_syssleep_rel_alarm_s = 0;
-	}
-
-	uint64_t poll_ticks = 0;
-	int poll_ms = sweet_syssleep_poll_ms;
-	if (poll_ms > 0) {
-		nanoseconds_to_absolutetime((uint64_t)poll_ms * NSEC_PER_MSEC, &poll_ticks);
 	}
 
 	uint32_t wake_reason = SWEET_WAKE_NONE;
@@ -926,7 +921,13 @@ sweet_boot_cpu_sleep(void)
 	} else if ((wake_mask & SWEET_SYSSLEEP_WAKE_PWRKEY) && sweet_keys_syssleep_late_press()) {
 		wake_reason = SWEET_WAKE_PWRKEY;
 	}
-	(void)sweet_keys_syssleep_arm();
+	if (!sweet_keys_syssleep_arm() && poll_ms == 0) {
+		poll_ms = 200;
+	}
+	uint64_t poll_ticks = 0;
+	if (poll_ms > 0) {
+		nanoseconds_to_absolutetime((uint64_t)poll_ms * NSEC_PER_MSEC, &poll_ticks);
+	}
 
 	sweet_gic_syssleep_enter(wake_mask);
 
