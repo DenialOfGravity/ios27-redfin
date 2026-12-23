@@ -177,3 +177,7 @@ Evidence: pushck in r27-cpu01-2: uptime advanced 1.1 s in 18 s, round 4 never ra
 ### L44 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
 Injected page swipes past the App Library or a vertical swipe on a page can open an app (Notes, Camera) and every later swipe then stays in it, so a benchmark silently measures the app. Start each scene with 'pa27 key 3' (Home) and check that 'pa27 ui' says com.apple.springboard before and after; discard the run otherwise.
 Evidence: GPU-33 2026-12-23: screenshots showed Notes' welcome page during an A/B; App Library alone then measured -14 % GPU where the mixed run showed -6 %
+
+### L45 · 2026-12-23 17:09 · GPU-33/claude · r27-cpu01-3 (3B55405B) · observed
+pa27 state revert file:REMOTE restores REMOTE.st-prev, the file the FIRST temp put replaced, not what the manifest on main names: after a merge that changed the manifest's bundle or env it brings the old driver back. To make a merged temp file permanent, pa27 put the manifest's source again and compare the sha256 on the phone. state apply would do it too, but it also installs every other task's drift (launchd.plist, SweetFPS).
+Evidence: 2026-12-23 17:02: after merge fad756e, revert file:/System/Library/Extensions/HakiosMetal.bundle/HakiosMetal gave deb9a90a (GPU-32), manifest a1756879
