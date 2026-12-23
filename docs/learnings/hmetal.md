@@ -247,3 +247,7 @@ Evidence: owner screenshot 2026-12-23 23:28 on r27-next-2 with test_next-a6193f1
 ### L61 · 2026-12-24 00:45 · SYS-05/claude · r27-next-4 (125081D5) · observed
 A Clear in a sysmem pass fills depth memory with the 2D engine, past the depth CCU. If an earlier pass (HM_PASS_FLUSH=lazy) left depth dirty there, depthClearStream's own PC_CCU_FLUSH_DEPTH_TS writes the old depth over the fill, and later depth-tested draws fail. RenderBox clears the cells of its icon atlas with depth-tested plane draws, so one icon's lines stayed in the next. Dirty CCU ranges a pass clears, and any before a batch start (it invalidates both CCUs), need the full barrier first.
 Evidence: icostress reminders-84 after mobiletimer,mobilesafari,weather: 431 px off, 0 with HM_PASS_FLUSH=always or the fix; host test a_clear_of_what_a_lazy_pass_left_dirty_gets_the_flush_first
+
+### L62 · 2026-12-24 00:45 · SYS-05/claude · r27-next-4 (125081D5) · observed
+A tiled pass clears an attachment in its tiles only if gmemClearWords packs the format; otherwise the pass's head clears memory and the tiles must load it. HM_MEMLESS took any memoryless attachment whose load action was not Load for undefined and skipped that load, so RG32Float (RenderBox path coverage) began with the last pass's tile memory: black or missing blocks in icons. HM_GMEM_DEPTH=0 hid it only because every RenderBox icon pass has depth.
+Evidence: icostress mobilesafari-84 848 px off, 0 with HM_MEMLESS=0 or the fix; host test memless_a_memoryless_clear_done_in_memory_is_loaded_into_the_tiles
