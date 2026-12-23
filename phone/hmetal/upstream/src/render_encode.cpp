@@ -3766,6 +3766,29 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                     event(stream, BLIT);
                 }
             }
+            // (redfin SYS-05, HM_FETCH_DBG) what a DontCare leaves undefined, set: 128 stencil 0, 256 depth to its clear value,
+            // 512 the colours to 0, 1024 stencil 0xff, 2048 the colours to 1.0
+            if (const uint32_t dbg = fetchDbg(); (dbg & (128 | 256 | 512 | 1024 | 2048)) != 0) {
+                auto fill = [&](a6xx_format fmt, uint32_t at, const uint32_t (&w)[4]) {
+                    reg(stream, REG_A6XX_RB_BLIT_DST_INFO, rbBlitDstInfo(fmt, TILE6_LINEAR, WZYX));
+                    reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(BLIT_EVENT_CLEAR, false, 0xf));
+                    reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, at);
+                    reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
+                    regs(stream, REG_A6XX_RB_BLIT_CLEAR_COLOR_DW0, {w[0], w[1], w[2], w[3]});
+                    event(stream, BLIT);
+                };
+                if ((dbg & (128 | 1024)) && pass.stencil != nullptr && !((clear >> 9) & 1) && pass.stencilLoad != LoadAction::kLoad)
+                    fill(FMT6_8_UINT, plan.stencilBase, {(dbg & 1024) ? 0xffu : 0u, 0, 0, 0});
+                if ((dbg & 256) && pass.depth != nullptr && !((clear >> 8) & 1) && pass.depthLoad != LoadAction::kLoad && plan.depthBpp == 4)
+                    fill(FMT6_32_FLOAT, plan.depthBase, {fui(float(pass.clearDepth)), 0, 0, 0});
+                for (uint32_t i = 0; (dbg & (512 | 2048)) && i < kMaxColorOutputs; i++) {
+                    if (plan.bpp[i] == 0 || ((load | clear) >> i & 1)) continue;
+                    const double v = (dbg & 2048) ? 1.0 : 0.0, rgba[4] = {v, v, v, v};
+                    uint32_t w[4];
+                    const FormatInfo& cf = attachmentOf(pass, i).texture->info();
+                    if (gmemClearWords(cf, rgba, w)) fill(colorFmt(cf), plan.base[i], {w[0], w[1], w[2], w[3]});
+                }
+            }
             // A framebuffer fetch reads GMEM through the texture caches, which still hold what the last tile's fetches
             // read at the same GMEM addresses (probe "GMEM: framebuffer fetch": 9221 pixels of 24 tiles from the tile
             // before): dropped once a tile, the loads waited for first
