@@ -6968,9 +6968,10 @@ TEST(a_dontcare_attachment_is_loaded_only_when_the_granules_pass_its_last_row) {
 // A Clear in a GMEM pass is done in each tile by the event blit (RB_BLIT_CLEAR_COLOR, packed RGBA as the base format)
 // rather than by the 2D engine into memory and loaded back. What the tiles store must be what the fill writes: the
 // same bytes for BGRA8 (whose swap the store puts back), sRGB RGBA8 and RGBA16Float. A format gmemClearWords does not
-// pack (R32Float) is filled as before and loaded.
+// pack (RGB10A2Unorm) is filled as before and loaded.
 TEST(a_clear_in_gmem_comes_out_as_the_fill_does) {
-    for (const PixelFormat f : {PixelFormat::kBGRA8Unorm, PixelFormat::kRGBA8UnormSrgb, PixelFormat::kRGBA16Float, PixelFormat::kR32Float}) {
+    for (const PixelFormat f : {PixelFormat::kBGRA8Unorm, PixelFormat::kRGBA8UnormSrgb, PixelFormat::kRGBA16Float, PixelFormat::kR32Float,
+                                PixelFormat::kRG32Float, PixelFormat::kRG16Float, PixelFormat::kRGB10A2Unorm}) {
         std::vector<uint8_t> got[2];
         uint32_t clears = 0, fills = 0;
         for (int gm = 0; gm < 2; gm++) {
@@ -6995,7 +6996,7 @@ TEST(a_clear_in_gmem_comes_out_as_the_fill_does) {
             if (gm) clears = r.fake->stats().tileClears, fills = r.fake->stats().fills;
         }
         CHECK(got[0] == got[1]);
-        const bool packed = f != PixelFormat::kR32Float;
+        const bool packed = f != PixelFormat::kRGB10A2Unorm;
         CHECK_EQ(clears, packed ? 1u : 0u);
         CHECK_EQ(fills, packed ? 0u : 1u);
     }
@@ -8050,6 +8051,38 @@ TEST(a_pass_that_samples_the_pass_before_gets_the_flush_lazily) {
         CHECK_EQ(x.census.ccuColorFlushes, 2u);   // a tail each
         CHECK_EQ(x.census.cacheFlushes, 2u);
     }
+}
+
+// (redfin SYS-05) ...and a pass that clears what an earlier one left in the CCU gets the flush before its fill: the fill
+// goes to memory past the depth CCU, and a later flush of the old depth undid it (RenderBox clears its atlas's cells with
+// depth-tested draws: they failed against the last icon's depth). The colour CCU likewise; a pass that loads it, none.
+TEST(a_clear_of_what_a_lazy_pass_left_dirty_gets_the_flush_first) {
+    PassModes m(1, 1, 1);
+    for (int clear = 0; clear < 2; clear++) {
+        Rig r;
+        auto a = target(r), b = target(r);
+        auto z = target(r, a->width(), a->height(), kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kDepth32Float);
+        auto cb = r.queue->commandBuffer();
+        for (Texture* t : {a.get(), b.get()}) {
+            RenderPass p;
+            p.color0 = t;
+            p.depth = z.get();
+            p.depthLoad = t == b.get() && clear ? LoadAction::kClear : LoadAction::kLoad;
+            p.depthStore = StoreAction::kStore;
+            Draw d = wholeDraw(3, t->width(), t->height());
+            d.depth.write = true;
+            CHECK(cb->draw(flatProgram(), p, d, Bindings{}, Bindings{}));
+        }
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(cb->counts().tailsSkipped, 1u);
+        CHECK_EQ(cb->counts().barriers, clear ? 1u : 0u);
+    }
+    Rig r;
+    auto a = target(r), b = target(r);
+    CHECK_EQ(runPasses(r, {{a.get(), nullptr}, {b.get(), nullptr}, {a.get(), nullptr, false, LoadAction::kClear}}).counts.barriers, 1u);
 }
 
 // ...and pass B into another target that does not read A: nothing between them, one tail at the end of the buffer (the
@@ -9285,6 +9318,36 @@ TEST(memless_a_pass_split_inside_its_encoder_keeps_the_memoryless_attachment) {
         CHECK_EQ(s.tileLoads, 3 * p.tiles());
         CHECK_EQ(s.tileStores, (ended ? 3u : 4u) * p.tiles());
         CHECK_EQ(coordsWrong(*t), 0u);
+    }
+}
+
+// (redfin SYS-05) a memoryless attachment whose Clear the tiles have no words for (RGB10A2Unorm) is cleared in memory by
+// the pass's head: the tiles load it from there. Taken for undefined (its load action is no Load), they began with what
+// the last pass left in their memory: RenderBox's coverage masks, damaged icons.
+TEST(memless_a_memoryless_clear_done_in_memory_is_loaded_into_the_tiles) {
+    const Program mrt{kernels::tri_flat_vs_air, kernels::tri_mrt_fs_air, Linkage{}, "tri_mrt"};
+    MemlessEnv env("1");
+    for (const auto& [f, packed] : {std::pair<PixelFormat, bool>{PixelFormat::kBGRA8Unorm, true}, {PixelFormat::kRGB10A2Unorm, false}}) {
+        Rig r;
+        auto t = target(r, 100, 36, kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kBGRA8Unorm);
+        auto u = target(r, 100, 36, kTextureUsageRenderTarget | kTextureUsageRead, f);
+        u->setMemoryless(true);
+        RenderPass a;
+        a.color0 = t.get();
+        a.more[0].texture = u.get();
+        a.more[0].load = LoadAction::kClear;
+        a.more[0].store = StoreAction::kDontCare;
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->draw(mrt, a, wholeDraw(3, 100, 36), Bindings{}, Bindings{}));
+        cb->encoderEnd();
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        const auto s = r.fake->stats();
+        CHECK_EQ(s.faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, 1u);
+        CHECK_EQ(s.tileClears, packed ? s.tiles : 0u);
+        CHECK_EQ(s.tileLoads, (packed ? 1u : 2u) * s.tiles);
     }
 }
 
