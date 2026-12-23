@@ -219,3 +219,7 @@ Evidence: framecap g33x-page2-1223-125051, g33y-cc-1223-125331 (task/GPU-33 977c
 ### L54 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
 QuartzCore 24C69 leaves uniform fields and vertex attributes that the paired shader does not use unwritten, so they hold whatever its buffer pool held before: two frames that draw the same pass almost never have equal bytes. Comparing or hashing CoreAnimation draws needs the compiler's view of what is read: per 2-byte piece of each constant buffer (nir load_ubo components read) and per vertex attribute (does it reach a varying the fragment stage has). Its pool buffers are also GPU-written now and then, so 'was ever GPU-written' says nothing; only a write still in flight does.
 Evidence: GPU-33 HM_REUSE diff logs on TimgA3Xhfs_IxrgN3 and A2Xhfu 737k; Resource::reads, CompiledStage::attributeReaches in 2be932539a, e10857d961
+
+### L55 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
+UBWC stores equal pixels as different bytes: a block that two triangles of a quad reach in a different order is compressed differently, so raw memory of a compressed render target cannot be compared. Copy it with the 2D engine into an uncompressed texture first (CommandBuffer::blit), then the bytes match.
+Evidence: HM_REUSE=2: 15-17 of ~90 pages 'differ' on TcimA2Xhfn_Ialp raw, 0 in 1740 checks after ac6d3362f0
