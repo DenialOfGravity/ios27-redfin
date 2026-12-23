@@ -154,6 +154,12 @@ struct apfs_rwnode {
 		uint64_t lblk, pblk, len;
 	}                    n_map[N_MAPS];
 	uint32_t             n_nmap, n_map_next;
+	/*
+	 * CPU-01: may the page cache hold dirty pages of it? n_clean is set just before a push of all of it and cleared
+	 * by whatever can dirty a page (and when a pageout fails); n_wmapped while a writable mapping can do it behind
+	 * our back. A new node is not clean. See rw_push_cb.
+	 */
+	uint32_t             n_clean, n_wmapped, n_checking;
 };
 #define N_CREATING      0x1
 #define N_WANTED        0x2
@@ -473,7 +479,11 @@ rw_commit(struct apfs_rwmount *rm, bool push)
 	int error;
 
 	if (push) {
+		uint64_t tp = mach_absolute_time();
+
 		(void)vnode_iterate(rm->rm_mp, 0, rw_push_cb, NULL);
+		rw_push_walks++;
+		rw_push_us += rw_us(tp);
 	}
 	lck_mtx_lock(&rm->rm_cmtx);
 	rw_lock(rm);
@@ -541,12 +551,47 @@ rw_commit(struct apfs_rwmount *rm, bool push)
 }
 
 /* Every file's dirty pages to the device: what the extents committed next say is there, is (no lock held) */
+/*
+ * CPU-01: kern.apfs_push_mode. The walk looks at every resident page of every file with a vnode, once a second while
+ * anything is written: 7-21 % of an A55. 0 = all files, as before (default); 1 = not the ones known clean; 2 = all
+ * files, and a page-out from one that mode 1 would have skipped is counted as missed (kern.apfs_push_stats) and logged:
+ * the proof mode 1 needs before anybody turns it on.
+ */
+static int rw_push_mode;
+static uint64_t rw_push_walks, rw_push_pushed, rw_push_clean, rw_push_missed, rw_push_us;
+
+static void
+node_dirtied(struct apfs_rwnode *node)
+{
+	os_atomic_store(&node->n_clean, 0, release);
+}
+
 static int
 rw_push_cb(vnode_t vp, __unused void *arg)
 {
-	if (vnode_isreg(vp) && ubc_getsize(vp) != 0) {
-		(void)ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY | UBC_SYNC);
+	struct apfs_rwnode *node;
+	bool clean;
+	int mode = rw_push_mode;
+
+	if (!vnode_isreg(vp) || ubc_getsize(vp) == 0 || (node = NODE(vp)) == NULL) {
+		return VNODE_RETURNED;
 	}
+	clean = os_atomic_load(&node->n_clean, acquire) != 0 && os_atomic_load(&node->n_wmapped, acquire) == 0;
+	if (clean) {
+		rw_push_clean++;
+		if (mode == 1) {
+			return VNODE_RETURNED;
+		}
+		os_atomic_store(&node->n_checking, mode == 2 ? 1 : 0, release);
+	} else {
+		rw_push_pushed++;
+		/* (before the push: a page dirtied while it runs clears it again) */
+		os_atomic_store(&node->n_clean, 1, seq_cst);
+	}
+	if (ubc_msync(vp, 0, ubc_getsize(vp), NULL, UBC_PUSHDIRTY | UBC_SYNC) != 0) {
+		node_dirtied(node);
+	}
+	os_atomic_store(&node->n_checking, 0, release);
 	return VNODE_RETURNED;
 }
 
@@ -1530,6 +1575,7 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 		if (size < old) {
 			/* the pages past the new end go first (their blocks are given back below) */
 			(void)ubc_setsize(vp, (off_t)size);
+			node_dirtied(node);     /* (the last page's tail was zeroed) */
 		}
 		rw_lock(rm);
 		if ((error = rw_may_change(rm, 0)) == 0) {
@@ -1543,6 +1589,7 @@ apfs_rw_setattr(struct vnop_setattr_args *ap)
 		}
 		if (size > old) {
 			(void)ubc_setsize(vp, (off_t)size);
+			node_dirtied(node);
 		}
 		VATTR_SET_SUPPORTED(vap, va_data_size);
 	}
@@ -1670,7 +1717,9 @@ apfs_rw_write(struct vnop_write_args *ap)
 	{
 		uint64_t t0 = mach_absolute_time();
 
+		node_dirtied(node);
 		error = cluster_write(vp, uio, size, MAX(size, end), size, (off_t)0, lflag);
+		node_dirtied(node);     /* (again: a push may have come between the first and the pages) */
 		rm->rm_t_cwrite += rw_us(t0);
 	}
 	end = uio_offset(uio);
@@ -1798,7 +1847,7 @@ apfs_rw_pagein(struct vnop_pagein_args *ap)
 }
 
 static int
-apfs_rw_pageout(struct vnop_pageout_args *ap)
+rw_pageout(struct vnop_pageout_args *ap)
 {
 	vnode_t vp = ap->a_vp;
 	struct apfs_rwnode *node = NODE(vp);
@@ -1865,6 +1914,26 @@ apfs_rw_pageout(struct vnop_pageout_args *ap)
 }
 
 static int
+apfs_rw_pageout(struct vnop_pageout_args *ap)
+{
+	struct apfs_rwnode *node = NODE(ap->a_vp);
+	int error;
+
+	if (__improbable(os_atomic_load(&node->n_checking, acquire)) && os_atomic_load(&node->n_clean, acquire) &&
+	    !os_atomic_load(&node->n_wmapped, acquire)) {
+		if (os_atomic_inc(&rw_push_missed, relaxed) <= 16) {
+			printf("apfs-rw: push check: inode %llu was taken for clean, but has a dirty page at %lld\n",
+			    (unsigned long long)node->n_id, (long long)ap->a_f_offset);
+		}
+	}
+	error = rw_pageout(ap);
+	if (error != 0) {
+		node_dirtied(node);     /* its pages stay dirty */
+	}
+	return error;
+}
+
+static int
 apfs_rw_fsync(struct vnop_fsync_args *ap)
 {
 	vnode_t vp = ap->a_vp;
@@ -1886,14 +1955,26 @@ apfs_rw_fsync(struct vnop_fsync_args *ap)
 }
 
 static int
-apfs_rw_mmap(__unused struct vnop_mmap_args *ap)
+apfs_rw_mmap(struct vnop_mmap_args *ap)
 {
+	struct apfs_rwnode *node = NODE(ap->a_vp);
+
+	if (node != NULL && (ap->a_fflags & PROT_WRITE)) {
+		os_atomic_store(&node->n_wmapped, 1, seq_cst);
+	}
 	return 0;
 }
 
+/* The last mapping is gone: what it dirtied goes with the next push */
 static int
-apfs_rw_mnomap(__unused struct vnop_mnomap_args *ap)
+apfs_rw_mnomap(struct vnop_mnomap_args *ap)
 {
+	struct apfs_rwnode *node = NODE(ap->a_vp);
+
+	if (node != NULL) {
+		os_atomic_store(&node->n_clean, 0, seq_cst);
+		os_atomic_store(&node->n_wmapped, 0, seq_cst);
+	}
 	return 0;
 }
 
@@ -2838,3 +2919,35 @@ apfs_rw_sysctl(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused i
 
 SYSCTL_PROC(_kern, OID_AUTO, apfs_rw, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, apfs_rw_sysctl, "A",
     "the read-write APFS volumes: transactions, commits, space");
+
+static int
+apfs_push_mode_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int value = 0, changed = 0;
+	int error = sysctl_io_number(req, rw_push_mode, sizeof(value), &value, &changed);
+
+	if (error || !changed) {
+		return error;
+	}
+	if (value < 0 || value > 2) {
+		return EINVAL;
+	}
+	rw_push_mode = value;
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, apfs_push_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, apfs_push_mode_sysctl, "I",
+    "CPU-01: a commit's page push: 0 every file, 1 skip files known clean, 2 every file and count what 1 would miss");
+
+static int
+apfs_push_stats_sysctl SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char s[200];
+	int n = snprintf(s, sizeof(s), "mode %d walks %llu us %llu pushed %llu clean %llu missed %llu", rw_push_mode,
+	    rw_push_walks, rw_push_us, rw_push_pushed, rw_push_clean, rw_push_missed);
+
+	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, apfs_push_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, apfs_push_stats_sysctl,
+    "A", "CPU-01: the push walk: how many, how long, files pushed / known clean / clean but dirty (mode 2)");
