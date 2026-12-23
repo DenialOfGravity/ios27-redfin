@@ -239,3 +239,7 @@ Evidence: netlog-20261223-203713.txt 592.5 (MobilePhone), netlog-20261223-145517
 ### L59 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · observed
 Damaged cached icons are still produced occasionally on the current driver: after clearing com.apple.IconsCache, a Music icon among 208 redrawn ones came out with thin light lines through the black note, spaced by a few rows, the same row-wise pattern as the older cutouts. iOS never redraws a cached icon, so one bad drawing stays until the cache is cleared.
 Evidence: r27-next-1, ~/ios27-redfin-data/icons-20261223 (x = before, new = after): new 14A8FC01; before: D98E19E3, 1B89C9C3, 132173D4, E6148F28
+
+### L60 · 2026-12-23 23:43 · SYS-05/claude · r27-next-4 (125081D5) · observed
+The live Clock icon on the home screen is not one of the cached icons: a dial with whole horizontal strips of its numbers and ticks missing (hands intact) was on screen while every clock in com.apple.IconsCache was intact, so clearing that cache does not cure it. The strips are the same row-wise damage as in cached icons such as Music.
+Evidence: owner screenshot 2026-12-23 23:28 on r27-next-2 with test_next-a6193f138b; ~/ios27-redfin-data/icons-20261223/{zoom29,clk}.png
