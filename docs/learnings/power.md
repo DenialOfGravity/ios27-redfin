@@ -78,3 +78,7 @@ Evidence: r27-pwr21-5 (3CB13076), kern.sweet_chg_suspend_s run of 78 min, 1538 m
 ### L19 · 2026-12-23 20:35 · PWR-22/claude · r27-pwr2021-1 (9F3B189A) · observed
 NAS indication 0x0051 (SigInfo) is what ends AP sleep every few seconds on cellular: 170 of 178 modem wakes began with it, all to one CommCenter NAS client. It is not in CommCenter's sleep list for NAS (0x3c 0x4c 0x74 0x85 0x10a 0x555f 0x5560). Its source switch is TLV 0x19 of NAS Register Indications 0x0003 (0x13 -> 0x24, 0x18 -> 0x4e, 0x1a -> 0x53).
 Evidence: kern.sweet_modem_wakes / sweet_modem_msgs on r27-pwr22-1, kern.uuid 5ACEBDB9, 385 sleeps over two 180 s windows
+
+### L20 · 2026-12-23 20:35 · PWR-22/claude · r27-pwr2021-1 (9F3B189A) · observed
+Cellular data does not come through IPCC INTID 261: received packets raise the IPA GSI interrupt SPI 432 = INTID 464 (level), which our polled IPA driver keeps masked. Without arming it for sleep (IEOB mask for event ring 2, GSI type bit 3) a push over cellular has no wake source of its own and only gets in when something else wakes the AP. TX completions share that event ring and raise it too.
+Evidence: sweet_ipa.c sweet_ipa_syssleep_enter; stock redfin DT gsi-irq; data= wakes 203 in kern.sweet_syssleep_stats on r27-pwr22-1
