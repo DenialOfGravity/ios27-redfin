@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | SYS-05/claude |
 | Branch | `task/SYS-05` (worktree `~/wt27/SYS-05`) |
 | Priority | tier 3 of 4 |
@@ -59,3 +59,4 @@ Cross-check our `sweet_fpc` / `sweet_fpcd` / `sweet_qsee` / `sweet_passcode` imp
 - 2026-12-23 04:42 SYS-05/claude [r27-sys05-11 (0E0A2748)]: Owner: 'other than that touchid is good'; close out once passcode removal works. Turn Passcode Off is greyed out by stock iOS while any finger is enrolled (switches do not count); a finger removal on an earlier image went through in the driver (cmd 13 0x0, TA db 94117 -> 188 bytes). No kernel change made. Next: owner deletes the finger, then turns the passcode off (unverified on r27-sys05-11); USB link is dead and needs a replug; then merge-check, merge, close. Kernel-only rule added to AGENTS.md (965d12d)
 - 2026-12-23 04:55 SYS-05/claude [r27-sys05-11 (0E0A2748)]: Owner: no finger is listed, yet Settings still says Touch ID is set up and the passcode cannot be turned off. Found: finger removal was never saved (dirty set 5 ms after biometrickitd read the state); fixed in 21f402f, image r27-sys05-12 made, NOT booted. Whether this explains the Settings text is not proven: the row uses biometrickitd's identities count, which should be 0. Next: owner's exact text on a freshly opened page, oslog Preferences while it opens, then boot -12
 - 2026-12-23 05:23 SYS-05/claude [r27-sys05-13 (7B239F18)]: done: SweetACM answered every policy with a passcode requirement, so LocalAuthentication never reported 'no finger enrolled'; *WithBiometrics policies now get a biometric requirement (266dd2a), and a removed finger is now saved as removed (21f402f). Image r27-sys05-13 booted verified, no panic/CRASH; driver-verified only, iOS side unchecked. One raw ssh/klog-only read session earlier. next: OWNER ACTION: delete the finger again if it came back, then turn the passcode off; then merge
+- 2026-12-23 05:27 SYS-05/claude [r27-sys05-13 (7B239F18)]: merged: task/SYS-05 (efb9cb3) into main (937a3fa), local only. human-verified: enrollment, unlock, wrong-finger lockout (r27-sys05-11), passcode removal (r27-sys05-13, owner: 'yes it was removed as far as I can tell'; klog 'passcode removed'). r27-sys05-13: 355 s, no panic/CRASH. Not checked: Touch ID unlock again on -13 (no finger enrolled now), Touch ID prompts inside apps, joining a Wi-Fi network (scans work, none joined, same on -11). Open, not this task: all-core CPU load ~450-500 s after boot, battery gauge frozen at 97%.
