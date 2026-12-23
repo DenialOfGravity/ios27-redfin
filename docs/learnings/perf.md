@@ -204,3 +204,7 @@ Evidence: klog r27-gpu32-3 wake: done in 28-40 ms (18 wakes) against 291-304 wit
 ### L50 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
 SWEET kernels were built with the whole DEVELOPMENT option set (mach_assert, lock_stats, sched_hygiene_debug, iotracking, iocount_trace, precise user/kernel time through recount), which taxes every kernel entry: getppid 980 ns against 595 ns without them. It cannot be turned off by boot-arg here: the command line has 592 of 608 bytes in use and wdt=-1 makes XNU ignore the hygiene overrides.
 Evidence: phone/tools/memlat.c -s on r27-sys05-13 and r27-gpu32-1/3; config/MASTER.arm64.sweet.MacOSX on task/GPU-32
+
+### L51 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
+UI code on the A76 cores is bound by cache latency, not clocks: while paging Home cpu6/7 run at IPC 0.61-0.67 with ~40% front-end and ~32% back-end stall cycles and ~14 L3 misses per 1000 instructions; SpringBoard alone is at IPC 0.3. Raising the never-voted L3 clock from 1209.6 to 1516.8 MHz or keeping cores out of power collapse gains only 2-3% IPC each.
+Evidence: tools/agent/pmu.py --set 1 (kern.sweet_pmu) on r27-gpu32-2, ABBA with poke w 0x18321920 7/11 and kern.sweet_idle 2/0
