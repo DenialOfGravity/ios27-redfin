@@ -103,7 +103,7 @@ if [ -n "${MESA:-}" ]; then
 	echo "$MID" > "$OUT/MESA_ID.txt"
 	CXXFLAGS="$CXXFLAGS -DHAKIOS_METAL_MESA -DHAKIOS_METAL_CACHE_BUILD=\"$CB\" -DHAKIOS_METAL_MESA_ID=\"$MID\" $DEFS $INC"
 fi
-CORE="pm4 gpu command compute texture texture_codecs render_encode render link compiler_cache compiler metallib framecap c_api_resources c_api fake_gpu"
+CORE="pm4 gpu command compute texture texture_codecs render_encode render reuse link compiler_cache compiler metallib framecap c_api_resources c_api fake_gpu"
 rm -f "$OUT"/obj/*.o
 n=0 pids=
 for f in $CORE redfin/native_adreno_transport; do
