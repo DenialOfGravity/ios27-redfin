@@ -240,6 +240,13 @@ int sweet_syssleep_mode_get(void);
 bool sweet_keys_consume_rd_wake(void);
 void sweet_ipcc_syssleep_post_wake(void);
 static volatile uint64_t sweet_syssleep_demand_dl;
+void sweet_wake_stage(int stage);
+int sweet_power_external(void);
+int sweet_power_external_refresh(void);
+extern volatile int sweet_sleep_on_ac;
+extern volatile uint64_t sweet_sleep_on_ac_end;
+uint64_t ml_get_hwclock(void);
+void sweet_pm_ac_eval(void);
 #endif
 IOReturn OSKextSystemSleepOrWake( UInt32 );
 }
@@ -3228,9 +3235,12 @@ IOPMrootDomain::powerChangeDone( unsigned long previousPowerState )
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 		sweet_syssleep_demand_dl = 0;
 		sweet_ipcc_syssleep_post_wake();
+		sweet_wake_stage(0);
 		if (sweet_keys_consume_rd_wake()) {
 			reportUserInput();
 		}
+		sweet_power_external_refresh(); /* PWR-20: its poll stood still while we slept */
+		sweet_pm_ac_eval();
 #endif
 
 		clock_get_uptime(&gIOLastWakeAbsTime);
@@ -7853,6 +7863,10 @@ IOPMrootDomain::checkSystemSleepAllowed( IOOptionBits options,
 		// dark wake, and must be called from gated context.
 
 #if defined(ARM64_BOARD_CONFIG_SWEET)
+		if (sweet_power_external() < 0 && !sweet_sleep_on_ac) {
+			err = kPMChildPreventSystemSleep;       /* PWR-20: not read yet: as if a cable were there */
+			break;
+		}
 		/*
 		 * PWR-14: never enter idle AP system sleep while the display is ON. Explicit
 		 * demand sleep via kern.sweet_syssleep_now=1 sets sweet_syssleep_demand_dl.
@@ -13589,6 +13603,70 @@ sweet_pm_notify_display_changed(bool off)
 	}
 }
 
+/*
+ * PWR-20: no AP system sleep while a cable supplies power. The kernel driver assertion any driver would take:
+ * its idle bit cancels a sleep under way and keeps the idle timer from starting one, its CPU bit also stops the
+ * dark-wake and demand paths. Low battery and thermal emergencies still win, as for every assertion.
+ * kern.sweet_sleep_on_ac=N drops it for N seconds, so sleep can be tested on the cable; 1 drops it until reset.
+ */
+static LCK_GRP_DECLARE(sweet_ac_grp, "sweet_ac_awake");
+static LCK_MTX_DECLARE(sweet_ac_mtx, &sweet_ac_grp);
+static IOPMDriverAssertionID sweet_ac_assertion;
+static bool sweet_ac_held;
+
+static thread_call_t sweet_ac_timer;
+
+static void
+sweet_pm_ac_timer(__unused thread_call_param_t a, __unused thread_call_param_t b)
+{
+	sweet_pm_ac_eval();
+}
+
+extern "C" void
+sweet_pm_ac_eval(void)
+{
+	IOPMrootDomain *rd = IOService::getPMRootDomain();
+	if (rd == NULL) {
+		return;
+	}
+	lck_mtx_lock(&sweet_ac_mtx);
+	uint64_t now = ml_get_hwclock(), end = sweet_sleep_on_ac_end;
+	if (end != 0 && now >= end) {
+		sweet_sleep_on_ac_end = 0;
+		sweet_sleep_on_ac = 0;
+	} else if (end != 0) {
+		if (sweet_ac_timer == NULL) {
+			sweet_ac_timer = thread_call_allocate_with_options(sweet_pm_ac_timer, NULL,
+			    THREAD_CALL_PRIORITY_KERNEL, THREAD_CALL_OPTIONS_ONCE);
+		}
+		thread_call_enter_delayed(sweet_ac_timer, mach_absolute_time() + (end - now));
+	}
+	int ext = sweet_power_external();
+	bool want = ext != 0 && !sweet_sleep_on_ac;
+	const IOPMDriverAssertionType bits = kIOPMDriverAssertionCPUBit | kIOPMDriverAssertionPreventSystemIdleSleepBit;
+	if (want && sweet_ac_assertion == kIOPMUndefinedDriverAssertionID) {
+		sweet_ac_assertion = rd->createPMAssertion(bits, kIOPMDriverAssertionLevelOn, rd, "SWEET external power");
+		sweet_ac_held = sweet_ac_assertion != kIOPMUndefinedDriverAssertionID;
+	} else if (want != sweet_ac_held && rd->setPMAssertionLevel(sweet_ac_assertion,
+	    want ? kIOPMDriverAssertionLevelOn : kIOPMDriverAssertionLevelOff) == kIOReturnSuccess) {
+		sweet_ac_held = want;
+	}
+	static int logged = -1;
+	if (logged != sweet_ac_held) {
+		logged = sweet_ac_held;
+		IOLog("SWEET SYSSLEEP: external power %d, sleep_on_ac %d: system sleep %s\n", ext, sweet_sleep_on_ac,
+		    sweet_ac_held ? "held off" : "allowed");
+	}
+	lck_mtx_unlock(&sweet_ac_mtx);
+}
+
+extern "C" void sweet_pm_notify_external_changed(int external);
+extern "C" void
+sweet_pm_notify_external_changed(int external __unused)
+{
+	sweet_pm_ac_eval();
+}
+
 extern "C" int sweet_pm_request_sleep(void);
 extern "C" int
 sweet_pm_request_sleep(void)
@@ -13599,6 +13677,10 @@ sweet_pm_request_sleep(void)
 	IOPMrootDomain *rd = IOService::getPMRootDomain();
 	if (rd == NULL) {
 		return ENXIO;
+	}
+	if (sweet_ac_held) {
+		IOLog("SWEET SYSSLEEP: demand sleep refused on external power (kern.sweet_sleep_on_ac=1 allows it)\n");
+		return EBUSY;
 	}
 	uint64_t grace = 0;
 	nanoseconds_to_absolutetime(60ULL * NSEC_PER_SEC, &grace);

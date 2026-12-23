@@ -568,7 +568,7 @@ sysctl_sweet_syssleep_poll_ms SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_syssleep_poll_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_syssleep_poll_ms, "I",
-    "PWR-09: power-key poll interval during AP sleep in ms (0=IRQ-only, default 200)");
+    "PWR-09: power-key poll interval during AP sleep in ms (0 = the PMIC interrupt only, default; 200 is used when it is not live)");
 
 static int
 sysctl_sweet_syssleep_alarm_s SYSCTL_HANDLER_ARGS
@@ -604,6 +604,53 @@ sysctl_sweet_syssleep_stats SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_kern, OID_AUTO, sweet_syssleep_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_syssleep_stats, "A",
     "PWR-09: AP system sleep counters, wake reasons, and PSCI/CPU/RPMh telemetry");
+
+extern void sweet_syssleep_log(char *buf, size_t len);
+static int
+sysctl_sweet_syssleep_log SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	const size_t len = 4096;
+	char *buf = kalloc_data(len, Z_WAITOK | Z_ZERO);
+	if (buf == NULL) {
+		return ENOMEM;
+	}
+	sweet_syssleep_log(buf, len);
+	int err = SYSCTL_OUT(req, buf, strlen(buf) + 1);
+	kfree_data(buf, len);
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_syssleep_log, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_syssleep_log, "A",
+    "PWR-20: the last 16 AP sleeps: length, wake reason, and how long each stage took until the panel was lit");
+
+/* PWR-20: IOPMrootDomain.cpp reads it; a change re-evaluates the sleep policy at once. */
+volatile int sweet_sleep_on_ac;
+volatile uint64_t sweet_sleep_on_ac_end;        /* ml_get_hwclock() at which a timed one ends; 0 = none */
+extern uint64_t ml_get_hwclock(void);
+extern void sweet_pm_ac_eval(void);
+static int
+sysctl_sweet_sleep_on_ac SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = sweet_sleep_on_ac, changed = 0;
+	int err = sysctl_io_number(req, val, sizeof(val), &val, &changed);
+	if (err || !changed) {
+		return err;
+	}
+	if (val < 0 || val > 86400) {
+		return EINVAL;
+	}
+	uint64_t t = 0;
+	nanoseconds_to_absolutetime((uint64_t)val * NSEC_PER_SEC, &t);
+	sweet_sleep_on_ac_end = val > 1 ? ml_get_hwclock() + t : 0;
+	sweet_sleep_on_ac = val;
+	sweet_pm_ac_eval();
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_sleep_on_ac, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_sleep_on_ac, "I",
+    "PWR-20: AP system sleep with a cable supplying power, for tests: 0 (default) = no, N > 1 = for N s (wakes itself), 1 = until reset");
 
 extern int sweet_pm_request_sleep(void);
 static int
