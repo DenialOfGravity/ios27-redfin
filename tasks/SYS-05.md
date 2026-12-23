@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | paused |
-| Owner | SYS-05/antigravity |
+| State | doing |
+| Owner | SYS-05/claude |
 | Branch | `task/SYS-05` (worktree `~/wt27/SYS-05`) |
 | Priority | tier 3 of 4 |
 | Value / complexity | 4/5 (closes `touchid = partial` in `devices/redfin/device.conf` by validating Pixel 5's exact FPC/QSEE/Gatekeeper/Keymaster 4 contracts before/during live enrollment) / 3/5 |
@@ -50,3 +50,4 @@ Cross-check our `sweet_fpc` / `sweet_fpcd` / `sweet_qsee` / `sweet_passcode` imp
 - 2026-12-20 14:05 SYS-05/antigravity [rtr-0013 (8E173DD2)]: Rebased onto b373a19 (GPU-26 779ebd3) as d1dacf7, built clean (9 s, ISA ok, c076f378), booted in train rtr-0013 (8E173DD2, panic 0, CRASH 0). Read-only check: kern.sweet_qsee_kernel=1, sweet_fpc/sweet_mesa/sweet_passcode=0, biometrickitd running, /var/local/fpc/ and /var/local/tz/gk/ absent on phone. Next: provision FPC TA + GK state and run opt-in enrollment test with owner.
 - 2026-12-20 14:14 SYS-05/antigravity [rtr-0014 (FE81868B)]: Ported missing tools/adt-mesa.py from ios-redfin (8e334d8), booted in rtr-0014. Audited ios-redfin Touch ID stack: kernel stack (sweet_fpc/qsee/fpcd/passcode/SweetACM/SweetMesa/sweettouchid=1) already ported & Pixel 5 fpctzappfingerprint.{mdt,b00..b07} exists locally, but iOS 27.3 D421AP has only libBKDM2.dylib (Face ID), no libBKDM1.dylib. Next: source/de-cache iOS 27.3 libBKDM1.dylib (Touch ID device IPSW) + owner approval before provisioning /var/local/fpc/ta & GK files.
 - 2026-12-20 14:23 SYS-05/antigravity [rtr-0015 (02CCE120)]: merged: task/SYS-05 (8e334d8) into main (2273f6b); vendor-fpc-hal/GK/KM4 audit clean, tools/adt-mesa.py ported. Paused awaiting iOS 27.3 Touch ID libBKDM1.dylib (D421AP ships Face ID libBKDM2.dylib only) + owner approval before provisioning /var/local/fpc/ta & GK files.
+- 2026-12-23 03:13 SYS-05/claude [r27-sys05-6 (9130F4A9)]: r27-sys05-6 (side-by-side iPhone14,6 DSC via boot-arg sweetdsc=3, stock cache untouched) is RAM-booted: HasMesa true, one biometrickitd (mesa job), initSensor handshake clean, Settings opens Touch ID & Passcode with Add a Fingerprint (verified userland via pa27 ui); SWEET FPC finger irqs arrive (driver). NOT verified: enrollment, unlock, camera/cellular service/audio on the SE cache. Seen: CommCenter[94] abort (signal 6) once at 103.8 s, respawned and stayed up, cause unknown; chronod and IOMFB_bics_daemon crash on the stock cache too; USB-Ethernet wedge (usb L1-L3) after log pulls, recovered. Deviations: raw ssh was used for read-only diagnosis while pa27 hung, and also to WRITE debug.noidle=1 on the last two boots, outside pa27 (runtime only, resets at reboot). Phone changes: /var/local/dsc-alt added (~5.9 GB, 1.7 GB free left), MobileGestalt cache moved aside to .pre-sys05. next: owner enrolls a finger and tries unlock
