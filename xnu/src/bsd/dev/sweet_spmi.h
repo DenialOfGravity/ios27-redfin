@@ -15,6 +15,8 @@ int sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out);
  */
 int sweet_spmi_write(unsigned sid, unsigned addr, uint8_t val);
 int sweet_spmi_write_enabled(void);
+/* PWR-21: PM7250B ADC5 set-up and spare QG SDAM bytes only; quiet, no read back. Thread context. */
+int sweet_spmi_write_gauge(unsigned addr, uint8_t val);
 void sweet_spmi_write_runtime(int on);       /* 1123: kern.sweet_chg */
 /*
  * 1062: one lock for every SPMI transaction of every sweet driver (keys, torch, camera GPIOs, haptic,
