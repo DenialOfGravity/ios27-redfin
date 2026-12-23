@@ -4,9 +4,11 @@
  *
  * Safety guarantees preserved from qsee_wl.c / qsee_lsnr.inc:
  *  - Every SMC passes the hard whitelist (qsee_allowed(x0, x1)).
- *  - Keymaster allowlist: only 0x200 (GET_VERSION), 0x205 (GET_AUTH_TOKEN_KEY), 0x1002 (GK VERIFY uid 0x7e000001).
+ *  - Keymaster allowlist: only 0x200 (GET_VERSION), 0x205 (GET_AUTH_TOKEN_KEY), 0x1002 (GK VERIFY uid 0x7e000001),
+ *    and 0x1001 (GK ENROLL, same uid) only inside sweet_qsee_gk_provision (SYS-05: kern.sweet_gk_provision, owner
+ *    approved 2026-12-23; first enroll only, refused while a stored handle exists).
  *    DELETE_USER (0x1003), DELETE_ALL_USERS (0x1004 / 0x21004), and all CBOR 0x2xxxx commands are strictly refused.
- *  - RPMB writes are relayed ONLY during gk_verify, ONLY when kern.sweet_rpmb == 2, and ONLY on GK blocks 1642..1689.
+ *  - RPMB writes are relayed ONLY during gk_verify / gk_provision, ONLY when kern.sweet_rpmb == 2, and ONLY on GK blocks 1642..1689.
  *  - File system listener (10) serves /persist/data read-only from /var/local/tz/persist/data; writes are allowed
  *    ONLY inside the in-memory qsee_vfs (FPC template DB /data/vendor_de/0/fpdata).
  */
@@ -21,6 +23,9 @@
 #include <sys/vnode_internal.h>
 #include <sys/kernel.h>
 #include <sys/uio.h>
+#include <sys/random.h>
+#include <sys/sysctl.h>
+#include <sys/proc.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
 #include <kern/clock.h>
@@ -37,6 +42,8 @@ extern void sweet_smc(uint64_t x[8]);
 extern void flush_dcache64(addr64_t addr, unsigned count, int phys);
 extern ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
 
+extern int sweet_vfs_mkdir(const char *path, int mode);
+extern int sweet_vfs_rename(const char *from, const char *to);
 extern int sweet_rpmb_mode_kern(void);
 extern int sweet_rpmb_set_mode_kern(int mode);
 extern int sweet_rpmb_info_kern(uint32_t *size_half, uint32_t *rw_size);
@@ -648,6 +655,7 @@ static struct qsee_lsnr g_lsnrs[] = {
 static struct qbuf g_sgl;
 static int g_gpfs_want;
 static int g_gk_writes_allowed;
+static int g_gk_enrol_allowed;          /* set only inside sweet_qsee_gk_provision, under qsee_lock */
 static uint32_t g_write_attempts;
 static uint32_t g_rpmb_size_half, g_rpmb_rwc;
 static struct qsee_vfs *g_vfs_active;
@@ -849,6 +857,10 @@ serve_rpmb(uint8_t *b, uint32_t sb_len)
 					err = sweet_rpmb_xfer_kern(2, rwc, rwc, b + off + c * rwc * 512,
 					    res_frame, &got, &xe, NULL, NULL);
 					if (!err && (xe || got != 1)) err = EIO;
+				}
+				if (g_gk_enrol_allowed) {
+					QSAY("gk provision: RPMB write addr %u frames %u -> %d",
+					    (uint32_t)((b[off + 504] << 8) | b[off + 505]), n, err);
 				}
 				if (!err) {
 					memcpy(b + 0x14, res_frame, 512);
@@ -1444,7 +1456,9 @@ km_send_locked(uint32_t km_id, const uint8_t *req, uint32_t req_len, uint32_t sb
 		return -2;
 	}
 	uint32_t cmd = rd_u32(req);
-	if (!(cmd == 0x200 || cmd == 0x205 || (cmd == 0x1002 && uid == QSEE_GK_UID))) {
+	if (!(cmd == 0x200 || cmd == 0x205 || (cmd == 0x1002 && uid == QSEE_GK_UID) ||
+	    (cmd == 0x1001 && uid == QSEE_GK_UID && g_gk_enrol_allowed && req_len >= 0x20 &&
+	    rd_u32(req + 4) == QSEE_GK_UID && rd_u32(req + 0xc) == 0 && rd_u32(req + 0x14) == 0))) {
 		QSAY("REFUSED km cmd %#x uid %#x", cmd, uid);
 		return -2;
 	}
@@ -1526,6 +1540,168 @@ gk_verify_locked(uint32_t km_id, uint64_t challenge, const char *pw, uint8_t hat
 	bzero(rsp, sizeof(rsp));
 	return rc ? -1 : kst;
 }
+
+/* ---- SYS-05: one-time Gatekeeper credential for the test uid (kern.sweet_gk_provision) ---- */
+static int
+write_file_0600(const char *dir, const char *tmp, const char *path, const uint8_t *data, size_t len)
+{
+	vfs_context_t ctx = vfs_context_kernel();
+	vnode_t vp = NULLVP;
+	int resid = 0;
+	(void)sweet_vfs_mkdir(dir, 0755);
+	int err = vnode_open(tmp, O_CREAT | O_TRUNC | O_NOFOLLOW | FWRITE, 0600, 0, &vp, ctx);
+	if (err) {
+		return err;
+	}
+	struct vnode_attr va;
+	VATTR_INIT(&va);
+	VATTR_SET(&va, va_mode, 0600);
+	VATTR_SET(&va, va_uid, 0);
+	VATTR_SET(&va, va_gid, 0);
+	err = vnode_setattr(vp, &va, ctx);
+	if (!err) {
+		err = vnode_setsize(vp, 0, 0, ctx);
+	}
+	if (!err) {
+		err = vn_rdwr(UIO_WRITE, vp, (caddr_t)(uintptr_t)data, (int)len, 0, UIO_SYSSPACE, IO_UNIT | IO_SYNC,
+		    vfs_context_ucred(ctx), &resid, vfs_context_proc(ctx));
+		if (!err && resid) {
+			err = EIO;
+		}
+	}
+	if (!err) {
+		err = VNOP_FSYNC(vp, MNT_WAIT, ctx);
+	}
+	(void)vnode_close(vp, FWRITE, ctx);
+	return err ? err : sweet_vfs_rename(tmp, path);
+}
+
+/*
+ * First enroll of uid 0x7e000001 (vendor GatekeeperHalDevice::enroll_legacy): {0x1001, uid, handle off/len 0/0,
+ * current password off/len 0/0, new password off/len}, sb 0xa000; reply {status, off, len} + handle. The password is
+ * random, stored first (so a failure after the TA enrolled can simply be run again) and never logged.
+ */
+static int
+sweet_qsee_gk_provision(void)
+{
+	static const char hexd[] = "0123456789abcdef";
+	uint8_t *old = NULL, *rsp = NULL, *req = NULL;
+	size_t ol = 0;
+	char pw[80] = { 0 };
+	uint8_t hat[QSEE_HAT_LEN] = { 0 };
+	uint32_t km = 0, plen = 0, hl = 0;
+
+	int err = read_file_internal(QSEE_GK_HANDLE_PATH, &old, &ol, 512, 0);
+	if (err != ENOENT) {
+		if (!err) {
+			bzero(old, ol);
+			kfree_data(old, ol);
+			err = EEXIST;
+		}
+		QSAY("gk provision: refused, %s is present or unreadable (%d)", QSEE_GK_HANDLE_PATH, err);
+		return err;
+	}
+	if (sweet_rpmb_mode_kern() < 1) {
+		QSAY("gk provision: refused, kern.sweet_rpmb is off");
+		return ENXIO;
+	}
+	err = read_file_internal(QSEE_GK_PW_PATH, &old, &ol, 64, 1);
+	if (!err) {
+		plen = (uint32_t)(ol < sizeof(pw) - 1 ? ol : sizeof(pw) - 1);
+		memcpy(pw, old, plen);
+		bzero(old, ol);
+		kfree_data(old, ol);
+		while (plen > 0 && (pw[plen - 1] == '\n' || pw[plen - 1] == '\r')) pw[--plen] = 0;
+	} else if (err == ENOENT) {
+		uint8_t rnd[16];
+		read_random(rnd, sizeof(rnd));
+		for (unsigned i = 0; i < sizeof(rnd); i++) {
+			pw[2 * i] = hexd[rnd[i] >> 4];
+			pw[2 * i + 1] = hexd[rnd[i] & 15];
+		}
+		bzero(rnd, sizeof(rnd));
+		plen = 32;
+		err = write_file_0600("/var/local/fpc", QSEE_GK_PW_PATH ".tmp", QSEE_GK_PW_PATH, (const uint8_t *)pw, plen);
+	}
+	if (err || plen < 8 || plen >= 64) {
+		QSAY("gk provision: password file error %d", err);
+		bzero(pw, sizeof(pw));
+		return err ? err : EINVAL;
+	}
+
+	req = (uint8_t *)kalloc_data(0x400, Z_WAITOK | Z_ZERO);
+	rsp = (uint8_t *)kalloc_data(0x400, Z_WAITOK | Z_ZERO);
+	put_u32(req, 0x1001);
+	put_u32(req + 4, QSEE_GK_UID);
+	put_u32(req + 0x18, 0x20);
+	put_u32(req + 0x1c, plen);
+	memcpy(req + 0x20, pw, plen);
+	uint32_t req_len = 0x20 + plen, rsp_off = (req_len + 0x3f) & ~0x3fu;
+
+	lck_mtx_lock(&qsee_lock);
+	g_write_attempts = 0;
+	if (lookup_locked("keymaster64", &km) != 0 || lsnr_up_locked(0) != 0) {
+		err = ENXIO;
+		goto out;
+	}
+	int prev = sweet_rpmb_set_mode_kern(2);
+	g_gk_enrol_allowed = g_gk_writes_allowed = 1;
+	int rc = km_send_locked(km, req, req_len, 0xa000, rsp_off, 0xa000 - rsp_off, rsp, 0x400, QSEE_GK_UID);
+	g_gk_enrol_allowed = g_gk_writes_allowed = 0;
+	if (prev >= 0) {
+		(void)sweet_rpmb_set_mode_kern(prev);
+	}
+	int32_t kst = (int32_t)rd_u32(rsp);
+	uint32_t hoff = rd_u32(rsp + 4), hlen = rd_u32(rsp + 8);
+	QSAY("gk provision: ENROLL rc %d status %d handle off %u len %u, refused writes %u", rc, kst, hoff, hlen,
+	    (unsigned)g_write_attempts);
+	if (rc || kst || !hlen || hlen > 512 || hoff > 0x400 || hlen > 0x400 - hoff) {
+		err = EIO;
+		goto out;
+	}
+	err = write_file_0600("/var/local/tz/gk", QSEE_GK_HANDLE_PATH ".tmp", QSEE_GK_HANDLE_PATH, rsp + hoff, hlen);
+	if (err) {
+		QSAY("gk provision: storing the handle failed (%d)", err);
+		goto out;
+	}
+	int vr = gk_verify_locked(km, 0x5359533035ull, pw, hat, &hl);
+	struct qsee_hat_info hi = { 0 };
+	if (hl == QSEE_HAT_LEN) {
+		sweet_qsee_hat_parse(hat, &hi);
+	}
+	QSAY("gk provision: VERIFY status %d token len %u type %u challenge %s", vr, hl, hi.authenticator_type,
+	    hi.challenge == 0x5359533035ull ? "matches" : "MISMATCH");
+	if (vr || hl != QSEE_HAT_LEN || hi.challenge != 0x5359533035ull) {
+		err = EAUTH;
+	}
+out:
+	lsnr_down_locked();
+	lck_mtx_unlock(&qsee_lock);
+	bzero(pw, sizeof(pw));
+	bzero(hat, sizeof(hat));
+	bzero(req, 0x400);
+	kfree_data(req, 0x400);
+	bzero(rsp, 0x400);
+	kfree_data(rsp, 0x400);
+	return err;
+}
+
+static int
+sysctl_sweet_gk_provision SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int value = 0, changed = 0;
+	int error = sysctl_io_number(req, 0, sizeof(value), &value, &changed);
+	if (error || !changed) {
+		return error;
+	}
+	if (proc_suser(req->p) != 0) {
+		return EPERM;
+	}
+	return value == 1 ? sweet_qsee_gk_provision() : EINVAL;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_gk_provision, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_gk_provision, "I", "SYS-05: 1 = create the Touch ID enrol credential (GK uid 0x7e000001) once");
 
 int
 sweet_qsee_fpc_authorize_enrol(uint32_t fpc_appid, int32_t *ta_status)
