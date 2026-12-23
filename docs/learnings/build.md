@@ -14,3 +14,7 @@ Evidence: llvm-nm -m / llvm-objdump of builds/xnu/main-f0d1755bc6 kernel (_sweet
 ### L3 · 2026-12-17 18:40 · KRN-05/gemini · r27-93 (F3F52735) · observed
 When tools/agent/localbuild/bin/xnu-clang-ccache strips -MJ <file>.o.json so ccache can cache xnu-12377 compiles (build L1), MakeInc.kernel:245 still runs sed over every <file>.o.json in *.filelist to build compile_commands.json and fails on any newly added translation unit unless the wrapper creates a stub .o.json on rc=0.
 Evidence: builds/xnu/task_KRN-05-83b5daba0c/tail.txt (sed: can't read sweet_{task_helpers,emulate,vproxy}.o.json) vs builds/xnu/task_KRN-05-31bb8ca54b (result ok in 9 s); task/KRN-05 31bb8ca
+
+### L4 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
+Incremental xnu builds ignore a change of config/MASTER.arm64.sweet.MacOSX: the build reports ok but links objects compiled with the old options, or a mix that fails at link. A config change needs a clean build (XNU_CLEAN=1 in the systemd user environment before pa27 build, unset after).
+Evidence: GPU-32: first lean build still called recount_enter_user; clean build dropped it and shrank the kernel 22.7 -> 20.5 MB
