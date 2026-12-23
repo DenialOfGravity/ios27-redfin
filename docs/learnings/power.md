@@ -45,3 +45,7 @@ Evidence: r27-pwr21-3: FV 4300 with cell 4312 mV open 4.39 V: -629 mA, state dis
 ### L11 · 2026-12-23 18:36 · PWR-21/claude · r27-pwr20-3b (12810544) · observed
 USBIN_CMD_IL 0x1340 bit 0 (USB input suspend) runs the Pixel 5 from its battery with the cable in: 0x1310 bit 4 (plugged) stays 1 and the USB data link stays up, so discharge can be tested over the same cable. kern.sweet_chg_suspend_s=N does it for a bounded time, but its timer needs awake CPUs.
 Evidence: r27-pwr21-3: kern.sweet_chg_suspend_s 25: ssh over USB alive, -570..-1249 mA, sweet_power_external 1, ended by itself at 25 s
+
+### L12 · 2026-12-23 18:36 · PWR-21/claude · r27-pwr20-3b (12810544) · inferred
+powerd takes the battery percentage as CurrentCapacity*100/MaxCapacity of any IOPMPowerSource (clamped 1..100) and derives its low-battery warnings from that; SpringBoard acts on AtCriticalLevel itself: shutdown on battery, restart on external power. So a kernel battery must set AtCriticalLevel only without external power and with real voltage evidence. Battery health needs a separate AppleSmartBatteryPack service (ID 0, BatteryData dictionary).
+Evidence: decompile of 24C69 powerd and SpringBoard SBChargingController updateBatteryState:; ~/redfin27-work/re/powerd/ANALYSIS.md
