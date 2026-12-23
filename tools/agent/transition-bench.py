@@ -56,6 +56,27 @@ def latest_netlog():
                key=os.path.getmtime)
 
 
+def display_on():
+    """The panel's state by the kernel's last sleep-blank line (True when there is none: it is lit at boot)."""
+    last = b''
+    with open(latest_netlog(), 'rb') as f:
+        for line in f:
+            if b'SWEET FB sleep-blank o' in line:
+                last = line
+    return b'sleep-blank on' not in last
+
+
+def set_display(on):
+    """The power key only toggles: started with the panel dark, a run used to send every swipe to a dark screen."""
+    for _ in range(3):
+        if display_on() == on:
+            return
+        pa('key', '0', '100')
+        time.sleep(1.5)
+    if display_on() != on:
+        sys.exit(f'the display did not go {"on" if on else "off"}: no benchmark')
+
+
 def ts(line):
     try:
         return datetime.datetime.strptime(line[:23], '%Y-%m-%d %H:%M:%S.%f').timestamp()
@@ -190,7 +211,10 @@ def main():
         before = {k: sctl(k) for k in ('kern.sweet_surf_coh_stats', 'kern.sweet_gpu_slumber_stats')}
         time.sleep(a.settle)                        # start on a 5 s boundary's worth of idle
         a.t0 = time.time()
+        set_display(True)
+        a.t0 = time.time()
         for r in range(a.rounds):
+            set_display(True)
             pa('key', '0', '100')                     # display off (lock) ...
             time.sleep(3.5)                           # ... long enough for the GMU to slumber (1 s idle + margin)
             pa('key', '0', '100')                     # ... and on again: the wake being measured
