@@ -221,6 +221,7 @@ struct pend {
 	uint8_t simread;
 	uint16_t file;
 	uint8_t repub;                  /* 1073: a re-publish GET (1 auto, 2 manual): answer -> indication, past the NAS hold */
+	uint8_t psave;                  /* PWR-22: the router's own indication switch for sleep: answer read, not sent */
 	uint8_t probe;                  /* 1084: the router's own SysInfo poll while the activation waits: answer read, not sent */
 };
 
@@ -2042,6 +2043,280 @@ cl_free_sess(uint32_t pipe, uint32_t sess, const char *why)
 	}
 }
 
+/*
+ * ---- PWR-22: QMI power save ----
+ * Before system sleep CommCenter tells the baseband which indications it wants while the AP sleeps: CTL
+ * ConfigPowerSaveMode, one per service (TLV 0x01 {u32 state, u8 service}, allowed ids in TLV 0x11 as u8[] or in TLV
+ * 0x10 as {u8 count, u16[]}), then CTL SetPowerSaveMode (TLV 0x01 u32 state; 0 = normal). After the wake it sets 0 and
+ * its clients read the current state again. On an iPhone the modem's QMUX layer obeys this. This modem's QMI goes over
+ * QRTR, which has no such layer, so the router does it:
+ *   - NAS indications with a switch in Register Indications (0x0003) are switched off in the modem for the clients that
+ *     had them on, and on again at state 0: they are not sent at all, so they do not end AP sleep;
+ *   - any other indication that is not allowed is not delivered.
+ * A service without a list is not touched. kern.sweet_qmi_psave 0 = answer success and do nothing, as before.
+ */
+static int tlv_byte(const uint8_t *p, uint32_t n, unsigned id);
+static int cid_live(uint32_t pipe, uint32_t sess, unsigned svc, unsigned cid);
+static int nas_sub1_is(uint32_t pipe, uint32_t sess, unsigned cid);
+static void pend_add(struct pend *x);
+#define NPSV    64
+#define NPSREG  16
+static int qmi_psave = 1;
+static struct psv { int used; uint32_t pipe, sess, state; uint8_t svc, n; uint16_t id[64]; } psv[NPSV];
+static struct { uint32_t pipe, sess, state; } ps_st[NPIPES * 4];
+static struct psreg { int used; uint32_t pipe, sess; uint8_t cid; uint8_t on, off; } psreg[NPSREG];
+static const struct { uint8_t tlv; uint16_t ind; } ps_nas[] = {        /* NAS 0x0003 switch -> its indication */
+	{ 0x13, 0x0024 }, { 0x18, 0x004e }, { 0x19, 0x0051 }, { 0x1a, 0x0053 },
+};
+#define PS_NNAS (sizeof(ps_nas) / sizeof(ps_nas[0]))
+static unsigned ps_enter, ps_exit, ps_dropped, ps_sw_off, ps_sw_on, ps_sw_err;
+static uint16_t ps_txn = 0xfb00;
+
+static uint32_t
+ps_state(uint32_t pipe, uint32_t sess)
+{
+	for (unsigned i = 0; i < sizeof(ps_st) / sizeof(ps_st[0]); i++) {
+		if (ps_st[i].sess == sess && ps_st[i].pipe == pipe) {
+			return ps_st[i].state;
+		}
+	}
+	return 0;
+}
+
+/* may this indication go to this session now? */
+static bool
+ps_allowed(uint32_t pipe, uint32_t sess, unsigned svc, unsigned msg)
+{
+	uint32_t st = qmi_psave ? ps_state(pipe, sess) : 0;
+	if (st == 0) {
+		return true;
+	}
+	for (unsigned i = 0; i < NPSV; i++) {
+		if (psv[i].used && psv[i].pipe == pipe && psv[i].sess == sess && psv[i].svc == svc && psv[i].state == st) {
+			for (unsigned k = 0; k < psv[i].n; k++) {
+				if (psv[i].id[k] == msg) {
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+	return true;
+}
+
+/* CommCenter's own NAS Register Indications: which switches are on */
+static void
+ps_reg_note(uint32_t pipe, uint32_t sess, unsigned cid, const uint8_t *rq, uint32_t rqn)
+{
+	struct psreg *r = NULL;
+	for (int i = 0; i < NPSREG && !r; i++) {
+		if (psreg[i].used && psreg[i].pipe == pipe && psreg[i].sess == sess && psreg[i].cid == cid) {
+			r = &psreg[i];
+		}
+	}
+	for (int i = 0; i < NPSREG && !r; i++) {
+		if (!psreg[i].used || !cid_live(psreg[i].pipe, psreg[i].sess, 0x03, psreg[i].cid)) {
+			r = &psreg[i];
+			bzero(r, sizeof(*r));
+		}
+	}
+	if (!r) {
+		return;
+	}
+	r->used = 1;
+	r->pipe = pipe;
+	r->sess = sess;
+	r->cid = (uint8_t)cid;
+	for (unsigned k = 0; k < PS_NNAS; k++) {
+		int v = tlv_byte(rq, rqn, ps_nas[k].tlv);
+		if (v >= 0) {
+			r->on = (uint8_t)(v ? r->on | (1u << k) : r->on & ~(1u << k));
+			r->off &= (uint8_t)~(1u << k);
+		}
+	}
+}
+
+static void
+ps_switch(struct psreg *r, unsigned bits, int on)
+{
+	struct cl *c = cl_get(r->pipe, r->sess, 0x03, r->cid, 0);
+	int si = srv_find(0x03);
+	if (!bits || !c || si < 0) {
+		return;
+	}
+	uint8_t q[7 + 4 * PS_NNAS];
+	uint32_t n = 7;
+	uint16_t txn = ps_txn = (uint16_t)(ps_txn >= 0xfeff ? 0xfb00 : ps_txn + 1);
+	for (unsigned k = 0; k < PS_NNAS; k++) {
+		if (bits & (1u << k)) {
+			q[n++] = ps_nas[k].tlv;
+			q[n++] = 1;
+			q[n++] = 0;
+			q[n++] = (uint8_t)on;
+		}
+	}
+	q[0] = 0;
+	q[1] = (uint8_t)txn;
+	q[2] = (uint8_t)(txn >> 8);
+	q[3] = 0x03;
+	q[4] = 0;
+	q[5] = (uint8_t)(n - 7);
+	q[6] = 0;
+	if (sbb_qrtr_send(SBB_QRTR_DATA, c->port, srv[si].node, srv[si].port, q, n)) {
+		ps_sw_err++;
+		return;
+	}
+	struct pend x;
+	bzero(&x, sizeof(x));
+	x.port = c->port;
+	x.txn = txn;
+	x.msg = 0x0003;
+	x.svc = 0x03;
+	x.psave = 1;
+	pend_add(&x);
+	if (on) {
+		r->off &= (uint8_t)~bits;
+		ps_sw_on++;
+	} else {
+		r->off |= (uint8_t)bits;
+		ps_sw_off++;
+	}
+}
+
+/* the switches of a session's NAS clients as its state wants them */
+static void
+ps_apply(uint32_t pipe, uint32_t sess)
+{
+	for (int i = 0; i < NPSREG; i++) {
+		struct psreg *r = &psreg[i];
+		if (!r->used || r->pipe != pipe || r->sess != sess || !cid_live(pipe, sess, 0x03, r->cid) ||
+		    nas_sub1_is(pipe, sess, r->cid)) {
+			continue;
+		}
+		unsigned off = 0;
+		for (unsigned k = 0; k < PS_NNAS; k++) {
+			if ((r->on & (1u << k)) && !ps_allowed(pipe, sess, 0x03, ps_nas[k].ind)) {
+				off |= 1u << k;
+			}
+		}
+		ps_switch(r, r->off & ~off, 1);
+		ps_switch(r, off & ~r->off, 0);
+	}
+}
+
+static void
+ps_gone(uint32_t pipe, uint32_t sess)
+{
+	for (unsigned i = 0; i < NPSV; i++) {
+		if (psv[i].pipe == pipe && psv[i].sess == sess) {
+			psv[i].used = 0;
+		}
+	}
+	for (unsigned i = 0; i < sizeof(ps_st) / sizeof(ps_st[0]); i++) {
+		if (ps_st[i].pipe == pipe && ps_st[i].sess == sess) {
+			bzero(&ps_st[i], sizeof(ps_st[i]));
+		}
+	}
+	for (int i = 0; i < NPSREG; i++) {
+		if (psreg[i].pipe == pipe && psreg[i].sess == sess) {
+			psreg[i].used = 0;
+		}
+	}
+}
+
+static void
+ps_config(uint32_t pipe, uint32_t sess, const uint8_t *tl, uint32_t tn)
+{
+	uint32_t l = 0, l8 = 0, l16 = 0;
+	const uint8_t *d = tlv_find(tl, tn, 0x01, &l), *v8 = tlv_find(tl, tn, 0x11, &l8), *v16 = tlv_find(tl, tn, 0x10, &l16);
+	if (!d || l < 5) {
+		return;
+	}
+	uint32_t st = (uint32_t)d[0] | (uint32_t)d[1] << 8 | (uint32_t)d[2] << 16 | (uint32_t)d[3] << 24;
+	struct psv *p = NULL;
+	for (unsigned i = 0; i < NPSV && !p; i++) {
+		if (psv[i].used && psv[i].pipe == pipe && psv[i].sess == sess && psv[i].svc == d[4] && psv[i].state == st) {
+			p = &psv[i];
+		}
+	}
+	for (unsigned i = 0; i < NPSV && !p; i++) {
+		if (!psv[i].used || !sess_live(psv[i].pipe, psv[i].sess)) {
+			p = &psv[i];
+		}
+	}
+	if (!p) {
+		return;
+	}
+	bzero(p, sizeof(*p));
+	p->pipe = pipe;
+	p->sess = sess;
+	p->state = st;
+	p->svc = d[4];
+	const unsigned max = sizeof(p->id) / sizeof(p->id[0]);
+	unsigned want = 0;
+	for (uint32_t i = 0; v8 && i < l8; i++, want++) {
+		if (p->n < max) {
+			p->id[p->n++] = v8[i];
+		}
+	}
+	for (uint32_t i = 0; v16 && l16 >= 1 && i < v16[0] && 1 + 2 * i + 2 <= l16; i++, want++) {
+		if (p->n < max) {
+			p->id[p->n++] = (uint16_t)(v16[1 + 2 * i] | (v16[2 + 2 * i] << 8));
+		}
+	}
+	p->used = want <= max;          /* a list that does not fit is not used: nothing withheld by mistake */
+}
+
+static void
+ps_set(uint32_t pipe, uint32_t sess, const uint8_t *tl, uint32_t tn)
+{
+	uint32_t l = 0;
+	const uint8_t *d = tlv_find(tl, tn, 0x01, &l);
+	int k = -1;
+	if (!d || l < 4) {
+		return;
+	}
+	uint32_t st = (uint32_t)d[0] | (uint32_t)d[1] << 8 | (uint32_t)d[2] << 16 | (uint32_t)d[3] << 24;
+	for (unsigned i = 0; i < sizeof(ps_st) / sizeof(ps_st[0]); i++) {
+		if (ps_st[i].pipe == pipe && ps_st[i].sess == sess) {
+			k = (int)i;
+			break;
+		}
+		if (k < 0 && (!ps_st[i].sess || !sess_live(ps_st[i].pipe, ps_st[i].sess))) {
+			k = (int)i;
+		}
+	}
+	if (k < 0) {
+		return;
+	}
+	if (st && !ps_st[k].state) {
+		ps_enter++;
+	} else if (!st && ps_st[k].state) {
+		ps_exit++;
+	}
+	ps_st[k].pipe = pipe;
+	ps_st[k].sess = sess;
+	ps_st[k].state = st;
+	ps_apply(pipe, sess);
+}
+
+static int
+ps_stats(char *buf, size_t len)
+{
+	int o = scnprintf(buf, len, "on %d | enter %u exit %u | not delivered %u | NAS switches off %u on %u err %u | allowed:",
+	    qmi_psave, ps_enter, ps_exit, ps_dropped, ps_sw_off, ps_sw_on, ps_sw_err);
+	for (unsigned i = 0; i < NPSV; i++) {
+		if (psv[i].used && sess_live(psv[i].pipe, psv[i].sess)) {
+			o += scnprintf(buf + o, len - (size_t)o, " %s/%u st%u %s(%02x):", pipe_name[psv[i].pipe], psv[i].sess,
+			    psv[i].state, svc_name(psv[i].svc), psv[i].svc);
+			for (unsigned k = 0; k < psv[i].n; k++) {
+				o += scnprintf(buf + o, len - (size_t)o, "%s%x", k ? "," : "", psv[i].id[k]);
+			}
+		}
+	}
+	return o;
+}
+
 /* ---- CTL ---- */
 
 static uint8_t(*sess_cids(uint32_t pipe, uint32_t sess))[32]
@@ -2106,6 +2381,7 @@ sess_end(uint32_t pipe, uint32_t sess)
 		}
 	}
 	cl_free_sess(pipe, sess, "session closed");
+	ps_gone(pipe, sess);                            /* PWR-22 */
 	sweet_loc_pds_gone(pipe, sess);                 /* 1307 */
 	pdsr_gone(pipe, sess, "session closed");        /* 1122 */
 }
@@ -2257,8 +2533,14 @@ ctl_answer(unsigned pipe, const uint8_t *s, uint32_t sn)
 			}
 		}
 		cl_free_sess(cur_pipe, cur_sess, "CTL Sync");
+		ps_gone(cur_pipe, cur_sess);            /* PWR-22 */
 	} else {
 		put_tlv(b, &o, 0x02, res, 4);
+		if (msg == 0x28 || msg == 0x29) {       /* PWR-22 */
+			ps_config(cur_pipe, cur_sess, tl, tn);
+		} else if (msg == 0x2a) {
+			ps_set(cur_pipe, cur_sess, tl, tn);
+		}
 	}
 	b[6] = 0x01;
 	b[7] = (uint8_t)tx;
@@ -5222,6 +5504,7 @@ handle(unsigned pipe, uint32_t sess, unsigned type, const uint8_t *d, uint32_t n
 	}
 	if (svc == 0x03 && msg == 0x0003) {
 		nasreg_note(pipe, sess, cid, s + 7, rl);        /* 1073 */
+		ps_reg_note(pipe, sess, cid, s + 7, rl);        /* PWR-22 */
 	}
 	if (svc == 0x01 && msg == 0x5564 && data_active()) {     /* 1080: Apple-only WDS message, answered here */
 		note_seen(svc, msg, "ok", "data: Apple-only WDS 0x5564 answered success here (1080)");
@@ -5747,10 +6030,19 @@ sweet_qmux_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 		uint16_t txn = (uint16_t)(d[1] | (d[2] << 8));
 		for (int i = 0; i < NPEND; i++) {
 			struct pend *x = &B->pend[i];
-			if (!x->used || !(x->replay || x->simread) || x->port != h->dst_port || x->txn != txn) {
+			if (!x->used || !(x->replay || x->simread || x->psave) || x->port != h->dst_port || x->txn != txn) {
 				continue;
 			}
 			x->used = 0;
+			if (x->psave) {         /* PWR-22 */
+				unsigned pres, per;
+				result_of(d, n, &pres, &per);
+				if (pres != 0) {
+					ps_sw_err++;
+					LOG("power save: NAS indication switch refused (error 0x%x)\n", per);
+				}
+				return;
+			}
 			if (x->simread) {
 				uint32_t sl = (uint32_t)(d[5] | (d[6] << 8));
 				unsigned res, er;
@@ -6001,6 +6293,10 @@ sweet_qmux_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 	}
 	uint32_t cpipe = c->pipe, csess = c->sess;
 	unsigned csvc = c->svc, ccid = c->cid;
+	if (d[0] == 0x04 && !ps_allowed(cpipe, csess, csvc, rmsg)) {   /* PWR-22 */
+		ps_dropped++;
+		return;
+	}
 	if (d[0] == 0x04 && hold_frame(c->pipe, c->sess, b, 6 + len)) {
 		return;
 	}
@@ -6770,6 +7066,22 @@ sweet_qmux_stats(char *buf, size_t len)
 /* ---- sysctls ---- */
 
 static int
+sysctl_qmi_psave_stats SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char *s = kalloc_data(4096, Z_WAITOK | Z_ZERO);
+	if (s == NULL) {
+		return ENOMEM;
+	}
+	int n = B ? ps_stats(s, 4096) : 0;
+	int e = SYSCTL_OUT(req, s, (size_t)n + 1);
+	kfree_data(s, 4096);
+	return e;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_qmi_psave_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_qmi_psave_stats, "A", "PWR-22: QMI power save: counts and the indications CommCenter allows in sleep, per service");
+
+static int
 sysctl_qint SYSCTL_HANDLER_ARGS
 {
 #pragma unused(arg2)
@@ -6801,6 +7113,7 @@ QINT(sweet_qmux_holdnas, holdnas, "redfin 1068: NAS indications held until BSP a
 QINT(sweet_qmux_holddly, holddly, "redfin 1068: ms after the BSP activation indication before held NAS indications go (abpholddly, 500)");
 QINT(sweet_qmux_pds, pds_relay, "redfin 1122/1124: 0 PDS answered here as before (default), 1 relayed to the client that said HELLO (sweetlocd or wland, loc.on pds=1) with local fallback");
 QINT(sweet_qmux_pds_ms, pds_relay_ms, "redfin 1122: ms to wait for the relay client's PDS answer before the local answer (default 400)");
+QINT(sweet_qmi_psave, qmi_psave, "PWR-22: 1 (default) = obey CommCenter's QMI power save lists during AP sleep, 0 = answer them and do nothing");
 QINT(sweet_qmi_republish_ms, repub_ms, "redfin 1073: ms after the BSP activation indication before the auto re-publish GETs (20)");
 
 static int
