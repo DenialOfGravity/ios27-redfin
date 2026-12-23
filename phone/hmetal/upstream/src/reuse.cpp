@@ -255,7 +255,6 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
     if (d.indexBuffer != nullptr) {
         index = int32_t(p.indices.size());
         p.indices.push_back(ReuseIndex{d.indexBuffer, d.indexOffset, d.indexType == 0 ? 2u : 4u, d.vertexCount, d.baseVertex});
-        if (d.indexBuffer->gpuWritten()) p.refused = "indices the GPU wrote";
     }
     if (d.vertexCount > 96 || d.instanceCount > 8) p.refused = "many vertices";
     // the vertex attributes the stage reads, and only their bytes: what lies between them in a vertex is stale
@@ -288,7 +287,6 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
             r.offset += uint64_t(d.baseInstance) * l.stride;
             r.count = (d.instanceCount - 1) / std::max(l.stepRate, 1u) + 1;
         }
-        if (x.buffer->gpuWritten()) p.refused = "vertices the GPU wrote";
         p.bytes.push_back(r);
     }
     for (int st = 0; st < 2; st++) {
@@ -308,7 +306,6 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
             }
             const uint32_t len = uint32_t(std::min<uint64_t>(end, x.buffer->length() - x.offset));
             add(uint64_t(st) << 48 | uint64_t(i) << 32 | len);
-            if (x.buffer->gpuWritten()) p.refused = "constants the GPU wrote";
             ReuseBytes r{x.buffer, x.offset, len, 0, 1, -1};
             if (program.readsKnown) {   // (fields the code does not use hold whatever the buffer held before)
                 r.some = true;
@@ -502,7 +499,15 @@ void CommandBuffer::reuseDrop(ReusePass& p) {
 }
 
 void CommandBuffer::reuseResolve() {
-    if (!reuseOn_ && reuseTurns()) reuseForget();   // (what it wrote was not followed)
+    if (reuseTurns()) {   // (what a buffer of the other turn wrote was not followed, and it may still be running)
+        static std::chrono::steady_clock::time_point quiet;
+        const auto now = std::chrono::steady_clock::now();
+        if (!reuseOn_) quiet = now + std::chrono::milliseconds(500);
+        if (now < quiet) {
+            reuseForget();
+            return;
+        }
+    }
     if (!reuseOn_ || reuseEvents_.empty()) return;
     if (reuseBroken_) {
         reuseForget();
@@ -515,13 +520,24 @@ void CommandBuffer::reuseResolve() {
     struct Last { uint64_t state, sources, bytes, target; };   // (HM_REUSE_LOG: what a pass had that its like before had not)
     static std::map<std::string, Last>& lasts = *new std::map<std::string, Last>();
     uint64_t hSources = 0, hBytes = 0;
+    // Bytes a command buffer still on its way writes cannot be read here: this one's (its order does not matter: refused),
+    // or an earlier one's not finished. The ring runs them in order, so the last writer's end is every writer's.
+    for (const ReuseEvent& e : reuseEvents_) {
+        if (e.kind == ReuseEvent::kRead) continue;
+        if (reuseDone_ == nullptr) reuseDone_ = std::make_shared<std::atomic<bool>>(false);
+        e.buffer->content().writer = reuseDone_;
+    }
+    auto pending = [](const Buffer& b) {
+        const auto& w = b.content().writer;
+        return w != nullptr && !w->load(std::memory_order_acquire);
+    };
     // the bytes a pass is made of, as they are now
     auto keyOf = [&](const ReusePass& p, uint64_t* key) {
         uint64_t h = mix(p.state, p.targetShape);
         uint8_t row[256];
         std::vector<uint8_t> ix;
         auto read = [&](const Buffer& b, uint64_t off, uint32_t n, const ReuseBytes* some = nullptr) {
-            if (off > b.length() || n > b.length() - off || b.contents() == nullptr) return false;
+            if (off > b.length() || n > b.length() - off || b.contents() == nullptr || pending(b)) return false;
             const uint8_t* from = b.shadow() != nullptr && off + n <= b.shadowLength() ? b.shadow() + off : static_cast<const uint8_t*>(b.contents()) + off;
             for (uint32_t i = 0; i < n; i += sizeof row) {
                 const uint32_t m = std::min<uint32_t>(sizeof row, n - i);
@@ -546,7 +562,7 @@ void CommandBuffer::reuseResolve() {
             }
             const ReuseIndex& x = p.indices[size_t(r.index)];
             const uint64_t n = uint64_t(x.count) * x.size;
-            if (x.buffer->contents() == nullptr || x.offset > x.buffer->length() || n > x.buffer->length() - x.offset) return false;
+            if (x.buffer->contents() == nullptr || pending(*x.buffer) || x.offset > x.buffer->length() || n > x.buffer->length() - x.offset) return false;
             ix.resize(size_t(n));
             memcpy(ix.data(), static_cast<const uint8_t*>(x.buffer->contents()) + x.offset, size_t(n));
             for (uint32_t i = 0; i < x.count; i++) {
@@ -569,7 +585,7 @@ void CommandBuffer::reuseResolve() {
         uint64_t key = 0;
         if (!p.keyed || !keyOf(p, &key)) {
             gStats[6]++;
-            if (logOn()) refusals[(p.refused != nullptr ? p.refused : "bytes out of reach") + (" " + p.name) + " " + std::to_string(p.px / 1000) + "k"]++;
+            if (logOn()) refusals[(p.refused != nullptr ? p.refused : "bytes the GPU is writing, or out of reach") + (" " + p.name) + " " + std::to_string(p.px / 1000) + "k"]++;
             unknown(*p.target, serial);
             p.left = p.target->content().id;
             continue;

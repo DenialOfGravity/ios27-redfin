@@ -346,6 +346,24 @@ TEST(reuse_ignores_what_the_code_does_not_read) {
     CHECK_EQ(r.run(copy), 0u);
 }
 
+// vertices a command buffer writes: not known while it runs or in the buffer that writes them, known once it is done
+TEST(reuse_waits_for_the_writer_of_what_a_draw_reads) {
+    ReuseRig r;
+    std::string why;
+    auto from = newBuffer(*r.gpu, 6 * 16, &why);
+    memcpy(from->contents(), r.quadVb->contents(), 6 * 16);
+    auto fill = [&](CommandBuffer& cb) { r.fill(cb, *r.half); };
+    auto both = [&](CommandBuffer& cb) {
+        cb.copy(*from, 0, *r.quadVb, 0, 6 * 16);
+        r.fill(cb, *r.half);
+    };
+    CHECK_EQ(r.run(fill), 1u);
+    CHECK_EQ(r.run(fill), 0u);
+    CHECK_EQ(r.run(both), 1u);
+    CHECK_EQ(r.run(fill), 1u);
+    CHECK_EQ(r.run(fill), 0u);
+}
+
 // HM_REUSE=2 draws everything, compares, and finds no difference; off, nothing is counted
 TEST(reuse_check_mode_draws_and_compares) {
     {

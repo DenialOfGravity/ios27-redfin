@@ -135,14 +135,17 @@ public:
     void bumpWriteGen() const { writeGen_.fetch_add(1, std::memory_order_relaxed); }
     // (GPU-33) HM_REUSE: what the buffer's bytes are known to be (reuse.cpp). CPU writes the core makes count in cpuGen;
     // OWNED: a texture's own memory, which nothing but the core writes (else what is known holds within one command
-    // buffer only); GPUWRITTEN: some command buffer writes it, so its bytes read at commit are not what a draw will read
+    // buffer only); GPUWRITTEN: some command buffer wrote it once
     void cpuWrote() const { cpuGen_.fetch_add(1, std::memory_order_relaxed); bumpWriteGen(); }
     uint64_t cpuGen() const { return cpuGen_.load(std::memory_order_relaxed); }
     void setOwned(bool on) const { owned_.store(on, std::memory_order_relaxed); }
     bool owned() const { return owned_.load(std::memory_order_relaxed); }
     void noteGpuWrite() const { gpuWritten_.store(true, std::memory_order_relaxed); }
     bool gpuWritten() const { return gpuWritten_.load(std::memory_order_relaxed); }
-    struct Content { uint64_t id = 0, key = 0, cpuGen = 0, epoch = 0, serial = 0; };
+    struct Content {
+        uint64_t id = 0, key = 0, cpuGen = 0, epoch = 0, serial = 0;
+        std::shared_ptr<std::atomic<bool>> writer;   // of the last command buffer sent that writes it: set once that has finished
+    };
     Content& content() const { return content_; }   // (under reuse.cpp's lock)
 
 private:
@@ -805,6 +808,7 @@ private:
     static constexpr size_t kReuseMaxDraws = 8;
     bool reuseOn_ = reuseMode() != 0;
     bool reuseBroken_ = false;
+    std::shared_ptr<std::atomic<bool>> reuseDone_;   // (Buffer::Content::writer)
     std::vector<ReusePass> reusePasses_;
     std::vector<ReuseEvent> reuseEvents_;
     std::vector<const Buffer*> reuseTargets_;

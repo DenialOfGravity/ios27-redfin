@@ -998,6 +998,7 @@ void CommandBuffer::finish(Status s, bool recycle) {
     }
     status_ = s;
     if (s != kCompleted) reuseForget();   // (GPU-33) HM_REUSE: what it was to draw may not be there
+    if (reuseDone_ != nullptr) reuseDone_->store(true, std::memory_order_release);
     perfDone(s);   // (ws-hm-perf) HM_PERF's events (nothing with it unset)
     if (cap_ != nullptr) capResolveAll(s);
     if (s == kCompleted && counts_.binnedPasses != 0) queue_.checkVsc();
