@@ -145,3 +145,7 @@ Evidence: file vendor.raw.img -> Linux rev 1.0 ext2 filesystem data, debugfs dum
 ### L36 · 2026-12-20 14:05 · KRN-13/antigravity · rtr-0013 (8E173DD2) · observed
 tools/agent/train.py default_base_image() silently catches TOMLDecodeError when main:state/redfin.toml has a duplicate key (line 130) and falls back to iOS 16's r47a, causing mkimage REFUSED errors unless --base-image r27-NNN is passed explicitly to pa27 train enqueue.
 Evidence: rtr-0009..rtr-0012 train boot failure (no base image r47a/redfin-r47a.img) vs rtr-0013 success with --base-image r27-170
+
+### L37 · 2026-12-23 05:22 · AGT-09/claude · r27-sys05-13 (7B239F18) · observed
+tools/agent/pf_env.py get_pf() (and pf-env.sh) takes PF27 from ~/.config/ios27-redfin/env before PF/P from the environment, so a host test that sandboxes only PF and P writes into the real workspace: fake sessions, boots and overrides in state/, and pa27 actions queued to the live agent. A sandbox must set PF27 and IOS27_PF too.
+Evidence: test_hk05.py wrote rtr-0001/uuid 11223344 into state/booted.json and test_agt03.py queued attach on 2026-12-23; with PF27 set all tests pass and state/ hashes are unchanged; ace6b1d
