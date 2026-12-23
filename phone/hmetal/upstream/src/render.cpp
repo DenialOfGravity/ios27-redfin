@@ -4598,7 +4598,10 @@ void CommandBuffer::closePass(bool lazy) {
             const LoadAction la = i == 0 ? open_->pass.load : open_->pass.more[i - 1].load;
             const StoreAction sa = i == 0 ? open_->pass.store : open_->pass.more[i - 1].store;
             if ((memless >> i) & 1) {
-                const bool undefined = la != LoadAction::kLoad ||
+                // (redfin SYS-05) a Clear the tiles could not do (gmemClearWords knows no words for the format: RG32Float, which
+                // RenderBox keeps a path's coverage in) was done in memory by the pass's head, and is loaded from there: taken
+                // for undefined, the tiles began with what the last pass left in them
+                const bool undefined = la == LoadAction::kDontCare || ((open_->clearsElided >> i) & 1) != 0 ||
                                        std::find(memlessUndefined_.begin(), memlessUndefined_.end(), t) != memlessUndefined_.end();
                 if (!cleared && !undefined) load |= 1u << i;
                 if (!open_->encoderEnded && (cleared || ((open_->written >> i) & 1))) store |= 1u << i;
