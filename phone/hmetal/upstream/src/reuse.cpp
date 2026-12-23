@@ -18,6 +18,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <string>
 
 #include "hakios-metal/a6xx.hpp"
 #include "hakios-metal/command.hpp"
@@ -55,6 +56,11 @@ uint64_t mixBytes(uint64_t h, const void* p, size_t n) {
 }
 uint64_t mixDouble(uint64_t h, double d) { return mixBytes(h, &d, sizeof d); }
 
+bool logOn() {   // HM_REUSE_LOG=1: counts every 600 command buffers, and why passes had no key
+    static const bool on = [] { const char* l = getenv("HM_REUSE_LOG"); return l != nullptr && atoi(l) != 0; }();
+    return on;
+}
+
 // both stages' code, or 1 when they can read memory no key holds: a global load, an image, a device buffer. (A cat6
 // word is an instruction or, past the code, constant data that looks like one: refused either way.)
 uint64_t codeOf(const Program& p) {
@@ -62,24 +68,36 @@ uint64_t codeOf(const Program& p) {
     if (h != 0) return h;
     h = 0x52655573;
     bool pure = p.ssboWrites == 0;   // (not linkProgram's: cbReadEnd is not known either)
+    std::string why = pure ? "" : " ssboWrites";
     for (int st = 0; st < 2; st++) {
         const Kernel& k = st == 0 ? p.vs.k : p.fs.k;
-        if (k.numSsbos != 0 || k.numIbos != 0 || k.numBufs != 0) pure = false;
+        if (k.numSsbos != 0 || k.numIbos != 0 || k.numBufs != 0) {
+            pure = false;
+            why += " st" + std::to_string(st) + " ssbos" + std::to_string(k.numSsbos) + " ibos" + std::to_string(k.numIbos);
+        }
         for (uint32_t i = 0; i + 1 < k.numWords; i += 2) {
             const uint32_t hi = k.words[i + 1];
             if ((hi >> 29) != 6) continue;
             const uint32_t op = (hi >> 22) & 0x1f;
-            if (op != 30 && op != 31 && op != 2 && op != 5) pure = false;   // ldc, ldlv, ldp, stp
+            if (op != 30 && op != 31 && op != 2 && op != 5) {   // ldc, ldlv, ldp, stp
+                pure = false;
+                why += " st" + std::to_string(st) + " cat6." + std::to_string(op) + "@" + std::to_string(i / 2);
+            }
         }
         for (uint32_t j = 0; j < k.numUboRanges && j < kMaxUboRanges; j++) {   // (a block read that cbReadEnd does not know)
             const uint32_t raw = k.uboRanges[j].block;
             if (k.constantDataUbo != 0 && raw + 1 == k.constantDataUbo) continue;
             const uint32_t b = k.uboMapped && raw < kMaxHwUbos ? k.uboMap[raw] : raw;
-            if (b >= kMaxUboBuffers || p.cbReadEnd[st][b] == 0) pure = false;
+            if (b >= kMaxUboBuffers || p.cbReadEnd[st][b] == 0) {
+                pure = false;
+                why += " st" + std::to_string(st) + " ubo" + std::to_string(b);
+            }
         }
         h = mix(mixBytes(h, k.words, size_t(k.numWords) * 4), k.numWords);
         h = mix(mixBytes(h, k.immediates, size_t(k.numImmediates) * 4), k.numImmediates);
     }
+    static std::atomic<uint32_t> said{0};
+    if (!pure && logOn() && said.fetch_add(1) < 60) render::notify(std::string("reuse: no key for ") + (p.name != nullptr ? p.name : "?") + ":" + why.substr(0, 200));
     if (!pure) h = 1;
     else if (h < 2) h = 2;
     __atomic_store_n(&p.reuseCode, h, __ATOMIC_RELAXED);
@@ -388,6 +406,7 @@ void CommandBuffer::reuseResolve() {
     }
     const uint64_t serial = ++gSerial;
     const int mode = reuseMode();
+    static std::map<std::string, uint64_t>& refusals = *new std::map<std::string, uint64_t>();
     // the bytes a pass is made of, as they are now
     auto keyOf = [&](const ReusePass& p, uint64_t* key) {
         uint64_t h = mix(p.state, p.targetShape);
@@ -435,6 +454,7 @@ void CommandBuffer::reuseResolve() {
         uint64_t key = 0;
         if (!p.keyed || !keyOf(p, &key)) {
             gStats[6]++;
+            if (logOn()) refusals[p.refused != nullptr ? p.refused : "bytes out of reach"]++;
             unknown(*p.target, serial);
             continue;
         }
@@ -507,14 +527,16 @@ void CommandBuffer::reuseResolve() {
         if (mode == 1) reuseDrop(p);
     }
     static uint64_t said = 0;
-    static const bool log = [] { const char* l = getenv("HM_REUSE_LOG"); return l != nullptr && atoi(l) != 0; }();
-    if (log && gSerial - said >= 600) {
+    if (logOn() && gSerial - said >= 600) {
         said = gSerial;
         uint64_t s[8];
         reuseStats(s);
         render::notify("reuse: " + std::to_string(s[0]) + " passes keyed, " + std::to_string(s[6]) + " not, " + std::to_string(s[1]) + " repeats, " + std::to_string(s[2]) +
                        " covered unread, " + std::to_string(s[3] / 1000000) + " Mpx; checked " + std::to_string(s[4]) + ", differing " + std::to_string(s[5]) +
                        ", forgotten " + std::to_string(s[7]));
+        std::string why;
+        for (const auto& [k, n] : refusals) why += (why.empty() ? "" : ", ") + k + " " + std::to_string(n);
+        render::notify("reuse: no key: " + why);
     }
 }
 
