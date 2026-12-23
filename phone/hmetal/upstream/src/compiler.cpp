@@ -712,7 +712,9 @@ uint32_t maxRuleFor(const NameRules& rules, const std::string& name) {
 // blurbench, cycles/px, on top of the waves of 64 and 12 registers below: narrow_blur_19 1.16/1.02 -> 0.79/0.77 (V/H; TP L1
 // misses/px 1.53/1.44 -> 0.87/0.89), narrow_blur_27 1.61/1.50 -> 1.17/1.06, narrow_blur_11 -7/-10 %,
 // variable_blur_downsample 1.75 -> 1.12.
-const char* const kFsTexBurst = "narrow_blur:32,blur_downsample:32";
+// (GPU-33) blurbench --taps 104..204, equal sums: downsample_6 5.85 -> 4.33, downsample_8 11.2 -> 9.33, downsample_blur_4
+// 11.9 -> 10.5 cycles/px; downsample_4 and downsample_blur_2 do not change. None of the three was in 265 captured frames.
+const char* const kFsTexBurst = "narrow_blur:32,blur_downsample:32,downsample_6:32,downsample_8:32,downsample_blur_4:32";
 const char* fsTexBurstText() {
     static const char* s = [] { const char* e = getenv("HM_FS_TEX_BURST"); return e != nullptr ? e : kFsTexBurst; }();
     return s;

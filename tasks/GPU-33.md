@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | active |
 | Owner | unassigned |
 | Branch | `task/GPU-33` (worktree `~/wt27/GPU-33`) |
 | Priority | - |
@@ -32,12 +32,16 @@ Same pixels, without drawing those passes again when nothing they read has chang
 ## Steps
 
 1. [x] framecap records every draw's inputs; `tools/agent/prof/repeats.py`; parallel hmetal build
-2. [ ] per-word constant read mask from the compiler (stage format 9: needs a new cache seed)
-3. [ ] pass key over what the shaders read: declared vertex attributes, masked constants, texture + write generation,
-   state; only passes of 8 draws or fewer, sysmem, one colour target, sources that are not IOSurfaces
-4. [ ] keep the last result; on a hit drop the pass's draws, copy the result back, and drop the wallpaper draw when an
-   opaque full-screen cover follows with no other reader. Any doubt: draw as before
-5. [ ] check mode: draw anyway and compare the pixels; then an A/B with it off and on
+2. [x] what the code reads: `Resource::reads` (which 2-byte pieces of a constant buffer) and `attributeReaches` (vertex
+   attributes that only reach varyings the fragment stage drops). CoreAnimation leaves such fields unwritten, so without
+   this nearly every key changed. Stage format 9: needs a new cache seed
+3. [x] `HM_REUSE` (`phone/hmetal/upstream/src/reuse.cpp`), decided at the commit under one lock: a content id per texture,
+   a key per pass (code, state, bytes read, the ids it samples). A pass whose target already holds its result is dropped in
+   place, no copy kept; so is a run of passes on one target that ends where it began, and a pass a later one covers unread.
+   Passes of 8 draws or fewer, sysmem, colour 0. Any doubt draws; an error or a reset forgets everything
+4. [x] `HM_REUSE=2` (check mode): draws all, compares a quarter of the pixels of every repeat with the last ones
+5. [x] A/B in one process: `HM_REUSE_AB=N` turns it on and off every N seconds
+6. [ ] seed for format 9; the owner's hands-on test; the default (off until then)
 
 ## Done when
 
