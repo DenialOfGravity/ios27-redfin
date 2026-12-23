@@ -731,9 +731,13 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y, uint64_t stamp)
 }
 
 /* key: 0 power (side button), 1 volume up, 2 volume down, 3 home */
+extern "C" void sweet_wake_stage(int stage);       /* PWR-20: osfmk/arm64/sweet_power.c */
 extern "C" void
 sweet_hid_key(int key, int down)
 {
+	if (key == 0 && down) {
+		sweet_wake_stage(1);
+	}
 	static const UInt32 usages[] = {
 		kHIDUsage_Csmr_Power, kHIDUsage_Csmr_VolumeIncrement,
 		kHIDUsage_Csmr_VolumeDecrement, kHIDUsage_Csmr_Menu,
