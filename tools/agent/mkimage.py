@@ -261,6 +261,10 @@ def apply_adt_edits(adt_bytes, mp_dir, repo_dir):
 
     if eff_btn and not _adt_off(eff_btn):
         prod = next((c for c in root.children if c.name == 'product'), None)
+        if eff_mesa == '1' and prod is not None:
+            # Repack of an image that already has the Touch ID label: the buttons go back to /product first, then
+            # apply_touchid_label below makes /product/display0 again from them.
+            prod.children = [c for c in prod.children if c.name != 'display0']
         btns = next((c for c in root.children if c.name == 'buttons'), None)
         if prod is None or btns is None:
             die('adt buttons: the base ADT needs /product and /buttons')
@@ -301,7 +305,10 @@ def apply_adt_edits(adt_bytes, mp_dir, repo_dir):
             edits.append(f'/chosen/sweet-mg-epoch={epoch}')
 
     if changed:
-        adt_bytes = adtlib.serialize(root)
+        new_bytes = adtlib.serialize(root)
+        if new_bytes == adt_bytes:
+            edits = []
+        adt_bytes = new_bytes
 
     if edits:
         tag = ' ([adt]/env)' if msrc and msrc != 'disabled' else ''

@@ -24,6 +24,8 @@ bootargs = "debug=12 serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=
 soc_generation = "H12"
 exclaves = 0
 flash = 1
+# /arm-io/mesa (Touch ID sensor type) + the Rest to Open label; without it Settings has no "Rest Finger to Open".
+mesa = 1
 baseband = "mav17"
 buttons = "63500,137583,28800,11400,51300,10500,62200,10500,1000,1,1,1"
 
