@@ -2046,7 +2046,7 @@ cl_free_sess(uint32_t pipe, uint32_t sess, const char *why)
 /*
  * ---- PWR-22: QMI power save ----
  * Before system sleep CommCenter tells the baseband which indications it wants while the AP sleeps: CTL
- * ConfigPowerSaveMode, one per service (TLV 0x01 {u32 state, u8 service}, allowed ids in TLV 0x11 as u8[] or in TLV
+ * ConfigPowerSaveMode, one per service (TLV 0x01 {u32 state, u8 service}, allowed ids in TLV 0x11 as u16[] or in TLV
  * 0x10 as {u8 count, u16[]}), then CTL SetPowerSaveMode (TLV 0x01 u32 state; 0 = normal). After the wake it sets 0 and
  * its clients read the current state again. On an iPhone the modem's QMUX layer obeys this. This modem's QMI goes over
  * QRTR, which has no such layer, so the router does it:
@@ -2204,6 +2204,18 @@ ps_apply(uint32_t pipe, uint32_t sess)
 	}
 }
 
+/* kern.sweet_qmi_psave written: every session's switches as the new setting wants them (sweetbb thread) */
+static volatile int ps_now;
+static void
+ps_apply_all(void)
+{
+	for (unsigned i = 0; i < sizeof(ps_st) / sizeof(ps_st[0]); i++) {
+		if (ps_st[i].sess && sess_live(ps_st[i].pipe, ps_st[i].sess)) {
+			ps_apply(ps_st[i].pipe, ps_st[i].sess);
+		}
+	}
+}
+
 static void
 ps_gone(uint32_t pipe, uint32_t sess)
 {
@@ -2227,8 +2239,8 @@ ps_gone(uint32_t pipe, uint32_t sess)
 static void
 ps_config(uint32_t pipe, uint32_t sess, const uint8_t *tl, uint32_t tn)
 {
-	uint32_t l = 0, l8 = 0, l16 = 0;
-	const uint8_t *d = tlv_find(tl, tn, 0x01, &l), *v8 = tlv_find(tl, tn, 0x11, &l8), *v16 = tlv_find(tl, tn, 0x10, &l16);
+	uint32_t l = 0, l11 = 0, l16 = 0;
+	const uint8_t *d = tlv_find(tl, tn, 0x01, &l), *v11 = tlv_find(tl, tn, 0x11, &l11), *v16 = tlv_find(tl, tn, 0x10, &l16);
 	if (!d || l < 5) {
 		return;
 	}
@@ -2254,9 +2266,12 @@ ps_config(uint32_t pipe, uint32_t sess, const uint8_t *tl, uint32_t tn)
 	p->svc = d[4];
 	const unsigned max = sizeof(p->id) / sizeof(p->id[0]);
 	unsigned want = 0;
-	for (uint32_t i = 0; v8 && i < l8; i++, want++) {
+	if (l11 & 1) {                  /* not the u16 list we know: not used */
+		return;
+	}
+	for (uint32_t i = 0; v11 && i + 2 <= l11; i += 2, want++) {
 		if (p->n < max) {
-			p->id[p->n++] = v8[i];
+			p->id[p->n++] = (uint16_t)(v11[i] | (v11[i + 1] << 8));
 		}
 	}
 	for (uint32_t i = 0; v16 && l16 >= 1 && i < v16[0] && 1 + 2 * i + 2 <= l16; i++, want++) {
@@ -3375,6 +3390,10 @@ static void
 repub_poll(uint64_t now)
 {
 	blip_poll(now);
+	if (ps_now) {                   /* PWR-22 */
+		ps_now = 0;
+		ps_apply_all();
+	}
 	if (repub_now) {
 		repub_now = 0;
 		if (!repub_send(2, 1)) {
@@ -7092,6 +7111,10 @@ sysctl_qint SYSCTL_HANDLER_ARGS
 			return EPERM;
 		}
 		*p = v;
+		if (p == &qmi_psave) {          /* PWR-22 */
+			ps_now = 1;
+			sbb_wake();
+		}
 		printf("SWEET QMUX: kern.%s = %d\n", oidp->oid_name, v);
 	}
 	return e;
