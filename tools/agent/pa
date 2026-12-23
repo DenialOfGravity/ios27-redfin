@@ -119,9 +119,11 @@
 #                             the lock screen; no-op on home), then p disp on. Retried once. Taps work after it.
 #   pa27 awake on|off|status    keep the phone running while you work or measure: on = no AP system sleep
 #                             (kern.sweet_syssleep 0, a temp override: hold a lease), then pa27 wake; off = back to the
-#                             profile. Without it a cabled phone with its screen off sleeps ~95 % of the time, and
-#                             programs on it (sleep, writers, timers) stand still with it. The screen itself still
-#                             auto-locks after ~60 s without input: pa27 wake again before anything on screen
+#                             profile. Since PWR-20 a cabled phone does not system-sleep anyway (kern.sweet_sleep_on_ac
+#                             0): needed on battery and on older kernels, where programs on it stand still while it
+#                             sleeps. To test sleep on the cable: sctl kern.sweet_sleep_on_ac N (N seconds, wakes
+#                             itself; tasks/PWR-20.md). The screen itself still auto-locks after ~60 s without
+#                             input: pa27 wake again before anything on screen
 #   pa27 sleep                  iOS's own sleep (power key, only when it is awake), then p disp off
 #   pa27 shot [NAME]            screenshot -> logs/shots/NAME-MMDD-HHMMSS.png + .thumb.jpg (360 px, cheap to look at);
 #                             finds what the display engine scans (direct slot surface or the panel buffer) first
@@ -682,8 +684,9 @@ pa_awake() {	# no AP system sleep while a session works on the phone: see the pa
 	case "${1:-status}" in
 	on) run "state set kern.sweet_syssleep 0 --temp" && pa_wake;;
 	off) run "state revert kern.sweet_syssleep";;
-	status) local o; o=$(PA_SSH_TIMEOUT=20 ssh_to "$(pick_host)" "/var/local/bin/sctl kern.sweet_syssleep; /var/local/bin/sctl kern.sweet_syssleep_stats" 2>&1)
-		echo "$o"; case "$o" in *"sweet_syssleep: 0"*) echo "awake: on (no system sleep)";; *) echo "awake: off (the phone may sleep when its screen is off)";; esac;;
+	status) local o; o=$(PA_SSH_TIMEOUT=20 ssh_to "$(pick_host)" "/var/local/bin/sctl kern.sweet_syssleep; /var/local/bin/sctl kern.sweet_syssleep_stats; /var/local/bin/sctl kern.sweet_power_external; /var/local/bin/sctl kern.sweet_sleep_on_ac" 2>&1)
+		echo "$o"; case "$o" in *"sweet_syssleep: 0"*) echo "awake: on (no system sleep)";;
+			*"power_external: 1"*"sleep_on_ac: 0"*) echo "awake: held by the cable (no system sleep until it is unplugged)";; *) echo "awake: off (the phone may sleep when its screen is off)";; esac;;
 	*) echo "usage: pa27 awake on|off|status"; return 2;;
 	esac
 }
