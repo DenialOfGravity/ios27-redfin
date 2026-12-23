@@ -38,6 +38,13 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
 - **Kernel changes:** commit directly in `xnu/src/` on a `task/<ID>` worktree branch. Keep the
   `xnu-12377.121.6-base` tag intact so `git diff xnu-12377.121.6-base -- xnu/src/` stays clean.
 - **Worktrees:** keep `~/ios27-redfin` on `main`; do task work in `git worktree add ~/wt27/<ID> -b task/<ID> main`.
+- **Reading code: use whatever is fastest for you.** `ctx27` is optional. Ignore it, and any `pa27` command that only
+  reads files on the PC, when your own tools do the job faster or with less output. What matters is the concept:
+  - The code running on the phone is often not the code in your checkout: the kernel, the Metal driver and each daemon
+    can come from different commits. Know which commit you are reading before you trust a line number or a default.
+  - `ctx27 running` lists those commits and `ctx27 sysctl` the `kern.sweet_*` switches; both are slow to work out by hand.
+  - This freedom is for reading only. Anything that touches the phone, shared state, locks, checkpoints or learnings
+    still goes through `pa27`, even when a raw command would be quicker.
 - **External reference trees** live outside git in `~/ref/` (`relish-xnu-sm8150`, `ios-guacamole`,
   `hakios-xnu-kernel`, `hakios_device_google_sunfish`) and work files/IPSWs in `~/redfin27-work/`
   (or `~/redfin-work/ipsw-27.3/`). Never commit files from `~/ref/` without attribution in `CREDITS.md`.
@@ -169,4 +176,4 @@ and `~/redfin-work/ipsw-27.3/` (keep all binaries, decompiled output, and caches
 - `devices/redfin/device.conf` — subsystem status table
 - `tasks/INDEX.md` — active bring-up roadmap and task list
 - `xnu/README.md` — kernel source & base tag conventions
-- `tools/mcp/README.md` — `redfin27-mcp` Linux-native OAuth 2.1 HTTP MCP server for **remote** agents (port `8788`, wraps `pa27`/`ctx27`); local WSL agents should call `pa27`, `ctx27`, and repo tools directly
+- `tools/mcp/README.md` — `redfin27-mcp` Linux-native OAuth 2.1 HTTP MCP server for **remote** agents (port `8788`, wraps `pa27`/`ctx27`); local WSL agents should call `pa27` and repo tools directly
