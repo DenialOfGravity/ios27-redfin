@@ -251,3 +251,7 @@ Evidence: icostress reminders-84 after mobiletimer,mobilesafari,weather: 431 px 
 ### L62 · 2026-12-24 00:45 · SYS-05/claude · r27-next-4 (125081D5) · observed
 A tiled pass clears an attachment in its tiles only if gmemClearWords packs the format; otherwise the pass's head clears memory and the tiles must load it. HM_MEMLESS took any memoryless attachment whose load action was not Load for undefined and skipped that load, so RG32Float (RenderBox path coverage) began with the last pass's tile memory: black or missing blocks in icons. HM_GMEM_DEPTH=0 hid it only because every RenderBox icon pass has depth.
 Evidence: icostress mobilesafari-84 848 px off, 0 with HM_MEMLESS=0 or the fix; host test memless_a_memoryless_clear_done_in_memory_is_loaded_into_the_tiles
+
+### L63 · 2026-12-24 00:45 · SYS-05/claude · r27-next-4 (125081D5) · observed
+HM_PASS_FLUSH is switched off by the value always, not 0 (envSwitch's off value); HM_PASS_STATIC and HM_PASS_MERGE take 0. icostress's count of pictures that differ from the most common one misses a fault that is the same every round: compare HM_GMEM=0 with HM_GMEM_OFF=8 and look at the pictures. HM_GMEM_RANGE=A,B with HM_GMEM_RANGE_LOG=1 halves down to the one pass a damaged picture comes from.
+Evidence: upstream/src/render.cpp envSwitch uses; HM_GMEM=0 scored 0 damaged while reminders-84 was wrong every time
