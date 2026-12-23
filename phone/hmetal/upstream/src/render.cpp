@@ -66,6 +66,37 @@ void appendStream(pm4::Stream& to, const pm4::Stream& from) {
 // time for a draw (12.4 us measured, probe "pass cost") goes on reading them. Written whatever it holds: a register
 // that is a command (HLSQ_INVALIDATE_CMD). Forgotten: everything, at a packet that may change registers behind the
 // stream's back -- anything but the waits, loads, draws, events and markers a draw is made of.
+// (redfin SYS-05) HM_GMEM_RANGE=A,B: of the passes tiles can have, in the order they open, only those from A up to B (not
+// itself) may take them: finds by halving the one a damaged picture comes from. HM_GMEM_RANGE_LOG=1 names each.
+static bool gmemInRange(const RenderPass& pass) {
+    struct Range { unsigned a = 0, b = ~0u; bool on = false, log = false; };
+    static const Range r = [] {
+        Range v;
+        const char* e = getenv("HM_GMEM_RANGE");
+        v.on = e != nullptr && std::sscanf(e, "%u,%u", &v.a, &v.b) == 2;
+        const char* l = getenv("HM_GMEM_RANGE_LOG");
+        v.log = l != nullptr && atoi(l) != 0;
+        return v;
+    }();
+    if (!r.on) return true;
+    static std::atomic<unsigned> next{0};
+    const unsigned k = next.fetch_add(1, std::memory_order_relaxed);
+    const bool in = k >= r.a && k < r.b;
+    if (in && r.log) {
+        std::string s = "gmem range: pass " + std::to_string(k);
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const render::Attachment t = render::attachmentOf(pass, i);
+            if (t.texture == nullptr) continue;
+            s += " | a" + std::to_string(i) + " " + std::string(t.texture->info().name) + " " + std::to_string(t.texture->width()) + "x" + std::to_string(t.texture->height()) +
+                 (t.texture->memoryless() ? " memoryless" : "") + (t.texture->compressed() ? " ubwc" : "") + " L" + std::to_string(unsigned(t.load)) + " S" + std::to_string(unsigned(t.store));
+        }
+        if (pass.depth != nullptr) s += " | depth" + std::string(pass.depth->memoryless() ? " memoryless" : "") + " L" + std::to_string(unsigned(pass.depthLoad)) + " S" + std::to_string(unsigned(pass.depthStore));
+        if (pass.stencil != nullptr) s += " | stencil L" + std::to_string(unsigned(pass.stencilLoad)) + " S" + std::to_string(unsigned(pass.stencilStore));
+        render::notify(s);
+    }
+    return in;
+}
+
 static bool scratchOn() {
     static const bool v = [] {
         const char* e = getenv("HM_SCRATCH");
@@ -1888,6 +1919,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             }
         }
         gmem = !forceMlSysmem && render::gmemPlan(pass, &plan, &gmemWhy_, ~0u, skip) && tileable;
+        if (gmem && !gmemInRange(pass)) {
+            gmem = false;
+            gmemWhy_ = "outside HM_GMEM_RANGE";
+        }
         if (!tileable) gmemWhy_ = gmemWhy;
         // (upstream c9fee7b0e) narrow GMEM to likely-touched attachments before checking gmemMaxTiles_
         if (gmem && !(gmemOff_ & (kGmemEveryAttachment | kGmemNoLikely))) {

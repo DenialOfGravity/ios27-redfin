@@ -1258,6 +1258,10 @@ hm_gmem_off(void)
 		if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) == 0 && (at = strstr(args, "metal_gmem_off=")) != NULL) {
 			bits = atoi(at + strlen("metal_gmem_off="));
 		}
+		{	/* (redfin SYS-05) HM_GMEM_OFF=N: the same bits for one process */
+			const char *e = getenv("HM_GMEM_OFF");
+			if (e != NULL && e[0] != '\0') bits = (int)strtoul(e, NULL, 0);
+		}
 	}
 	return (unsigned)bits;
 }
