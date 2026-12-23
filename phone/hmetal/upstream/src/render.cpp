@@ -914,7 +914,7 @@ static std::string capInputs(const Program& p, const RenderPass& pass, const Dra
         std::vector<uint8_t> v(size_t(std::min(n, b->length() - off)));
         if (v.empty()) return 0;
         memcpy(v.data(), static_cast<const uint8_t*>(b->contents()) + off, v.size());
-        if (v.size() <= 320) {   // (small enough to look at: which bytes differ between two frames)
+        if (v.size() <= 4096) {   // (small enough to look at: which bytes differ between two frames)
             hex += hex.empty() ? " x=" : ",";
             for (uint8_t c : v) {
                 snprintf(tmp, sizeof tmp, "%02x", c);
