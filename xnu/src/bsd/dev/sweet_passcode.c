@@ -42,6 +42,7 @@ extern void sweet_mesa_lockstate_changed(void); /* SweetMesa.cpp (1225): 0xe3ff8
 int sweet_pc_mode(void);
 int sweet_pc_is_set(void);
 void sweet_pc_aks_state(uint32_t *ss, uint32_t *sls, uint32_t *sfa, uint32_t *sb);
+uint32_t sweet_pc_generation(void);
 int sweet_pc_check_user(uint64_t uaddr, uint32_t len, int unlock);
 int sweet_pc_check_kbuf(const uint8_t *pw, uint32_t len, int unlock);
 int sweet_pc_change_user(uint64_t old_ua, uint32_t old_len, uint64_t new_ua, uint32_t new_len);
@@ -574,6 +575,35 @@ sweet_pc_aks_state(uint32_t *ss, uint32_t *sls, uint32_t *sfa, uint32_t *sb)
 	*sfa = pc_fails;
 	*sb = pc_backoff_left();
 	lck_mtx_unlock(&sweet_pc_lck);
+}
+
+/*
+ * Passcode generation for aks_get_configuration ("cpg"). ManagedConfiguration files the keypad type of a passcode
+ * (4/6 digits, digits, full keyboard) under this number and shows the full keyboard when it finds none, so it must
+ * change with every new passcode and be the same after a reboot. The salt does both: 31 bits of its hash, never 0.
+ * 0 = no passcode.
+ */
+uint32_t
+sweet_pc_generation(void)
+{
+	uint32_t g = 0;
+	if (sweet_pc_mode() == 0) {
+		return 0;
+	}
+	lck_mtx_lock(&sweet_pc_lck);
+	pc_load();
+	if (pc_stored == ST_SET) {
+		uint8_t h[32];
+		pc_sha s;
+		pc_sha_init(&s);
+		pc_sha_update(&s, pc_salt, PC_SALT);
+		pc_sha_final(&s, h);
+		memcpy(&g, h, sizeof(g));
+		g &= 0x7fffffff;
+		g = g != 0 ? g : 1;
+	}
+	lck_mtx_unlock(&sweet_pc_lck);
+	return g;
 }
 
 /*

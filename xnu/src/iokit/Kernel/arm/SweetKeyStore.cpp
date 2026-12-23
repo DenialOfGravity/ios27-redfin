@@ -35,6 +35,7 @@ extern "C" {
 int sweet_pc_mode(void);
 int sweet_pc_is_set(void);
 void sweet_pc_aks_state(uint32_t *ss, uint32_t *sls, uint32_t *sfa, uint32_t *sb);
+uint32_t sweet_pc_generation(void);
 int sweet_pc_check_user(uint64_t uaddr, uint32_t len, int unlock);
 int sweet_pc_check_kbuf(const uint8_t *pw, uint32_t len, int unlock);
 int sweet_pc_change_user(uint64_t old_ua, uint32_t old_len, uint64_t new_ua, uint32_t new_len);
@@ -62,6 +63,7 @@ enum {
 	kAKSLockBag          = 13,
 	kAKSGetSystem        = 14,
 	kAKSGetDeviceState   = 17,
+	kAKSGetConfiguration = 31,      /* aks_get_configuration (MKBGetDeviceConfigurations): [handle] -> DER SET */
 	kAKSGetExtDeviceState = 35,     /* aks_get_extended_device_state */
 	kAKSOperation        = 43,      /* iOS 27 _aks_operation (0x2b): [handle] + DER dict up to 0x8000 B */
 	kAKSAssertHold       = 26,      /* 0x1a: [type, timeout, (int32_t)handle], 3 in / 0 out */
@@ -378,6 +380,23 @@ pc_device_state(IOExternalMethodArguments *args)
 	return sweet_aks_struct_out(args, buf, n);
 }
 
+/*
+ * aks_get_configuration (iOS 27.3 AppleKeyStore.framework 0x247e155a0) skips keys that are absent. Answered: cpg =
+ * passcode generation, cf = configuration flags (none). Not answered, as nothing here enforces them: grace period,
+ * maximum unlock attempts, escrow and recovery values.
+ */
+static IOReturn
+pc_configuration(IOExternalMethodArguments *args)
+{
+	uint8_t buf[48];
+	uint32_t n = 2;
+	n += pc_der_pair(buf + n, "cf", 0);
+	n += pc_der_pair(buf + n, "cpg", sweet_pc_generation());
+	buf[0] = 0x31;
+	buf[1] = (uint8_t)(n - 2);
+	return sweet_aks_struct_out(args, buf, n);
+}
+
 /* aks_pack_data: u32 count, then per item u32 len + data padded to 4. Item 0 = passcode. */
 static IOReturn
 pc_verify_packed(IOExternalMethodArguments *args)
@@ -445,6 +464,14 @@ sweet_aks_pc(uint32_t selector, IOExternalMethodArguments *args, IOReturn *ret, 
 		*logall = false;
 		args->scalarOutputCount = 0;
 		*ret = pc_device_state(args);
+		return true;
+	case kAKSGetConfiguration:
+		*logall = false;
+		if (ns < 1 || (in[0] != SWEET_AKS_SYSTEM_HANDLE && (int32_t)in[0] >= 0)) {
+			return false;   /* another bag: refused as before */
+		}
+		args->scalarOutputCount = 0;
+		*ret = pc_configuration(args);
 		return true;
 	case kAKSLockDevice:
 	case kAKSLockDeviceNow:
