@@ -77,6 +77,7 @@ Metrics compileApart(bool isKernel, const uint8_t* bc, uint64_t len) {
             auto t1 = std::chrono::steady_clock::now();
             double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
             if (cs) {
+                if (!cs->listing.empty()) std::fprintf(stderr, "%s\n", cs->listing.c_str());  // HAKIOS_METAL_LISTING=1
                 const Kernel& k = cs->stage.k;
                 int n = std::snprintf(hdr, sizeof hdr, "OK %.3f %u %u %u %u %u %d %d %u %u %zu\n",
                                       ms, cs->ir3.instrs, cs->ir3.alu, cs->ir3.maxWaves,

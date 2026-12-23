@@ -361,7 +361,7 @@ restart = "SpringBoard"
 [[file]]
 path = "/var/local/hmetal/cache-seed.key"
 source = "hmetal-cache-seed.key"
-sha256 = "bdaa4a4a1e8017e6c7088ba367ba2ea5487dac93f5e0de1bcd4c9a85101a3301"
+sha256 = "9152c91f913817b0c55bfc58d79168e31933083624b6b7dca9a316393fbc7462"
 mode = "644"
 owner = "0:0"
 
@@ -405,14 +405,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-30-f51cff09ea/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-32-3e78a5fe8f/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-30"
-sha = "f51cff09ea"
+ref = "task/GPU-32"
+sha = "3e78a5fe8f"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "42549f48c07dd53bcc4be1e8e6d9a54f8eb7bc9ac4bbf70e9ad6904ab8f479d9", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "deb9a90a202330e2a99de1b923fa7e62a30b98a57e6c50e895be1cb4ed059faf", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.

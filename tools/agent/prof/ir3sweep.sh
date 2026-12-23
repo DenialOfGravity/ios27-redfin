@@ -56,8 +56,13 @@ if [ "$need_build" -eq 1 ]; then
 		$UP/src/texture.cpp $UP/src/render.cpp $UP/src/link.cpp $UP/src/compiler.cpp \
 		$UP/src/metallib.cpp $UP/src/c_api.cpp $UP/src/fake_gpu.cpp \
 		$UP/src/framecap.cpp $UP/src/c_api_resources.cpp $UP/src/render_encode.cpp $UP/src/texture_codecs.cpp $UP/src/compiler_cache.cpp"
-	g++ -std=c++17 -O2 -DHAKIOS_METAL_MESA -I"$UP/include" $DEFS $INCS \
-		-o "$BIN" "$HERE/ir3sweep.cpp" $CORE \
+	# one object per file, in parallel and through ccache: ~75 s serial, a few seconds after a compiler-only change
+	OBJ="$BIN.o.d"; mkdir -p "$OBJ"
+	CXX="$(command -v ccache || true) g++"
+	printf '%s\n' "$HERE/ir3sweep.cpp" $CORE | xargs -P "${IR3SWEEP_JOBS:-8}" -I{} sh -c \
+		'o="$1/$(basename "$2" .cpp).o"; shift 2; exec "$@" -c {} -o "$o"' _ "$OBJ" {} \
+		$CXX -std=c++17 -O2 -DHAKIOS_METAL_MESA -I"$UP/include" $DEFS $INCS
+	g++ -o "$BIN" $(printf '%s\n' "$HERE/ir3sweep.cpp" $CORE | xargs -n1 basename | sed "s|\(.*\)\.cpp|$OBJ/\1.o|") \
 		-Wl,--start-group $ARCHIVES -Wl,--end-group -lz -lm -lpthread
 fi
 

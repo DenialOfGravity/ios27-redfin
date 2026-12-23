@@ -676,12 +676,60 @@ bool fbReadSinkEligible(const void* bitcode, size_t size) {
     if (std::search(p, p + size, kGlass, kGlass + sizeof(kGlass)) != p + size) return false;
     return true;
 }
+// "NAME:N,NAME2:N2": a number (1..48) for the shaders whose name has NAME in it ("all": every one); "" or "0": none
+using NameRules = std::vector<std::pair<std::string, uint32_t>>;
+NameRules parseNameRules(const std::string& s) {
+    NameRules out;
+    if (s.empty() || s == "0") return out;
+    std::string cur;
+    for (char c : s + ",") {
+        if (c != ',' && c != ' ') {
+            cur += c;
+            continue;
+        }
+        const size_t col = cur.find(':');
+        if (col != std::string::npos && col > 0) {
+            const unsigned n = unsigned(strtoul(cur.c_str() + col + 1, nullptr, 0));
+            if (n >= 1 && n <= 48) out.emplace_back(cur.substr(0, col), uint32_t(n));
+        }
+        cur.clear();
+    }
+    return out;
+}
+uint32_t maxRuleFor(const NameRules& rules, const std::string& name) {
+    uint32_t want = 0;
+    for (const auto& r : rules) {
+        if ((r.first == "all" || name.find(r.first) != std::string::npos) && r.second > want) want = r.second;
+    }
+    return want;
+}
+
+// (GPU-32) HM_FS_TEX_BURST=NAME:N,... (default below; "0": none): fragment stages whose samples ir3 issues back to back,
+// up to N in a burst, after all their coordinates and in the shader's order (mesa/ir3-tex-burst.patch). ir3 otherwise
+// spreads them out -- a coordinate's register is reused, so most samples wait for the one before (ss), and the last
+// scheduling pass shuffles them -- and in every gap other waves' samples empty the 16 KB TP L1 of the texels the next tap
+// shares. The arithmetic and its order are untouched: the pixels are bit-identical (bench/blurbench.m sums).
+// blurbench, cycles/px, on top of the waves of 64 and 12 registers below: narrow_blur_19 1.16/1.02 -> 0.79/0.77 (V/H; TP L1
+// misses/px 1.53/1.44 -> 0.87/0.89), narrow_blur_27 1.61/1.50 -> 1.17/1.06, narrow_blur_11 -7/-10 %,
+// variable_blur_downsample 1.75 -> 1.12.
+const char* const kFsTexBurst = "narrow_blur:32,blur_downsample:32";
+const char* fsTexBurstText() {
+    static const char* s = [] { const char* e = getenv("HM_FS_TEX_BURST"); return e != nullptr ? e : kFsTexBurst; }();
+    return s;
+}
+uint32_t fsTexBurstFor(const std::string& name) {
+    static const NameRules rules = parseNameRules(fsTexBurstText());
+    return maxRuleFor(rules, name);
+}
+
 uint32_t codegenFlags() { return (scratchFoldOn() ? 1u : 0u) | (fcOutputFoldOn() ? 0u : 2u) | (lutTexOn() ? 0u : 8u); }
 // (GPU-09/GPU-11/GPU-17) the stage cache's key: codegenFlags plus bit 6 (64u) for HM_SCRATCH_PROMOTE,
-// plus optional default-off bit 8 (256u) for HM_SCALAR_ALU.
+// plus optional default-off bit 8 (256u) for HM_SCALAR_ALU, and bit 9 (512u) for an HM_FS_TEX_BURST that is not the
+// default (GPU-32: an A/B needs a cache directory for each such value, they share the bit).
 // Not in codegenFlags: the front-end memo and read/control masks come before lowering and stay valid.
 uint32_t stageCodegenFlags() {
-    return codegenFlags() | (scratchPromoteOn() ? 64u : 0u) | (scalarAluOn() ? 256u : 0u);
+    return codegenFlags() | (scratchPromoteOn() ? 64u : 0u) | (scalarAluOn() ? 256u : 0u) |
+           (strcmp(fsTexBurstText(), kFsTexBurst) != 0 ? 512u : 0u);
 }
 
 // (redfin hm-int4) HM_FE_MEMO=1 (default): the front end's NIR of a stage that is specialised (compileStage with a
@@ -2052,6 +2100,7 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why, bool nonU
         return v;
     };
 
+    compiler->tex_burst = nir->info.stage == MESA_SHADER_FRAGMENT ? fsTexBurstFor(t.name()) : 0;   // (this thread's compiler)
     ir3_shader_variant* v = makeVariant(compiler);
     t.v = v;
     t.shader->variants = v;
@@ -3966,7 +4015,7 @@ void perfShader(const std::string& name, const Kernel& k, const Ir3Stats& s, uin
 }  // namespace
 
 // (GPU-31 / GPU-22) HM_FS_WAVE64=NAME,NAME,... (substrings of a fragment function's name; "all" every one; "" or "0" none;
-// unset: "downsample_8,blur_downsample"): those fragment stages are drawn in waves of 64 where ir3 let them double to 128. ir3's code
+// unset: "downsample_8,blur_downsample,narrow_blur"): those fragment stages are drawn in waves of 64 where ir3 let them double to 128. ir3's code
 // does not depend on the wave size (a stage that uses subgroup operations is never doubled, compileOnce), so the choice
 // is made on the stage handed out, after the cache and the memo: the disk cache, its key and the stage's record stay
 // ir3's. A stage with private memory keeps ir3's size (its per-wave layout was sized for it).
@@ -3974,13 +4023,19 @@ void perfShader(const std::string& name, const Kernel& k, const Ir3Stats& s, uin
 // variable_blur_downsample_frag_lph (~10.6 taps/px, GPU-22: 6,917 -> 3,132 us/Mpx, -54.7%, TP L1 miss 0.68 -> 0.28) --
 // are bound by the TP L1: each sample instruction of a 128-fibre wave touches twice the cache lines of a 64-fibre one,
 // and they do not stay between taps. Single-tap downsamples and ALU/composite shaders regress when throttled (GPU-31:
-// single_pass_blur_3 +15%; GPU-22: TimgA2Xhfue_Isrc +58%, TimgA3Xhfps_* +175%, glass_background_cr_lph +236%, blanket
-// narrow_blur_), so they stay in ir3's waves.
+// single_pass_blur_3 +15%; GPU-22: TimgA2Xhfue_Isrc +58%, TimgA3Xhfps_* +175%, glass_background_cr_lph +236%), so they
+// stay in ir3's waves.
+// (GPU-32) narrow_blur_N, the separable blur of the wallpaper and glass, is bound by the TP L1 the same way (TP busy 98 %,
+// ALU 20 %), but its best footprint is 12-14 registers: at the 24 GPU-22 tried, too few waves hide the latency and most of
+// the gain is lost. blurbench, 576x1280 RGBA16F, cycles/px V and H: N=11 1.19/0.92 -> 0.61/0.60, N=15 1.42/1.07 ->
+// 0.73/0.71, N=19 1.84/1.51 -> 1.08/1.02, N=27 -> -32 %/-21 %; the pixels are bit-identical. N=7 has no change to speak of.
+// With the samples in bursts (HM_FS_TEX_BURST above) the misses no longer depend on the footprint; it only must not hold
+// back too many waves: 8 to 16 registers measure the same, 20 costs 4-10 %, 24 25-50 % (blur_downsample: 14-20 the best).
 const std::vector<std::string>& fsWave64List() {
     static const std::vector<std::string> v = [] {
         std::vector<std::string> out;
         const char* e = getenv("HM_FS_WAVE64");
-        std::string s = e != nullptr ? std::string(e) : std::string("downsample_8,blur_downsample"), cur;
+        std::string s = e != nullptr ? std::string(e) : std::string("downsample_8,blur_downsample,narrow_blur"), cur;
         if (s == "0") return out;
         for (char c : s + ",") {
             if (c == ',' || c == ' ') {
@@ -4014,42 +4069,20 @@ bool fsWave64NoTexOn() {
 #endif
 }
 std::atomic<uint64_t> gFsWave64{0};
-// (GPU-37 / GPU-22) HM_FS_MIN_REGS=substr:N,substr2:N2 (default "downsample_8:24,downsample_4:24,blur_downsample:24"
+// (GPU-37 / GPU-22) HM_FS_MIN_REGS=substr:N,substr2:N2 (default "downsample_8:24,downsample_4:24,blur_downsample:20,narrow_blur:12"
 // on __APPLE__, "0" off): raise SP_FS_CTRL_REG0.FULLREGFOOTPRINT (maxReg = max(maxReg, N-1)) on TP-L1-thrashing
 // multi-tap blur downsamples to throttle concurrent waves competing for Adreno 620's 16 KB TP L1 (100% bit-exact,
 // zero shader change; GPU-22 iOS 27.3 variable_blur_downsample_frag_lph: 6,917 -> 3,132 us/Mpx, -54.7%).
 uint32_t fsMinRegsFor(const std::string& name) {
-    static const std::vector<std::pair<std::string, uint32_t>> rules = [] {
-        std::vector<std::pair<std::string, uint32_t>> out;
+    static const NameRules rules = [] {
         const char* e = getenv("HM_FS_MIN_REGS");
 #ifdef __APPLE__
-        std::string s = (e != nullptr) ? std::string(e) : std::string("downsample_8:24,downsample_4:24,blur_downsample:24");
+        return parseNameRules(e != nullptr ? e : "downsample_8:24,downsample_4:24,blur_downsample:20,narrow_blur:12");
 #else
-        std::string s = (e != nullptr) ? std::string(e) : std::string();
+        return parseNameRules(e != nullptr ? e : "");
 #endif
-        if (s.empty() || s == "0") return out;
-        std::string cur;
-        for (char c : s + ",") {
-            if (c == ',' || c == ' ') {
-                size_t col = cur.find(':');
-                if (col != std::string::npos && col > 0) {
-                    unsigned n = unsigned(strtoul(cur.c_str() + col + 1, nullptr, 0));
-                    if (n >= 1 && n <= 48) out.emplace_back(cur.substr(0, col), uint32_t(n));
-                }
-                cur.clear();
-            } else {
-                cur += c;
-            }
-        }
-        return out;
     }();
-    uint32_t want = 0;
-    for (const auto& r : rules) {
-        if (r.first == "all" || name.find(r.first) != std::string::npos) {
-            if (r.second > want) want = r.second;
-        }
-    }
-    return want;
+    return maxRuleFor(rules, name);
 }
 void fsWave64Apply(CompiledStage* s) {
     if (s == nullptr || s->stage.kind != kStageFragment || s->stage.k.pvtmemSize != 0) return;
