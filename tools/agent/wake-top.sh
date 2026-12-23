@@ -11,6 +11,7 @@
 # channel), cont/bt are code. Unresolved (kext / heap) addresses stay raw.
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/pf-env.sh"
+pa() { "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/pa" "$@"; }	# pa27 of this checkout
 KDIR= FILE= IRQ=0 RESET=0 SECS=0
 while [ $# -gt 0 ]; do
 	case $1 in
