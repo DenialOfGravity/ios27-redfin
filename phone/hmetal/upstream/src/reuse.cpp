@@ -300,10 +300,16 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
         for (uint32_t i = 0; i < kMaxTextureSlots; i++) {
             if (k.textures[i].kind == kTexNone) continue;
             const Texture* t = i < bind.textures.size() ? bind.textures[i] : nullptr;
+            // (its own target, read where it draws: what it holds there comes from the pass's earlier draws, or from what the
+            // pass began with, which reuseClose then counts in)
+            if (k.textures[i].fbTarget == 1 && st == 1) {
+                add(uint64_t(0xfb) << 32 | i);
+                continue;
+            }
             if (k.textures[i].kind != kTexSampled || k.textures[i].fbTarget != 0 || k.textures[i].lutBuffer != 0 || t == nullptr || t->info().twoPlane ||
                 t->info().depth || t->samples() != 1) {
-                p.refused = t == nullptr ? "an unbound texture" : k.textures[i].kind != kTexSampled ? "an image" : k.textures[i].fbTarget != 0 ? "an attachment" :
-                            k.textures[i].lutBuffer != 0 ? "a table" : t->info().twoPlane ? "a two-plane texture" : "a depth texture";
+                p.refused = k.textures[i].fbTarget != 0 ? "another attachment" : k.textures[i].kind != kTexSampled ? "an image" : k.textures[i].lutBuffer != 0 ? "a table" :
+                            t == nullptr ? "an unbound texture" : t->info().twoPlane ? "a two-plane texture" : "a depth texture";
                 return;
             }
             add(uint64_t(st) << 32 | i);
@@ -343,6 +349,7 @@ void CommandBuffer::reuseClose(const std::vector<PassCullNote>& notes) {
     }
     if (p.refused == nullptr && (notes.size() != p.draws.size() || notes.size() != open_->draws || notes.empty())) p.refused = "draws not noted";
     if (p.refused != nullptr) return;
+    bool fetches = false;
     for (size_t i = 0; i < notes.size(); i++) {
         const PassCullNote& n = notes[i];
         if (n.writes != 1) {
@@ -351,8 +358,16 @@ void CommandBuffer::reuseClose(const std::vector<PassCullNote>& notes) {
         }
         p.opaque = p.opaque && p.draws[i].opaque;
         p.full = p.full || (!n.dead && n.cover && n.full && (n.over & 1u) != 0);
+        if (n.readsFull != 0 || (n.reads & ~1u) != 0 || (n.fetch && n.reads == 0)) {
+            p.refused = "reads an attachment";
+            return;
+        }
+        fetches = fetches || n.fetch;
         for (uint32_t k = 0; k < n.nAt; k++) p.at.push_back(n.at[k]);
     }
+    // (a cover may be made of what a fetch before it, or its own, took from the target: only one before every fetch hides
+    // what the pass began with)
+    if (fetches) p.full = p.coverFirst;
     p.keyed = p.droppable = true;
     if (!p.clear) return;
     const OpenPass::ClearSpan sp = open_->memlessClears[0];

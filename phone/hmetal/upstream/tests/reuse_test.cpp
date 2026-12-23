@@ -14,6 +14,7 @@
 #include "fixtures/tri_attr_vs_air.hpp"
 #include "fixtures/tri_color_fs_air.hpp"
 #include "fixtures/tri_color_vs_air.hpp"
+#include "fixtures/tri_fb_fs_air.hpp"
 #include "fixtures/tri_tex_fs_air.hpp"
 #include "test.hpp"
 #include "transport_hook.hpp"
@@ -31,6 +32,7 @@ struct ReuseRig {
     Sampler smp;
     Program cover{kernels::tri_attr_vs_air, kernels::tri_color_fs_air, Linkage{}, "cover"};
     Program sample{kernels::tri_color_vs_air, kernels::tri_tex_fs_air, Linkage{}, "sample"};
+    Program fetches{kernels::tri_color_vs_air, kernels::tri_fb_fs_air, Linkage{}, "fetches"};
     render::Options o;
     explicit ReuseRig(const char* mode = "1") {
         setenv("HM_REUSE", mode, 1);
@@ -58,7 +60,7 @@ struct ReuseRig {
         cover.vertexDescriptor.attributes[1] = VertexAttribute{VertexFormat::kUChar4Normalized, 8, 0};
         cover.vertexDescriptor.layouts[0] = VertexLayout{16, VertexStep::kPerVertex, 1};   // (4 stale bytes a vertex)
         cover.vs.k.name = "fixed_vert_lph_spc";
-        for (Program* p : {&cover, &sample}) {
+        for (Program* p : {&cover, &sample, &fetches}) {
             p->ssboWrites = 0;
             for (int st = 0; st < 2; st++) {
                 const Kernel& k = st == 0 ? p->vs.k : p->fs.k;
@@ -268,6 +270,38 @@ TEST(reuse_keeps_a_covered_pass_something_reads) {
     };
     CHECK_EQ(frame(0, false), 3u);
     CHECK_EQ(frame(1, true), 2u);
+}
+
+// a draw that reads its own target: repeated after a Clear or a cover, never when it read what the pass began with
+TEST(reuse_follows_a_framebuffer_fetch) {
+    ReuseRig r;
+    auto fetch = [&](CommandBuffer& cb, LoadAction load) {
+        RenderPass p;
+        p.color0 = r.half.get(), p.load = load;
+        Draw d;
+        d.vertexCount = 3;
+        d.viewport = Viewport{0, 0, 256, 256, 0, 1};
+        Bindings v;
+        v.buffers.assign(8, Binding{r.triVb.get(), 0});
+        CHECK(cb.draw(r.fetches, p, d, v, Bindings{}, r.o));
+    };
+    auto cleared = [&](CommandBuffer& cb) { fetch(cb, LoadAction::kClear); };
+    auto loaded = [&](CommandBuffer& cb) { fetch(cb, LoadAction::kLoad); };
+    auto covered = [&](CommandBuffer& cb) {
+        r.fill(cb, *r.half);
+        fetch(cb, LoadAction::kLoad);
+    };
+    uint64_t a[8], b[8];
+    reuseStats(a);
+    CHECK_EQ(r.run(cleared), 1u);
+    CHECK_EQ(r.run(cleared), 0u);
+    CHECK_EQ(r.run(loaded), 1u);
+    CHECK_EQ(r.run(loaded), 1u);   // (it read what the last one left)
+    CHECK_EQ(r.run(cleared), 1u);
+    CHECK_EQ(r.run(covered), 2u);
+    CHECK_EQ(r.run(covered), 0u);
+    reuseStats(b);
+    CHECK_EQ(b[6] - a[6], 0u);
 }
 
 // HM_REUSE=2 draws everything, compares, and finds no difference; off, nothing is counted
