@@ -73,6 +73,7 @@ void hoistDceStats(uint64_t out[6]);
 // [2] passes not drawn because a later pass covers them unread, [3] their pixels (both), [4] check mode: compared, [5]
 // differing, [6] passes refused a key, [7] epochs (everything known forgotten: an error, a reset)
 int reuseMode();
+bool reuseTurns();   // HM_REUSE_AB
 void reuseStats(uint64_t out[8]);
 void reuseForget();
 std::unique_lock<std::mutex> reuseLock();

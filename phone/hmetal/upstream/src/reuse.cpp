@@ -13,6 +13,7 @@
 // one command buffer. An error or a GPU reset forgets everything.
 // SPDX-License-Identifier: MIT
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -154,7 +155,18 @@ int reuseMode() {
         v = v < 0 || v > 2 ? 0 : v;
         gMode.store(v, std::memory_order_relaxed);
     }
-    return v;
+    // HM_REUSE_AB=N (to measure): HM_REUSE as given and 0 in turn, N seconds each, without a new process
+    static const int turn = [] { const char* e = getenv("HM_REUSE_AB"); return e != nullptr ? std::max(atoi(e), 0) : 0; }();
+    if (turn == 0 || v == 0) return v;
+    static std::atomic<int64_t> last{-1};
+    const int64_t now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / turn;
+    int64_t was = last.load(std::memory_order_relaxed);
+    if (was != now && last.compare_exchange_strong(was, now)) render::notify(std::string("reuse: AB ") + ((now & 1) != 0 ? "on" : "off"));
+    return (now & 1) != 0 ? v : 0;
+}
+bool reuseTurns() {
+    static const bool on = getenv("HM_REUSE_AB") != nullptr;
+    return on;
 }
 void reloadReuseEnvForTesting() {
     gMode = INT_MIN;
@@ -490,6 +502,7 @@ void CommandBuffer::reuseDrop(ReusePass& p) {
 }
 
 void CommandBuffer::reuseResolve() {
+    if (!reuseOn_ && reuseTurns()) reuseForget();   // (what it wrote was not followed)
     if (!reuseOn_ || reuseEvents_.empty()) return;
     if (reuseBroken_) {
         reuseForget();

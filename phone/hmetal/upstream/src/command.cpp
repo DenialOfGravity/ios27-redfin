@@ -1497,7 +1497,7 @@ void CommandQueue::submit(std::shared_ptr<CommandBuffer> cb) {
     }
     // (GPU-33) HM_REUSE: decided now, in the order the GPU gets the buffers (held until this one is sent)
     std::unique_lock<std::mutex> reuse;
-    if (reuseMode() != 0) {
+    if (reuseMode() != 0 || reuseTurns()) {
         reuse = reuseLock();
         for (auto& s : chainedSlices) s.buf->reuseResolve();
         cb->reuseResolve();
