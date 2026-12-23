@@ -2142,6 +2142,13 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 		ANSWER(4); put32(out, 2); return kIOReturnSuccess;
 	case 16:        /* GetProvisioningState: kAppleBiometricSensorProvisioned */
 		ANSWER(4); put32(out, 0x20); return kIOReturnSuccess;
+	case 53:        /* GetSensorInfo (12 bytes) */
+		/*
+		 * SYS-05: iOS 27.3 libBKDM1 initSensor runs cacheSensorInfo after ResetSensor and gives up when this fails:
+		 * reportMesaHardwarePass:NO -> "Unable to activate Touch ID on this iPhone". +4 u32 = size of the struct (12,
+		 * checked), +8 u32 = sensor type (8 = X3, which makes loadANENet load a network for Apple's sensor).
+		 */
+		ANSWER(12); put32(out, 1); put32(out + 4, 12); put32(out + 8, 1); return kIOReturnSuccess;
 	case 29:        /* GetSensorCalibrationStatus */
 	case 42:        /* GetLoggingType */
 		ANSWER(1); return kIOReturnSuccess;
@@ -2178,6 +2185,12 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 		ANSWER(23);
 		put32(out, 5);
 		put32(out + 4, 1);
+		/*
+		 * SYS-05: iOS 27.3 libBKDM1 loadCalibrationData (last step of initSensor) reads +0x16: nonzero = calibration
+		 * already loaded. Else it looks for Apple factory (FDR) data, which this phone has not; the FPC TA calibrates
+		 * the sensor itself.
+		 */
+		out[0x16] = 1;
 		if ((gCat & CAT_ON) && (gCat & CAT_INFO)) {
 			/*
 			 * 1218: BiometricSupport saveCatacombIfDirtyWithInterval:andDelay: reads +0x14 (u8: SEP has unsaved
