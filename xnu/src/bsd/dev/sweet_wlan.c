@@ -5330,6 +5330,7 @@ sweet_wlan_thread(void *arg __unused, wait_result_t wr __unused)
  * PWR-22: IOPMrootDomain, power management thread, right before the CPUs go down and right after they are back. The
  * driver's thread still runs, so it takes the completion event of the scan stopped here.
  */
+bool sweet_wlan_on(void);
 void sweet_wlan_syssleep(bool enter);
 void
 sweet_wlan_syssleep(bool enter)
