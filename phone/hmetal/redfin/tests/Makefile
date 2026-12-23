@@ -22,7 +22,7 @@ all: test e2e
 
 $(OUT)/core.a: $(CORE) $(wildcard $(UP)/include/hakios-metal/*.hpp)
 	@mkdir -p $(OUT)/core
-	cd $(OUT)/core && for f in $(CORE); do $(CXX) $(CXXFLAGS) -c $$f || exit 1; done
+	cd $(OUT)/core && printf '%s\n' $(CORE) | xargs -P $(or $(HM_JOBS),4) -I{} $(CXX) $(CXXFLAGS) -c {}
 	rm -f $@ && ar rcs $@ $(OUT)/core/*.o
 
 $(OUT)/transport_test: transport_test.cpp $(OURS) $(UP)/tests/main.cpp $(OUT)/core.a $(DEPS)

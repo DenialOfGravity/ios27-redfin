@@ -31,27 +31,37 @@ sign_adhoc() {
 UP=upstream
 OUT=out
 mkdir -p "$OUT/obj"
+# compiles run HM_JOBS at a time (default 6, two groups side by side); make holds each target's output back so the test logs stay whole
+export HM_JOBS=${HM_JOBS:-6}
+MJ="-j$HM_JOBS"
+make --version 2>/dev/null | grep -q '^GNU Make [4-9]' && MJ="$MJ -Otarget"
 
 # 1. host tests (g++/clang++ of the build host): the core as a620, the transport, the core through the transport
 if [ "${HMETAL_HOST_TESTS:-1}" != 0 ]; then
 	HOSTCXX=${HOSTCXX:-$(command -v g++ || command -v clang++)}
+	command -v ccache >/dev/null 2>&1 && HOSTCXX="ccache $HOSTCXX"	# (tests are always run; only unchanged files are not compiled again)
+	HOSTCXX="bash $PWD/pcxx.sh $HOSTCXX"
 	if [ -n "${MESA:-}" ]; then
 		: "${MESA_SRC:?MESA=1 wants MESA_SRC/MESA_BUILD (mesa/build-mesa.sh)}" "${MESA_BUILD:?}"
 		export MESA MESA_SRC MESA_BUILD
 		# the fixture tools and the kernels' bitcode first, then the fixtures made newer than them: `make test MESA=1`
 		# would otherwise rewrite every fixture with this host's Mesa and llvm-as and compare the compiler with itself
 		bcs=$(for f in "$UP"/tools/kernels/*.ll; do echo "out/host/kernels/$(basename "$f" .ll).bc"; done)
-		make -s -C "$UP" CXX="$HOSTCXX" out/host/ir3-kernel out/host/ir3_compiler $bcs > "$OUT/hmetal-host-tests.txt" 2>&1 ||
+		make -s $MJ -C "$UP" CXX="$HOSTCXX" out/host/ir3-kernel out/host/ir3_compiler $bcs > "$OUT/hmetal-host-tests.txt" 2>&1 ||
 			{ cat "$OUT/hmetal-host-tests.txt"; exit 1; }
 		touch "$UP"/tests/fixtures/*.hpp; [ ! -d "$UP/tests/fixtures/a620" ] || touch "$UP"/tests/fixtures/a620/*.hpp
 	fi
-	make -s -C "$UP" test CXX="$HOSTCXX" CHIP=a620 >> "$OUT/hmetal-host-tests.txt" 2>&1 || { cat "$OUT/hmetal-host-tests.txt"; exit 1; }
-	make -s -C redfin/tests all CXX="$HOSTCXX" CHIP=a620 >> "$OUT/hmetal-host-tests.txt" 2>&1 || { cat "$OUT/hmetal-host-tests.txt"; exit 1; }
+	# (the core's suite and the transport's share no output: side by side, their logs joined in the old order)
+	make -s $MJ -C redfin/tests all CXX="$HOSTCXX" CHIP=a620 > "$OUT/hmetal-e2e.txt" 2>&1 & e2e=$!
+	core=0; make -s $MJ -C "$UP" test CXX="$HOSTCXX" CHIP=a620 >> "$OUT/hmetal-host-tests.txt" 2>&1 || core=1
+	wait $e2e || core=1
+	cat "$OUT/hmetal-e2e.txt" >> "$OUT/hmetal-host-tests.txt"; rm -f "$OUT/hmetal-e2e.txt"
+	[ $core = 0 ] || { cat "$OUT/hmetal-host-tests.txt"; exit 1; }
 	grep -E "^==|^chip:|tests, " "$OUT/hmetal-host-tests.txt"
 	# (redfin hm-cache) the stage cache's host tool, with the phone's key (HAKIOS_METAL_MESA_ID as below): out/bench/seed/
 	if [ -n "${MESA:-}" ]; then
 		HMID=$(cat "$MESA_SRC/VERSION" 2>/dev/null || echo "${MESA_VERSION:-unknown}")+$(cd mesa && cat *.patch air/*.c air/*.h air/meson.build 2>/dev/null | sha256sum | cut -c1-12)
-		make -s -C "$UP" MESA=1 CXX="$HOSTCXX" out/host-mesa/hm-seed CXXFLAGS="-O2 -g -DHAKIOS_METAL_MESA_ID=\\\"$HMID\\\"" ||
+		make -s $MJ -C "$UP" MESA=1 CXX="$HOSTCXX" out/host-mesa/hm-seed CXXFLAGS="-O2 -g -DHAKIOS_METAL_MESA_ID=\\\"$HMID\\\"" ||
 			{ echo "hm-seed: build failed"; exit 1; }
 		mkdir -p "$OUT/bench/seed"
 		cp "$UP/out/host-mesa/hm-seed" bench/mkseed.sh "$OUT/bench/seed/"
@@ -95,8 +105,14 @@ if [ -n "${MESA:-}" ]; then
 fi
 CORE="pm4 gpu command compute texture texture_codecs render_encode render link compiler_cache compiler metallib framecap c_api_resources c_api fake_gpu"
 rm -f "$OUT"/obj/*.o
-for f in $CORE; do "$CC" $CXXFLAGS -c "$UP/src/$f.cpp" -o "$OUT/obj/$f.o"; done
-"$CC" $CXXFLAGS -c redfin/native_adreno_transport.cpp -o "$OUT/obj/native_adreno_transport.o"
+n=0 pids=
+for f in $CORE redfin/native_adreno_transport; do
+	case $f in redfin/*) src=$f.cpp;; *) src=$UP/src/$f.cpp;; esac
+	"$CC" $CXXFLAGS -c "$src" -o "$OUT/obj/$(basename "$f").o" &
+	pids="$pids $!" n=$((n + 1))
+	[ $((n % HM_JOBS)) != 0 ] || { for p in $pids; do wait "$p" || exit 1; done; pids=; }
+done
+for p in $pids; do wait "$p" || exit 1; done
 rm -f "$OUT/libhakios-metal.a"
 # (Apple's ld wants the Darwin archive format: upstream's Makefile found GNU ar's symbol table unreadable)
 AR=${AR:-$(command -v llvm-ar || echo ar)}
