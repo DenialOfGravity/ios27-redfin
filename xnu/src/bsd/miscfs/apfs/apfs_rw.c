@@ -419,8 +419,8 @@ rw_changed(struct apfs_rwmount *rm, int error, const char *what)
 
 static int rw_commit(struct apfs_rwmount *rm, bool push);
 static int rw_push_cb(vnode_t vp, void *arg);
-static int rw_push_mode;
-static int rw_fsync_mode;
+static int rw_push_mode = 1;
+static int rw_fsync_mode = 1;
 static uint64_t rw_fsync_plain, rw_fsync_barrier, rw_fsync_full;
 static uint32_t rw_commit_age_ms = APFS_RW_COMMIT_AGE_MS;     /* kern.apfs_commit_age_ms */
 static uint64_t rw_push_walks, rw_push_pushed, rw_push_clean, rw_push_missed, rw_push_us;
@@ -559,9 +559,9 @@ rw_commit(struct apfs_rwmount *rm, bool push)
 /* Every file's dirty pages to the device: what the extents committed next say is there, is (no lock held) */
 /*
  * CPU-01: kern.apfs_push_mode. The walk looks at every resident page of every file with a vnode, once a second while
- * anything is written: 7-21 % of an A55. 0 = all files, as before (default); 1 = not the ones known clean; 2 = all
- * files, and a page-out from one that mode 1 would have skipped is counted as missed (kern.apfs_push_stats) and logged:
- * the proof mode 1 needs before anybody turns it on.
+ * anything is written: 7-21 % of an A55. 0 = all files; 1 = not the ones known clean (default); 2 = all files,
+ * and a page-out from one that mode 1 would have skipped is counted as missed (kern.apfs_push_stats) and logged: mode
+ * 1's proof (0 of 57,208 when it became the default).
  */
 
 static void
@@ -1956,9 +1956,9 @@ apfs_rw_fsync(struct vnop_fsync_args *ap)
 		rm->rm_fsyncs++;
 		os_atomic_inc(&rw_fsync_plain, relaxed);
 		/*
-		 * CPU-01: kern.apfs_fsync_mode 1 is what Apple's APFS does: fsync(2) writes the file's data and closes no
-		 * transaction (F_BARRIERFSYNC and F_FULLFSYNC do); its metadata goes with the next commit, here at most
-		 * kern.apfs_commit_age_ms later.
+		 * CPU-01: kern.apfs_fsync_mode 1 (default) is what Apple's APFS does: fsync(2) writes the file's data and
+		 * closes no transaction (F_BARRIERFSYNC and F_FULLFSYNC do); its metadata goes with the next commit, here at
+		 * most kern.apfs_commit_age_ms later.
 		 */
 		if (os_atomic_load(&rw_fsync_mode, relaxed) == 1 && !rm->rm_broken) {
 			return 0;
@@ -2956,7 +2956,7 @@ apfs_push_mode_sysctl SYSCTL_HANDLER_ARGS
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, apfs_push_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, apfs_push_mode_sysctl, "I",
-    "CPU-01: a commit's page push: 0 every file, 1 skip files known clean, 2 every file and count what 1 would miss");
+    "CPU-01: a commit's page push: 0 every file, 1 skip files known clean (default), 2 every file and count what 1 would miss");
 
 static int
 apfs_fsync_mode_sysctl SYSCTL_HANDLER_ARGS
@@ -2975,7 +2975,7 @@ apfs_fsync_mode_sysctl SYSCTL_HANDLER_ARGS
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, apfs_fsync_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, apfs_fsync_mode_sysctl, "I",
-    "CPU-01: 0 fsync(2) commits the transaction (default), 1 it writes the file's data only, as Apple's APFS");
+    "CPU-01: 0 fsync(2) commits the transaction, 1 it writes the file's data only, as Apple's APFS (default)");
 
 static int
 apfs_fsync_stats_sysctl SYSCTL_HANDLER_ARGS
