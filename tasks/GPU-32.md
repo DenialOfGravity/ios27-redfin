@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | done |
-| Owner | unassigned |
+| State | doing |
+| Owner | claude |
 | Branch | `task/GPU-32` (worktree `~/wt27/GPU-32`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -48,6 +48,31 @@ build itself, the file system, CPU stalls, and the GPU's power-up path. All numb
 - CPU: the big cores run at IPC 0.61-0.67 while paging (40% front-end, 32% back-end stalls, L3 ~14 misses per 1000
   instructions; kernel code alone ~100 L1i misses). Latency bound: less code and fewer hand-offs help, clocks do not.
 
+## Blur: same pixels, about half the GPU time (2026-12-23)
+
+Bound by the 16 KB TP L1, not by arithmetic (TP busy 98 %, ALU 20 %). ir3 split each wave's samples up (a coordinate
+register reused by the next sample: an `(ss)` wait each) and its post-RA scheduler shuffled their order, so waves took
+turns evicting each other's texels. Fixes, all in HakiosMetal: `mesa/ir3-tex-burst.patch` + `HM_FS_TEX_BURST` (samples
+back to back in the shader's order), waves of 64 and a 12-register footprint for `narrow_blur_*`.
+
+| `blurbench`, cycles/px V / H | Before | After |
+|---|---|---|
+| narrow_blur_11 | 1.19 / 0.94 | 0.57 / 0.53 |
+| narrow_blur_15 | 1.43 / 1.13 | 0.66 / 0.65 |
+| narrow_blur_19 | 1.80 / 1.62 | 0.79 / 0.80 |
+| narrow_blur_27 | 2.41 / 1.90 | 1.17 / 1.04 |
+| variable_blur_downsample | 1.74 | 1.12 |
+
+- Checksums of all 13 passes are identical (narrow_blur_7 is unchanged, 0 to +3 %). 14 of the library's 250 shaders
+  compile differently, all narrow/variable blurs.
+- Live (backboardd framecaps, page swipes): narrow blurs 1.14-1.85 -> 0.61-0.70, variable blur 2.46 -> 1.39 cycles/px;
+  blur in the heaviest frames (2.0 Mpx of it) 5.4 -> 2.7 ms.
+- **No gain in frame pacing shown:** 2-vsync share 22.9 % (old, one valid run) against 16.1, 22.7, 18.4, 17.1 %. The rest of a
+  heavy frame (glass, icons, composites: 9.4-11.5 ms) is over or near the 11.1 ms budget on its own.
+- Ruled out: tap order row by row (variable blur, 20-60 % slower), tiled mip source (-8 %, 0.05 ms), UBWC off (slower).
+- Candidates for the same burst, not measured: `downsample_4/6/8`, `downsample_blur_2/4`, `upsample`,
+  `variable_blur_clamp_downsample`, `asg*`.
+
 ## Plan
 
 | Pri | Step | Why / expected | Risk |
@@ -55,7 +80,7 @@ build itself, the file system, CPU stalls, and the GPU's power-up path. All numb
 | P0 | **Owner:** free disk space. `/var/local/dsc-alt` (SYS-05's second dyld cache) is 6.0 GB; free fell 8.3 GB -> ~0.7 GB on 2026-12-23. Then find why every boot loses 100-250 MB (`/var/db/diagnostics` 2.1 GB, `uuidtext/dsc` holds two caches) | A full volume stops writes; fragmentation stays | owner decision |
 | P1 | Merge this branch after a Wi-Fi check and an owner hands-on run | the table above | lean kernel drops asserts; `validation_disables=0` restores part of the checks |
 | P1 | APFS committer: push only vnodes that may be dirty (flag set by `cluster_write`, writable mmap, aborted pageout) instead of walking every file's pages each commit | the remaining 11-13% of an A55 while writing | data integrity: needs a crash/power-cut test before merging |
-| P1 | Blur chain: microbenchmark the A620's filter rate for RGBA16F, RG11B10F, RGB10A2; only if clearly faster, serve opaque blur intermediates in the cheaper format | up to ~2 of the 4.5 ms; **the half-rate assumption is unproven** (narrow_blur_19 reaches ~5 samples/clk) | banding, alpha, extended range |
+| done | Blur chain made faster with bit-identical pixels (owner 2026-12-23: do not change what is rendered; the cheaper-format idea is dropped): see "Blur" below | 45-55 % fewer GPU cycles per blur pass | new shader-cache key: needs its seed |
 | P1 | Static wallpaper: skip pass 0 (full-size colour conversion) when its inputs equal the last frame's and its result was kept | 1.2 ms a frame | invalidation bugs; memory for the kept target |
 | P2 | tb24: CNTVCT_EL0 reads trap (361 ns each now); find the hot EL0 readers, move HakiosMetal's to mach_absolute_time (63 ns) | small, cheap | low |
 | P2 | L3 and DDR votes: raise L3 with the big cores, drop L3/DDR when idle or display off (`kern.sweet_rpmh_sw=0` pins DDR at the top) | ~2-3% IPC, idle power | medium |
