@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | PWR-23/claude |
 | Branch | `task/PWR-23` (worktree `~/wt27/PWR-23`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-23 22:02 PWR-23/claude [r27-pwr22-2 (9F3B189A)]: Learnings read: power topic (all of PWR-21's entries), userland L43. Done: reverse engineering of powerd's battery health path and of Settings' BatteryUsageUI (ANALYSIS.md in ~/redfin27-work/re/powerd and re/batteryui). Settings gets health only from powerd; powerd creates it only for a pack whose AppleAuthCPRelay relay reports trusted, and iPhone models always require that, so Maximum Capacity cannot come from the kernel without faking authentication (which we do not do). main (6a2a022) merged. Next: powerlogd and PowerUI clients, then an AppleSmartBatteryPack service fed by SweetBattery, build; phone only when PWR-22 hands it over
