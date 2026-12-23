@@ -1178,6 +1178,13 @@ int fetchOrderModeEnv() {
 }
 // (GPU-35) HM_FETCH_LIGHT=1: match Turnip tu6_emit_flushes<A6XX> for sysmem fbRead barriers
 // (PC_CCU_FLUSH_COLOR_TS + CACHE_INVALIDATE + WFI; no leading WFI, no DRAM CP_WAIT_REG_MEM polling)
+// (redfin SYS-05) HM_FETCH_DBG: bits, to bisect a tile's framebuffer fetches: 1 a barrier before every fetching draw as
+// well as the raster order; 2 FLUSH_PER_OVERLAP_AND_OVERWRITE in tiles; 4 a WFI before the barrier's invalidate; 8 the
+// colour CCU flushed by the barrier; 16 every draw of a tiled pass in raster order; 32 a barrier before every draw
+static uint32_t fetchDbg() {
+    static const uint32_t v = [] { const char* e = getenv("HM_FETCH_DBG"); return e != nullptr ? uint32_t(strtoul(e, nullptr, 0)) : 0u; }();
+    return v;
+}
 int fetchLightModeEnv() {
     int v = gEnvFetchLight.load(std::memory_order_relaxed);
     if (v == -999) {
@@ -2228,11 +2235,14 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     bool ubwcTarget = pass.color0 != nullptr && pass.color0->compressed();
     for (const ColorAttachment& a : pass.more) ubwcTarget = ubwcTarget || (a.texture != nullptr && a.texture->compressed());
     const bool sysOrdered = fs.fbRead && o.fbReadOrdered && gmem == nullptr && fetchOrderModeEnv() > 0 && !ubwcTarget;
-    const bool ordered = (fs.fbRead && o.fbReadOrdered && gmem != nullptr) || sysOrdered;
-    const bool barrier = fs.fbRead && o.fbReadBarrier && !skipFbBarrier && (!ordered || !afterFetch);
+    const bool ordered = ((fs.fbRead || (fetchDbg() & 16)) && o.fbReadOrdered && gmem != nullptr) || sysOrdered;
+    const bool barrier = (fs.fbRead && o.fbReadBarrier && !skipFbBarrier && (!ordered || !afterFetch || (gmem != nullptr && (fetchDbg() & 1)))) ||
+                         (gmem != nullptr && (fetchDbg() & 32));
     if (fs.fbRead && gmem == nullptr) (barrier ? gFetchBarriers : gFetchOrdered).fetch_add(1, std::memory_order_relaxed);
     if (barrier && gmem != nullptr) {
         // (upstream 974c82ec1) CACHE_INVALIDATE pipelines behind prior draws (tu6_emit_flushes): no leading WFI needed
+        if (fetchDbg() & 4) stream.waitForIdle();
+        if (fetchDbg() & 8) eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, table + kTableFbReadFlushAt, kFbReadFlushValue, false);
         event(stream, CACHE_INVALIDATE);
         stream.waitForIdle();
     }
@@ -2862,7 +2872,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             bias ? fui(draw.depthBias.slope) : 0u, bias ? fui(draw.depthBias.constant) : 0u, bias ? fui(draw.depthBias.clamp) : 0u,
             ordered && gmem == nullptr   // (ws-hm-sbar) HM_FETCH_ORDER in sysmem
                 ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE)
-            : ordered ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP)
+            : ordered ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE((fetchDbg() & 2) ? FLUSH_PER_OVERLAP_AND_OVERWRITE : FLUSH_PER_OVERLAP)
             : sysmemFetchFlush(fs.fbRead != 0 && gmem == nullptr, pass, draw.primitive)
                 ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE)
                 : grasScCntlSysmem(),
