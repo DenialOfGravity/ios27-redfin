@@ -231,11 +231,31 @@ void a6_init_state(struct a6_gpu *g, uint64_t pool_pa)
 
 /* ---- stage 1: clocks and CX power ---- */
 
+/*
+ * GPU-32: kern.sweet_gpu_wake_fast (default 1). ~236 of the ~300 ms a slumber wake took were timeouts of two waits that
+ * cannot succeed: branches whose clock only runs once the CX GDSC is up (10 ms each, before it is), and the RSC's
+ * wake acknowledge (200 ms), which only answers after a sleep sequence that a6_slumber does not run. 0: as before.
+ */
+int a6_wake_fast = 1;
+
+/* A branch that cannot leave halt before the CX GDSC is on: set, not waited for. */
+static void branch_on_later(const char *name, uint64_t reg);
+
 static void branch_on(const char *name, uint64_t reg)
 {
 	wr32(reg, rd32(reg) | 1);
 	int rc = wait_bit(reg, 1u << 31, 0, 10);
 	a6_log("%s = %x%s\n", name, rd32(reg), rc ? " (still halted)" : "");
+}
+
+static void branch_on_later(const char *name, uint64_t reg)
+{
+	if (!a6_wake_fast) {
+		branch_on(name, reg);
+		return;
+	}
+	wr32(reg, rd32(reg) | 1);
+	(void)rd32(reg);
 }
 
 static int power_cx(void)
@@ -246,10 +266,10 @@ static int power_cx(void)
 	       rd32(GPUCC + GPUCC_GMU_RCG + 4), rd32(GPUCC + GPUCC_AHB), rd32(GPUCC + GPUCC_CXO),
 	       rd32(GPUCC + GPUCC_CX_GMU));
 	branch_on("gcc ddrss_gpu_axi", GCC + 0x71154);	/* gcc-sm8150, gcc-lito */
-	branch_on("gcc gpu_memnoc_gfx", GCC + 0x7100c);
-	branch_on("gcc gpu_snoc_dvm_gfx", GCC + 0x71018);
+	branch_on_later("gcc gpu_memnoc_gfx", GCC + 0x7100c);
+	branch_on_later("gcc gpu_snoc_dvm_gfx", GCC + 0x71018);
 	/* 0904: lito's kgsl-smmu and GMU nodes also vote gpu_cc_hlos1_vote_gpu_smmu_clk (gpucc-lito 0x5000) */
-	branch_on("gpucc hlos1_vote_gpu_smmu", GPUCC + 0x5000);
+	branch_on_later("gpucc hlos1_vote_gpu_smmu", GPUCC + 0x5000);
 
 	uint64_t gdsc = GPUCC + GPUCC_CX_GDSCR;
 	wr32(gdsc, rd32(gdsc) & ~1u);
@@ -600,7 +620,7 @@ static int gmu_boot_core(struct a6_gpu *g)
 	wr32(GMU_REG(0x1f8f0), 1);
 	wr32(GMU_REG(GMU_GENERAL_7), 1);
 	wr32(GMU_REG(GMU_RSCC_REQ), 1u << 1);
-	(void)wait_bit(GMU_REG(GMU_RSCC_ACK), 1u << 1, 1, 200);	/* never acks; harmless */
+	(void)wait_bit(GMU_REG(GMU_RSCC_ACK), 1u << 1, 1, a6_wake_fast ? 1 : 200);	/* never acks: see a6_wake_fast */
 	(void)wait_bit(RSCC_REG(0x0101), 0xffffffff, 0, 10);
 	wr32(GMU_REG(GMU_RSCC_REQ), 0);
 

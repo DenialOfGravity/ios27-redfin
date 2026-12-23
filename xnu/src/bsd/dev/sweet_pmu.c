@@ -119,6 +119,9 @@ pmu_fold(struct pmu_cpu *p, int pid)
 	p->last_cyc = cyc;
 	for (unsigned i = 0; i < PMU_NEV; i++) {
 		d[i + 1] = (uint32_t)(ev[i] - p->last_ev[i]);
+		if (d[i + 1] >> 31) {
+			d[i + 1] = 0;   /* no quantum is that long: the counter began again (power collapse) */
+		}
 		p->last_ev[i] = ev[i];
 	}
 	struct pmu_slot *s = NULL;
