@@ -607,17 +607,18 @@ rw_committer(void *arg, __unused wait_result_t wr)
 		struct timespec ts = { APFS_RW_IDLE_SECS, 0 };
 
 		if (rm->rm_dirty && !rm->rm_broken) {
+			const uint64_t limit_ns = os_atomic_load(&rw_commit_age_ms, relaxed) * NSEC_PER_MSEC;
 			uint64_t age_ns, left_ns;
 
 			absolutetime_to_nanoseconds(mach_absolute_time() - rm->rm_dirty_at, &age_ns);
-			if (rm->rm_commit_now || age_ns >= rw_commit_age_ms * NSEC_PER_MSEC) {
+			if (rm->rm_commit_now || age_ns >= limit_ns) {
 				rm->rm_commit_now = false;
 				lck_mtx_unlock(&rm->rm_wake);
 				(void)rw_commit(rm, true);
 				lck_mtx_lock(&rm->rm_wake);
 				continue;
 			}
-			left_ns = rw_commit_age_ms * NSEC_PER_MSEC - age_ns;
+			left_ns = limit_ns - age_ns;
 			ts.tv_sec = (long)(left_ns / NSEC_PER_SEC);
 			ts.tv_nsec = (long)(left_ns % NSEC_PER_SEC);     /* (never 0 and 0: that would be no time limit) */
 		}
