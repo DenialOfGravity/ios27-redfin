@@ -47,6 +47,7 @@
 extern "C" int sweet_console_muted;     /* osfmk/console/serial_console.c */
 extern "C" {
 volatile int sweet_display_off;
+void sweet_wake_stage(int stage);       /* PWR-20: osfmk/arm64/sweet_power.c */
 uint32_t sweet_pm_idle_flags = 0xff;
 void sweet_cpufreq_display_changed(void);
 void sweet_pm_notify_display_changed(bool off);
@@ -1271,6 +1272,7 @@ AppleCLCD::sleepBlankSend(bool off)
 		}
 		const uint8_t dispon[4] = { 0x29, 0x00, 0x05, 0x80 };
 		ok = dsiSend(dispon, sizeof(dispon));
+		sweet_wake_stage(3);            /* PWR-20 */
 		fBlHave = 0;
 		IOLockLock(fBlLock);
 		fSlpBlanked = false;
@@ -12808,6 +12810,7 @@ IOMobileFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMetho
 			}
 			IOLockUnlock(fFB->fLock);
 			if (!off) {
+				sweet_wake_stage(2);    /* PWR-20 */
 				/* DSP-17: arm wake-frame gate before vsync resumes (and start DCS 0x11 early if in Sleep In) */
 				fFB->sleepBlank(false, true);
 			}

@@ -74,6 +74,8 @@
 #define SWEET_WAKE_WLAN          5u
 #define SWEET_WAKE_OTHER         6u
 
+#define SWEET_PMIC_INTID         513u    /* PWR-20: SPMI PMIC interrupt (PDC pin 1), sweet_keys.c */
+
 #define SWEET_PSCI_CPU_OFF       0x84000002ULL
 #define SWEET_PSCI_AFFINITY_INFO 0xC4000004ULL
 
@@ -92,7 +94,12 @@ extern bool sweet_spi_attach(uint32_t intid, bool edge, void (*fn)(void *arg), v
 extern void sweet_rpmh_sw_pre_collapse(void);
 extern int sweet_rpmh_sw_syssleep_flush(void);
 extern bool sweet_keys_power_pressed_nosleep(void);
-extern void sweet_keys_mark_wake_pending(void);
+extern void sweet_keys_mark_wake_pending(bool tap);
+extern bool sweet_keys_syssleep_arm(void);              /* PWR-20 */
+extern unsigned sweet_keys_syssleep_check(void);
+extern bool sweet_keys_syssleep_late_press(void);
+extern uint64_t sweet_keys_test_due(void);
+extern void sweet_spi_mask(uint32_t intid, bool masked);
 extern bool sweet_ipcc_pending_nosleep(void);
 extern void sweet_ipcc_syssleep_enter(void);
 extern void sweet_ipcc_syssleep_exit(void);
@@ -141,6 +148,44 @@ static uint32_t syssleep_last_nonwake;     /* PWR-11: INTID of the last pending 
 static uint64_t syssleep_wdt_off;          /* PWR-13: sleep-loop pets that found the watchdog disabled */
 static int syssleep_last_psci_err;
 static uint64_t syssleep_cpu_off_err, syssleep_cpu_on_err, syssleep_aff_to, syssleep_rpmh_flushes;
+
+/*
+ * PWR-20: the last sleeps, for kern.sweet_syssleep_log. All times are ml_get_hwclock() (keeps counting in sleep).
+ * timer_us: how long the loop's own timer still had to run when CPU0 came back: > 0 = the interrupt itself ended
+ * the sleep, <= 0 = it was found when the timer (key poll / watchdog pet) fired.
+ */
+#define SWEET_SLOG_N    16u
+enum { SWEET_STAGE_ROOT, SWEET_STAGE_KEY, SWEET_STAGE_DISP, SWEET_STAGE_PANEL, SWEET_STAGE_COUNT };
+static struct sweet_slog {
+	uint64_t start, wake, due;
+	int64_t  timer_us;
+	uint32_t slept_ms, reason, intid;
+	uint64_t stage[SWEET_STAGE_COUNT];
+} sweet_slog[SWEET_SLOG_N];
+static volatile uint32_t sweet_slog_next;       /* sleeps logged; the newest is [next - 1] */
+
+/* First time each stage is reached after the newest wake: root domain, key event, display power on, panel lit. */
+void sweet_wake_stage(int stage);
+void
+sweet_wake_stage(int stage)
+{
+	uint32_t n = sweet_slog_next;
+	if (n == 0 || stage < 0 || stage >= SWEET_STAGE_COUNT) {
+		return;
+	}
+	struct sweet_slog *e = &sweet_slog[(n - 1) % SWEET_SLOG_N];
+	if (e->stage[stage] == 0) {
+		e->stage[stage] = ml_get_hwclock();
+	}
+}
+
+static int64_t
+sweet_hw_us(uint64_t from, uint64_t to)
+{
+	uint64_t ns = 0;
+	absolutetime_to_nanoseconds(to >= from ? to - from : from - to, &ns);
+	return to >= from ? (int64_t)(ns / NSEC_PER_USEC) : -(int64_t)(ns / NSEC_PER_USEC);
+}
 
 static int64_t
 sweet_psci(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3)
@@ -659,6 +704,33 @@ sweet_wake_name(uint32_t w)
 	}
 }
 
+void sweet_syssleep_log(char *buf, size_t len);
+void
+sweet_syssleep_log(char *buf, size_t len)
+{
+	uint32_t n = sweet_slog_next;
+	uint64_t now = ml_get_hwclock();
+	size_t at = 0;
+	buf[0] = 0;
+	for (uint32_t i = n > SWEET_SLOG_N ? n - SWEET_SLOG_N : 0; i < n && at + 1 < len; i++) {
+		const struct sweet_slog *e = &sweet_slog[i % SWEET_SLOG_N];
+		int64_t us[SWEET_STAGE_COUNT];
+		for (int k = 0; k < SWEET_STAGE_COUNT; k++) {
+			us[k] = e->stage[k] ? sweet_hw_us(e->wake, e->stage[k]) : -1;
+		}
+		at += (size_t)scnprintf(buf + at, len - at,
+		    "#%u %llds ago slept %u ms %s/%u timer_left %lld us | after wake us: root %lld key %lld disp %lld panel %lld",
+		    i + 1, sweet_hw_us(e->wake, now) / 1000000, e->slept_ms, sweet_wake_name(e->reason), e->intid,
+		    e->timer_us, us[0], us[1], us[2], us[3]);
+		if (e->due && at + 1 < len) {
+			at += (size_t)scnprintf(buf + at, len - at, " | alarm->wake %lld us", sweet_hw_us(e->due, e->wake));
+		}
+		if (at + 1 < len) {
+			at += (size_t)scnprintf(buf + at, len - at, "\n");
+		}
+	}
+}
+
 void sweet_syssleep_stats(char *buf, size_t len);
 void
 sweet_syssleep_stats(char *buf, size_t len)
@@ -736,6 +808,25 @@ sweet_syssleep_classify_intid(uint32_t intid, uint32_t wake_mask)
 	return SWEET_WAKE_NONE;
 }
 
+/* PWR-20: did the PMIC latch a power press or a cable? hppir: the pending interrupt, or anything else. */
+static uint32_t
+sweet_syssleep_pmic_wake(uint32_t hppir, uint32_t wake_mask)
+{
+	unsigned got = sweet_keys_syssleep_check();
+	if ((got & 1u) && (wake_mask & SWEET_SYSSLEEP_WAKE_PWRKEY)) {
+		sweet_keys_mark_wake_pending(true);
+		return SWEET_WAKE_PWRKEY;
+	}
+	if ((got & 2u) && (wake_mask & SWEET_SYSSLEEP_WAKE_USB)) {
+		sweet_keys_mark_wake_pending(false);
+		return SWEET_WAKE_USB;
+	}
+	if (hppir == SWEET_PMIC_INTID) {
+		sweet_spi_mask(SWEET_PMIC_INTID, true); /* not a wake source: quiet until keys_thread sorts it out */
+	}
+	return SWEET_WAKE_NONE;
+}
+
 /* Called on boot CPU 0 from SweetCPU::quiesceCPU() with DAIF masked and CPUs 1..7 offline. */
 void __attribute__((noreturn)) sweet_boot_cpu_sleep(void);
 void __attribute__((noreturn))
@@ -779,6 +870,7 @@ sweet_boot_cpu_sleep(void)
 	bool wdt_armed = sweet_wdt_pet_nosleep();
 	uint64_t wdt_pet_interval = 0;
 	nanoseconds_to_absolutetime(4ULL * NSEC_PER_SEC, &wdt_pet_interval);
+	int64_t timer_left_us = 0;
 
 	/* Stop per-CPU idle broadcast timer and clear stale idle deadlines. */
 	if (sweet_bc) {
@@ -795,7 +887,6 @@ sweet_boot_cpu_sleep(void)
 
 	int mode = sweet_syssleep_mode_get();
 	uint32_t wake_mask = sweet_syssleep_wake_mask;
-	int poll_ms = sweet_syssleep_poll_ms;
 
 	/* Resolve relative alarm once from this sleep entry. */
 	uint64_t alarm_hw = sweet_syssleep_alarm_hw;
@@ -811,6 +902,7 @@ sweet_boot_cpu_sleep(void)
 	}
 
 	uint64_t poll_ticks = 0;
+	int poll_ms = sweet_syssleep_poll_ms;
 	if (poll_ms > 0) {
 		nanoseconds_to_absolutetime((uint64_t)poll_ms * NSEC_PER_MSEC, &poll_ticks);
 	}
@@ -826,9 +918,12 @@ sweet_boot_cpu_sleep(void)
 		wake_reason = SWEET_WAKE_MODEM;
 		wake_intid = 261;
 	} else if ((wake_mask & SWEET_SYSSLEEP_WAKE_PWRKEY) && sweet_keys_power_pressed_nosleep()) {
-		sweet_keys_mark_wake_pending();
+		sweet_keys_mark_wake_pending(true);
+		wake_reason = SWEET_WAKE_PWRKEY;
+	} else if ((wake_mask & SWEET_SYSSLEEP_WAKE_PWRKEY) && sweet_keys_syssleep_late_press()) {
 		wake_reason = SWEET_WAKE_PWRKEY;
 	}
+	(void)sweet_keys_syssleep_arm();
 
 	sweet_gic_syssleep_enter(wake_mask);
 
@@ -863,7 +958,13 @@ sweet_boot_cpu_sleep(void)
 
 		/* Peek if a wake SPI is already pending (without acking it!). */
 		uint32_t pre_hppir = (uint32_t)(__builtin_arm_rsr64("ICC_HPPIR1_EL1") & 0xFFFFFFULL);
-		uint32_t pre_cls = sweet_syssleep_classify_intid(pre_hppir, wake_mask);
+		uint32_t pre_cls = sweet_syssleep_pmic_wake(pre_hppir, wake_mask);
+		if (pre_cls != SWEET_WAKE_NONE) {
+			wake_reason = pre_cls;
+			wake_intid = SWEET_PMIC_INTID;
+			break;
+		}
+		pre_cls = sweet_syssleep_classify_intid(pre_hppir, wake_mask);
 		if (pre_cls != SWEET_WAKE_NONE) {
 			wake_reason = pre_cls;
 			wake_intid = pre_hppir;
@@ -903,7 +1004,8 @@ sweet_boot_cpu_sleep(void)
 			uint32_t pstate = (mode >= 3) ? SWEET_IDLE_AOSS_SLEEP : SWEET_IDLE_CLUSTER_PC;
 			if (delta_ticks > 0) {
 				psci_dl_hw = now_hw + delta_ticks;
-				uint64_t bc_dl = sweet_bc_read_cnt() + delta_ticks;
+				/* PWR-20: the frame counts 19.2 MHz; delta_ticks are 24 MHz with tb24 (the poll ran 5/4 long) */
+				uint64_t bc_dl = sweet_bc_read_cnt() + sweet_bc_abs_to_hw(delta_ticks);
 				sweet_bc_wr(SWEET_BC_CTL, 0);
 				sweet_bc_wr(SWEET_BC_CVAL_LO, (uint32_t)bc_dl);
 				sweet_bc_wr(SWEET_BC_CVAL_HI, (uint32_t)(bc_dl >> 32));
@@ -951,7 +1053,9 @@ sweet_boot_cpu_sleep(void)
 
 		if (!used_psci_pd) {
 			if (delta_ticks > 0) {
-				__builtin_arm_wsr64("CNTV_CVAL_EL0", ml_get_hwclock() + delta_ticks);
+				/* PWR-20: CVAL compares with the raw counter; ml_get_hwclock() is 5/4 of it with tb24 (never fired) */
+				__builtin_arm_wsr64("CNTV_CVAL_EL0",
+				    __builtin_arm_rsr64("CNTVCT_EL0") + sweet_bc_abs_to_hw(delta_ticks));
 				__builtin_arm_wsr64("CNTV_CTL_EL0", 1);
 				__builtin_arm_isb(ISB_SY);
 			} else {
@@ -967,15 +1071,24 @@ sweet_boot_cpu_sleep(void)
 			psci_empty_streak = 0;
 		}
 
+		if (delta_ticks > 0) {
+			timer_left_us = sweet_hw_us(ml_get_hwclock(), now_hw + delta_ticks);
+		}
 		uint32_t hppir = (uint32_t)(__builtin_arm_rsr64("ICC_HPPIR1_EL1") & 0xFFFFFFULL);
-		uint32_t cls = sweet_syssleep_classify_intid(hppir, wake_mask);
+		uint32_t cls = sweet_syssleep_pmic_wake(hppir, wake_mask);
+		if (cls != SWEET_WAKE_NONE) {
+			wake_reason = cls;
+			wake_intid = SWEET_PMIC_INTID;
+			break;
+		}
+		cls = sweet_syssleep_classify_intid(hppir, wake_mask);
 		if (cls != SWEET_WAKE_NONE) {
 			wake_reason = cls;
 			wake_intid = hppir;
 			break;
 		}
 		if ((wake_mask & SWEET_SYSSLEEP_WAKE_PWRKEY) && sweet_keys_power_pressed_nosleep()) {
-			sweet_keys_mark_wake_pending();
+			sweet_keys_mark_wake_pending(true);
 			wake_reason = SWEET_WAKE_PWRKEY;
 			break;
 		}
@@ -1014,6 +1127,15 @@ sweet_boot_cpu_sleep(void)
 	syssleep_last_ms = slept_ms;
 	syssleep_last_wake = wake_reason;
 	syssleep_last_intid = wake_intid;
+	struct sweet_slog *e = &sweet_slog[sweet_slog_next % SWEET_SLOG_N];
+	*e = (struct sweet_slog){
+		.start = sleep_start_hw, .wake = sleep_start_hw + slept_hw, .timer_us = timer_left_us,
+		.slept_ms = (uint32_t)slept_ms, .reason = wake_reason, .intid = wake_intid,
+	};
+	if (wake_reason == SWEET_WAKE_PWRKEY && sweet_keys_test_due() > sleep_start_hw) {
+		e->due = sweet_keys_test_due();
+	}
+	sweet_slog_next++;
 	switch (wake_reason) {
 	case SWEET_WAKE_PWRKEY: syssleep_w_pwr++; break;
 	case SWEET_WAKE_ALARM:  syssleep_w_alm++; break;

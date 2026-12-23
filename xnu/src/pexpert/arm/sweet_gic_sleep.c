@@ -23,6 +23,7 @@
 #define GICD_IPRIORITYR(n)      (0x0400 + (n))
 #define GICD_IROUTER(n)         (0x6000 + 8 * (n))
 
+#define SWEET_SYSSLEEP_WAKE_PWRKEY  (1u << 0)
 #define SWEET_SYSSLEEP_WAKE_MODEM   (1u << 2)
 #define SWEET_SYSSLEEP_WAKE_USB     (1u << 3)
 #define SWEET_SYSSLEEP_WAKE_WLAN    (1u << 4)
@@ -40,6 +41,7 @@ static const uint32_t sweet_syssleep_spis[] = {
 	40,  /* broadcast timer (SPI 8) */
 	261, /* IPCC (modem / ADSP) */
 	272, /* USB DWC3 */
+	513, /* PMIC (SPMI arbiter through PDC pin 1): power key, cable plugged in */
 	164, 113, 447, 448, 449, 118, 126, 128, 114, 151, 152, 119, /* WCN3990 CE */
 };
 #define SWEET_SYSSLEEP_SPI_COUNT (sizeof(sweet_syssleep_spis) / sizeof(sweet_syssleep_spis[0]))
@@ -85,6 +87,8 @@ sweet_gic_syssleep_enter(uint32_t wake_mask)
 				arm = true;
 			} else if (id == 261) {
 				arm = (wake_mask & SWEET_SYSSLEEP_WAKE_MODEM) != 0;
+			} else if (id == 513) {
+				arm = (wake_mask & (SWEET_SYSSLEEP_WAKE_PWRKEY | SWEET_SYSSLEEP_WAKE_USB)) != 0;
 			} else if (id == 272) {
 				arm = (wake_mask & SWEET_SYSSLEEP_WAKE_USB) != 0;
 			} else {

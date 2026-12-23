@@ -605,6 +605,48 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_syssleep_stats, CTLTYPE_STRING | CTLFLAG_RD |
     0, 0, sysctl_sweet_syssleep_stats, "A",
     "PWR-09: AP system sleep counters, wake reasons, and PSCI/CPU/RPMh telemetry");
 
+extern void sweet_syssleep_log(char *buf, size_t len);
+static int
+sysctl_sweet_syssleep_log SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	const size_t len = 4096;
+	char *buf = kalloc_data(len, Z_WAITOK | Z_ZERO);
+	if (buf == NULL) {
+		return ENOMEM;
+	}
+	sweet_syssleep_log(buf, len);
+	int err = SYSCTL_OUT(req, buf, strlen(buf) + 1);
+	kfree_data(buf, len);
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_syssleep_log, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_syssleep_log, "A",
+    "PWR-20: the last 16 AP sleeps: length, wake reason, and how long each stage took until the panel was lit");
+
+/* PWR-20: IOPMrootDomain.cpp reads it; a change re-evaluates the sleep policy at once. */
+volatile int sweet_sleep_on_ac;
+extern void sweet_pm_ac_eval(void);
+static int
+sysctl_sweet_sleep_on_ac SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = sweet_sleep_on_ac, changed = 0;
+	int err = sysctl_io_number(req, val, sizeof(val), &val, &changed);
+	if (err || !changed) {
+		return err;
+	}
+	if (val != 0 && val != 1) {
+		return EINVAL;
+	}
+	sweet_sleep_on_ac = val;
+	sweet_pm_ac_eval();
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_sleep_on_ac, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_sleep_on_ac, "I",
+    "PWR-20: 1 = AP system sleep also with a cable supplying power (for tests); 0 (default) = stay awake on it");
+
 extern int sweet_pm_request_sleep(void);
 static int
 sysctl_sweet_syssleep_now SYSCTL_HANDLER_ARGS
