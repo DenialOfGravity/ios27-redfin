@@ -606,6 +606,44 @@ static const uint32_t dsc27_shouldboot_expect[6] = {
 };
 static const uint32_t dsc27_shouldboot_patch[2] = { 0x52800000u, 0xd65f03c0u }; /* mov w0, #0; ret */
 
+/*
+ * SYS-05: the same six functions in the iPhone14,6 cache of 24C69 (boot-arg sweetdsc=1, bsd/dev/sweet_dsc.c), found by
+ * symbol. Same code, other addresses and ADRP pages; which set applies is decided by the mapped cache's UUID.
+ */
+struct dsc27_site {
+	uint64_t va;
+	const uint32_t *expect;
+};
+enum { DSC27_GETRADIO, DSC27_GETVENDOR, DSC27_QMUXLIMIT, DSC27_GEMINI, DSC27_DATASUB, DSC27_SHOULDBOOT, DSC27_NSITES };
+
+static const uint8_t dsc27_se_uuid[16] = {
+	0x36, 0x3a, 0x4f, 0x31, 0x4b, 0xed, 0x3c, 0x92, 0x85, 0x01, 0x4b, 0x70, 0xb4, 0xbb, 0x37, 0x75
+};
+static const uint32_t dsc27_se_expect[DSC27_NSITES][6] = {
+	[DSC27_GETRADIO] = { 0xf0218a68, 0xf9429d08, 0xb100051f, 0x54000081, 0xf0218a68, 0xb9431d00 },
+	[DSC27_GETVENDOR] = { 0xf0218a68, 0xf9429d08, 0xb100051f, 0x54000081, 0xf0218a68, 0xb9432500 },
+	[DSC27_QMUXLIMIT] = { 0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0x900f4ca8, 0x91042108 },
+	[DSC27_GEMINI] = { 0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xd00f4dc8, 0x912b4108 },
+	[DSC27_DATASUB] = { 0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xb00f4dc8, 0x911da108 },
+	[DSC27_SHOULDBOOT] = { 0xd00f4d68, 0x912e2108, 0x08dffd08, 0x36000088, 0xd00f4d68, 0x396b4900 },
+};
+static const struct dsc27_site dsc27_se_sites[DSC27_NSITES] = {
+	[DSC27_GETRADIO] = { 0x1a8c94964ULL, dsc27_se_expect[DSC27_GETRADIO] },
+	[DSC27_GETVENDOR] = { 0x1a8c949acULL, dsc27_se_expect[DSC27_GETVENDOR] },
+	[DSC27_QMUXLIMIT] = { 0x1cf851f00ULL, dsc27_se_expect[DSC27_QMUXLIMIT] },
+	[DSC27_GEMINI] = { 0x1cf82ab74ULL, dsc27_se_expect[DSC27_GEMINI] },
+	[DSC27_DATASUB] = { 0x1cf82b7acULL, dsc27_se_expect[DSC27_DATASUB] },
+	[DSC27_SHOULDBOOT] = { 0x1cf8353b0ULL, dsc27_se_expect[DSC27_SHOULDBOOT] },
+};
+static const struct dsc27_site dsc27_d421_sites[DSC27_NSITES] = {
+	[DSC27_GETRADIO] = { DSC27_GETRADIO_VA, dsc27_getradio_expect },
+	[DSC27_GETVENDOR] = { DSC27_GETVENDOR_VA, dsc27_getvendor_expect },
+	[DSC27_QMUXLIMIT] = { DSC27_QMUXLIMIT_VA, dsc27_qmuxlimit_expect },
+	[DSC27_GEMINI] = { DSC27_SUPPORTS_GEMINI_VA, dsc27_gemini_expect },
+	[DSC27_DATASUB] = { DSC27_SUPPORTS_DATASUB_VA, dsc27_datasub_expect },
+	[DSC27_SHOULDBOOT] = { DSC27_SHOULDBOOT_VA, dsc27_shouldboot_expect },
+};
+
 static int abm_state;                   /* 0 never tried, 1 patched, 2 already patched, 3 skipped (1071 real boot), < 0 failed step */
 static uint32_t abm_skipped;
 static int abm_pid;
@@ -726,18 +764,24 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 		return;
 	}
 	uint64_t slide = cache_start - map0;
+	const struct dsc27_site *site = dsc27_d421_sites;
+	uint8_t uuid[16];       /* dyld_cache_header.uuid */
+	if (copyin((user_addr_t)(cache_start + 0x58), uuid, sizeof(uuid)) == 0 &&
+	    memcmp(uuid, dsc27_se_uuid, sizeof(uuid)) == 0) {
+		site = dsc27_se_sites;
+	}
 
 	/* Select Qualcomm Mav17 (radio=5, vendor=1) while keeping native D421AP product capabilities. */
-	abp_patch_dsc2(p, name, slide, DSC27_GETRADIO_VA, dsc27_getradio_expect, dsc27_getradio_patch, "GetRadio=Mav17");
-	abp_patch_dsc2(p, name, slide, DSC27_GETVENDOR_VA, dsc27_getvendor_expect, dsc27_getvendor_patch, "GetVendor=QMI");
+	abp_patch_dsc2(p, name, slide, site[DSC27_GETRADIO].va, site[DSC27_GETRADIO].expect, dsc27_getradio_patch, "GetRadio=Mav17");
+	abp_patch_dsc2(p, name, slide, site[DSC27_GETVENDOR].va, site[DSC27_GETVENDOR].expect, dsc27_getvendor_patch, "GetVendor=QMI");
 
 	if (!is_cc) {
 		return;
 	}
-	abp_patch_dsc2(p, name, slide, DSC27_QMUXLIMIT_VA, dsc27_qmuxlimit_expect, dsc27_qmuxlimit_patch, "QMuxLimit=50");
+	abp_patch_dsc2(p, name, slide, site[DSC27_QMUXLIMIT].va, site[DSC27_QMUXLIMIT].expect, dsc27_qmuxlimit_patch, "QMuxLimit=50");
 	if (sweet_abp_single_sim) {
-		abp_patch_dsc2(p, name, slide, DSC27_SUPPORTS_GEMINI_VA, dsc27_gemini_expect, dsc27_ret0_patch, "supportsGemini=0");
-		abp_patch_dsc2(p, name, slide, DSC27_SUPPORTS_DATASUB_VA, dsc27_datasub_expect, dsc27_ret0_patch, "supportsDataSub=0");
+		abp_patch_dsc2(p, name, slide, site[DSC27_GEMINI].va, site[DSC27_GEMINI].expect, dsc27_ret0_patch, "supportsGemini=0");
+		abp_patch_dsc2(p, name, slide, site[DSC27_DATASUB].va, site[DSC27_DATASUB].expect, dsc27_ret0_patch, "supportsDataSub=0");
 	}
 	if (!(sweet_abp_flags & ABP_BIT_FAKEBOOT)) {
 		return;
@@ -751,7 +795,7 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 		abm_pid = pid;
 		return;
 	}
-	abm_state = abp_patch_dsc2(p, name, slide, DSC27_SHOULDBOOT_VA, dsc27_shouldboot_expect, dsc27_shouldboot_patch, "shouldBoot=0");
+	abm_state = abp_patch_dsc2(p, name, slide, site[DSC27_SHOULDBOOT].va, site[DSC27_SHOULDBOOT].expect, dsc27_shouldboot_patch, "shouldBoot=0");
 	abm_pid = pid;
 }
 

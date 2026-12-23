@@ -284,6 +284,22 @@ def apply_adt_edits(adt_bytes, mp_dir, repo_dir):
             changed = True
             edits.append(note)
 
+    if eff_mesa == '1':
+        try:
+            note = mkadt.apply_touchid_label(root)
+        except ValueError as e:
+            die(f'adt touchid label: {e}')
+        if note:
+            changed = True
+            edits.append(note)
+        # MobileGestalt caches answers taken from this tree: MKIMAGE_MG_EPOCH=UNIXTIME hides an older cache once
+        # (bsd/dev/sweet_dsc.c), so iOS rebuilds it.
+        epoch = os.environ.get('MKIMAGE_MG_EPOCH', '').strip()
+        chosen = next((c for c in root.children if c.name == 'chosen'), None)
+        if epoch and chosen is not None and _set_adt_prop(chosen, 'sweet-mg-epoch', struct.pack('<I', int(epoch))):
+            changed = True
+            edits.append(f'/chosen/sweet-mg-epoch={epoch}')
+
     if changed:
         adt_bytes = adtlib.serialize(root)
 

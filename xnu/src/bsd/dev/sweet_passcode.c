@@ -53,7 +53,7 @@ void sweet_pc_hkdf32(const uint8_t *ikm, uint32_t ikml, const uint8_t *salt, uin
 extern int sweet_acm_resolve_secret(uint8_t *buf, uint32_t *len, uint32_t cap, int *ctxno);
 
 #define SAY(fmt, ...)   printf("SWEET PASSCODE: " fmt, ##__VA_ARGS__)
-#define PC_DIR          "/var/local/keystore"
+#define PC_DIR          "/private/var/local/keystore" /* real path: sweet_vfs_rename refuses the /var symlink (ELOOP) */
 #define PC_FILE         PC_DIR "/passcode.v1"
 #define PC_FILE_TMP     PC_DIR "/passcode.v1.tmp"
 #define PC_ITER         100000
@@ -701,13 +701,14 @@ pc_copyin(uint64_t ua, uint32_t len, uint8_t *buf)
 	return copyin((user_addr_t)ua, buf, len);
 }
 
-static void
+/* 0, or EINVAL when the secret is an ACM context whose passcode cannot be read (the handle is then left in buf) */
+static int
 pc_resolve(uint8_t *buf, uint32_t *len, const char *what)
 {
 	int ctx = 0;
 	uint32_t l0 = *len;
 	if (l0 != 16) {
-		return;
+		return 0;
 	}
 	if (sweet_acm_resolve_secret(buf, len, PC_MAXLEN, &ctx)) {
 		SAY("%s: 16-byte ACM context #%d -> passcode len %u\n", what, ctx, *len);
@@ -715,6 +716,7 @@ pc_resolve(uint8_t *buf, uint32_t *len, const char *what)
 		SAY("%s: 16-byte secret is %s, used as is\n", what, ctx == -1 ? "a context with an unreadable passcode" :
 		    "not a live ACM context");
 	}
+	return ctx == -1 ? EINVAL : 0;
 }
 
 int
@@ -736,7 +738,7 @@ sweet_pc_verify_packed_user(uint64_t ua, uint32_t len)
 		return EINVAL;
 	}
 	uint8_t *pw = buf + 8;
-	pc_resolve(pw, &ilen, "verify");
+	(void)pc_resolve(pw, &ilen, "verify");
 	e = sweet_pc_check_kbuf(pw, ilen, 0);
 	bzero(buf, sizeof(buf));
 	return e;
@@ -748,7 +750,7 @@ sweet_pc_check_user(uint64_t uaddr, uint32_t len, int unlock)
 	uint8_t pw[PC_MAXLEN];
 	int e = pc_copyin(uaddr, len, pw);
 	if (e == 0) {
-		pc_resolve(pw, &len, unlock ? "unlock" : "check");
+		(void)pc_resolve(pw, &len, unlock ? "unlock" : "check");
 		e = sweet_pc_check_kbuf(pw, len, unlock);
 	}
 	bzero(pw, sizeof(pw));
@@ -765,6 +767,15 @@ sweet_pc_change_user(uint64_t old_ua, uint32_t old_len, uint64_t new_ua, uint32_
 		return EPERM;
 	}
 	if ((e = pc_copyin(old_ua, old_len, o)) != 0 || (e = pc_copyin(new_ua, new_len, n)) != 0) {
+		goto out;
+	}
+	/*
+	 * SYS-05: on iOS 27.3 keybagd's change-secret passes both secrets as 16-byte ACM contexts, as for verify and
+	 * unlock. Storing the handle itself made a passcode nothing typed could match. Never store an unreadable one.
+	 */
+	(void)pc_resolve(o, &old_len, "change (old)");
+	if ((e = pc_resolve(n, &new_len, "change (new)")) != 0) {
+		SAY("change refused: the new passcode cannot be read\n");
 		goto out;
 	}
 	lck_mtx_lock(&sweet_pc_io_lck);

@@ -34,7 +34,7 @@ def max_phandle(node):
     return m
 
 
-def edit(buf, remove=False):
+def edit(buf, remove=False, mesa_type=2):
     """Return (new_buf, what) for ADT bytes buf."""
     root, end = adt.parse(buf)
     arm_io = find(root, 'arm-io')
@@ -49,8 +49,8 @@ def edit(buf, remove=False):
     if have is not None:
         return buf, '/arm-io/mesa already there (unchanged)'
     ph = max_phandle(root) + 1
-    arm_io.children.append(mkadt.mesa_node(lambda: ('AAPL,phandle', mkadt.u32(ph))))
-    return adt.serialize(root) + buf[end:], f'added /arm-io/mesa (phandle {ph:#x}, mesaType 1)'
+    arm_io.children.append(mkadt.mesa_node(lambda: ('AAPL,phandle', mkadt.u32(ph)), mesa_type=mesa_type))
+    return adt.serialize(root) + buf[end:], f'added /arm-io/mesa (phandle {ph:#x}, mesaType {mesa_type})'
 
 
 def main():

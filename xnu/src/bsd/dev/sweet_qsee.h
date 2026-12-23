@@ -10,8 +10,8 @@
 
 #define QSEE_APP_NAME_MAX       64
 #define QSEE_GK_UID             0x7e000001u
-#define QSEE_GK_HANDLE_PATH     "/var/local/tz/gk/handle-7e000001"
-#define QSEE_GK_PW_PATH         "/var/local/fpc/gk-test.pw"
+#define QSEE_GK_HANDLE_PATH     "/private/var/local/tz/gk/handle-7e000001"
+#define QSEE_GK_PW_PATH         "/private/var/local/fpc/gk-test.pw"
 #define QSEE_HAT_LEN            69
 
 #define FPC_SENSOR_LEN          0x58
@@ -101,6 +101,8 @@ int sweet_qsee_fpc_db_cmd(uint32_t fpc_appid, uint32_t id, const char *path, str
 
 /* Kernel file helper (shared with sweet_fpcd.c) */
 int sweet_qsee_read_file(const char *path, uint8_t **buf_out, size_t *len_out, size_t max_len);
+/* root 0600, tmp + rename; real paths only (/private/var): the rename refuses symlinks */
+int sweet_qsee_write_file(const char *dir, const char *tmp, const char *path, const uint8_t *data, size_t len);
 
 /* Stats for diagnostics */
 void sweet_qsee_get_stats(uint32_t *smcs, uint32_t *lsnr_served, uint32_t *errors);

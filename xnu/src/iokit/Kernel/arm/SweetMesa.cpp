@@ -164,6 +164,10 @@ extern "C" {
 extern "C" void sweet_touchid_init(void);
 extern "C" void sweet_fpcd_boot_start(void);
 extern "C" int sweet_fpcd_is_active(void);
+extern "C" int sweet_pc_locked(void);
+extern "C" int sweet_qsee_read_file(const char *path, uint8_t **buf_out, size_t *len_out, size_t max_len);
+extern "C" int sweet_qsee_write_file(const char *dir, const char *tmp, const char *path, const uint8_t *data,
+    size_t len);
 
 /* ---- bridge interface (phone/fpc/sweetmesa_bridge.h, part 1) ---- */
 #define SMB_DATA_MAX            16376
@@ -562,6 +566,8 @@ mesa_fill_alignment(uint8_t *pl, uint32_t n)
  * Delivered from a thread call, after the Cancel command has returned to biometrickitd.
  */
 static IOReturn mesa_status(uint32_t st);
+static thread_call_t gRestTC;           /* SYS-05: Rest Finger to Open */
+static void mesa_rest_tc(thread_call_param_t p0, thread_call_param_t p1);
 
 static const char *const mesa_kind_names[4] = { "none", "enrol", "match", "finger-detect" };
 
@@ -966,6 +972,12 @@ mesa_locks(void)
 			thread_call_free(tc);
 		}
 	}
+	if (gRestTC == NULL) {
+		thread_call_t tc = thread_call_allocate(mesa_rest_tc, NULL);
+		if (tc != NULL && !OSCompareAndSwapPtr(NULL, tc, (void * volatile *)&gRestTC)) {
+			thread_call_free(tc);
+		}
+	}
 	if (gLockTC == NULL) {
 		thread_call_t tc = thread_call_allocate(mesa_lock_tc, NULL);
 		if (tc != NULL && !OSCompareAndSwapPtr(NULL, tc, (void * volatile *)&gLockTC)) {
@@ -1260,6 +1272,64 @@ static void mesa_prematch_event(uint32_t code, const uint8_t *d, uint32_t len); 
 static bool mesa_prematch_take(void);   /* 1255 */
 static volatile bool gPmLifted;         /* 1255: a FINGER_UP came after the stored pre-match */
 
+/*
+ * SYS-05: Rest Finger to Open with the finger that unlocked. On Apple's Touch ID devices without a Home button the
+ * sensor is the button that wakes the phone, so SpringBoard's SBZionUnlockTrigger (SBRequireFreshTouch, default on)
+ * ignores the unlocking touch and starts its 0.6 s rest timer only at a FingerOn that follows a FingerOff while already
+ * authenticated. The Pixel 5's sensor is on the back and is no button: a touch that unlocks is already deliberate.
+ * kern.sweet_mesa_rest_ms after a match that unlocked the keybag, a finger still on the sensor is reported once as
+ * FingerOff + FingerOn. Nothing is sent when the finger was lifted, or the finger-detect op iOS starts after the match
+ * has ended. 0 = off (stock behaviour: lift and touch again).
+ */
+#define REST_GAP_MS     40
+static volatile bool gTouchOn;          /* the real finger, as sweetfpcd reports it */
+static volatile UInt32 gTouchSeq;       /* +1 at each real FINGER_DOWN / FINGER_UP */
+static UInt32 gRestSeq;
+static int gRestPhase;                  /* 1 FingerOff next, 2 FingerOn next (thread call only, after arming) */
+static int gRestMs = 350;               /* SpringBoard is authenticated ~100-200 ms after the match record */
+static SInt32 nRest;
+
+static bool
+mesa_rest_held(void)
+{
+	return gTouchOn && gTouchSeq == gRestSeq && gOpKind == 3;
+}
+
+static void
+mesa_rest_tc(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+{
+	uint64_t dl;
+	if (!mesa_rest_held()) {
+		gRestPhase = 0;         /* lifted: the real FingerOff has been sent */
+		return;
+	}
+	if (gRestPhase == 1) {
+		gRestPhase = 2;
+		mesa_status(ST_FINGER_OFF);
+		clock_interval_to_deadline(REST_GAP_MS, kMillisecondScale, &dl);
+		thread_call_enter_delayed(gRestTC, dl);
+	} else if (gRestPhase == 2) {
+		gRestPhase = 0;
+		mesa_status(ST_FINGER_ON);
+		OSIncrementAtomic(&nRest);
+		SAY("rest to open: finger still on the sensor after the unlock -> FingerOff + FingerOn (fresh touch)\n");
+	}
+}
+
+static void
+mesa_rest_arm(void)
+{
+	uint64_t dl;
+	if (gRestMs <= 0 || gRestTC == NULL || !gTouchOn) {
+		return;
+	}
+	thread_call_cancel(gRestTC);
+	gRestSeq = gTouchSeq;
+	gRestPhase = 1;
+	clock_interval_to_deadline((uint32_t)gRestMs, kMillisecondScale, &dl);
+	thread_call_enter_delayed(gRestTC, dl);
+}
+
 /* replay (1255): the stored pre-match delivered to the next MatchMode: no wake check, no stale-generation check */
 static IOReturn
 fpcd_translate_ex(const uint8_t *d, uint32_t len, bool replay)
@@ -1273,6 +1343,10 @@ fpcd_translate_ex(const uint8_t *d, uint32_t len, bool replay)
 	uint8_t *b;
 	IOReturn r = kIOReturnSuccess;
 
+	if (!replay && (code == FEV_FINGER_DOWN || code == FEV_FINGER_UP)) {
+		gTouchOn = code == FEV_FINGER_DOWN;
+		OSIncrementAtomic((volatile SInt32 *)&gTouchSeq);
+	}
 	if (code == FEV_FINGER_DOWN && !replay && mesa_wake_finger()) {
 		return kIOReturnSuccess;        /* 1235: display off: a wake press (or skipped), never a FingerOn */
 	}
@@ -1390,6 +1464,10 @@ fpcd_translate_ex(const uint8_t *d, uint32_t len, bool replay)
 			SAY("match fid 0x%x: NOT delivered (kern.sweet_mesa_match=%d, HAT %s) -> no-match\n", fid, gMatch,
 			    verified ? "verified" : "NOT verified");
 		}
+		if (identity && !gMatchExtend && !gMatchAcm && !(gPcfg & 1) && sweet_pc_locked()) {
+			identity = false;       /* SYS-05: the user turned "iPhone Unlock" off */
+			SAY("match fid 0x%x: Touch ID unlock is turned off in Settings -> no-match\n", fid);
+		}
 		bool unlock_later = false;
 		bool acm_only = identity && !gMatchExtend && gAcmBind && gMatchAcm;
 		if (acm_only) {
@@ -1480,6 +1558,9 @@ fpcd_translate_ex(const uint8_t *d, uint32_t len, bool replay)
 		}
 		r = mesa_deliver(MIDX_MATCH_RESULT, 2, 0, b, sz);
 		IOFreeData(b, sz);
+		if (identity && (mflags & (1u << 5))) {
+			mesa_rest_arm();
+		}
 		if (unlock_later && gUnlockTC != NULL) {
 			uint64_t dl;
 			clock_interval_to_deadline((uint32_t)gUnlockDelayMs, kMillisecondScale, &dl);
@@ -2084,6 +2165,82 @@ mesa_catacomb(uint32_t cmd, const uint8_t *p, uint32_t plen, uint8_t *out, uint3
 	return r;
 }
 
+/*
+ * SYS-05: the user's Touch ID switches (47 SetProtectedConfig), kept in MESA_PCFG_FILE as "SWPF1 <hex digit>\n".
+ * Read at the first 46/47/48 (biometrickitd, so /var is up). No file: kern.sweet_mesa_pcfg's default, unlock on.
+ */
+#define MESA_PCFG_DIR           "/private/var/local/fpc"
+#define MESA_PCFG_FILE          MESA_PCFG_DIR "/mesa-pcfg.v1"
+static bool gPcfgLoaded;
+
+static void
+mesa_pcfg_load(void)
+{
+	if (gPcfgLoaded) {
+		return;
+	}
+	gPcfgLoaded = true;
+	uint8_t *b = NULL;
+	size_t n = 0;
+	if (sweet_qsee_read_file(MESA_PCFG_FILE, &b, &n, 64) != 0) {
+		return;
+	}
+	if (n >= 7 && memcmp(b, "SWPF1 ", 6) == 0) {
+		int c = b[6], v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+		if (v >= 0) {
+			gPcfg = v;
+			SAY("protected config 0x%x loaded (unlock %d)\n", v, v & 1);
+		}
+	}
+	if (b != NULL) {
+		IOFreeData(b, n);
+	}
+}
+
+/*
+ * libBKDM1 performSetProtectedConfigCommand:cfg:authData: (60 bytes): u32 user, 4 x i32 {unlock, identification,
+ * login, applePay} (-1 = leave alone), 40 bytes of authData. The SEP checks authData for a passcode; we cannot, so a
+ * switch is only turned on while the keybag is unlocked. Turning one off is always allowed (it only removes access).
+ */
+static IOReturn
+mesa_set_pcfg(const uint8_t *p, uint32_t plen, const char **how)
+{
+	if (plen < 20) {
+		*how = "short";
+		return kIOReturnBadArgument;
+	}
+	int old = gPcfg, v = old;
+	for (int i = 0; i < 4; i++) {
+		int32_t w = (int32_t)le32(p + 4 + 4 * i);
+		if (w == 0) {
+			v &= ~(1 << i);
+		} else if (w == 1) {
+			v |= 1 << i;
+		}
+	}
+	SAY("SetProtectedConfig user %d: unlock %d identification %d login %d Apple Pay %d (-1 = keep): 0x%x -> 0x%x\n",
+	    (int32_t)le32(p), (int32_t)le32(p + 4), (int32_t)le32(p + 8), (int32_t)le32(p + 12), (int32_t)le32(p + 16),
+	    old, v);
+	if ((v & ~old) != 0 && sweet_pc_locked()) {
+		*how = "refused (turning Touch ID on needs an unlocked phone)";
+		OSIncrementAtomic(&nRefused);
+		return kIOReturnNotPermitted;
+	}
+	if (v != old) {
+		char line[8] = { 'S', 'W', 'P', 'F', '1', ' ', "0123456789abcdef"[v & 15], '\n' };
+		int e = sweet_qsee_write_file(MESA_PCFG_DIR, MESA_PCFG_FILE ".tmp", MESA_PCFG_FILE, (const uint8_t *)line,
+		    sizeof(line));
+		if (e != 0) {
+			SAY("protected config: cannot store it (error %d)\n", e);
+			*how = "not stored";
+			return kIOReturnIOError;
+		}
+		gPcfg = v;
+	}
+	*how = "protected config set";
+	return kIOReturnSuccess;
+}
+
 /* ---- the persona: one bm_cmd ---- */
 static IOReturn
 mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint32_t *outLen, const char **how,
@@ -2142,10 +2299,18 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 		ANSWER(4); put32(out, 2); return kIOReturnSuccess;
 	case 16:        /* GetProvisioningState: kAppleBiometricSensorProvisioned */
 		ANSWER(4); put32(out, 0x20); return kIOReturnSuccess;
+	case 53:        /* GetSensorInfo (12 bytes) */
+		/*
+		 * SYS-05: iOS 27.3 libBKDM1 initSensor runs cacheSensorInfo after ResetSensor and gives up when this fails:
+		 * reportMesaHardwarePass:NO -> "Unable to activate Touch ID on this iPhone". +4 u32 = size of the struct (12,
+		 * checked), +8 u32 = sensor type (8 = X3, which makes loadANENet load a network for Apple's sensor).
+		 */
+		ANSWER(12); put32(out, 1); put32(out + 4, 12); put32(out + 8, 1); return kIOReturnSuccess;
 	case 29:        /* GetSensorCalibrationStatus */
 	case 42:        /* GetLoggingType */
 		ANSWER(1); return kIOReturnSuccess;
 	case 48:        /* GetEnabledForUnlock (1202: follows kern.sweet_mesa_pcfg bit 0) */
+		mesa_pcfg_load();
 		ANSWER(1); out[0] = (gPcfg & 1) ? 1 : 0; return kIOReturnSuccess;
 	case 50:        /* GetTemplatesValidity: valid */
 		ANSWER(1); out[0] = 1; return kIOReturnSuccess;
@@ -2178,6 +2343,12 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 		ANSWER(23);
 		put32(out, 5);
 		put32(out + 4, 1);
+		/*
+		 * SYS-05: iOS 27.3 libBKDM1 loadCalibrationData (last step of initSensor) reads +0x16: nonzero = calibration
+		 * already loaded. Else it looks for Apple factory (FDR) data, which this phone has not; the FPC TA calibrates
+		 * the sensor itself.
+		 */
+		out[0x16] = 1;
 		if ((gCat & CAT_ON) && (gCat & CAT_INFO)) {
 			/*
 			 * 1218: BiometricSupport saveCatacombIfDirtyWithInterval:andDelay: reads +0x14 (u8: SEP has unsaved
@@ -2211,6 +2382,7 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 		 * "Touch ID for iPhone Unlock" off for the user. kern.sweet_mesa_pcfg bits 0-3 = unlock, identification,
 		 * login, Apple Pay (default 1: unlock only).
 		 */
+		mesa_pcfg_load();
 		ANSWER(32);
 		for (int i = 0; i < 4; i++) {
 			uint32_t on = (gPcfg >> i) & 1;
@@ -2287,7 +2459,10 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 			*how = "accepted, no-op (kern.sweet_mesa_lockout bit 2 off)";
 		}
 		return kIOReturnSuccess;
-	case 47: case 68:
+	case 47:
+		mesa_pcfg_load();
+		return mesa_set_pcfg(p, plen, how);
+	case 68:
 		*how = "refused (needs ACM authData)";
 		OSIncrementAtomic(&nRefused);
 		return kIOReturnNotPermitted;
@@ -2437,6 +2612,12 @@ mesa_command(const uint8_t *in, uint32_t inLen, uint8_t *out, uint32_t cap, uint
 				cat_loaded("EnrollMode");
 			} else if (cmd == 13 || cmd == 72) {
 				cat_loaded(cmd == 13 ? "RemoveTemplate" : "RemoveUserData");
+				/*
+				 * SYS-05: biometrickitd asks for the state (60) within 1 ms of this answer and saves only if it
+				 * is dirty. sweetfpcd's TEMPLATES event came 5 ms later, so the removal was not saved and the
+				 * finger would come back with the old file at the next boot.
+				 */
+				cat_dirty(cmd == 13 ? "RemoveTemplate" : "RemoveUserData");
 			} else if (cmd == 49 && plen >= 4 && le32(p) != 0xffffffffu) {
 				cat_loaded("NoCatacomb for the user (no file)");
 			} else if (cmd == 49 && plen >= 4 && (gCat & CAT_MASTER)) {
@@ -3437,6 +3618,7 @@ sysctl_sweet_mesa_pcfg(__unused struct sysctl_oid *oidp, __unused void *arg1, __
 		return EINVAL;
 	}
 	gPcfg = v;
+	gPcfgLoaded = true;     /* this boot only: the stored switches stay as they are */
 	SAY("protected config set to 0x%x (unlock %d, identification %d, login %d, Apple Pay %d) (kern.sweet_mesa_pcfg)\n",
 	    v, v & 1, (v >> 1) & 1, (v >> 2) & 1, (v >> 3) & 1);
 	return 0;
@@ -3551,6 +3733,25 @@ sysctl_sweet_mesa_cat_ms(__unused struct sysctl_oid *oidp, __unused void *arg1, 
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_cat_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_cat_ms, "I", "redfin 1206: how long 61 / 64 wait for sweetfpcd's TA store / load (300..30000)");
+
+static int
+sysctl_sweet_mesa_rest_ms(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	int v = gRestMs, changed = 0;
+	int e = sysctl_io_number(req, gRestMs, sizeof(gRestMs), &v, &changed);
+	if (e || !changed) {
+		return e;
+	}
+	if (v < 0 || v > 5000) {
+		return EINVAL;
+	}
+	gRestMs = v;
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_rest_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_mesa_rest_ms, "I", "SYS-05: Rest Finger to Open: ms after a Touch ID unlock until a finger still on the "
+    "sensor is reported as a fresh touch (default 350; 0 = never)");
 
 static int
 sysctl_sweet_mesa_cat_state(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
@@ -4027,6 +4228,10 @@ mesa_prematch_event(uint32_t code, const uint8_t *d, uint32_t len)
 		OSIncrementAtomic(&nPmRefused);
 		SAY("prematch: fid 0x%x is not a deliverable match (kern.sweet_mesa_match=%d, HAT %s): no wake\n", fid,
 		    gMatch, verified ? "verified" : "NOT verified");
+		return;
+	}
+	if (!(gPcfg & 1)) {
+		SAY("prematch: fid 0x%x: Touch ID unlock is turned off in Settings: no wake\n", fid);
 		return;
 	}
 	const char *why = "";
