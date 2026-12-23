@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | review |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-32` (worktree `~/wt27/GPU-32`) |
 | Priority | - |
@@ -80,3 +80,4 @@ The volume goes read-only, or a slumber wake logs FAILED (`kern.sweet_gpu_wake_f
   `kern.sweet_syssleep_stats`: usb 98, wlan 19, alarm 5 of 122 wakes. Awake with the display off and `noidle=1`:
   `kernel_task` 2.0%, `cpu_avg` 1.1%; the APFS lock was never held longer than 62 ms. The 19 Wi-Fi wakes belong to PWR-03.
   One APFS commit took 5.0 s (average 16 ms); its cause was not found.
+- 2026-12-23 10:29 GPU-32/claude [r27-gpu32-3 (AF98B793)]: merged: task/GPU-32 (66638a2) into main (c598f0c), local only. Owner approved merging without the Wi-Fi join check (same failure on the base image) and deleting the phone's logs (2.1 GB of closed tracev3 in /var/db/diagnostics). r27-gpu32-3 up 2.7 h, no panic; chronod and IOMFB_bics_daemon crashes as on earlier images. No owner hands-on result recorded. Not done: the P1-P3 plan items in this file

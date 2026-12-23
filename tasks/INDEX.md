@@ -3,12 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## paused (2)
+## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
-| [GPU-32](GPU-32.md) | Performance and Metal driver audit: unmeasured limits (memory bus, kernel_task, memory pressure, driver CPU), new tooling, fix plan | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## todo (5)
 
@@ -20,7 +19,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [DSP-20](DSP-20.md) | Enable and tune `CoreBrightness` True Tone (Harmony), Night Shift, and ALS curves on Pixel 5 | unassigned | tier 3 of 4 | 3/5 (adds True Tone / ambient white-point adaptation and verifies Night Shift on top of `DSP-19`'s working brightness slider & TCS3701 Auto-Brightness) / 2/5 | light (`pa27 cycle` opt-in `FORCE_HARMONY_SUPPORT`, `oslog`, UBWC-off `pa27 shot` / visual check) | yes (hands-on visual check of Night Shift warmth and True Tone color shift under warm/cool light) | DSP-19 (done) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (88)
+## done (89)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -108,6 +107,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |
 | [AGT-09](AGT-09.md) | Fix pa27 snap and ctx27 rough edges, deprecate unused ctx27 commands | unassigned | - | ?/5 / ?/5 | light (snap; `mon install`) | no | nothing |
 | [DSP-21](DSP-21.md) | Align hardware button bezel animations with Pixel 5 right-edge buttons | DSP-21/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [GPU-32](GPU-32.md) | Performance and Metal driver audit: unmeasured limits (memory bus, kernel_task, memory pressure, driver CPU), new tooling, fix plan | unassigned | - | ?/5 / ?/5 | heavy | yes: disk space (P0), merge decision | nothing |
 | [KRN-14](KRN-14.md) | Fix sweet_fast_abstime cmn x16 vs w16 mismatch in locore.s | KRN-14/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [NET-02](NET-02.md) | Fix 60s wifid Not Primary Interface (1005) disassociate loop and iOS 27.3 Apple80211 event layouts | NET-02/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [TEL-05](TEL-05.md) | Bring modem online out of mode 5 (shutting-down) when CommCenter skips DMS SetOperatingMode(0) | TEL-05/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
