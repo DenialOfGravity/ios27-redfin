@@ -235,6 +235,11 @@ ocvSigma(int ocvMv, int ma, unsigned restSec, int tempC10, bool charging)
 	int up = socFromOcv(ocvMv + mvSigma, tempC10, charging);
 	int down = socFromOcv(ocvMv - mvSigma, tempC10, charging);
 	int sigma = (up - down) / 2;
+	if (up >= 10000) {
+		/* the table ends 15..30 mV below a full cell's resting voltage: up there it only says "nearly full" */
+		int below = socFromOcv(ocvMv, tempC10, charging) - down;
+		sigma = below < 250 ? 250 : below;
+	}
 	return sigma < 60 ? 60 : sigma;
 }
 
