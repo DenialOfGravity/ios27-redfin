@@ -32,7 +32,9 @@
 #include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <mach/mach_time.h>
+extern void IOSleep(unsigned milliseconds);
 #include "sweet_spmi.h"
+#include "sweet_charge_model.h"
 
 void sweet_charger_tick(void);
 void sweet_charger_dump(void);
@@ -49,6 +51,8 @@ static struct {
 	unsigned icl, fcc, fv;  /* last decision (mA, mA, register) */
 	const char *src;
 	unsigned writes;
+	unsigned spent;         /* PWR-21: writes against the budget; one is forgiven per minute */
+	uint64_t forgiven;
 	bool budget_gone;
 	unsigned ticks;
 } chg;
@@ -70,14 +74,30 @@ chg_set(unsigned addr, uint8_t val)
 	if (cur == val) {
 		return true;
 	}
-	if (!sweet_spmi_write_enabled() || chg.budget_gone) {
+	if (!sweet_spmi_write_enabled()) {
 		return false;
 	}
-	if (++chg.writes > CHG_WRITES_MAX) {
+	/* PWR-21: a voltage step or recharge needs writes for as long as the phone is up, so the budget refills. */
+	uint64_t now = mach_continuous_time(), minute;
+	nanoseconds_to_absolutetime(60ull * NSEC_PER_SEC, &minute);
+	while (chg.spent && now - chg.forgiven >= minute) {
+		chg.forgiven += minute;
+		chg.spent--;
+	}
+	if (!chg.spent) {
+		chg.forgiven = now;
+	}
+	if (chg.spent >= CHG_WRITES_MAX) {
+		if (!chg.budget_gone) {
+			printf("SWEET CHG: %u writes too close together: one a minute now (a register keeps changing back?)\n",
+			    CHG_WRITES_MAX);
+		}
 		chg.budget_gone = true;
-		printf("SWEET CHG: %u writes this boot: no more (a register keeps changing back?)\n", CHG_WRITES_MAX);
 		return false;
 	}
+	chg.budget_gone = false;
+	chg.spent++;
+	chg.writes++;
 	return sweet_spmi_write(CHG_SID, addr, val) == 0;
 }
 
@@ -105,6 +125,121 @@ chg_rp_name(uint8_t snk)
 }
 
 static bool k9_tick(void);     /* 1123 */
+
+/*
+ * ---- PWR-21: PM7250B ADC5 (SID 2, 0x3100), Linux qcom-spmi-adc5.c ----
+ *
+ * One conversion: USR_DIG_PARAM 0x42 (calibration 5:4, decimation 3:2), FAST_AVG 0x43, CH_SEL 0x44, settle delay
+ * 0x45, enable 0x46, request 0x47; then STATUS1 0x08 bits 1:0 = 1 and the 16-bit result at 0x50. Code 0x70e4 is
+ * 1875 mV. The QG's SDAM copy of the temperature (0xb148) is only written by Android's driver, so it is
+ * frozen here; the thermistor itself is ADC channel 0x4a (100 k pull-up).
+ */
+#define ADC_BASE        0x3100u
+#define ADC_BAT_THERM   0x4au
+static LCK_GRP_DECLARE(adc_grp, "sweet_adc5");
+static LCK_MTX_DECLARE(adc_mtx, &adc_grp);
+
+/* Raw code -> *mv at the ADC pin; ratiometric for thermistors, absolute for voltages. */
+static int
+adc_read(unsigned channel, bool therm, int *mv)
+{
+	const uint8_t set[6] = { therm ? 0x18 : 0x28, 0x80, (uint8_t)channel, therm ? 2 : 0, 0x80, 0x80 };
+	int ret = -1;
+	uint8_t st = 0, lo = 0, hi = 0;
+	lck_mtx_lock(&adc_mtx);
+	for (unsigned i = 0; i < sizeof(set); i++) {
+		if (sweet_spmi_write_gauge(ADC_BASE + 0x42 + i, set[i]) != 0) {
+			goto out;
+		}
+	}
+	for (unsigned i = 0; i < 50; i++) {
+		IOSleep(2);
+		if (!chg_rd(ADC_BASE + 0x08, &st)) {
+			goto out;
+		}
+		if ((st & 3) == 1) {
+			break;
+		}
+	}
+	if ((st & 3) == 1 && chg_rd(ADC_BASE + 0x50, &lo) && chg_rd(ADC_BASE + 0x51, &hi)) {
+		unsigned code = lo | ((unsigned)hi << 8);
+		if (code != 0x8000) {
+			*mv = (int)((int64_t)(int16_t)code * 1875 / 0x70e4);
+			ret = 0;
+		}
+	}
+out:
+	(void)sweet_spmi_write_gauge(ADC_BASE + 0x46, 0);
+	lck_mtx_unlock(&adc_mtx);
+	return ret;
+}
+
+/*
+ * Battery temperature, centi-degC; measured again when the last one is over 4 s old. 0 = ok. -1 = no reading, or one
+ * more than 5 C away from the last (within 30 s) that a second conversion does not confirm.
+ */
+int sweet_battery_temperature(int *c10);
+static LCK_MTX_DECLARE(bt_mtx, &adc_grp);
+static struct {
+	uint64_t when;
+	int c10, mv;
+	bool ok;
+	unsigned reads, fails;
+} bt;
+static int bt_test;             /* kern.sweet_batt_temp_test: 0 = off, else a pretended temperature in 0.01 C */
+
+int
+sweet_battery_temperature(int *c10)
+{
+	uint64_t now = mach_continuous_time(), ns;
+	if (sweet_spmi_init() != 0) {
+		return -1;
+	}
+	lck_mtx_lock(&bt_mtx);
+	absolutetime_to_nanoseconds(now - bt.when, &ns);
+	if (!bt.when || ns > 4 * NSEC_PER_SEC) {
+		int mv = 0, a = 0, b = 0;
+		bool ok = adc_read(ADC_BAT_THERM, true, &mv) == 0 && sweet_therm_c10(mv, &a) == 0;
+		if (ok && bt.ok && ns < 30 * NSEC_PER_SEC && (a - bt.c10 > 500 || bt.c10 - a > 500)) {
+			ok = adc_read(ADC_BAT_THERM, true, &mv) == 0 && sweet_therm_c10(mv, &b) == 0 &&
+			    a - b < 200 && b - a < 200;
+			a = b;
+		}
+		bt.reads++;
+		if (!ok && (bt.fails++ % 100) == 0) {
+			printf("SWEET BATTERY: no battery temperature (thermistor %d mV, status failures %u)\n", mv, bt.fails);
+		}
+		bt.ok = ok;
+		bt.when = now;
+		if (ok) {
+			bt.c10 = a;
+			bt.mv = mv;
+		}
+	}
+	bool ok = bt.ok;
+	/* pretending is for a cell that really is at 20..42 C, where every other row of the policy is stricter */
+	*c10 = bt_test && ok && bt.c10 >= 2000 && bt.c10 < 4200 ? bt_test : bt.c10;
+	lck_mtx_unlock(&bt_mtx);
+	return ok ? 0 : -1;
+}
+
+/* What SweetBattery tells the charger (state of charge) and asks it (did it just finish a full charge). */
+void sweet_charger_set_soc(int centi_percent);
+uint32_t sweet_charger_full_count(void);
+static int chg_soc = -1;                /* centi-percent, -1 = unknown */
+static uint32_t chg_full_count;         /* terminations at the last voltage step, seen as they happened */
+
+void
+sweet_charger_set_soc(int centi_percent)
+{
+	__atomic_store_n(&chg_soc, centi_percent, __ATOMIC_RELAXED);
+}
+
+uint32_t
+sweet_charger_full_count(void)
+{
+	return __atomic_load_n(&chg_full_count, __ATOMIC_RELAXED);
+}
 
 /*
  * PWR-10: PM7250B BCL (SID 2, 0x1d00, qcom,bcl-v5) active CPU frequency throttling.
@@ -411,7 +546,12 @@ sweet_charger_dump(void)
  *     "hardware" = those four back to the saved ABL values. AICL stays on (not touched).
  *   FCC 0x1061 = min(ABL's FCC, 2000 mA); 1000 mA while JEITA soft zone / die over bound / temp-range alert.
  *   Unplugged: the four ICL registers and FCC back to the ABL values (the next port starts in hardware mode).
- *   Never written: FV 0x1070, CHARGING_ENABLE_CMD, JEITA, watchdog, USBIN suspend, anything outside SID 2 0x10/0x13.
+ *   Never written: JEITA, watchdog, safety timer, AICL, anything outside SID 2 0x10/0x13.
+ *   PWR-21: FV 0x1070 and FCC follow the stock temperature/voltage steps (sweet_charge_model.h) by the live battery
+ *     temperature; CHARGING_ENABLE_CMD 0x1042 = 0 outside 0..55 C; termination current 0x1067/8 = stock 80 mA (ABL
+ *     leaves 190 mA, above the 100 mA of the last step); recharge below 97 % counted (stock
+ *     google,auto-recharge-soc; the hardware's own is 4.2 V, near 82 %). USBIN suspend 0x1340 only for the bounded
+ *     test kern.sweet_chg_suspend_s.
  * kern.sweet_chg=0 again: everything back to the ABL values, run-time writes off.
  * Every write is read back and logged by sweet_spmi_write(). "SWEET CHG30:" every 30 s while kern.sweet_chg=1.
  * kern.sweet_chg_dump=1: read-only dump of SID 2 peripherals 0x10 0x11 0x12 0x13 0x15 0x16 (0x00-0xff) + "w chg".
@@ -423,13 +563,26 @@ static int k9_sdp_ma = 900;
 static int k9_rp3_ma = 2000;            /* PWR-04: Type-C Rp 3.0 A input limit (1500..3000 mA, default 2000; AICL stays on) */
 static bool k9_saved;
 static unsigned k9_ticks;
-static const uint16_t k9_regs[] = { 0x1370, 0x1366, 0x1342, 0x1365, 0x1061 };
+static const uint16_t k9_regs[] = { 0x1370, 0x1366, 0x1342, 0x1365, 0x1061, 0x1070, 0x1067, 0x1068 };
+#define K9_ICL_REGS     4       /* the first four; the rest is what charges the cell */
 static uint8_t k9_abl[sizeof(k9_regs) / sizeof(k9_regs[0])];
 static struct {
 	bool plugged, hc;
 	unsigned icl, fcc;
 	uint8_t apsd, snk;
+	uint8_t state;          /* CHGR_STATUS_1 of the last tick, 0xff = none */
+	uint64_t recharged;     /* last software recharge */
+	struct sweet_chg_step step;
+	struct sweet_chg_want want;
 } k9;
+
+/* kern.sweet_chg_suspend_s / _pause_s: a discharge test that ends by itself (k9_mtx). */
+static struct {
+	unsigned addr;          /* 0x1340 = USB input suspended, 0x1042 = charging off, 0 = no test */
+	uint64_t end;           /* continuous time */
+} chg_test;
+#define CHG_TEST_MAX_S  14400
+#define CHG_TEST_MIN_SOC 3000
 
 static bool
 k9_save(void)
@@ -457,7 +610,7 @@ k9_restore(bool all, const char *why)
 		return true;
 	}
 	bool ok = true;
-	for (unsigned i = 0; i < sizeof(k9_regs) / sizeof(k9_regs[0]) - (all ? 0 : 1); i++) {
+	for (unsigned i = 0; i < (all ? sizeof(k9_regs) / sizeof(k9_regs[0]) : K9_ICL_REGS); i++) {
 		uint8_t cur;
 		if (chg_rd(k9_regs[i], &cur) && cur != k9_abl[i]) {
 			ok &= chg_set(k9_regs[i], k9_abl[i]);
@@ -465,29 +618,158 @@ k9_restore(bool all, const char *why)
 	}
 	k9.hc = false;
 	if (all) {
+		ok &= chg_masked(0x1042, 0x01, 0x01);
 		k9.fcc = 0;
 	}
 	printf("SWEET CHG: 1123 ABL values back (%s%s): %s\n", all ? "ICL + FCC, " : "ICL, ", why, ok ? "ok" : "NOT all");
 	return ok;
 }
 
-static unsigned
-k9_fcc_cap(void)
+/* Charging on or off. Off is a safety stop: it does not count against the write budget. */
+static bool
+chg_enable(bool on)
 {
-	unsigned abl = k9_abl[4] * 50u;
-	return abl && abl < CHG_FCC_MA ? abl : CHG_FCC_MA;
+	uint8_t cur;
+	if (!on) {
+		if (!chg_rd(0x1042, &cur)) {
+			cur = 0x01;
+		}
+		return !(cur & 1) || sweet_spmi_write(CHG_SID, 0x1042, cur & ~1) == 0;
+	}
+	return chg_masked(0x1042, 0x01, 0x01);
+}
+
+static int
+chg_mv_ma(int *mv, int *ma)
+{
+	int vraw = 0, iraw = 0;
+	uint8_t sub = 0;
+	if (chg_word(0x48c0, &vraw) || chg_word(0x48c2, &iraw) || !chg_rd(0x4805, &sub)) {
+		return -1;
+	}
+	*mv = (int)((int64_t)(uint16_t)vraw * 194637 / 1000000);
+	*ma = (int)(-((int64_t)iraw * (sub == 3 ? 152588 : 305176)) / 1000000);
+	return 0;
+}
+
+/* PWR-21: the cell's side of the charger, every tick with a cable in. k9_mtx. */
+static bool
+k9_cell(bool hot)
+{
+	int mv = 0, ma = 0, c10 = 0;
+	uint8_t st1, fv, fcc;
+	if (chg_mv_ma(&mv, &ma) || !chg_rd(0x1006, &st1) || !chg_rd(0x1070, &fv) || !chg_rd(0x1061, &fcc)) {
+		return false;
+	}
+	bool temp_ok = sweet_battery_temperature(&c10) == 0;
+	uint8_t state = st1 & 7;
+	bool terminated = state == 5;
+	int row = k9.step.row, step = k9.step.step;
+	struct sweet_chg_want w = sweet_chg_next(&k9.step, temp_ok, c10, mv, ma, terminated,
+	    hot ? CHG_FCC_HOT_MA : CHG_FCC_MA);
+	bool pause = chg_test.addr == 0x1042;
+	bool ok = true;
+	if (!w.enable) {
+		ok &= chg_enable(false);
+	}
+	/* stock termination: 80 mA = -80 * 32767 / 10000 on the charger's ADC scale; the high byte first (112 mA) */
+	ok &= chg_set(0x1067, 0xfe) && chg_set(0x1068, 0xfa);
+	uint8_t want_fv = (uint8_t)((w.fv_mv - 3600) / 10), want_fcc = (uint8_t)(w.ma / 50);
+	/* whichever limit falls goes first, so the pair never exceeds both the old and the new step */
+	bool lim;
+	if (want_fcc <= fcc) {
+		lim = chg_set(0x1061, want_fcc) && chg_set(0x1070, want_fv);
+	} else {
+		lim = chg_set(0x1070, want_fv) && chg_set(0x1061, want_fcc);
+	}
+	if (!lim && (want_fcc < fcc || want_fv < fv)) {
+		printf("SWEET CHG: a lower limit was not accepted (FCC %02x FV %02x): charging off\n", want_fcc, want_fv);
+		(void)chg_enable(false);
+		return false;
+	}
+	ok &= lim;
+	if (k9.step.row != row || k9.step.step != step) {
+		printf("SWEET CHG: step %d/%d -> %d/%d: %s, FV %u mV, FCC %u mA (battery %d mV %+d mA, %s%d.%d C)\n", row, step,
+		    k9.step.row, k9.step.step, w.enable ? "charging allowed" : "CHARGING OFF (temperature)", w.fv_mv, w.ma,
+		    mv, ma, temp_ok ? "" : "no reading, last ", c10 / 100, (c10 < 0 ? -c10 : c10) % 100 / 10);
+	}
+	if (terminated && k9.state != 5 && k9.state != 0xff && w.final && k9.want.final && mv >= 4400) {
+		__atomic_add_fetch(&chg_full_count, 1, __ATOMIC_RELAXED);
+		printf("SWEET CHG: battery full (terminated at %d mV %+d mA)\n", mv, ma);
+	}
+	if (w.enable && !pause) {
+		int soc = __atomic_load_n(&chg_soc, __ATOMIC_RELAXED);
+		uint64_t now = mach_continuous_time(), ns;
+		absolutetime_to_nanoseconds(now - k9.recharged, &ns);
+		bool again = terminated && soc >= 0 && soc < 9700 && k9.state == 5 && (w.restart || want_fv > fv ||
+		    (w.final && (!k9.recharged || ns > 600 * NSEC_PER_SEC)));
+		if (again) {
+			k9.recharged = now;
+			printf("SWEET CHG: recharge at %d.%02d %% (%d mV, FV %u mV)\n", soc / 100, soc % 100, mv, w.fv_mv);
+			(void)chg_enable(false);
+			IOSleep(50);
+		}
+		ok &= chg_enable(true);
+	}
+	k9.state = state;
+	k9.want = w;
+	k9.fcc = w.ma;
+	return ok;
+}
+
+/* USB input back on and charging back to the policy; false = a register did not take it, try again. k9_mtx. */
+static bool
+chg_test_end(const char *why)
+{
+	uint8_t cur;
+	bool ok = chg_rd(0x1340, &cur) && (!(cur & 1) || sweet_spmi_write(CHG_SID, 0x1340, cur & ~1) == 0);
+	if (chg_test.addr == 0x1042 && (k9.step.row != -1 || !k9.plugged)) {
+		ok = chg_rd(0x1042, &cur) && ((cur & 1) || sweet_spmi_write(CHG_SID, 0x1042, cur | 1) == 0) && ok;
+	}
+	printf("SWEET CHG: discharge test over (%s): %s\n", why, ok ? "restored" : "NOT restored, trying again");
+	if (ok) {
+		chg_test.addr = 0;
+	}
+	return ok;
+}
+
+/* From the 1 s thread: ends the test at its time, or before that when the cell is low, hot or cold. */
+static void
+chg_test_poll(void)
+{
+	if (!__atomic_load_n(&chg_test.addr, __ATOMIC_RELAXED)) {
+		return;
+	}
+	lck_mtx_lock(&k9_mtx);
+	if (chg_test.addr) {
+		int mv = 0, ma = 0, c10 = 0, soc = __atomic_load_n(&chg_soc, __ATOMIC_RELAXED);
+		const char *why = NULL;
+		if (mach_continuous_time() >= chg_test.end) {
+			why = "time";
+		} else if (soc < CHG_TEST_MIN_SOC) {
+			why = "30 %";
+		} else if (chg_mv_ma(&mv, &ma) || mv < 3550) {
+			why = "3550 mV";
+		} else if (sweet_battery_temperature(&c10) || c10 < 500 || c10 > 4300) {
+			why = "temperature";
+		}
+		if (why) {
+			(void)chg_test_end(why);
+		}
+	}
+	lck_mtx_unlock(&k9_mtx);
 }
 
 static void
 k9_line(void)
 {
 	uint8_t st1 = 0, en = 0, fcc = 0, fv = 0, st7 = 0, range = 0, die = 0, icfg = 0, iopt = 0, iclst = 0, aicl = 0;
-	uint8_t usbin = 0, apsd = 0, snk = 0, tlo = 0, thi = 0, sub = 0;
-	int vraw = 0, iraw = 0, mv = 0, ma = 0;
+	uint8_t usbin = 0, apsd = 0, snk = 0, sub = 0;
+	int vraw = 0, iraw = 0, mv = 0, ma = 0, c10 = 0;
 	if (!chg_rd(0x1006, &st1) || !chg_rd(0x1042, &en) || !chg_rd(0x1061, &fcc) || !chg_rd(0x1070, &fv) ||
 	    !chg_rd(0x100d, &st7) || !chg_rd(0x1606, &range) || !chg_rd(0x1607, &die) || !chg_rd(0x1370, &icfg) ||
 	    !chg_rd(0x1366, &iopt) || !chg_rd(0x1107, &iclst) || !chg_rd(0x1108, &aicl) || !chg_rd(0x1310, &usbin) ||
-	    !chg_rd(0x1308, &apsd) || !chg_rd(0x1506, &snk) || !chg_rd(0xb148, &tlo) || !chg_rd(0xb149, &thi)) {
+	    !chg_rd(0x1308, &apsd) || !chg_rd(0x1506, &snk)) {
 		printf("SWEET CHG30: SPMI read failed\n");
 		return;
 	}
@@ -496,14 +778,25 @@ k9_line(void)
 		ma = (int)(-((int64_t)iraw * (sub == 3 ? 152588 : 305176)) / 1000000);
 	}
 	static const char *states[] = { "inhibit", "trickle", "pre", "fast", "taper", "terminate", "pause", "disabled" };
-	int sdt = (int)(int16_t)((unsigned)tlo | ((unsigned)thi << 8));
+	bool temp_ok = sweet_battery_temperature(&c10) == 0;
 	printf("SWEET CHG30: %s %s %s, ICL %s cfg %u now %u AICL %u mA, FCC %u FV %u, %s (en %02x), zone %s range %02x "
-	    "die %02x, batt %d mV %+d mA, sdam-temp %d.%d C, writes %u\n",
+	    "die %02x, batt %d mV %+d mA, %s%d.%d C, step %d/%d, writes %u\n",
 	    (usbin & 0x10) ? "plugged" : "unplugged", chg_apsd_name(apsd), chg_rp_name(snk),
 	    (iopt & 1) ? "HC" : (iopt & 2) ? "usb500" : "usb100", icfg * 50u, iclst * 50u, aicl * 50u, fcc * 50u,
 	    3600u + fv * 10u, states[st1 & 7], en,
 	    (st7 & 0x08) ? "too-hot" : (st7 & 0x04) ? "too-cold" : (st7 & 0x20) ? "soft-hot" : (st7 & 0x10) ? "soft-cold" :
-	    "normal", range, die, mv, ma, sdt / 10, (sdt < 0 ? -sdt : sdt) % 10, chg.writes);
+	    "normal", range, die, mv, ma, temp_ok ? "" : "no temperature, last ", c10 / 100,
+	    (c10 < 0 ? -c10 : c10) % 100 / 10, k9.step.row, k9.step.step, chg.writes);
+}
+
+/* Taking over: a USB suspend or charging-off left behind by an earlier kernel's test goes, k9_mtx. */
+static void
+k9_heal(void)
+{
+	sweet_chg_reset(&k9.step);
+	k9.state = 0xff;
+	k9.recharged = 0;
+	(void)chg_masked(0x1340, 0x01, 0x00);
 }
 
 static bool
@@ -529,8 +822,9 @@ k9_tick(void)
 		k9_ticks = 0;
 		k9.plugged = false;
 		k9.icl = k9.fcc = 0;
-		printf("SWEET CHG: 1123 kern.sweet_chg=1 (default; SDP %d mA, FCC cap %u mA, FV and watchdog untouched)\n",
-		    k9_sdp_ma, k9_fcc_cap());
+		k9_heal();
+		printf("SWEET CHG: 1123 kern.sweet_chg=1 (default; SDP %d mA, FCC cap %u mA, watchdog untouched)\n",
+		    k9_sdp_ma, CHG_FCC_MA);
 	}
 	uint8_t usbin, apsd_st, apsd, snk, st7, die, range;
 	if (!chg_rd(0x1310, &usbin) || !chg_rd(0x1307, &apsd_st) || !chg_rd(0x1308, &apsd) ||
@@ -543,13 +837,26 @@ k9_tick(void)
 	if (!plugged) {
 		if (k9.plugged) {
 			printf("SWEET CHG: 1123 unplugged\n");
-			k9_restore(true, "unplugged");
+			k9_restore(false, "unplugged");
+			/* the next cable starts gently until the first tick has seen the cell */
+			(void)chg_set(0x1061, 1000 / 50);
+			if (chg_test.addr != 0x1042) {
+				(void)chg_enable(true);
+			}
+			sweet_chg_reset(&k9.step);
+			k9.want = (struct sweet_chg_want){ 0 };
 		}
 		k9.plugged = false;
+		k9.state = 0xff;
 		k9.icl = 0;
 		goto out;
 	}
+	bool hot = (st7 & 0x30) || (die & 0x0e) || (range & 0x18);
+	unsigned fcc_was = k9.fcc;
+	bool ok = k9_cell(hot);
+	unsigned fcc = k9.fcc;
 	if (!(apsd_st & 0x01) && !(snk & 0x06)) {
+		k9.plugged = true;
 		goto out;               /* APSD not done and no Type-C Rp 1.5/3.0 A: hardware */
 	}
 	unsigned icl = 0;               /* 0 = hardware (ABL's mode) */
@@ -568,13 +875,7 @@ k9_tick(void)
 	if (!icl && (apsd_st & 0x01) && (apsd & 0x01) && k9_sdp_ma > 500) {
 		icl = (unsigned)k9_sdp_ma;
 	}
-	bool hot = (st7 & 0x30) || (die & 0x0e) || (range & 0x18);
-	unsigned fcc = k9_fcc_cap();
-	if (hot && fcc > CHG_FCC_HOT_MA) {
-		fcc = CHG_FCC_HOT_MA;
-	}
-	bool changed = !k9.plugged || icl != k9.icl || fcc != k9.fcc || apsd != k9.apsd || snk != k9.snk;
-	bool ok = true;
+	bool changed = !k9.plugged || icl != k9.icl || fcc != fcc_was || apsd != k9.apsd || snk != k9.snk;
 	if (icl) {
 		ok &= chg_set(0x1370, (uint8_t)(icl / 50));
 		ok &= chg_masked(0x1366, 0x01, 0x01);
@@ -584,15 +885,13 @@ k9_tick(void)
 	} else if (k9.hc) {
 		ok &= k9_restore(false, "port back to hardware ICL");
 	}
-	ok &= chg_set(0x1061, (uint8_t)(fcc / 50));
 	if (changed || (!ok && (k9_ticks % 12) == 1)) {
-		printf("SWEET CHG: 1123 %s (APSD %02x) %s (snk %02x)%s -> ICL %s%u mA, FCC %u mA (cap %u), FV untouched: %s\n",
+		printf("SWEET CHG: 1123 %s (APSD %02x) %s (snk %02x)%s -> ICL %s%u mA, FCC %u mA (cap %u), FV %u mV: %s\n",
 		    chg_apsd_name(apsd), apsd, chg_rp_name(snk), snk, hot ? " HOT" : "", icl ? "" : "hardware ",
-		    icl ? icl : 500, fcc, k9_fcc_cap(), ok ? "applied" : "NOT all applied");
+		    icl ? icl : 500, fcc, CHG_FCC_MA, k9.want.fv_mv, ok ? "applied" : "NOT all applied");
 	}
 	k9.plugged = true;
 	k9.icl = icl;
-	k9.fcc = fcc;
 	k9.apsd = apsd;
 	k9.snk = snk;
 out:
@@ -629,9 +928,14 @@ sysctl_sweet_chg SYSCTL_HANDLER_ARGS
 		k9_ticks = 0;
 		k9.plugged = false;
 		k9.icl = k9.fcc = 0;
-		printf("SWEET CHG: 1123 kern.sweet_chg=1 (SDP %d mA, FCC cap %u mA, FV and watchdog untouched)\n",
-		    k9_sdp_ma, k9_fcc_cap());
+		k9_heal();
+		printf("SWEET CHG: 1123 kern.sweet_chg=1 (SDP %d mA, FCC cap %u mA, watchdog untouched)\n",
+		    k9_sdp_ma, CHG_FCC_MA);
 	} else if (!value && k9_on) {
+		if (chg_test.addr && !chg_test_end("kern.sweet_chg=0")) {
+			lck_mtx_unlock(&k9_mtx);
+			return EIO;
+		}
 		k9_on = 0;
 		k9_restore(true, "kern.sweet_chg=0");
 		sweet_spmi_write_runtime(0);
@@ -681,43 +985,48 @@ sysctl_sweet_chg_rp3_ma SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_rp3_ma, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_chg_rp3_ma,
     "I", "PWR-04: Type-C Rp 3.0 A input limit with kern.sweet_chg=1: 1500..3000 mA (default 2000)");
 
-/* PWR-04: live adapter summary for SweetBattery (iOS AdapterDetails). */
+/*
+ * PWR-04, PWR-21: what the port offers, for SweetBattery (iOS AdapterDetails): its advertised current (not the
+ * momentary input limit, which AICL moves), and Apple's IOPSKeys.h family of what was detected. No USB PD here:
+ * a PD charger is seen as its Type-C resistor. 1 = plugged, 0 = not, -1 = unknown.
+ */
+int sweet_charger_get_adapter(unsigned *ma, unsigned *vbus_mv, uint32_t *family, const char **desc);
 int
-sweet_charger_get_adapter(unsigned *icl_ma, unsigned *vbus_mv, const char **desc)
+sweet_charger_get_adapter(unsigned *ma, unsigned *vbus_mv, uint32_t *family, const char **desc)
 {
-	if (sweet_spmi_init() != 0) {
-		return -1;
-	}
-	uint8_t usbin = 0, apsd = 0, snk = 0, iclst = 0;
-	if (!chg_rd(0x1310, &usbin) || !chg_rd(0x1308, &apsd) || !chg_rd(0x1506, &snk) || !chg_rd(0x1107, &iclst)) {
+	uint8_t usbin = 0, apsd_st = 0, apsd = 0, snk = 0;
+	if (sweet_spmi_init() != 0 || !chg_rd(0x1310, &usbin) || !chg_rd(0x1307, &apsd_st) ||
+	    !chg_rd(0x1308, &apsd) || !chg_rd(0x1506, &snk)) {
 		return -1;
 	}
 	if (!(usbin & 0x10)) {
-		if (icl_ma) {
-			*icl_ma = 0;
-		}
-		if (vbus_mv) {
-			*vbus_mv = 0;
-		}
-		if (desc) {
-			*desc = "none";
-		}
 		return 0;
 	}
-	if (icl_ma) {
-		*icl_ma = (unsigned)iclst * 50u;
-	}
-	if (vbus_mv) {
-		*vbus_mv = 5000u; /* 5V USB / Type-C (9V USB-PD not negotiated yet) */
-	}
-	if (desc) {
-		if (snk & 0x02) {
-			*desc = "USB-C 3A";
-		} else if (snk & 0x04) {
-			*desc = "USB-C 1.5A";
-		} else {
-			*desc = chg_apsd_name(apsd);
-		}
+	*vbus_mv = 5000;
+	if (snk & 0x06) {
+		*ma = (snk & 0x02) ? 3000 : 1500;
+		*family = 0xe0004009u;          /* Type-C current */
+		*desc = "usb type-c";
+	} else if (!(apsd_st & 1)) {
+		*ma = 500;
+		*family = 0xe0004007u;          /* unknown USB */
+		*desc = "usb";
+	} else if (apsd & 0x68) {
+		*ma = 1500;
+		*family = 0xe0004004u;          /* DCP */
+		*desc = "usb charger";
+	} else if (apsd & 0x04) {
+		*ma = 1500;
+		*family = 0xe0004005u;          /* CDP */
+		*desc = "usb charging host";
+	} else if (apsd & 0x01) {
+		*ma = 500;
+		*family = 0xe0004000u;          /* SDP */
+		*desc = "usb host";
+	} else {
+		*ma = 500;
+		*family = 0xe0004007u;
+		*desc = "usb";
 	}
 	return 1;
 }
@@ -730,14 +1039,14 @@ sysctl_sweet_chg_state SYSCTL_HANDLER_ARGS
 		return ENXIO;
 	}
 	uint8_t st1 = 0, fcc = 0, fv = 0, st7 = 0, icfg = 0, iclst = 0, aicl = 0;
-	uint8_t usbin = 0, apsd = 0, snk = 0, misc = 0, tlo = 0, thi = 0, sub = 0;
+	uint8_t usbin = 0, apsd = 0, snk = 0, misc = 0, sub = 0, en = 0, il = 0;
 	uint8_t pd_type = 0, pd_sub = 0;
-	int vraw = 0, iraw = 0, mv = 0, ma = 0;
+	int vraw = 0, iraw = 0, mv = 0, ma = 0, c10 = 0;
 	if (!chg_rd(0x1006, &st1) || !chg_rd(0x1061, &fcc) || !chg_rd(0x1070, &fv) ||
 	    !chg_rd(0x100d, &st7) || !chg_rd(0x1370, &icfg) || !chg_rd(0x1107, &iclst) ||
 	    !chg_rd(0x1108, &aicl) || !chg_rd(0x1310, &usbin) || !chg_rd(0x1308, &apsd) ||
-	    !chg_rd(0x1506, &snk) || !chg_rd(0x150b, &misc) || !chg_rd(0xb148, &tlo) ||
-	    !chg_rd(0xb149, &thi)) {
+	    !chg_rd(0x1506, &snk) || !chg_rd(0x150b, &misc) || !chg_rd(0x1042, &en) ||
+	    !chg_rd(0x1340, &il)) {
 		return EIO;
 	}
 	(void)chg_rd(0x1704, &pd_type);
@@ -747,7 +1056,7 @@ sysctl_sweet_chg_state SYSCTL_HANDLER_ARGS
 		ma = (int)(-((int64_t)iraw * (sub == 3 ? 152588 : 305176)) / 1000000);
 	}
 	static const char *states[] = { "inhibit", "trickle", "pre", "fast", "taper", "terminate", "pause", "disabled" };
-	int sdt = (int)(int16_t)((unsigned)tlo | ((unsigned)thi << 8));
+	bool temp_ok = sweet_battery_temperature(&c10) == 0;
 	const char *zone = (st7 & 0x08) ? "too-hot" : (st7 & 0x04) ? "too-cold" :
 	    (st7 & 0x20) ? "soft-hot" : (st7 & 0x10) ? "soft-cold" : "normal";
 	/* PWR-08: read-only PM7250B BCL (SID 2, 0x1d00, qcom,bcl-v5) telemetry. */
@@ -771,10 +1080,11 @@ sysctl_sweet_chg_state SYSCTL_HANDLER_ARGS
 	char buf[384];
 	snprintf(buf, sizeof(buf),
 	    "plugged=%d port=%s rp=%s cc=%s state=%s icl=%u/%u/%umA fcc=%umA fv=%umV batt=%dmV(%+dmA) "
-	    "temp=%d.%dC zone=%s pdphy=%02x:%02x%s",
+	    "temp=%d.%dC%s zone=%s step=%d/%d en=%d suspend=%d full=%u pdphy=%02x:%02x%s",
 	    (usbin & 0x10) ? 1 : 0, chg_apsd_name(apsd), chg_rp_name(snk), (misc & 1) ? "CC2" : "CC1",
 	    states[st1 & 7], icfg * 50u, iclst * 50u, aicl * 50u, fcc * 50u, 3600u + fv * 10u,
-	    mv, ma, sdt / 10, (sdt < 0 ? -sdt : sdt) % 10, zone, pd_type, pd_sub, bcl_str);
+	    mv, ma, c10 / 100, (c10 < 0 ? -c10 : c10) % 100 / 10, temp_ok ? "" : "(old)", zone,
+	    k9.step.row, k9.step.step, en & 1, il & 1, chg_full_count, pd_type, pd_sub, bcl_str);
 	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
@@ -853,6 +1163,7 @@ int sweet_power_external(void);
 int sweet_power_external_refresh(void);
 void sweet_power_external_start(void);
 extern void sweet_pm_notify_external_changed(int external);
+extern void sweet_battery_kick(void);   /* SweetBattery.cpp: poll now, iOS sees the cable at once */
 
 static LCK_MTX_DECLARE(ext_mtx, &k9_grp);
 static int ext_state = -1;
@@ -892,6 +1203,7 @@ sweet_power_external_refresh(void)
 			lck_mtx_unlock(&ext_mtx);
 			printf("SWEET CHG: external power %s\n", now ? "present" : "gone");
 			sweet_pm_notify_external_changed(now);
+			sweet_battery_kick();
 			lck_mtx_lock(&ext_mtx);
 		}
 		ext_notifying = false;
@@ -907,6 +1219,7 @@ ext_thread(__unused void *arg, __unused wait_result_t wr)
 	static int chan;
 	for (;;) {
 		(void)sweet_power_external_refresh();
+		chg_test_poll();
 		uint64_t deadline, leeway;
 		clock_interval_to_deadline(1000, NSEC_PER_MSEC, &deadline);
 		nanoseconds_to_absolutetime(250 * NSEC_PER_MSEC, &leeway);
@@ -936,6 +1249,84 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_power_external, CTLFLAG_RD | CTLFLAG_LOCKED, &
     "PWR-21: cable supplies VBUS: 1 yes, 0 no, -1 not read yet (cached, 1 s)");
 SYSCTL_UINT(_kern, OID_AUTO, sweet_power_external_changes, CTLFLAG_RD | CTLFLAG_LOCKED, &ext_changes, 0,
     "PWR-21: times kern.sweet_power_external changed, first reading included");
+
+/* PWR-21: discharge tests with the cable in; both end by themselves (chg_test_poll). */
+static int
+sysctl_sweet_chg_test SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1)
+	int value = 0, changed = 0, err;
+	uint8_t cur;
+	lck_mtx_lock(&k9_mtx);
+	if (chg_test.addr == (unsigned)arg2) {
+		uint64_t now = mach_continuous_time(), ns = 0;
+		if (chg_test.end > now) {
+			absolutetime_to_nanoseconds(chg_test.end - now, &ns);
+		}
+		value = (int)(ns / NSEC_PER_SEC) + 1;
+	}
+	lck_mtx_unlock(&k9_mtx);
+	err = sysctl_io_number(req, value, sizeof(value), &value, &changed);
+	if (err || !changed) {
+		return err;
+	}
+	if (value < 0 || value > CHG_TEST_MAX_S) {
+		return EINVAL;
+	}
+	lck_mtx_lock(&k9_mtx);
+	if (!k9_on || !k9_saved || !ext_started) {
+		err = ENXIO;
+	} else if (value == 0) {
+		err = chg_test.addr && !chg_test_end("asked") ? EIO : 0;
+	} else if (__atomic_load_n(&chg_soc, __ATOMIC_RELAXED) < CHG_TEST_MIN_SOC + 200) {
+		err = EPERM;
+	} else if (chg_test.addr && chg_test.addr != (unsigned)arg2) {
+		err = EBUSY;
+	} else {
+		uint64_t abs;
+		nanoseconds_to_absolutetime((uint64_t)value * NSEC_PER_SEC, &abs);
+		chg_test.end = mach_continuous_time() + abs;
+		chg_test.addr = (unsigned)arg2; /* before the write: from here the 1 s thread undoes it */
+		uint8_t bit = arg2 == 0x1340 ? 1 : 0;
+		if (!chg_rd((unsigned)arg2, &cur) ||
+		    sweet_spmi_write(CHG_SID, (unsigned)arg2, (uint8_t)((cur & ~1) | bit)) != 0) {
+			(void)chg_test_end("write failed");
+			err = EIO;
+		} else {
+			printf("SWEET CHG: discharge test: %s for %d s\n", bit ? "USB input suspended" : "charging off", value);
+		}
+	}
+	lck_mtx_unlock(&k9_mtx);
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_suspend_s, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0x1340,
+    sysctl_sweet_chg_test, "I", "PWR-21: run from the battery with the cable in for N s (test; ends below 30 % etc.; 0 = stop)");
+SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_pause_s, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0x1042,
+    sysctl_sweet_chg_test, "I", "PWR-21: do not charge for N s, the phone runs from USB (test; 0 = stop)");
+
+SYSCTL_INT(_kern, OID_AUTO, sweet_batt_temp_test, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_test, 0,
+    "PWR-21: test: pretend this battery temperature, 0.01 C (0 = the real one)");
+
+static int
+sysctl_sweet_batt_adc SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int therm = 0, vbat = 0, usb = 0, c10 = 0, mv = 0, ma = 0;
+	char s[160];
+	if (sweet_spmi_init() != 0) {
+		return ENXIO;
+	}
+	bool tok = adc_read(ADC_BAT_THERM, true, &therm) == 0 && sweet_therm_c10(therm, &c10) == 0;
+	bool vok = adc_read(0x84, false, &vbat) == 0;   /* VBAT_SNS, divided by 3 */
+	(void)chg_mv_ma(&mv, &ma);
+	bool uok = adc_read(0x08, false, &usb) == 0;    /* USB_IN_V, divided by 16 */
+	int n = snprintf(s, sizeof(s), "therm=%dmV temp=%d.%02dC(%s) vbat_adc=%dmV(%s) vbat_qg=%dmV(%+dmA) vusb=%dmV(%s) "
+	    "reads=%u fails=%u", therm, c10 / 100, (c10 < 0 ? -c10 : c10) % 100, tok ? "ok" : "bad", vbat * 3,
+	    vok ? "ok" : "bad", mv, ma, usb * 16, uok ? "ok" : "bad", bt.reads, bt.fails);
+	return SYSCTL_OUT(req, s, (size_t)n + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_batt_adc, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_batt_adc,
+    "A", "PWR-21: battery thermistor, battery and USB voltage measured now by the PM7250B ADC5");
 
 /*
  * PWR-21: raw register pages for diagnosis, read only: kern.sweet_pmic_page=0x10 (SID 2 peripheral), then read

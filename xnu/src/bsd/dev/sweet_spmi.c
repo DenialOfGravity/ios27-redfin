@@ -389,7 +389,8 @@ sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out)
 }
 /* ---- 0967: the charger write path ---- */
 static const uint16_t sp_write_ok[] = { 0x1061, 0x1070, 0x1341, 0x1342, 0x1365, 0x1366, 0x1370,
-	                                0x1042, 0x1340 /* PWR-21: bounded discharge test only */ };
+	                                0x1042, 0x1067, 0x1068, /* PWR-21: charge enable, termination current */
+	                                0x1340 /* PWR-21: bounded discharge test only */ };
 static int sp_wr_enabled = -1;
 static struct {
 	uint16_t apid;

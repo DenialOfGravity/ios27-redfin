@@ -1,18 +1,17 @@
 /*
- * Built-in iOS battery bring-up service. Default: 100%, AC, not charging.
- * sweetbattery=1: read-only PM7250B polling; SOC is our own estimate, not
- * the Linux QG algorithm.
- * See report.md for binary evidence, register provenance and integration.
+ * The battery iOS sees (IOPMPowerSource) on redfin. sweetbattery=1: live PM7250B values; otherwise a static 100 %.
  *
- * redfin (0966): every 5 s; capacity 4000 mAh (redfin's cell, DT
- * google,chg-battery-capacity); SOC seeded from the QG SDAM (0xb146 valid,
- * 0xb147 the last SOC Android's QG stored) when it is within 15 % of the
- * voltage estimate, else from the voltage estimate, then coulomb-counted from
- * the QG current (last sample 0x48c2; the burst average 0x48c6 is logged) with a slow
- * pull toward the voltage estimate while the current is small; the shown %
- * still moves at most 1 % per poll. IsCharging = measured current > +50 mA.
- * Temperature: the JEITA zone of CHGR_STATUS_7 (0x100d) instead of a fixed
- * 25 C (normal 25, soft cold 10 / hot 45, hard cold 0 / hot 50).
+ * PWR-21. Every 5 s, and at once when a cable comes or goes:
+ *   charge     counted by the QG hardware (0.3 s samples: running sum 0x4888..0x488f, and a ring of 8 x 76.8 s
+ *              averages at 0x48a0 that keeps filling while the APs sleep), times continuous time, minus the QG's
+ *              zero error, which is measured while the charger is terminated and the cell carries nothing.
+ *   correction from the resting voltage (stock v1/v2 OCV tables) when that is the better of the two; 100 % only when
+ *              the charger is seen to finish at its last voltage step; the empty end from 3420 to 3300 mV.
+ *              The arithmetic is in SweetBatteryModel.h, tested by tools/tests/battery_model_test.cpp.
+ *   reboots    a record in 22 QG SDAM bytes Android does not use (0xb1a5..0xb1ba), else Android's own SDAM value if it
+ *              is recent, else voltage.
+ *   temperature  the battery thermistor (sweet_battery_temperature()).
+ * Cycle count and learned capacity are what Android's gauge last stored there; nothing here updates them.
  */
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 #include <device/device_types.h> /* io_buf_ptr_t for private OSKext headers */
@@ -24,6 +23,7 @@
 #include <pexpert/pexpert.h>
 #include <kern/clock.h>
 #include <mach/mach_time.h>
+#include "SweetBatteryModel.h"
 /* redfin: QG fuel gauge (0x4800) and charger (0x1000) are on PM7250B, SID 2
  * (pm7250b.dtsi qcom,qgauge@4800); sunfish had them on PM6150 SID 0. */
 #define BATT_SID 2
@@ -35,7 +35,13 @@ static const unsigned kPollMs = 5000;
 /* bsd/dev/sweet_spmi.c & sweet_charger.c */
 extern "C" int sweet_spmi_init(void);
 extern "C" int sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out);
-extern "C" int sweet_charger_get_adapter(unsigned *icl_ma, unsigned *vbus_mv, const char **desc);
+extern "C" int sweet_spmi_write_gauge(unsigned addr, uint8_t val);
+extern "C" int sweet_charger_get_adapter(unsigned *ma, unsigned *vbus_mv, uint32_t *family, const char **desc);
+extern "C" int sweet_battery_temperature(int *c10);
+extern "C" void sweet_charger_set_soc(int centi_percent);
+extern "C" uint32_t sweet_charger_full_count(void);
+extern "C" int sweet_rtc_seconds(uint32_t *secs);       /* SweetPlatformExpert.cpp: PM8150 RTC, runs while off */
+extern "C" void sweet_battery_kick(void);
 extern "C" void sweet_power_external_start(void);
 
 class SweetBattery : public IOPMPowerSource {
@@ -50,29 +56,57 @@ private:
 	IOTimerEventSource *fTimer;
 	bool fTimerAdded, fRunning, fReal;
 	int fLastMode;
-	int fShown;		/* sunfish: smoothed % shown to iOS, -1 until the first reading */
-	unsigned fEmaMv, fPolls;
-	int64_t fCharge;	/* 0966: coulomb count, uAh; -1 until seeded */
-	uint64_t fLastAbs;	/* time of the last counted sample */
-	unsigned fTempC10;	/* 0966/PWR-04: published temperature, centi-degC */
-	bool fTempReal;		/* PWR-04: true when fTempC10 came from QG SDAM thermistor */
-	unsigned fNominalCapMah;	/* PWR-08: QG SDAM learned capacity (mAh) or kCapacityMah */
-	unsigned fCycleCount;	/* PWR-08: QG SDAM cycle count (8-bucket average) */
-	unsigned fSdamRbatMohm;	/* PWR-08: QG SDAM measured ESR (mOhm), 0 if unavailable */
-	unsigned fRbatMohm;	/* PWR-08: active internal resistance used for IR comp (mOhm) */
+	unsigned fPolls;
+	int fShown;             /* % shown to iOS, -1 until the first reading */
+	int fSoc;               /* % counted, before the empty end */
+	sweetbatt::Gauge fGauge;
+	sweetbatt::Empty fEmpty;
+	bool fSeeded;
+	uint64_t fLastTime;     /* continuous time of the last poll */
+	unsigned fLastFifo, fLastN;     /* QG ring position and samples in the running sum at the last poll */
+	int64_t fLastSumI, fLastSumV;
+	int fMa;                /* mean current since the last poll, offset removed, + = charging */
+	int fZeroUa;            /* QG zero error, uA, + = reads as charging */
+	bool fZeroKnown;
+	unsigned fRestSec;      /* seconds the cell has carried less than 100 mA */
+	bool fWasCharging;      /* direction of the last real current: picks the OCV table */
+	uint32_t fFullCount;
+	int fTempC10;
+	bool fTempReal;
+	unsigned fNominalCapMah;        /* Android's learned capacity, or the design capacity */
+	unsigned fCycleCount;
+	bool fHealthKnown;
+	uint8_t fAndroidSig;    /* checksum of Android's SDAM state: changes when Android has run */
+	uint8_t fSaveSeq;
+	int fSavedSoc;
+	uint64_t fSavedTime;
+	/* capacity check: charge moved since the last good resting voltage */
+	int fAnchorSoc;
+	int64_t fAnchorUah;
+	unsigned fMeasuredCapMah;
+
 	void putNumber(const char *key, UInt32 value);
 	void putBool(const char *key, bool value);
-	void publish(unsigned percent, unsigned mv, int ma, bool external,
-	    bool capable, bool charging, bool full, bool measured, bool currentValid);
+	void publish(int percent, unsigned mv, int ma, int instantMa, bool external, bool capable, bool charging, bool full,
+	    bool measured);
 	void poll(void);
-	void readSdamHealth(bool sdamValid);
+	void readSdamHealth(void);
+	void seed(int ocvMv, int ma, bool charging);
+	void save(bool force);
+	bool readGauge(unsigned *fifo, unsigned *n, int64_t *sumI, int64_t *sumV);
+	int ringMean(unsigned fifo, unsigned entries, int *ua);
+	int rawToUa(int64_t raw) const;
+	void sampleQg(uint64_t ms, int *meanMa, int *meanMv);
 	static void timerFired(OSObject *owner, IOTimerEventSource *sender);
 	static IOReturn stopPolling(OSObject *owner, void *, void *, void *, void *);
+	static IOReturn kicked(OSObject *owner, void *, void *, void *, void *);
 	static bool readWord(unsigned address, uint16_t *value);
-	static unsigned estimateRbatMohm(unsigned tempC10);
-	static unsigned estimatePercent(unsigned mv, unsigned tempC10);
+public:
+	void kick(void);
 };
 OSDefineMetaClassAndStructors(SweetBattery, IOPMPowerSource);
+
+static SweetBattery *sSweetBattery;     /* set once, never freed: the service is built in */
 
 bool
 SweetBattery::init(OSDictionary *dictionary)
@@ -107,16 +141,11 @@ SweetBattery::init(OSDictionary *dictionary)
 	}
 	fLastMode = -1;
 	fShown = -1;
-	fEmaMv = 0;
-	fPolls = 0;
-	fCharge = -1;
-	fLastAbs = 0;
+	fEmpty.reset();
+	fZeroUa = 15000;        /* measured on this phone in the terminated state, 13..24 mA; refined there */
 	fTempC10 = 2500;
-	fTempReal = false;
 	fNominalCapMah = kCapacityMah;
-	fCycleCount = 0;
-	fSdamRbatMohm = 0;
-	fRbatMohm = 122;
+	fSavedSoc = fAnchorSoc = -1;
 	return true;
 }
 
@@ -143,87 +172,82 @@ SweetBattery::putBool(const char *key, bool value)
 }
 
 void
-SweetBattery::publish(unsigned percent, unsigned mv, int ma, bool external,
-    bool capable, bool charging, bool full, bool measured, bool currentValid)
+SweetBattery::publish(int percent, unsigned mv, int ma, int instantMa, bool external, bool capable, bool charging,
+    bool full, bool measured)
 {
-	/* Use consistent mAh units (redfin 4000, 0966). powerd computes C*100/M. */
-	const unsigned capacity = (kCapacityMah * percent + 50u) / 100u;
+	/* Apple's own gauges publish CurrentCapacity in percent of MaxCapacity = 100, and mAh in AppleRaw*. */
+	const unsigned rawMah = fSeeded ? (unsigned)(fGauge.uah / 1000) : fNominalCapMah * (unsigned)percent / 100u;
 	setBatteryInstalled(true);
-	setCurrentCapacity(capacity);
-	setMaxCapacity(kCapacityMah);
+	setCurrentCapacity((unsigned)percent);
+	setMaxCapacity(100);
 	setExternalConnected(external);
 	setExternalChargeCapable(capable);
 	setIsCharging(charging);
-	setAtWarnLevel(false);
-	/* An uncalibrated voltage curve must not assert a critical shutdown. */
-	setAtCriticalLevel(false);
+	setAtWarnLevel(measured && !external && percent <= 10);
+	setAtCriticalLevel(measured && fEmpty.critical);
 	setVoltage(mv);
 	setAmperage(ma);
 	setTimeRemaining(-1); /* Unknown; never publish zero minutes on error. */
 	setCycleCount(fCycleCount);
 	putBool("FullyCharged", full);
 	putBool("AppleRawExternalConnected", external);
-	putNumber("AppleRawCurrentCapacity", (fNominalCapMah * percent + 50u) / 100u);
+	putNumber("AppleRawCurrentCapacity", rawMah);
 	putNumber("AppleRawMaxCapacity", fNominalCapMah);
 	putNumber("NominalChargeCapacity", fNominalCapMah);
 	putNumber("DesignCapacity", kCapacityMah);
-	putNumber("InstantAmperage", (UInt32)ma);
-	/* iOS battery convention: centidegrees C (PWR-04: QG SDAM thermistor, JEITA fallback). */
-	putNumber("Temperature", fTempC10);
+	putNumber("InstantAmperage", (UInt32)instantMa);
+	putNumber("Temperature", (UInt32)fTempC10);     /* centi-degrees C */
 	putBool("SweetBatteryHardwareSampleValid", measured);
-	putBool("SweetBatteryCurrentValid", currentValid);
-	putBool("SweetBatterySOCEstimated", false);
-	putBool("SweetBatteryCalibrated", measured);
-	putNumber("SweetBatteryRbatMohm", fRbatMohm);
+	/* no full charge, resting voltage or valid record behind the number yet */
+	putBool("SweetBatterySOCEstimated", !measured || fGauge.sigma > 500);
+	putNumber("SweetBatterySOCErrorCentiPercent", measured ? (UInt32)fGauge.sigma : 10000);
+	putBool("SweetBatteryCurrentOffsetMeasured", fZeroKnown);
 	putBool("SweetBatteryTemperatureEstimated", !fTempReal);
+	putBool("SweetBatteryHealthFromAndroid", fHealthKnown);
 	putBool("SweetBatteryFallback", !measured);
-	putNumber("SweetBatteryPercent", percent);
+	if (fMeasuredCapMah) {
+		putNumber("SweetBatteryMeasuredCapacity", fMeasuredCapMah);
+	}
 
-	/* PWR-04: AdapterDetails for iOS Settings -> Battery & IOPSCopyExternalPowerAdapterDetails. */
 	const OSSymbol *adKey = OSSymbol::withCString("AdapterDetails");
 	if (adKey) {
-		if (external && measured) {
-			unsigned iclMa = 500, vbusMv = 5000;
-			const char *desc = "USB";
-			if (sweet_charger_get_adapter(&iclMa, &vbusMv, &desc) == 1 && iclMa > 0) {
-				unsigned watts = (vbusMv * iclMa + 500000u) / 1000000u;
-				if (watts == 0) {
-					watts = 1;
+		unsigned adMa = 0, adMv = 0;
+		uint32_t family = 0;
+		const char *desc = "usb";
+		OSDictionary *ad = OSDictionary::withCapacity(6);
+		if (ad) {
+			if (external && measured && sweet_charger_get_adapter(&adMa, &adMv, &family, &desc) == 1) {
+				const struct { const char *key; UInt32 value; } num[] = {
+					{ "Watts", (adMv * adMa + 500000u) / 1000000u },
+					{ "Current", adMa }, { "Voltage", adMv }, { "FamilyCode", family },
+				};
+				for (unsigned i = 0; i < sizeof(num) / sizeof(num[0]); ++i) {
+					OSNumber *number = OSNumber::withNumber(num[i].value, 32);
+					if (number) {
+						ad->setObject(num[i].key, number);
+						number->release();
+					}
 				}
-				OSDictionary *ad = OSDictionary::withCapacity(6);
-				if (ad) {
-					OSNumber *nWatts = OSNumber::withNumber((UInt32)watts, 32);
-					OSNumber *nCur = OSNumber::withNumber((UInt32)iclMa, 32);
-					OSNumber *nVolt = OSNumber::withNumber((UInt32)vbusMv, 32);
-					OSNumber *nFam = OSNumber::withNumber((UInt32)0xe000400aU, 32); /* kIOPSPowerAdapterFamilyUSB */
-					OSString *sDesc = OSString::withCString(desc ? desc : "USB");
-					if (nWatts) { ad->setObject("Watts", nWatts); nWatts->release(); }
-					if (nCur) { ad->setObject("Current", nCur); nCur->release(); }
-					if (nVolt) { ad->setObject("Voltage", nVolt); nVolt->release(); }
-					if (nFam) { ad->setObject("FamilyCode", nFam); nFam->release(); }
-					if (sDesc) { ad->setObject("Description", sDesc); sDesc->release(); }
-					ad->setObject("IsWireless", kOSBooleanFalse);
-					setPSProperty(adKey, ad);
-					ad->release();
+				OSString *text = OSString::withCString(desc);
+				if (text) {
+					ad->setObject("Description", text);
+					text->release();
 				}
+				ad->setObject("IsWireless", kOSBooleanFalse);
 			}
-		} else {
-			OSDictionary *empty = OSDictionary::withCapacity(1);
-			if (empty) {
-				setPSProperty(adKey, empty);
-				empty->release();
-			}
+			setPSProperty(adKey, ad);
+			ad->release();
 		}
 		adKey->release();
 	}
 
-	/* IOPMCopyBatteryInfo's per-source compatibility dictionary. */
+	/* IOPMCopyBatteryInfo's per-source compatibility dictionary, mAh. */
 	OSDictionary *legacy = OSDictionary::withCapacity(7);
 	if (legacy) {
 		const char *keys[] = {kIOBatteryCurrentChargeKey, kIOBatteryCapacityKey,
 		    kIOBatteryVoltageKey, kIOBatteryAmperageKey, kIOBatteryCycleCountKey,
 		    kIOBatteryFlagsKey};
-		UInt32 values[] = {capacity, kCapacityMah, mv, (UInt32)ma, fCycleCount,
+		UInt32 values[] = {rawMah, fNominalCapMah, mv, (UInt32)ma, fCycleCount,
 		    (UInt32)(kIOBatteryInstalled | (external ? kIOBatteryChargerConnect : 0) |
 		    (charging ? kIOBatteryCharge : 0))};
 		for (unsigned i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
@@ -239,7 +263,7 @@ SweetBattery::publish(unsigned percent, unsigned mv, int ma, bool external,
 	updateStatus(); /* Flush PS properties and send 0xe0024100 on change. */
 	int mode = measured ? 1 : 0;
 	if (mode != fLastMode) {
-		IOLog("SWEET BATTERY: %s, %u%% %umV external=%d charging=%d\n",
+		IOLog("SWEET BATTERY: %s, %d%% %umV external=%d charging=%d\n",
 		    measured ? "PM7250B / counted SOC" : "static fallback",
 		    percent, mv, external, charging);
 		fLastMode = mode;
@@ -269,322 +293,402 @@ SweetBattery::readWord(unsigned address, uint16_t *value)
 	return false;
 }
 
-unsigned
-SweetBattery::estimateRbatMohm(unsigned tempC10)
+/* Raw QG current (negative = charging) -> uA, positive = charging, zero error not removed. LSB by QG subtype. */
+int
+SweetBattery::rawToUa(int64_t raw) const
 {
-	/* PWR-08: Pixel 5 cell+board impedance from AOSP COS/LSN-4000 pc-temp-z1-lut
-	 * (10 uOhm units -> mOhm): 140 mOhm at 0 C, 130 at 10 C, 122 at 25 C, 119 at 40 C, 118 at 50 C. */
-	static const unsigned kTempC10[5] = { 0, 1000, 2500, 4000, 5000 };
-	static const unsigned kRbat[5] = { 140, 130, 122, 119, 118 };
-	if (tempC10 <= kTempC10[0]) {
-		return kRbat[0];
-	}
-	for (unsigned i = 1; i < 5; ++i) {
-		if (tempC10 <= kTempC10[i]) {
-			unsigned span = kTempC10[i] - kTempC10[i - 1];
-			unsigned dt = tempC10 - kTempC10[i - 1];
-			return kRbat[i - 1] - (kRbat[i - 1] - kRbat[i]) * dt / span;
-		}
-	}
-	return kRbat[4];
+	return (int)(-(raw * 305176) / 1000);
 }
 
-unsigned
-SweetBattery::estimatePercent(unsigned mv, unsigned tempC10)
+/*
+ * The running sums: 24-bit signed current, 24-bit voltage, and how many 0.3 s samples they hold (0..255), with the
+ * position of the ring. Read twice until position and count agree around the sums.
+ */
+bool
+SweetBattery::readGauge(unsigned *fifo, unsigned *n, int64_t *sumI, int64_t *sumV)
 {
-	/* PWR-08: Pixel 5 4000 mAh 4.45 V OCV curve averaged from AOSP
-	 * batterydata-qcom-r3-COS-4000.dtsi & batterydata-qcom-r3-LSN-4000.dtsi
-	 * (qcom,pc-temp-v1-lut; COS & LSN agree within 8 mV across 0..100%). */
-	static const uint8_t kSocPct[56] = {
-		  0,   1,   2,   3,   4,   5,   6,   7,   8,   9,  10,  12,  14,  16,
-		 18,  20,  22,  24,  26,  28,  30,  32,  34,  36,  38,  40,  42,  44,
-		 46,  48,  50,  52,  54,  56,  58,  60,  62,  64,  66,  68,  70,  72,
-		 74,  76,  78,  80,  82,  84,  86,  88,  90,  92,  94,  96,  98, 100,
-	};
-	static const int kTempC[5] = { 0, 10, 25, 40, 50 };
-	static const uint16_t kOcvMv[56][5] = {
-		{ 3000, 3000, 3000, 3000, 3000 }, /*   0% */
-		{ 3383, 3376, 3384, 3378, 3368 }, /*   1% */
-		{ 3514, 3505, 3502, 3495, 3486 }, /*   2% */
-		{ 3593, 3584, 3580, 3571, 3562 }, /*   3% */
-		{ 3650, 3642, 3636, 3628, 3619 }, /*   4% */
-		{ 3691, 3684, 3678, 3670, 3662 }, /*   5% */
-		{ 3707, 3702, 3698, 3691, 3685 }, /*   6% */
-		{ 3712, 3707, 3702, 3696, 3690 }, /*   7% */
-		{ 3716, 3710, 3704, 3697, 3691 }, /*   8% */
-		{ 3720, 3712, 3706, 3699, 3693 }, /*   9% */
-		{ 3725, 3716, 3708, 3701, 3696 }, /*  10% */
-		{ 3737, 3726, 3718, 3711, 3704 }, /*  12% */
-		{ 3751, 3741, 3734, 3726, 3719 }, /*  14% */
-		{ 3766, 3757, 3749, 3741, 3735 }, /*  16% */
-		{ 3780, 3771, 3763, 3755, 3748 }, /*  18% */
-		{ 3792, 3782, 3775, 3766, 3759 }, /*  20% */
-		{ 3800, 3793, 3786, 3777, 3769 }, /*  22% */
-		{ 3807, 3802, 3794, 3785, 3778 }, /*  24% */
-		{ 3812, 3807, 3800, 3791, 3785 }, /*  26% */
-		{ 3816, 3811, 3804, 3797, 3792 }, /*  28% */
-		{ 3820, 3815, 3809, 3802, 3798 }, /*  30% */
-		{ 3824, 3818, 3813, 3807, 3804 }, /*  32% */
-		{ 3828, 3821, 3817, 3813, 3811 }, /*  34% */
-		{ 3833, 3825, 3823, 3819, 3817 }, /*  36% */
-		{ 3839, 3829, 3829, 3826, 3824 }, /*  38% */
-		{ 3845, 3834, 3836, 3833, 3832 }, /*  40% */
-		{ 3852, 3839, 3843, 3842, 3841 }, /*  42% */
-		{ 3860, 3846, 3851, 3851, 3850 }, /*  44% */
-		{ 3868, 3856, 3859, 3861, 3861 }, /*  46% */
-		{ 3877, 3870, 3868, 3872, 3872 }, /*  48% */
-		{ 3887, 3885, 3878, 3883, 3884 }, /*  50% */
-		{ 3898, 3903, 3890, 3897, 3899 }, /*  52% */
-		{ 3909, 3920, 3910, 3919, 3921 }, /*  54% */
-		{ 3921, 3936, 3938, 3944, 3945 }, /*  56% */
-		{ 3934, 3951, 3961, 3964, 3964 }, /*  58% */
-		{ 3947, 3966, 3978, 3981, 3982 }, /*  60% */
-		{ 3961, 3982, 3994, 3998, 3999 }, /*  62% */
-		{ 3976, 3999, 4011, 4016, 4018 }, /*  64% */
-		{ 3991, 4016, 4030, 4035, 4036 }, /*  66% */
-		{ 4008, 4035, 4049, 4055, 4056 }, /*  68% */
-		{ 4026, 4054, 4069, 4075, 4076 }, /*  70% */
-		{ 4044, 4074, 4089, 4096, 4098 }, /*  72% */
-		{ 4064, 4094, 4111, 4118, 4120 }, /*  74% */
-		{ 4083, 4116, 4133, 4141, 4143 }, /*  76% */
-		{ 4104, 4138, 4156, 4164, 4166 }, /*  78% */
-		{ 4125, 4160, 4179, 4188, 4190 }, /*  80% */
-		{ 4146, 4183, 4203, 4212, 4215 }, /*  82% */
-		{ 4168, 4207, 4228, 4237, 4239 }, /*  84% */
-		{ 4190, 4231, 4253, 4261, 4264 }, /*  86% */
-		{ 4214, 4256, 4277, 4286, 4288 }, /*  88% */
-		{ 4237, 4280, 4302, 4310, 4312 }, /*  90% */
-		{ 4261, 4305, 4326, 4333, 4335 }, /*  92% */
-		{ 4285, 4329, 4349, 4356, 4357 }, /*  94% */
-		{ 4310, 4352, 4372, 4378, 4379 }, /*  96% */
-		{ 4336, 4375, 4394, 4401, 4402 }, /*  98% */
-		{ 4360, 4400, 4419, 4427, 4428 }, /* 100% */
-	};
+	for (unsigned attempt = 0; attempt < 4; ++attempt) {
+		uint8_t f0, f1, b[8], n0;
+		bool ok = !sweet_spmi_read(BATT_SID, 0x480a, &f0) && !sweet_spmi_read(BATT_SID, 0x488e, &n0);
+		for (unsigned i = 0; ok && i < 8; ++i) {
+			ok = !sweet_spmi_read(BATT_SID, 0x4888 + i, &b[i]);
+		}
+		if (!ok || sweet_spmi_read(BATT_SID, 0x480a, &f1)) {
+			return false;
+		}
+		if (f0 != f1 || n0 != b[6]) {
+			continue;
+		}
+		*fifo = f0 & 0x0f;
+		*n = b[6] | ((unsigned)b[7] << 8);
+		*sumV = b[0] | ((int64_t)b[1] << 8) | ((int64_t)b[2] << 16);
+		int64_t i = b[3] | ((int64_t)b[4] << 8) | ((int64_t)b[5] << 16);
+		*sumI = i & 0x800000 ? i - 0x1000000 : i;
+		return true;
+	}
+	return false;
+}
 
-	/* Locate temperature bracket in centi-degC (0..5000). */
-	unsigned tLo = 0, tHi = 0, tNum = 0, tDen = 1;
-	if (tempC10 <= (unsigned)(kTempC[0] * 100)) {
-		tLo = tHi = 0;
-	} else if (tempC10 >= (unsigned)(kTempC[4] * 100)) {
-		tLo = tHi = 4;
+/* Mean of the last `entries` 76.8 s averages of the ring, uA; returns how many were usable. */
+int
+SweetBattery::ringMean(unsigned fifo, unsigned entries, int *ua)
+{
+	int64_t sum = 0;
+	int used = 0;
+	for (unsigned i = 0; i < entries && i < 8; ++i) {
+		uint16_t raw;
+		unsigned slot = (fifo + 15u - i) % 8u;
+		if (readWord(0x48a0 + slot * 2, &raw) && raw != 0x8000) {
+			sum += (int16_t)raw;
+			used++;
+		}
+	}
+	if (used) {
+		*ua = rawToUa(sum) / used;
+	}
+	return used;
+}
+
+/* Mean current and voltage since the last poll, `ms` ago. Zero error removed from the current. */
+void
+SweetBattery::sampleQg(uint64_t ms, int *meanMa, int *meanMv)
+{
+	unsigned fifo, n;
+	int64_t sumI, sumV;
+	if (!readGauge(&fifo, &n, &sumI, &sumV)) {
+		fLastN = ~0u;
+		return;
+	}
+	int ua = 0;
+	bool have = false;
+	if (fLastTime && ms > 60000) {
+		/* a long gap: the ring holds it up to 10 minutes, and stands for the rest beyond that */
+		unsigned entries = (unsigned)((ms + 76800 - 1) / 76800);
+		have = ringMean(fifo, entries > 8 ? 8 : entries, &ua) > 0;
 	} else {
-		for (unsigned c = 1; c < 5; ++c) {
-			unsigned hiC10 = (unsigned)(kTempC[c] * 100);
-			if (tempC10 <= hiC10) {
-				unsigned loC10 = (unsigned)(kTempC[c - 1] * 100);
-				tLo = c - 1;
-				tHi = c;
-				tNum = tempC10 - loC10;
-				tDen = hiC10 - loC10;
-				break;
+		bool same = fLastN != ~0u && fifo == fLastFifo && n > fLastN;
+		unsigned dn = same ? n - fLastN : n;
+		if (dn >= 4) {
+			ua = rawToUa(same ? sumI - fLastSumI : sumI) / (int)dn;
+			int mv = (int)((same ? sumV - fLastSumV : sumV) * 194637 / 1000000 / (int)dn);
+			if (mv >= 2500 && mv <= 4700) {
+				*meanMv = mv;
+				have = true;
 			}
 		}
 	}
-	auto ocvAt = [&](unsigned row) -> unsigned {
-		int v0 = (int)kOcvMv[row][tLo];
-		if (tLo == tHi) {
-			return (unsigned)v0;
-		}
-		int v1 = (int)kOcvMv[row][tHi];
-		return (unsigned)(v0 + (v1 - v0) * (int)tNum / (int)tDen);
-	};
-	/* Clamp floor at 1% so voltage sag never synthesizes 0% / critical shutdown. */
-	unsigned vPrev = ocvAt(1);
-	if (mv <= vPrev) {
-		return 1;
+	fLastFifo = fifo;
+	fLastN = n;
+	fLastSumI = sumI;
+	fLastSumV = sumV;
+	if (have && ua > -12000000 && ua < 8000000) {
+		*meanMa = (ua - fZeroUa) / 1000;
 	}
-	for (unsigned i = 2; i < 56; ++i) {
-		unsigned vCur = ocvAt(i);
-		if (mv < vCur) {
-			unsigned dv = vCur - vPrev;
-			unsigned ds = (unsigned)kSocPct[i] - (unsigned)kSocPct[i - 1];
-			unsigned pct = (unsigned)kSocPct[i - 1] + ((mv - vPrev) * ds + dv / 2u) / dv;
-			return pct < 1 ? 1 : (pct > 100 ? 100 : pct);
-		}
-		vPrev = vCur;
-	}
-	return 100;
 }
 
-void
-SweetBattery::readSdamHealth(bool sdamValid)
+static uint8_t
+crc8(const uint8_t *data, unsigned len)
 {
-	if (!sdamValid) {
+	uint8_t crc = 0xff;
+	while (len--) {
+		crc ^= *data++;
+		for (unsigned b = 0; b < 8; ++b) {
+			crc = (uint8_t)((crc & 0x80) ? (crc << 1) ^ 0x31 : crc << 1);
+		}
+	}
+	return crc;
+}
+
+/* What Android's gauge left in the QG SDAM: learned capacity, cycle buckets, and a checksum of its live state. */
+void
+SweetBattery::readSdamHealth(void)
+{
+	uint8_t valid = 0, b[18], live[18];
+	for (unsigned i = 0; i < sizeof(live); ++i) {
+		live[i] = 0;
+		(void)sweet_spmi_read(BATT_SID, 0xb146 + i, &live[i]);
+	}
+	fAndroidSig = crc8(live, sizeof(live));
+	valid = live[0];
+	for (unsigned i = 0; i < sizeof(b); ++i) {
+		if (sweet_spmi_read(BATT_SID, 0xb158 + i, &b[i])) {
+			return;
+		}
+	}
+	if (valid != 1) {
 		return;
 	}
-	/* QG_SDAM_RBAT_OFFSET (0xb14a-0xb14b): measured cell ESR in mOhm. */
-	uint8_t lo = 0, hi = 0;
-	if (!sweet_spmi_read(BATT_SID, 0xb14a, &lo) && !sweet_spmi_read(BATT_SID, 0xb14b, &hi)) {
-		unsigned rbat = (unsigned)lo | ((unsigned)hi << 8);
-		if (rbat >= 50 && rbat <= 500) {
-			fSdamRbatMohm = rbat;
-		}
+	/* 0xb168: learned capacity, mAh */
+	unsigned learned = b[16] | ((unsigned)b[17] << 8);
+	if (learned >= 2000 && learned <= 4500) {
+		fNominalCapMah = learned;
 	}
-	/* QG_SDAM_LEARNED_CAPACITY_OFFSET (0xb168-0xb169): learned FCC in mAh. */
-	if (!sweet_spmi_read(BATT_SID, 0xb168, &lo) && !sweet_spmi_read(BATT_SID, 0xb169, &hi)) {
-		unsigned learned = (unsigned)lo | ((unsigned)hi << 8);
-		if (learned >= 2000 && learned <= 4500) {
-			fNominalCapMah = learned;
-		}
-	}
-	/* QG_SDAM_CYCLE_COUNT_OFFSET (0xb158-0xb167): 8 x uint16_t LE SOC buckets. */
+	/*
+	 * 0xb158..0xb167: 8 buckets, one per 12.5 % of charge. google_bms.c counts each rise of 1 % in its bucket, and
+	 * the cycle count is the sum / 100: 0xffff = never written.
+	 */
 	unsigned sum = 0;
-	bool ok = true;
-	for (unsigned b = 0; b < 8; ++b) {
-		unsigned off = 0xb158u + b * 2u;
-		if (sweet_spmi_read(BATT_SID, off, &lo) || sweet_spmi_read(BATT_SID, off + 1u, &hi)) {
-			ok = false;
-			break;
-		}
-		unsigned v = (unsigned)lo | ((unsigned)hi << 8);
-		if (v >= 5000) {
-			ok = false;
-			break;
+	for (unsigned i = 0; i < 8; ++i) {
+		unsigned v = b[2 * i] | ((unsigned)b[2 * i + 1] << 8);
+		if (v == 0xffff) {
+			return;
 		}
 		sum += v;
 	}
-	if (ok) {
-		fCycleCount = (sum + 4u) / 8u;
+	fCycleCount = sum / 100;
+	fHealthKnown = true;
+}
+
+/*
+ * Our record, two copies written in turn, so a reset in the middle of a write leaves the other one:
+ * 0 'S', 1 sequence, 2-3 charge in centi-percent, 4 uncertainty / 20, 5-8 RTC seconds, 9 Android checksum, 10 CRC-8.
+ */
+static const unsigned kSaveBase = 0xb1a5, kSaveLen = 11;
+
+void
+SweetBattery::save(bool force)
+{
+	int soc = fGauge.soc();
+	uint64_t ns = 0;
+	absolutetime_to_nanoseconds(mach_continuous_time() - fSavedTime, &ns);
+	int moved = soc - fSavedSoc;
+	if (!force && moved < 10 && moved > -10 && ns < 60ull * NSEC_PER_SEC) {
+		return;
 	}
+	uint32_t rtc = 0;
+	(void)sweet_rtc_seconds(&rtc);
+	uint8_t rec[kSaveLen] = { 'S', ++fSaveSeq, (uint8_t)soc, (uint8_t)(soc >> 8),
+		(uint8_t)(fGauge.sigma / 20 > 255 ? 255 : fGauge.sigma / 20),
+		(uint8_t)rtc, (uint8_t)(rtc >> 8), (uint8_t)(rtc >> 16), (uint8_t)(rtc >> 24), fAndroidSig, 0 };
+	rec[kSaveLen - 1] = crc8(rec, kSaveLen - 1);
+	unsigned base = kSaveBase + (fSaveSeq & 1) * kSaveLen;
+	for (unsigned i = 0; i < kSaveLen; ++i) {
+		if (sweet_spmi_write_gauge(base + i, rec[i])) {
+			break;
+		}
+	}
+	fSavedSoc = soc;
+	fSavedTime = mach_continuous_time();
+}
+
+/* The first charge value after boot. */
+void
+SweetBattery::seed(int ocvMv, int ma, bool charging)
+{
+	readSdamHealth();
+	fGauge.capUah = (int64_t)fNominalCapMah * 1000;
+	int volt = sweetbatt::socFromOcv(ocvMv, fTempC10, charging);
+	int voltSigma = sweetbatt::ocvSigma(ocvMv, ma, 0, fTempC10, charging);
+	uint32_t now = 0;
+	bool clock = sweet_rtc_seconds(&now) == 0;
+
+	int soc = -1, sigma = 0;
+	uint32_t age = 0;
+	const char *from = "voltage";
+	uint8_t bestSeq = 0;
+	for (unsigned slot = 0; slot < 2; ++slot) {
+		uint8_t r[kSaveLen];
+		bool ok = true;
+		for (unsigned i = 0; i < kSaveLen; ++i) {
+			ok = ok && !sweet_spmi_read(BATT_SID, kSaveBase + slot * kSaveLen + i, &r[i]);
+		}
+		int value = r[2] | (r[3] << 8);
+		if (!ok || r[0] != 'S' || crc8(r, kSaveLen - 1) != r[kSaveLen - 1] || value > 10000 ||
+		    r[9] != fAndroidSig || (soc >= 0 && (int8_t)(r[1] - bestSeq) < 0)) {
+			continue;
+		}
+		uint32_t then = r[5] | ((uint32_t)r[6] << 8) | ((uint32_t)r[7] << 16) | ((uint32_t)r[8] << 24);
+		bestSeq = r[1];
+		soc = value;
+		sigma = r[4] * 20;
+		age = clock && then && now >= then ? now - then : 3600;
+		from = "our record";
+	}
+	fSaveSeq = bestSeq;
+	if (soc < 0) {
+		/* Android ran last: its value counts if it is fresh (0xb154..7: the same RTC) */
+		uint8_t a[2] = { 0, 0 }, t[4] = { 0, 0, 0, 0 };
+		bool ok = !sweet_spmi_read(BATT_SID, 0xb146, &a[0]) && !sweet_spmi_read(BATT_SID, 0xb147, &a[1]);
+		for (unsigned i = 0; i < 4; ++i) {
+			ok = ok && !sweet_spmi_read(BATT_SID, 0xb154 + i, &t[i]);
+		}
+		uint32_t then = t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
+		if (ok && a[0] == 1 && a[1] <= 100 && clock && then && now >= then && now - then < 1800) {
+			soc = a[1] * 100;
+			sigma = 200;
+			age = now - then;
+			from = "Android's record";
+		}
+	}
+	if (soc >= 0) {
+		/* What happened in between is not known: it may have charged while off. 2 % per minute after the first 3. */
+		sigma += age <= 180 ? 50 : age >= 1800 ? 3000 : (int)(age - 180) * 200 / 60;
+		fGauge.set(soc, sigma);
+		(void)fGauge.voltage(volt, voltSigma);
+	} else {
+		fGauge.set(volt, voltSigma);
+	}
+	fSeeded = true;
+	fFullCount = sweet_charger_full_count();
+	IOLog("SWEET BATTERY: starts at %d.%02d%% +-%d.%02d%% from %s (record %d, %u s old; voltage says %d.%02d%% +-%d.%02d%% "
+	    "at %d mV %+d mA %d.%d C; %u mAh, %u cycles)\n", fGauge.soc() / 100, fGauge.soc() % 100, fGauge.sigma / 100,
+	    fGauge.sigma % 100, from, soc, age, volt / 100, volt % 100, voltSigma / 100, voltSigma % 100, ocvMv, ma,
+	    fTempC10 / 100, sweetbatt::absi(fTempC10) % 100 / 10, fNominalCapMah, fCycleCount);
 }
 
 void
 SweetBattery::poll(void)
 {
-	uint8_t type, present, usb, path, charger, error, temperature;
-	uint16_t rawVoltage;
+	uint8_t type, sub, present, usb, path, charger, error, zone, icl;
+	uint16_t rawVoltage, rawCurrent;
 	bool valid = fReal &&
 	    !sweet_spmi_read(BATT_SID, 0x4804, &type) && type == 0x0d &&
+	    !sweet_spmi_read(BATT_SID, 0x4805, &sub) && sub == 4 &&
 	    !sweet_spmi_read(BATT_SID, 0x4808, &present) && (present & 1u) &&
 	    readWord(0x48c0, &rawVoltage) && rawVoltage != 0x8000 &&
+	    readWord(0x48c2, &rawCurrent) && rawCurrent != 0x8000 &&
 	    !sweet_spmi_read(BATT_SID, 0x1310, &usb) &&
 	    !sweet_spmi_read(BATT_SID, 0x110b, &path) &&
 	    !sweet_spmi_read(BATT_SID, 0x1006, &charger) &&
 	    !sweet_spmi_read(BATT_SID, 0x1007, &error) &&
-	    !sweet_spmi_read(BATT_SID, 0x100d, &temperature);
-	unsigned mv = valid ? (unsigned)(((uint64_t)rawVoltage * 194637u) / 1000000u) : 0;
+	    !sweet_spmi_read(BATT_SID, 0x1340, &icl) &&
+	    !sweet_spmi_read(BATT_SID, 0x100d, &zone);
+	int mv = valid ? (int)(((uint64_t)rawVoltage * 194637u) / 1000000u) : 0;
 	/* Zero, reset, floating, or implausible data cannot become 0% battery. */
 	valid = valid && mv >= 2800 && mv <= 4600;
 	if (!valid) {
-		/* sunfish: one bad read used to flash 100%; keep the last value. */
-		if (fShown >= 0) {
-			return;
+		if (fShown < 0) {
+			publish(100, 4200, 0, 0, true, true, false, true, false);
 		}
-		publish(100, 4200, 0, true, true, false, true, false, false);
-		return;
+		return;         /* one bad read: keep the last values; the next poll counts the time it missed */
 	}
 	bool external = (usb & 0x10u) != 0;
-	bool capable = external && (path & 0x10u) && (path & 1u) && !(path & 0x40u);
-	unsigned state = charger & 7u;
-	bool hwCharging = capable && state >= 1 && state <= 4 &&
-	    !(error & 2u) && !(temperature & 0x0cu);
-	/* Inhibit (0) does not by itself establish full capacity. */
-	bool full = external && state == 5 && !(error & 2u);
-	/* PWR-04: real battery temperature from QG SDAM (0xb148/0xb149, 0.1 C), JEITA fallback. */
-	uint8_t tlo = 0, thi = 0;
-	int sdt = 0;
-	if (!sweet_spmi_read(BATT_SID, 0xb148, &tlo) && !sweet_spmi_read(BATT_SID, 0xb149, &thi)) {
-		sdt = (int)(int16_t)((unsigned)tlo | ((unsigned)thi << 8));
-	}
-	if (sdt >= -200 && sdt <= 800 && (tlo != 0 || thi != 0)) {
-		fTempC10 = (unsigned)(sdt > 0 ? sdt * 10 : 0);
+	bool suspended = (icl & 1u) != 0;
+	bool capable = external && !suspended && (path & 0x10u) && (path & 1u) && !(path & 0x40u);
+	bool terminated = external && !suspended && (charger & 7u) == 5 && !(error & 2u);
+	int c10;
+	if (sweet_battery_temperature(&c10) == 0) {
+		fTempC10 = c10;
 		fTempReal = true;
-	} else {
-		/* JEITA zone (smb5-reg.h BAT_TEMP_STATUS_*): hard 3:2, soft 5:4 */
-		fTempC10 = (temperature & 0x08u) ? 5000 : (temperature & 0x04u) ? 0 :
-		    (temperature & 0x20u) ? 4500 : (temperature & 0x10u) ? 1000 : 2500;
-		fTempReal = false;
+	} else if (!fTempReal) {
+		/* never measured: the charger's JEITA zone (smb5-reg.h BAT_TEMP_STATUS: hard 3:2, soft 5:4) */
+		fTempC10 = (zone & 0x08u) ? 5500 : (zone & 0x04u) ? 0 : (zone & 0x20u) ? 5000 : (zone & 0x10u) ? 500 : 2500;
 	}
-	int ma = 0;
-	uint8_t subtype;
-	uint16_t rawCurrent;
-	bool currentValid = !sweet_spmi_read(BATT_SID, 0x4805, &subtype) &&
-	    (subtype == 3 || subtype == 4) && readWord(0x48c2, &rawCurrent) && rawCurrent != 0x8000;
-	if (currentValid) {
-		int signedRaw = (rawCurrent & 0x8000u) ? (int)rawCurrent - 65536 : (int)rawCurrent;
-		/* Linux: negative=charging; IOPMPowerSource: positive=charging, mA. */
-		ma = (int)(-((int64_t)signedRaw * (subtype == 3 ? 152588 : 305176)) / 1000000);
-	}
-	/* 0966: the bolt only when the battery really gains charge (a weak port can drain it while "charging"). */
-	bool charging = currentValid ? (external && ma > 50) : hwCharging;
 
-	/* PWR-08: seed QG SDAM health (ESR, learned cap, cycles) on first valid sample. */
-	uint8_t sdamValid = 0, sdamSoc = 0xff;
-	bool sdam = false;
-	if (fCharge < 0) {
-		sdam = !sweet_spmi_read(BATT_SID, 0xb146, &sdamValid) &&
-		    !sweet_spmi_read(BATT_SID, 0xb147, &sdamSoc) && sdamValid == 1 && sdamSoc <= 100;
-		readSdamHealth(sdamValid == 1);
+	uint64_t now = mach_continuous_time(), ns = 0;
+	absolutetime_to_nanoseconds(now - fLastTime, &ns);
+	uint64_t ms = fLastTime ? ns / 1000000 : 0;
+	int instant = (rawToUa((int16_t)rawCurrent) - fZeroUa) / 1000;
+	int ma = instant, vMean = mv;
+	sampleQg(ms, &ma, &vMean);
+
+	/* Terminated: the cell is disconnected, so what the QG reads is its own zero error. */
+	bool idle = terminated && sweetbatt::absi(ma) < 40;
+	if (idle) {
+		int reading = ma * 1000 + fZeroUa;
+		fZeroUa = sweetbatt::clampi(fZeroKnown ? (fZeroUa * 15 + reading) / 16 : reading, -40000, 40000);
+		fZeroKnown = true;
+		ma = 0;
 	}
-	/* Voltage estimate: IR-corrected using SDAM ESR or Pixel 5 Z1(T) curve, averaged. */
-	fRbatMohm = fSdamRbatMohm ? fSdamRbatMohm : estimateRbatMohm(fTempC10);
-	unsigned ocv = mv;
-	if (currentValid) {
-		int adj = -(ma * (int)fRbatMohm) / 1000;	/* ma > 0 charging: the terminal reads high */
-		int v = (int)mv + adj;
-		ocv = (unsigned)(v > 2500 ? v : 2500);
+	if (ma > 100 || ma < -100) {
+		fWasCharging = ma > 0;
 	}
-	fEmaMv = fEmaMv ? (fEmaMv * 3u + ocv) / 4u : ocv;
-	int estimate = full ? 100 : (int)estimatePercent(fEmaMv, fTempC10);
-	const int64_t cap = (int64_t)fNominalCapMah * 1000;
-	uint64_t now = mach_absolute_time();
-	if (fCharge < 0) {
-		int diff = sdam ? (int)sdamSoc - estimate : 0;
-		bool useSdam = sdam && diff <= 15 && diff >= -15;
-		int seed = useSdam ? (int)sdamSoc : estimate;
-		fCharge = cap * seed / 100;
-		IOLog("SWEET BATTERY: SOC seeded %d%% from %s (SDAM valid %u soc %u, ocv %d%% at %u mV, rbat %u mOhm%s, nom %u mAh, cyc %u)\n",
-		    seed, useSdam ? "SDAM" : "voltage", sdamValid, sdamSoc, estimate, fEmaMv,
-		    fRbatMohm, fSdamRbatMohm ? " sdam" : " z1", fNominalCapMah, fCycleCount);
-	} else if (currentValid) {
-		uint64_t ns = 0;
-		absolutetime_to_nanoseconds(now - fLastAbs, &ns);
-		uint64_t ms = ns / 1000000;
-		if (ms > 4 * kPollMs) {
-			ms = 4 * kPollMs;	/* a stalled poll must not integrate a stale current */
-		}
-		fCharge += (int64_t)ma * (int64_t)ms / 3600;	/* mA * ms -> uAh */
-	}
-	fLastAbs = now;
-	int counted = (int)((fCharge * 100 + cap / 2) / cap);
-	/* Pull toward the voltage estimate at rest only (no load/charge sag): 0.2 % per poll. */
-	if (full) {
-		fCharge = cap;
-	} else if (currentValid && ma > -100 && ma < 100 && (counted - estimate > 10 || estimate - counted > 10)) {
-		fCharge += (estimate > counted ? 1 : -1) * cap / 500;
-	}
-	if (fCharge < 0) {
-		fCharge = 0;
-	} else if (fCharge > cap) {
-		fCharge = cap;
-	}
-	int target = (int)((fCharge * 100 + cap / 2) / cap);
-	if (fShown < 0) {
-		fShown = target;
+	fRestSec = ma > 100 || ma < -100 ? 0 : fRestSec + (unsigned)(ms / 1000);
+	fMa = ma;
+	int ocv = vMean - ma * sweetbatt::rbatMohm(fTempC10) / 1000;
+
+	if (!fSeeded) {
+		seed(ocv, ma, fWasCharging);
 	} else {
-		/* Direction from the measured current; at rest either way toward the count. */
-		bool gaining = full || (currentValid ? ma > -50 : charging);
-		bool losing = currentValid ? ma < 50 : !external;
-		if (target > fShown && gaining) {
-			fShown++;
-		} else if (target < fShown && losing) {
-			fShown--;
+		fGauge.count(ma, ms);
+	}
+	int volt = sweetbatt::socFromOcv(ocv, fTempC10, fWasCharging);
+	int voltSigma = sweetbatt::ocvSigma(ocv, ma, fRestSec, fTempC10, fWasCharging);
+	int before = fGauge.soc();
+	if (fGauge.voltage(volt, voltSigma) && sweetbatt::absi(fGauge.soc() - before) >= 50) {
+		IOLog("SWEET BATTERY: corrected %d.%02d%% -> %d.%02d%% by voltage (%d mV %+d mA, rest %u s, says %d.%02d%% "
+		    "+-%d.%02d%%)\n", before / 100, before % 100, fGauge.soc() / 100, fGauge.soc() % 100, ocv, ma, fRestSec,
+		    volt / 100, volt % 100, voltSigma / 100, voltSigma % 100);
+	}
+
+	/* Capacity check: only logged and shown as SweetBatteryMeasuredCapacity, never used for the percentage. */
+	bool good = fRestSec >= 1800 && voltSigma <= 150;
+	uint32_t fulls = sweet_charger_full_count();
+	bool fullNow = fulls != fFullCount;
+	if (fAnchorSoc >= 0) {
+		fAnchorUah += (int64_t)ma * (int64_t)ms / 3600;
+	}
+	if (good || fullNow) {
+		int here = fullNow ? 10000 : volt, delta = fAnchorSoc >= 0 ? here - fAnchorSoc : 0;
+		if (delta >= 4000 || delta <= -4000) {
+			fMeasuredCapMah = (unsigned)(fAnchorUah * 10 / delta);
+			IOLog("SWEET BATTERY: %lld mAh between %d%% and %d%%: capacity %u mAh\n", fAnchorUah / 1000,
+			    fAnchorSoc / 100, here / 100, fMeasuredCapMah);
+			fAnchorSoc = -1;
+		}
+		if (fAnchorSoc < 0 || fullNow) {
+			fAnchorSoc = here;
+			fAnchorUah = 0;
 		}
 	}
+	if (fullNow) {
+		IOLog("SWEET BATTERY: full charge: counted %d.%02d%% -> 100%%\n", fGauge.soc() / 100, fGauge.soc() % 100);
+		fFullCount = fulls;
+		fGauge.set(10000, 50);
+	}
+	fLastTime = now;
+	sweet_charger_set_soc(fGauge.soc());
+
+	/* Shown: 1 % per poll, except after a gap (sleep), and never against the current. */
+	fSoc = (fGauge.soc() + 50) / 100;
+	if (fShown < 0 || ms > 60000) {
+		fShown = fSoc;
+	} else if (fSoc > fShown && (ma > -50 || external)) {
+		fShown++;
+	} else if (fSoc < fShown && ma < 50) {
+		fShown--;
+	}
+	fShown = fEmpty.apply(fShown, vMean, ocv, external && !suspended);
+	/* The bolt when the cell really gains charge: a weak port can drain it with the charger on. */
+	bool charging = capable && ma > 30;
+	bool full = terminated && fGauge.soc() >= 9700;
 	if ((fPolls++ % 12u) == 0) {
-		/* the QG burst average (0x48c6) only logged, for comparison with the last sample we count */
-		uint16_t rawBurst = 0;
-		int burst = 0;
-		if (currentValid && readWord(0x48c6, &rawBurst)) {
-			int b = (rawBurst & 0x8000u) ? (int)rawBurst - 65536 : (int)rawBurst;
-			burst = (int)(-((int64_t)b * (subtype == 3 ? 152588 : 305176)) / 1000000);
-		}
-		IOLog("SWEET BATTERY: %umV %dmA (burst %d) ocv %u est %d%% count %d%% (%lld mAh) shown %d%% ext=%d chg=%d "
-		    "hw=%u temp %u\n", mv, ma, burst, fEmaMv, estimate, target, fCharge / 1000, fShown, external, charging,
-		    state, fTempC10);
+		IOLog("SWEET BATTERY: %dmV %+dmA ocv %d (%d.%02d%% +-%d.%02d) count %d.%02d%% +-%d.%02d (%lld mAh) shown %d%% ext=%d "
+		    "chg=%d hw=%u temp %d.%dC zero %d uA%s rest %us gap %llums\n", vMean, ma, ocv, volt / 100, volt % 100,
+		    voltSigma / 100, voltSigma % 100, fGauge.soc() / 100, fGauge.soc() % 100, fGauge.sigma / 100,
+		    fGauge.sigma % 100, fGauge.uah / 1000, fShown, external, charging, charger & 7u, fTempC10 / 100,
+		    sweetbatt::absi(fTempC10) % 100 / 10, fZeroUa, fZeroKnown ? "" : " (assumed)", fRestSec, ms);
 	}
-	publish((unsigned)fShown, mv, ma, external, capable,
-	    charging, full, true, currentValid);
+	save(fullNow);
+	publish(fShown, (unsigned)mv, ma, instant, external, capable, charging, full, true);
+}
+
+/* A cable came or went: publish it now instead of at the next poll. Thread context. */
+IOReturn
+SweetBattery::kicked(OSObject *owner, void *, void *, void *, void *)
+{
+	SweetBattery *self = OSDynamicCast(SweetBattery, owner);
+	if (self && self->fRunning) {
+		self->poll();
+		self->fTimer->setTimeoutMS(kPollMs);
+	}
+	return kIOReturnSuccess;
+}
+
+void
+SweetBattery::kick(void)
+{
+	if (fLoop && fTimerAdded) {
+		(void)fLoop->runAction(&SweetBattery::kicked, this);
+	}
+}
+
+extern "C" void
+sweet_battery_kick(void)
+{
+	if (sSweetBattery) {
+		sSweetBattery->kick();
+	}
 }
 
 void
@@ -621,6 +725,7 @@ SweetBattery::start(IOService *provider)
 			IOLog("SWEET BATTERY: timer unavailable; static fallback\n");
 		}
 	}
+	sSweetBattery = this;
 	sweet_power_external_start();
 	registerService();
 	return true;
