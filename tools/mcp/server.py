@@ -975,7 +975,7 @@ def redfin_guide() -> str:
         [
             f"Docs: {', '.join(config.DOCS_MAP)} (redfin_doc or redfin27://docs/{{doc}})",
             "Tools:",
-            "  ctx_run(['map'|'find'|'show'|'outline'|'sysctl'|'notes'...], root='repo'|'TASK'|'redfin27-build')",
+            "  ctx_run(['map'|'find'|'show'|'outline'|'sysctl'...], root='repo'|'TASK'|'redfin27-build')",
             "  batch_read(calls) / batch(calls, stop_on_error=False): <=10 calls/turn (batch_read=RO).",
             "  pa_run(args, task='TASK'): phone ops; recorded as TASK/<the --agent your pa27 start registered>.",
             "    Read/log: ['snap','--short'] | ['ui','[--wait-idle]'] | ['tap-ui','LABEL'] | ['klog'|'digest'|'oslog'|'sh'|'locks']",
@@ -1032,7 +1032,7 @@ def redfin_doc(doc: str = "list", full: bool = False) -> str:
 @mcp.tool(structured_output=False, annotations=_RO_ANNOT)
 @audited
 def ctx_run(args: list[str], root: str = "repo", full: bool = False) -> str:
-    """Run ~/bin/ctx27 (running, map, outline, find, refs, grep, show, sysctl, notes).
+    """Run ~/bin/ctx27 (running, map, outline, find, refs, grep, show, sysctl).
     Pass root='<worktree>' (e.g. 'KRN-01') or 'redfin27-build' to inspect that directory via --dir."""
     if not args:
         raise ValueError("args must not be empty")

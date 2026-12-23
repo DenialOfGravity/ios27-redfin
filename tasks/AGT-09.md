@@ -7,30 +7,32 @@
 | Branch | `task/AGT-09` (worktree `~/wt27/AGT-09`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Phone use | light (snap; `mon install`) |
 | Owner needed | no |
 | Depends on | nothing |
 | Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task AGT-09` shows them) |
+| Learnings | `tooling` |
 | Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/AGT-09` in `xnu/src` |
+| Kernel changes | none |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+1. `pa27 snap --short` printed `None` for uptime, temperature, CPU and crashes: the sweetmon collector was refused by the
+   phone (`bad token`), because the workspace was recreated on 2026-12-23 and `mon_start` made a new `agent/sweetmon.key`.
+2. `ctx27 refs`/`grep` counted a file once per default ref (3 hits shown as 9), `find` took 4-5 s, the first `sysctl` 11-28 s,
+   and `show`/`outline` refused the `run:PATH` form that ctx itself prints.
+3. `ctx27 patches|patch|notes|fetch` came from the iOS 16 tree and find nothing here.
+4. `test_hk05.py` and `test_agt03.py` set `PF` but not `PF27`; with `PF27` in `~/.config/ios27-redfin/env` they wrote fake
+   sessions, boots and overrides into the real workspace and queued a USB `attach`.
 
 ## Goal
 
-## Steps
-
-1. 
+Fix 1, 2 and 4; deprecate 3 but keep it working, because remote MCP clients may call it.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
-
-## Stop and report if
+`tools/agent/test_agt09.py` and the other host tests pass without changing the real workspace, and `pa27 snap --short`
+shows live values from the phone.
 
 ## Result log
 

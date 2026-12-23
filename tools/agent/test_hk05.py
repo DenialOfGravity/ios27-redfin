@@ -47,6 +47,8 @@ class SandboxMixin:
         os.makedirs(self.work, exist_ok=True)
         self.env = {
             **os.environ,
+            'PF27': self.pf,      # first: ~/.config/ios27-redfin/env's PF27 beats PF, and would be the real workspace
+            'IOS27_PF': self.pf,
             'PF': self.pf,
             'P': self.pf,
             'PA_LOCK_DIR': self.ldir,

@@ -3,7 +3,7 @@
 
 Works on git refs of ~/ios27-redfin (no checkout needed), so it always reads the code that was really built:
   run   the commit of the kernel running on the phone (state/booted.json -> its README -> builds/xnu/REF-sha10):
-        the whole repo at the running build (userland, tools, xnu/patches up to the newest patch)
+        the whole repo at the running build (userland, tools, xnu/src)
   hm    the commit of the HakiosMetal bundle in the phone-state manifest (state/redfin.toml on main): phone/hmetal as installed
   xnu   main: xnu-12377.121.6 tree in xnu/src
   int   main
@@ -19,10 +19,11 @@ Default refs: run + hm + xnu (unresolvable ones fall back to int). --ref R (repe
   ctx grep RE [--path GLOB]        hits per file plus the first hits (POSIX ERE, case-insensitive with -i)
   ctx show FILE[:A[-B]|:SYM]       a line range, or SYM's body (brace/indent matched); never more than 150 lines
   ctx sysctl [RE]                  kern.sweet_* registry: name, default, where, description (cached per commit)
-  ctx patches [RE]                 kernel patch list (xnu/patches on the ref) matching RE
-  ctx patch N|NAME                 one patch: header, description, files with +/- counts, functions touched
-  ctx notes [TOPIC] [--file F]     headings of docs/boot.md, build-and-test.md and the old NOTES/HANDOFF, or the matching sections
-  ctx fetch                        git fetch origin (refreshes int/xnu)
+FILE may carry the ref ctx printed (run:PATH, main:PATH). With several refs, each file is reported once, from the first
+ref that has a hit ("differs in" names refs whose copy has another number of hits). Commits only: uncommitted edits
+need --dir ~/wt27/ID; a task branch needs --ref task/ID.
+Deprecated (still work, for old callers; they came from the iOS 16 tree and find nothing here): patches, patch, notes,
+fetch. Instead: git log/diff xnu-12377.121.6-base -- xnu/src; ctx outline/show FILE.md; pa27 learnings; git fetch.
 Output over CTX_MAX (200) lines is cut; the full text goes to logs/ctx-out/ (path printed). CTX_FULL=1: no cut.
 """
 import os, re, subprocess, sys, hashlib, json, fnmatch, time
@@ -184,14 +185,39 @@ def parse_args(argv):
     return pos, opts
 
 
-def ggrep(pattern, opts, extra=(), word=False, count=False):
-    """-> list of (ref, path, line, text) or (ref, path, count)"""
+def narrow(words, opts):
+    """opts limited to the files that contain one of WORDS (fixed strings: ~10x faster than a regex over the whole tree);
+    None when no file does; opts unchanged for --dir or too many files"""
+    if opts['dir']: return opts
+    refs = resolve(opts['ref'])
+    specs = [f':(glob){p}' if any(c in p for c in '*?[') else p for p in opts['path']]
+    r = git('grep', '-I', '-l', '-w', '-F', '--full-name', *[x for w in words for x in ('-e', w)], *refs, '--', *specs)
+    names = sorted({l[len(ref) + 1:] for l in r.splitlines() for ref in refs if l.startswith(ref + ':')})
+    if not names: return None
+    return {**opts, 'path': names, 'literal': True} if len(names) <= 2000 else opts
+
+
+def ref_rank(refs, path):
+    """refs in the order they own PATH: the installed Metal build owns phone/hmetal, else as given"""
+    return sorted(refs, key=lambda r: label(r) != 'hm') if path.startswith('phone/hmetal/') else refs
+
+
+def one_copy(res, refs):
+    """keep each file's hits from one ref only (the same file at run/hm/xnu is not three files)"""
+    have = {}
+    for h in res: have.setdefault(h[1], set()).add(h[0])
+    owner = {p: next(r for r in ref_rank(refs, p) if r in rs) for p, rs in have.items()}
+    return [h for h in res if owner[h[1]] == h[0]]
+
+
+def ggrep(pattern, opts, extra=(), word=False, count=False, every_ref=False):
+    """-> list of (ref, path, line, text) or (ref, path, count); every_ref: a file's hits from all refs, not just one"""
     args = ['grep', '-I', '-E', '--full-name']
     if opts['i']: args.append('-i')
     if word: args.append('-w')
     args.append('-c' if count else '-n')
     args += list(extra) + ['-e', pattern]
-    specs = [f':(glob){p}' if any(c in p for c in '*?[') else p for p in opts['path']]
+    specs = [f':(literal){p}' for p in opts['path']] if opts.get('literal') else [f':(glob){p}' if any(c in p for c in '*?[') else p for p in opts['path']]
     res = []
     if opts['dir']:
         r = subprocess.run(['git', *args, '--no-index', '--', *(specs or ['.'])], cwd=opts['dir'],
@@ -215,13 +241,7 @@ def ggrep(pattern, opts, extra=(), word=False, count=False):
                 else:
                     p, n, t = rest.split(':', 2); res.append((ref, p, int(n), t))
                 break
-    if not count and len(refs) > 1:     # the same file at both refs: keep the first ref's hits
-        seen, out = {}, []
-        for h in res:
-            key = (h[1], h[2], h[3])
-            if key in seen: continue
-            seen[key] = 1; out.append(h)
-        res = out
+    if len(refs) > 1 and not every_ref: res = one_copy(res, refs)
     return res
 
 
@@ -230,10 +250,7 @@ def cat(path, opts):
     if opts['dir']:
         try: return 'dir', open(os.path.join(opts['dir'], path), errors='replace').read().split('\n')
         except OSError: return None, None
-    refs = resolve(opts['ref'])
-    if path.startswith('phone/hmetal/'):     # the installed Metal build owns these files
-        refs.sort(key=lambda r: label(r) != 'hm')
-    for ref in refs:
+    for ref in ref_rank(resolve(opts['ref']), path):
         r = subprocess.run(['git', '-C', REPO, 'show', f'{ref}:{path}'], capture_output=True, text=True, errors='replace')
         if r.returncode == 0:
             return label(ref), r.stdout.split('\n')
@@ -267,10 +284,21 @@ def is_proto(t, sym):
             and 'SYSCTL' not in t)
 
 
+def split_ref(path, opts):
+    """'run:xnu/src/x.c' (as ctx prints it) -> ('xnu/src/x.c', opts with that ref)"""
+    m = re.match(r'^([A-Za-z0-9][\w./-]*):(?=[^\d:-][^:]*[/.])', path)
+    if m and not opts['dir'] and (m.group(1) in ('run', 'hm', *ALIASES)
+                                  or git('rev-parse', '--verify', '-q', m.group(1) + '^{commit}').strip()):
+        return path[m.end():], {**opts, 'ref': [m.group(1)]}
+    return path, opts
+
+
 def cmd_find(pos, opts, o):
     if not pos: return o.p('ctx find SYM')
     sym = pos[0]
-    hits = [h for h in ggrep(def_regex(sym), opts) if not is_proto(h[3], sym)
+    # the definition regex is slow over the whole tree: first the files that name SYM at all (fixed-string, ~0.1 s)
+    fopts = opts if opts['i'] or not re.fullmatch(r'[\w.]+', sym) else narrow([sym], opts)
+    hits = [h for h in (ggrep(def_regex(sym), fopts) if fopts else []) if not is_proto(h[3], sym)
             and not re.match(rf'^\+?\s*{KW}\b', h[3].lstrip('+'))]
     if not hits:
         return o.p(f'find {sym}: no definition in {", ".join(label(r) for r in resolve(opts["ref"]))} '
@@ -300,9 +328,19 @@ def per_file(counts, o, top=15):
 def cmd_refs(pos, opts, o, word=True):
     if not pos: return o.p('ctx refs SYM [--path GLOB]' if word else 'ctx grep RE [--path GLOB] [-i]')
     pat = re.escape(pos[0]) if word else pos[0]
-    counts = ggrep(pat, opts, word=word, count=True)
-    if not counts: return o.p(f'no hits for {pos[0]}')
+    every = ggrep(pat, opts, word=word, count=True, every_ref=True)
+    if not every: return o.p(f'no hits for {pos[0]}')
+    counts = every if opts['dir'] else one_copy(every, resolve(opts['ref']))
     per_file(counts, o)
+    shown = {c[1]: c[2] for c in counts}
+    differ = {}
+    if not opts['dir']:
+        by = {(r, p): c for r, p, c in every}
+        for r in resolve(opts['ref']):
+            n = sum(by.get((r, p), 0) != c for p, c in shown.items())
+            if n: differ[label(r)] = n
+    if differ:
+        o.p('differs in: ' + ', '.join(f'{k} ({v} file{"s" if v > 1 else ""})' for k, v in differ.items()) + '; --ref R for that copy')
     hits = ggrep(pat, opts, word=word)
     o.p('first hits:')
     for ref, p, n, t in hits[:12]:
@@ -329,7 +367,8 @@ def block_end(lines, i, py):
 
 def cmd_show(pos, opts, o):
     if not pos: return o.p('ctx show FILE[:A[-B]|:SYM]')
-    m = re.match(r'^(.*?)(?::([^:]+))?$', pos[0])
+    arg, opts = split_ref(pos[0], opts)
+    m = re.match(r'^(.*?)(?::([^:]+))?$', arg)
     path, sel = m.group(1), m.group(2)
     ref, lines = cat(path, opts)
     if lines is None: return o.p(f'show: {path} not in {", ".join(label(r) for r in resolve(opts["ref"]))}')
@@ -394,10 +433,11 @@ def outline(path, lines):
 
 def cmd_outline(pos, opts, o):
     if not pos: return o.p('ctx outline FILE')
-    ref, lines = cat(pos[0], opts)
-    if lines is None: return o.p(f'outline: {pos[0]} not found (ctx map DIR)')
-    res = outline(pos[0], lines)
-    o.p(f'{ref}:{pos[0]}: {len(lines)} lines, {len(res)} entries  (body: ctx show {pos[0]}:NAME or :A-B)')
+    path, opts = split_ref(pos[0], opts)
+    ref, lines = cat(path, opts)
+    if lines is None: return o.p(f'outline: {path} not found (ctx map DIR)')
+    res = outline(path, lines)
+    o.p(f'{ref}:{path}: {len(lines)} lines, {len(res)} entries  (body: ctx show {pos[0]}:NAME or :A-B)')
     for n, t in res:
         o.p(f'{n:>6}  {t[:150]}')
 
@@ -457,13 +497,14 @@ def cmd_sysctl(pos, opts, o):
     refs = resolve(opts['ref'])
     key = hashlib.sha1(' '.join(git('rev-parse', *refs).split()).encode()).hexdigest()[:12]
     os.makedirs(CACHE, exist_ok=True)
-    cf = os.path.join(CACHE, f'sysctl-{key}.json')
+    cf = os.path.join(CACHE, f'sysctl2-{key}.json')
     if os.path.exists(cf):
         reg = json.load(open(cf))
     else:
         reg = {}
-        hits = ggrep(SYSRX, opts)
-        vars_, files, docs = {}, {}, {}
+        sopts = narrow(['OID_AUTO'], opts)
+        hits = ggrep(SYSRX, sopts, every_ref=True) if sopts else []
+        files, docs = {}, {}
         for ref, p, n, t in hits:
             if (ref, p) not in files:
                 _, ls = cat(p, {**opts, 'ref': [label(ref)] if label(ref) != 'run' else ['run']})
@@ -484,24 +525,39 @@ def cmd_sysctl(pos, opts, o):
             desc = strs[-1] if strs and len(strs[-1]) > 2 else ''
             vm = re.search(r'&\s*([A-Za-z_]\w*)', rest)
             typ = re.match(r'.*?SYSCTL_([A-Z0-9_]+)', t).group(1)
-            if name in reg and p.startswith('xnu/patches') and not reg[name]['where'].startswith('xnu/patches'):
-                continue
+            if name in reg and not (reg[name]['where'].startswith('xnu/patches') and not p.startswith('xnu/patches')):
+                continue     # refs come in order: the running kernel's entry wins over hm's and main's
             reg[name] = {'type': typ, 'desc': desc, 'where': f'{p}:{n}', 'var': vm.group(1) if vm else '', 'default': '', 'ref': label(ref)}
-            if vm: vars_[vm.group(1)] = name
         for k, v in reg.items():
             d = docs.get(k, '')
             if not v['desc'] or (d and len(v['desc']) < 25): v['desc'] = d or v['desc']
             if not v['default']:
                 m = re.search(r'default\s+(0x[0-9a-fA-F]+|-?\d+)', v['desc'])
                 if m: v['default'] = m.group(1)
-        if vars_:
-            names = list(vars_)
-            for chunk in [names[i:i + 150] for i in range(0, len(names), 150)]:
-                rx = r'^\+?[ \t]*(static[ \t]+)?(volatile[ \t]+)?[A-Za-z_][A-Za-z0-9_ ]*[ \t\*](' + '|'.join(map(re.escape, chunk)) + r')[ \t]*=[ \t]*([^;]+);'
-                for ref, p, n, t in ggrep(rx, opts):
-                    m = re.search(r'\b(' + '|'.join(map(re.escape, chunk)) + r')\s*=\s*([^;]+);', t)
-                    if m and m.group(1) in vars_:
-                        reg[vars_[m.group(1)]]['default'] = m.group(2).strip()[:24]
+        # initial values: the variable's declaration in the sysctl's own file, else in another file that has sysctls
+        decl = re.compile(r'^\+?[ \t]*(?:(?:static|volatile|const|unsigned|_Atomic)[ \t]+)*[A-Za-z_]\w*[ \t\*]+'
+                          r'([A-Za-z_]\w*)[ \t]*=[ \t]*([^;,]+)[;,]')
+        inits = {}
+        for (ref, p), ls in files.items():
+            for l in ls:
+                m = decl.match(l)
+                if m and '=' not in m.group(2)[:1]:
+                    inits.setdefault((label(ref), p), {}).setdefault(m.group(1), (m.group(2).strip()[:24], l[:1] in ' \t'))
+        anywhere = {}
+        for d in inits.values():
+            for var, (val, local) in d.items():
+                if not local: anywhere.setdefault(var, val)
+        # ... else in one of the port's files without sysctls (Apple's thousands of files make this grep slow)
+        want = sorted({v['var'] for v in reg.values() if len(v['var']) > 5 and v['var'] not in anywhere})
+        if want:
+            args = ['grep', '-I', '-h', '-w', '-F', *[x for w in want for x in ('-e', w)], *refs, '--']
+            for l in (git(*args, ':(glob)xnu/**/*[sS]weet*') + git(*args, 'xnu/src/osfmk/arm64', 'xnu/src/osfmk/arm')).splitlines():
+                m = decl.match(l)
+                if m and m.group(1) in want and l[:1] not in ' \t': anywhere.setdefault(m.group(1), m.group(2).strip()[:24])
+        for v in reg.values():
+            own = inits.get((v['ref'], v['where'].rsplit(':', 1)[0]), {}).get(v['var'])
+            val = own[0] if own and not own[1] else anywhere.get(v['var'])
+            if val: v['default'] = val
         json.dump(reg, open(cf, 'w'))
     rx = re.compile(pos[0], re.I) if pos else None
     rows = [(k, v) for k, v in sorted(reg.items()) if not rx or rx.search(k) or rx.search(v['desc'])]
@@ -619,11 +675,17 @@ CMDS = {'map': cmd_map, 'outline': cmd_outline, 'find': cmd_find, 'refs': cmd_re
         'patches': cmd_patches, 'patch': cmd_patch, 'notes': cmd_notes, 'fetch': cmd_fetch, 'running': cmd_running}
 
 
+DEPRECATED = {'patches': 'git log/diff xnu-12377.121.6-base -- xnu/src', 'patch': 'git show SHA', 'fetch': 'git fetch',
+              'notes': 'ctx outline/show FILE.md, or pa27 learnings TOPIC'}
+
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ('help', '-h', '--help') or sys.argv[1] not in CMDS:
         print(__doc__); return 0 if len(sys.argv) < 2 or sys.argv[1] in ('help', '-h', '--help') else 2
     pos, opts = parse_args(sys.argv[2:])
     o = Out(sys.argv[1])
+    if sys.argv[1] in DEPRECATED:
+        print(f'ctx {sys.argv[1]}: deprecated; use {DEPRECATED[sys.argv[1]]}', file=sys.stderr)
     CMDS[sys.argv[1]](pos, opts, o)
     o.flush()
     return 0

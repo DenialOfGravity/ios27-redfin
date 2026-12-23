@@ -35,7 +35,7 @@ class RebootGuard(unittest.TestCase):
     def reboot(self, **env):
         e = {k: v for k, v in os.environ.items()
              if k not in ('PA_ACTOR', 'PA_TASK', 'PA_REBOOT_OVER_TEMP', 'PA_REBOOT_TASKS', 'PA_LOCK_HELD')}
-        e.update(PF=self.d, P=self.d, PA_LOCK_DIR=os.path.join(self.d, 'locks'), **env)
+        e.update(PF27=self.d, IOS27_PF=self.d, PF=self.d, P=self.d, PA_LOCK_DIR=os.path.join(self.d, 'locks'), **env)
         r = subprocess.run([sys.executable, '-I', PALOCK, 'exec', '--class', 'reboot', '--wait', '3', '--', 'true'],
                            env=e, capture_output=True, text=True, cwd=self.d)
         return r.returncode, r.stderr
