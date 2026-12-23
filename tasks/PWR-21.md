@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | PWR-21/claude |
 | Branch | `task/PWR-21` (worktree `~/wt27/PWR-21`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-23 17:16 PWR-21/claude [r27-cpu01-3 (3B55405B)]: started; read power L6/L7, ios16/power index. Done: interface commit 10406d2 (sweet_power_external etc.), building. Next: PMIC ADC battery temperature, gauge
