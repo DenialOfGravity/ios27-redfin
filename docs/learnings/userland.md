@@ -169,3 +169,7 @@ Evidence: disassembly of ModuleACM, LocalAuthenticationCore 0x209ccc31c, LocalAu
 ### L41 · 2026-12-23 05:26 · SYS-05/claude · r27-sys05-13 (7B239F18) · observed
 Running a D421AP (Face ID) build of iOS 27.3 with Touch ID needs the same build's Touch ID device cache (iPhone14,6 24C69 has libBKDM1; the D421AP one only libBKDM2) plus a launchd.plist that has com.apple.biometrickitd.mesa and no com.apple.biometrickitd.pearl. launchd.plist has two readers, pid 1 and launchd_cache_loader: if only one is redirected launchd drops the cache and aborts with 'No service cache'. If the pearl job stays, a second biometrickitd drives the same sensor. The kernel does this with boot-arg sweetdsc=3 (bit 1 cache, bit 2 plist, from /private/var/local/dsc-alt); without it nothing changes.
 Evidence: xnu/src/bsd/dev/sweet_dsc.c, tools/ios27root/gen-launchd-plist.py; commits eb43a2a, 9a66726, e102874; image r27-sys05-13
+
+### L42 · 2026-12-23 05:26 · SYS-05/claude · r27-sys05-13 (7B239F18) · observed
+iOS 27.3 libBKDM1 initSensor fails with 'Unable to activate Touch ID on this iPhone' unless AppleMesa cmd 53 GetSensorInfo answers 12 bytes whose u32 at +4 is 12 (the struct size, checked; +8 is the sensor type, and 8 makes it load a network for Apple's own sensor), and loadCalibrationData then needs byte +0x16 of the sensor info nonzero (calibration already loaded), else it searches for Apple factory data a non-Apple sensor does not have.
+Evidence: commit 7092eb4 (SweetMesa.cpp); enrollment works since r27-sys05-8
