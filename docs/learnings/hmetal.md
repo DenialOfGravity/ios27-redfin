@@ -223,3 +223,7 @@ Evidence: GPU-33 HM_REUSE diff logs on TimgA3Xhfs_IxrgN3 and A2Xhfu 737k; Resour
 ### L55 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
 UBWC stores equal pixels as different bytes: a block that two triangles of a quad reach in a different order is compressed differently, so raw memory of a compressed render target cannot be compared. Copy it with the 2D engine into an uncompressed texture first (CommandBuffer::blit), then the bytes match.
 Evidence: HM_REUSE=2: 15-17 of ~90 pages 'differ' on TcimA2Xhfn_Ialp raw, 0 in 1740 checks after ac6d3362f0
+
+### L56 · 2026-12-23 15:53 · GPU-33/claude · r27-cpu01-2 (3F1DE764) · observed
+HM_FS_TEX_BURST gains nothing on shaders of 4 taps or fewer (downsample_4, downsample_blur_2: TP L1 misses already at the 4 a pixel the taps need) and 12-26 % on downsample_6, _8 and downsample_blur_4; QuartzCore's glass_background_* schedules barely change under it (a few instructions in 1000-3000), so CoreAnimation's glass and icon passes have no compile-side sampling gain left.
+Evidence: blurbench --taps 104,106,108,202,204 warm, equal sums; ir3sweep default vs all:32, 24C69 default.metallib
