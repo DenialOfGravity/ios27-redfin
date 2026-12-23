@@ -205,6 +205,7 @@ enum class VertexFormat : uint32_t {   // MTLVertexFormat (MTLVertexDescriptor.h
 };
 enum class VertexStep : uint32_t { kConstant = 0, kPerVertex = 1, kPerInstance = 2 };   // MTLVertexStepFunction; per vertex is served
 
+constexpr uint32_t kConstReadWords = 8, kConstReadBytes = kConstReadWords * 64;   // (GPU-33) Program::cbReads
 constexpr uint32_t kMaxVertexAttributes = 31;   // MTLVertexDescriptor's attributes[0..30]
 constexpr uint32_t kMaxVertexBuffers = 31;      // its layouts[0..30], one per [[buffer(n)]] index
 
@@ -310,6 +311,12 @@ struct Program {
     // (redfin hmv2) each stage's (0 the VS, 1 the FS) constant buffers at buffer index n < kMaxUboBuffers: the end of the furthest byte
     // its loads read (Resource::readEnd; 0 not known), for the short-binding padding (pushedRanges, HM_CB_PAD)
     uint32_t cbReadEnd[2][kMaxUboBuffers]{};
+    // (GPU-33) HM_REUSE, known when linkProgram made it (readsKnown): bit k of cbReads: the stage uses the 2 bytes at 2 * k
+    // (of the first kConstReadBytes; past those everything up to cbReadEnd counts); bit n of vertexUnused: attribute n
+    // reaches only varyings this fragment stage does not read
+    uint32_t cbReads[2][kMaxUboBuffers][kConstReadWords]{};
+    uint32_t vertexUnused = 0;
+    bool readsKnown = false;
     ProgramMemoSlot memo{};   // (redfin hm-perf) HM_LINK_MEMO
     mutable uint64_t reuseCode = 0;   // (GPU-33) HM_REUSE: a hash of both stages' code, 1 when they read what a key cannot hold, 0 not worked out
 };

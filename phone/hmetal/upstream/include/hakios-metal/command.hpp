@@ -783,12 +783,13 @@ private:
     // commit, where each followed pass whose target already holds its result, or whose result nothing reads before a
     // later pass covers it, has its draw packets (and Clear) made CP_NOPs
     struct ReuseSource { const Buffer* buffer; uint64_t shape; };
-    struct ReuseBytes { const Buffer* buffer; uint64_t offset; uint32_t length, stride, count; int32_t index; };   // INDEX: indices_ entry, or -1
+    struct ReuseBytes { const Buffer* buffer; uint64_t offset; uint32_t length, stride, count; int32_t index; bool some = false; uint32_t reads[8] = {}; };   // INDEX: indices_ entry, or -1; SOME: READS (Program::cbReads) alone
     struct ReuseIndex { const Buffer* buffer; uint64_t offset; uint32_t size, count; int32_t base; };
     struct ReuseDraw { size_t sources, bytes, indices; uint64_t state; bool opaque; };   // (what the pass held before the draw)
     struct ReusePass {
         const Buffer* target = nullptr;
         uint64_t targetShape = 0, state = 0, px = 0;
+        uint64_t before = 0, left = 0;   // (reuseResolve) the content ids of its target before and after it
         bool keyed = false, clear = false, opaque = true, full = false, coverFirst = false, droppable = false, dropped = false;
         const char* refused = nullptr;
         std::vector<ReuseSource> sources;
@@ -814,6 +815,7 @@ private:
     void reuseSnapshot(int32_t pass, const std::shared_ptr<Buffer>& target);
     void reuseResolve();   // (under reuseLock, in the order the buffers reach the GPU)
     void reuseDrop(ReusePass& p);
+    void reuseCompare(ReusePass& p);
     void cullResolve();   // (ws-hm-cull) HM_CULL: the open pass's covered draws made CP_NOPs (closePass, before anything else)
     // (ws-hm-perf2) LAZY (a draw opening the next pass, HM_PASS_FLUSH=lazy): a sysmem pass ends without its tail, its
     // attachments noted as left in the CCU (dirty_); otherwise the tail, and what earlier lazily ended passes left

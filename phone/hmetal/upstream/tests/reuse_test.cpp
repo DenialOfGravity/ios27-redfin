@@ -302,6 +302,48 @@ TEST(reuse_follows_a_framebuffer_fetch) {
     CHECK_EQ(r.run(covered), 0u);
     reuseStats(b);
     CHECK_EQ(b[6] - a[6], 0u);
+    // a copy, then a pass over it in place: both left out when the target holds what the two leave, unless the copy is read
+    // before it is drawn over
+    std::string why;
+    auto spare = newBuffer(*r.gpu, 4096, &why);
+    auto run = [&](const Buffer* colour, bool read) {
+        return r.run([&](CommandBuffer& cb) {
+            r.fill(cb, *r.half, LoadAction::kLoad, colour);
+            if (read) cb.copy(*r.half->buffer(), 0, *spare, 0, 64);
+            r.fill(cb, *r.other);   // (a pass between, always a repeat but the first time)
+            fetch(cb, LoadAction::kLoad);
+        });
+    };
+    CHECK_EQ(run(r.quadVb.get(), false), 3u);
+    CHECK_EQ(run(r.quadVb.get(), false), 0u);
+    CHECK_EQ(run(r.quadVb.get(), false), 0u);
+    CHECK_EQ(run(r.quadVb.get(), true), 2u);
+    CHECK_EQ(run(r.topVb.get(), false), 2u);
+    CHECK_EQ(run(r.quadVb.get(), false), 2u);
+    CHECK_EQ(run(r.quadVb.get(), false), 0u);
+}
+
+// what the compiler knows is not read may change: a constant the code does not use, an attribute the fragment stage drops
+TEST(reuse_ignores_what_the_code_does_not_read) {
+    ReuseRig r;
+    auto copy = [&](CommandBuffer& cb) { r.fill(cb, *r.half); };
+    r.cover.readsKnown = true;
+    r.cover.cbReadEnd[0][1] = 64;   // (the matrix, as if the vertex stage read it)
+    for (auto& st : r.cover.cbReads) for (auto& b : st) memset(b, 0xff, sizeof b);
+    CHECK_EQ(r.run(copy), 1u);
+    CHECK_EQ(r.run(copy), 0u);
+    float* m = static_cast<float*>(r.mat->contents());
+    m[3] = 0.25f;   // (4 bytes at 12: pieces 6 and 7)
+    CHECK_EQ(r.run(copy), 1u);
+    m[3] = 0;
+    for (auto& st : r.cover.cbReads) for (auto& b : st) b[0] &= ~(3u << 6);
+    CHECK_EQ(r.run(copy), 1u);
+    r.quad(0xff00ffffu, 0);
+    CHECK_EQ(r.run(copy), 1u);
+    r.cover.vertexUnused = 1u << 1;   // (the colour)
+    CHECK_EQ(r.run(copy), 1u);
+    r.quad(0xffff00ffu, 0);
+    CHECK_EQ(r.run(copy), 0u);
 }
 
 // HM_REUSE=2 draws everything, compares, and finds no difference; off, nothing is counted

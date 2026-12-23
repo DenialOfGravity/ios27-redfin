@@ -139,7 +139,7 @@ void unknown(const Buffer& b, uint64_t serial) {
 }
 
 struct Snapshots {
-    std::shared_ptr<Buffer> last;
+    std::vector<std::pair<uint64_t, std::shared_ptr<Buffer>>> last;   // (content id, the bytes), newest last
     std::vector<std::shared_ptr<Buffer>> spare;
 };
 // (HM_REUSE=2; never destroyed: at exit the Gpu its buffers came from may be gone already)
@@ -252,6 +252,7 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
         const StageInput& in = program.vs.inputs[i];
         if (in.sysval || in.regid == a6xx::kRegidNone) continue;
         const uint32_t loc = in.slot - kGeneric0;
+        if (program.readsKnown && loc < 32 && ((program.vertexUnused >> loc) & 1)) continue;   // (CoreAnimation leaves such ones unwritten)
         if (loc >= kMaxVertexAttributes) {
             p.refused = "a vertex input";
             return;
@@ -296,7 +297,12 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
             const uint32_t len = uint32_t(std::min<uint64_t>(end, x.buffer->length() - x.offset));
             add(uint64_t(st) << 48 | uint64_t(i) << 32 | len);
             if (x.buffer->gpuWritten()) p.refused = "constants the GPU wrote";
-            p.bytes.push_back(ReuseBytes{x.buffer, x.offset, len, 0, 1, -1});
+            ReuseBytes r{x.buffer, x.offset, len, 0, 1, -1};
+            if (program.readsKnown) {   // (fields the code does not use hold whatever the buffer held before)
+                r.some = true;
+                memcpy(r.reads, program.cbReads[st][i], sizeof r.reads);
+            }
+            p.bytes.push_back(r);
         }
         for (uint32_t i = 0; i < kMaxTextureSlots; i++) {
             if (k.textures[i].kind == kTexNone) continue;
@@ -411,12 +417,47 @@ void CommandBuffer::reuseSnapshot(int32_t pass, const std::shared_ptr<Buffer>& t
             std::string why;
             to = newBuffer(queue_.gpu(), target->length(), &why, kPoolTable);
             if (to == nullptr) return;
-            if (s.spare.size() >= 6) s.spare.clear();
+            if (s.spare.size() >= 8) s.spare.clear();
             s.spare.push_back(to);
         }
     }
     keep(to);
     if (copy(*target, 0, *to, 0, target->length() & ~3ull)) reusePasses_[size_t(pass)].after = to;
+}
+
+// (HM_REUSE=2) P's result against the last one of the same content id: the same bytes, or an id says too much
+void CommandBuffer::reuseCompare(ReusePass& p) {
+    if (p.after == nullptr) return;
+    Snapshots& s = gSnapshots[p.target];
+    std::shared_ptr<Buffer> before;
+    for (const auto& [id, b] : s.last) {
+        if (id == p.left && b != p.after && b->length() == p.after->length()) before = b;
+    }
+    const size_t kept = p.px < 1000000 ? 3 : 1;
+    s.last.erase(std::remove_if(s.last.begin(), s.last.end(), [&](const auto& e) { return e.first == p.left; }), s.last.end());
+    s.last.emplace_back(p.left, p.after);
+    while (s.last.size() > kept) s.last.erase(s.last.begin());
+    if (before == nullptr) return;
+    gStats[4]++;
+    const std::shared_ptr<Buffer> after = p.after;
+    const uint64_t phase = gChecks++ % 4, px = p.px;
+    const std::string name = p.name;
+    addCompletedHandler([before, after, phase, name, px](CommandBuffer& cb) {
+        if (cb.status() != kCompleted) return;
+        const auto* a = static_cast<const uint8_t*>(before->contents());
+        const auto* b = static_cast<const uint8_t*>(after->contents());
+        uint64_t bad = 0, first = 0;
+        std::vector<uint8_t> x(4096), y(4096);
+        for (uint64_t o = phase * 4096; o + 4096 <= before->length(); o += 4 * 4096) {
+            memcpy(x.data(), a + o, 4096);
+            memcpy(y.data(), b + o, 4096);
+            if (memcmp(x.data(), y.data(), 4096) != 0 && bad++ == 0) first = o;
+        }
+        if (bad == 0) return;
+        gStats[5]++;
+        render::notify("reuse: DIFFERS: " + name + ", " + std::to_string(px) + " px: " + std::to_string(bad) + " of the pages compared, the first at " +
+                       std::to_string(first) + " of " + std::to_string(before->length()));
+    });
 }
 
 void CommandBuffer::reuseDrop(ReusePass& p) {
@@ -445,12 +486,16 @@ void CommandBuffer::reuseResolve() {
         uint64_t h = mix(p.state, p.targetShape);
         uint8_t row[256];
         std::vector<uint8_t> ix;
-        auto read = [&](const Buffer& b, uint64_t off, uint32_t n) {
+        auto read = [&](const Buffer& b, uint64_t off, uint32_t n, const ReuseBytes* some = nullptr) {
             if (off > b.length() || n > b.length() - off || b.contents() == nullptr) return false;
             const uint8_t* from = b.shadow() != nullptr && off + n <= b.shadowLength() ? b.shadow() + off : static_cast<const uint8_t*>(b.contents()) + off;
             for (uint32_t i = 0; i < n; i += sizeof row) {
                 const uint32_t m = std::min<uint32_t>(sizeof row, n - i);
                 memcpy(row, from + i, m);
+                for (uint32_t k = 0; some != nullptr && k < m && i + k < kConstReadBytes; k++) {
+                    const uint32_t two = (i + k) / 2;
+                    if (((some->reads[two / 32] >> (two % 32)) & 1) == 0) row[k] = 0;
+                }
                 hBytes = mixBytes(hBytes, row, m);
             }
             return true;
@@ -461,7 +506,7 @@ void CommandBuffer::reuseResolve() {
         for (const ReuseBytes& r : p.bytes) {
             if (r.index < 0) {
                 for (uint32_t i = 0; i < r.count; i++) {
-                    if (!read(*r.buffer, r.offset + uint64_t(i) * r.stride, r.length)) return false;
+                    if (!read(*r.buffer, r.offset + uint64_t(i) * r.stride, r.length, r.some ? &r : nullptr)) return false;
                 }
                 continue;
             }
@@ -492,12 +537,14 @@ void CommandBuffer::reuseResolve() {
             gStats[6]++;
             if (logOn()) refusals[(p.refused != nullptr ? p.refused : "bytes out of reach") + (" " + p.name) + " " + std::to_string(p.px / 1000) + "k"]++;
             unknown(*p.target, serial);
+            p.left = p.target->content().id;
             continue;
         }
         gStats[0]++;
         Buffer::Content& c = known(*p.target, serial);
         const bool whole = p.clear || p.full, again = whole || p.opaque;   // (AGAIN: drawn twice it leaves what once did)
         const bool same = again && c.key == key;
+        p.before = c.id;
         if (logOn()) {
             const std::string like = p.name + " " + std::to_string(p.px / 1000) + "k " + std::to_string(p.draws.size()) + " draws";
             Last& l = lasts[like];
@@ -519,33 +566,36 @@ void CommandBuffer::reuseResolve() {
             c.id = whole ? mix(0x57, key) : mix(c.id, key);
             c.key = again ? key : 0;
         }
-        if (mode == 2) {
-            Snapshots& s = gSnapshots[p.target];
-            if (same && s.last != nullptr && p.after != nullptr && s.last != p.after && s.last->length() == p.after->length()) {
-                gStats[4]++;
-                const std::shared_ptr<Buffer> before = s.last, after = p.after;
-                const uint64_t phase = gChecks++ % 4;
-                const std::string name = p.name;
-                const uint64_t px = p.px;
-                addCompletedHandler([before, after, phase, name, px](CommandBuffer& cb) {
-                    if (cb.status() != kCompleted) return;
-                    const auto* a = static_cast<const uint8_t*>(before->contents());
-                    const auto* b = static_cast<const uint8_t*>(after->contents());
-                    uint64_t bad = 0, first = 0;
-                    std::vector<uint8_t> x(4096), y(4096);
-                    for (uint64_t o = phase * 4096; o + 4096 <= before->length(); o += 4 * 4096) {
-                        memcpy(x.data(), a + o, 4096);
-                        memcpy(y.data(), b + o, 4096);
-                        if (memcmp(x.data(), y.data(), 4096) != 0 && bad++ == 0) first = o;
-                    }
-                    if (bad == 0) return;
-                    gStats[5]++;
-                    render::notify("reuse: DIFFERS: " + name + ", " + std::to_string(px) + " px: " + std::to_string(bad) + " of the pages compared, the first at " +
-                                   std::to_string(first) + " of " + std::to_string(before->length()));
-                });
-            }
-            s.last = p.after;
+        p.left = c.id;
+        if (mode == 2) reuseCompare(p);
+    }
+    // a run of passes on one target, the first of them made of nothing that was there, whose last leaves what the target
+    // held before the run (CoreAnimation draws a layer's copy, then its colours over it in place), with no reader between
+    for (size_t i = 0; i < reuseEvents_.size(); i++) {
+        if (reuseEvents_[i].kind != ReuseEvent::kPass) continue;
+        ReusePass& p = reusePasses_[size_t(reuseEvents_[i].pass)];
+        if (!p.keyed || !p.droppable || p.dropped || p.left == p.before || !(p.clear || p.full)) continue;
+        size_t run[8] = {i}, n = 1;
+        bool back = false;
+        for (size_t j = i + 1; j < reuseEvents_.size() && n < 8 && !back; j++) {
+            const ReuseEvent& l = reuseEvents_[j];
+            if (l.buffer != p.target) continue;
+            if (l.kind == ReuseEvent::kRead && l.pass == reuseEvents_[run[n - 1]].pass) continue;   // (a fetch)
+            if (l.kind != ReuseEvent::kPass) break;
+            const ReusePass& q = reusePasses_[size_t(l.pass)];
+            if (!q.keyed || !q.droppable || q.dropped) break;
+            run[n++] = j;
+            back = q.left == p.before;
         }
+        if (!back) continue;
+        for (size_t k = 0; k < n; k++) {
+            ReusePass& q = reusePasses_[size_t(reuseEvents_[run[k]].pass)];
+            gStats[1]++;
+            gStats[3] += q.px;
+            if (logOn()) refusals["keyed: " + q.name + " " + std::to_string(q.px / 1000) + "k: REPEAT in a run"]++;
+            if (mode == 1) reuseDrop(q);
+        }
+        i = run[n - 1];
     }
     // a pass whose target a later pass covers whole before anything reads it
     for (size_t i = 0; i < reuseEvents_.size(); i++) {

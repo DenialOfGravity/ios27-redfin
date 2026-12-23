@@ -2358,6 +2358,11 @@ bool writesMemoryOf(nir_shader* nir) {
 // (const_upload_unit 4 vec4, ir3_nir_analyze_ubo_ranges.c get_ubo_load_range), which is what pushedRanges checks a binding against
 void cbReadEnds(nir_shader* nir, std::vector<Resource>* resources, const uint8_t* uboMap = nullptr) {
     uint32_t end[kMaxUboBuffers] = {};
+    static_assert(sizeof(Resource::reads) == kConstReadWords * 4, "Program::cbReads");
+    uint32_t reads[kMaxUboBuffers][kConstReadWords] = {};
+    auto uses = [&](uint32_t b, uint64_t from, uint64_t to) {   // [from, to) bytes of block b
+        for (uint64_t o = from / 2; o < (to + 1) / 2 && o < kConstReadBytes / 2; o++) reads[b][o / 32] |= 1u << (o % 32);
+    };
     nir_foreach_function_impl(impl, nir) {
         nir_foreach_block(block, impl) {
             nir_foreach_instr(instr, block) {
@@ -2369,16 +2374,75 @@ void cbReadEnds(nir_shader* nir, std::vector<Resource>* resources, const uint8_t
                 if (b >= kMaxUboBuffers) continue;
                 uint32_t e = ~0u;
                 if (nir_src_is_const(in->src[1])) {
-                    e = uint32_t(nir_src_as_uint(in->src[1])) + in->def.num_components * in->def.bit_size / 8;
+                    const uint32_t at = uint32_t(nir_src_as_uint(in->src[1])), each = in->def.bit_size / 8;
+                    e = at + in->def.num_components * each;
+                    const nir_component_mask_t used = nir_def_components_read(&in->def);
+                    for (unsigned c = 0; c < in->def.num_components; c++) {
+                        if ((used >> c) & 1) uses(b, uint64_t(at) + c * each, uint64_t(at) + (c + 1) * each);
+                    }
                 } else if (nir_intrinsic_range(in) != ~0u) {
                     e = nir_intrinsic_range_base(in) + nir_intrinsic_range(in);
+                    uses(b, nir_intrinsic_range_base(in), e);
+                } else {
+                    uses(b, 0, kConstReadBytes);
                 }
                 end[b] = std::max(end[b], e);
             }
         }
     }
     for (Resource& r : *resources) {
-        if (r.kind == Resource::kConstantBuffer && r.index < kMaxUboBuffers) r.readEnd = end[r.index];
+        if (r.kind != Resource::kConstantBuffer || r.index >= kMaxUboBuffers) continue;
+        r.readEnd = end[r.index];
+        memcpy(r.reads, reads[r.index], sizeof r.reads);
+    }
+}
+
+// (GPU-33) CompiledStage::attributeReaches: where each vertex attribute's value can go. Followed through ALU instructions
+// and phis into the outputs; whatever else uses it (an address, a condition, the position) is bit 32.
+void attributeReaches(nir_shader* nir, std::vector<uint64_t>* out) {
+    constexpr uint64_t kElse = 1ull << 32;
+    out->clear();
+    if (nir->info.stage != MESA_SHADER_VERTEX) return;
+    out->assign(kMaxVertexAttributes, 0);
+    nir_foreach_function_impl(impl, nir) {
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr(instr, block) {
+                if (instr->type == nir_instr_type_deref) {   // (inputs not lowered: nothing known)
+                    out->clear();
+                    return;
+                }
+                if (instr->type != nir_instr_type_intrinsic) continue;
+                nir_intrinsic_instr* in = nir_instr_as_intrinsic(instr);
+                if (in->intrinsic != nir_intrinsic_load_input) continue;
+                const unsigned loc = nir_intrinsic_io_semantics(in).location;
+                if (loc < VERT_ATTRIB_GENERIC0 || loc - VERT_ATTRIB_GENERIC0 >= kMaxVertexAttributes || !nir_src_is_const(in->src[0]) || nir_src_as_uint(in->src[0]) != 0) {
+                    out->clear();
+                    return;
+                }
+                uint64_t& to = (*out)[loc - VERT_ATTRIB_GENERIC0];
+                std::vector<nir_def*> work{&in->def}, seen{&in->def};
+                while (!work.empty()) {
+                    nir_def* d = work.back();
+                    work.pop_back();
+                    nir_foreach_use_including_if(src, d) {
+                        if (nir_src_is_if(src)) {
+                            to |= kElse;
+                            continue;
+                        }
+                        nir_instr* user = nir_src_parent_instr(src);
+                        nir_def* next = user->type == nir_instr_type_alu ? &nir_instr_as_alu(user)->def : user->type == nir_instr_type_phi ? &nir_instr_as_phi(user)->def : nullptr;
+                        if (next != nullptr) {
+                            if (std::find(seen.begin(), seen.end(), next) == seen.end()) seen.push_back(next), work.push_back(next);
+                            continue;
+                        }
+                        nir_intrinsic_instr* st = user->type == nir_instr_type_intrinsic ? nir_instr_as_intrinsic(user) : nullptr;
+                        const bool store = st != nullptr && st->intrinsic == nir_intrinsic_store_output && src == &st->src[0] && nir_src_is_const(st->src[1]);
+                        const unsigned slot = store ? nir_intrinsic_io_semantics(st).location + unsigned(nir_src_as_uint(st->src[1])) : 0;
+                        to |= store && slot >= VARYING_SLOT_VAR0 && slot < VARYING_SLOT_VAR0 + 32 ? 1ull << (slot - VARYING_SLOT_VAR0) : kElse;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -3723,6 +3787,7 @@ std::unique_ptr<CompiledStage> compileStageOnce(const void* bitcode, size_t size
     if (out->stage.k.numIbos == 0) out->iboBase = 0;
     out->ir3 = ir3StatsOf(t.v);   // (ws-hm-perf)
     cbReadEnds(t.nir, &out->resources, t.uboMapped ? t.uboMap : nullptr);
+    attributeReaches(t.nir, &out->attributeReaches);
     if (!fillStage(t, classes, out->stage, why)) return nullptr;
     // the fetch slots lowerFbRead made: sampled 2D floats the draw fills with the targets, and a stage that reads its
     // targets (the barrier before its draws keys on fbRead, which ir3 no longer sees: it has no txf_ms_fb left)
@@ -3948,9 +4013,20 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
     out->program.ssboWrites = uint8_t((vs->writesMemory ? 1 : 0) | (fs->writesMemory ? 2 : 0));
     for (int st = 0; st < 2; st++) {
         for (const Resource& r : (st == 0 ? vs : fs)->resources) {
-            if (r.kind == Resource::kConstantBuffer && r.index < kMaxUboBuffers) out->program.cbReadEnd[st][r.index] = r.readEnd;
+            if (r.kind != Resource::kConstantBuffer || r.index >= kMaxUboBuffers) continue;
+            out->program.cbReadEnd[st][r.index] = r.readEnd;
+            memcpy(out->program.cbReads[st][r.index], r.reads, sizeof r.reads);
         }
     }
+    uint32_t read = 0;   // (GPU-33) the varyings the fragment stage has, after the names' remap above
+    for (uint32_t i = 0; i < F.numInputs; i++) {
+        if (!F.inputs[i].sysval && F.inputs[i].slot >= VARYING_SLOT_VAR0 && F.inputs[i].slot < VARYING_SLOT_VAR0 + 32) read |= 1u << (F.inputs[i].slot - VARYING_SLOT_VAR0);
+    }
+    for (size_t n = 0; n < vs->attributeReaches.size() && n < 32; n++) {
+        const uint64_t to = vs->attributeReaches[n];
+        if ((to >> 32) == 0 && (uint32_t(to) & read) == 0) out->program.vertexUnused |= 1u << n;
+    }
+    out->program.readsKnown = true;
     out->program.name = out->name.c_str();
     return out;
 }
