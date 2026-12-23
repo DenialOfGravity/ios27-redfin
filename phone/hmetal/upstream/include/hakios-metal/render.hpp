@@ -311,6 +311,7 @@ struct Program {
     // its loads read (Resource::readEnd; 0 not known), for the short-binding padding (pushedRanges, HM_CB_PAD)
     uint32_t cbReadEnd[2][kMaxUboBuffers]{};
     ProgramMemoSlot memo{};   // (redfin hm-perf) HM_LINK_MEMO
+    mutable uint64_t reuseCode = 0;   // (GPU-33) HM_REUSE: a hash of both stages' code, 1 when they read what a key cannot hold, 0 not worked out
 };
 
 namespace render {

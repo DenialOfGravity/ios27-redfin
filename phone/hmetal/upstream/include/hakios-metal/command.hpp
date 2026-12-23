@@ -68,6 +68,15 @@ void cullStats(uint64_t out[8]);
 // (GPU-33) HM_PASS_HOIST / HM_CLEAR_DCE process-wide counts: [0] offscreen passes hoisted, [1] non-adjacent passes fused,
 // [2] late-hazard hoist aborts, [3] memoryless clear draws scissor-shrunk, [4] memoryless clears CP_NOP'd, [5] clear pixels saved
 void hoistDceStats(uint64_t out[6]);
+// (GPU-33) HM_REUSE (reuse.cpp): 0 off, 1 a pass whose target already holds what it would draw is not drawn, 2 drawn all
+// the same and the target compared with what it held (each difference said). OUT: [0] passes keyed, [1] repeats not drawn,
+// [2] passes not drawn because a later pass covers them unread, [3] their pixels (both), [4] check mode: compared, [5]
+// differing, [6] passes refused a key, [7] epochs (everything known forgotten: an error, a reset)
+int reuseMode();
+void reuseStats(uint64_t out[8]);
+void reuseForget();
+std::unique_lock<std::mutex> reuseLock();
+void reloadReuseEnvForTesting();
 // (ws-hm-cull) HM_CULL: one draw of the open pass, as cullNote (render.cpp) saw it
 struct PassCullNote {
     size_t start = 0;                 // stream_ word where its words begin
@@ -123,6 +132,17 @@ public:
     // (GPU-03) monotonic write generation: bumped on every GPU write (CommandBuffer::use(b, true)) and Texture::replace
     uint64_t writeGen() const { return writeGen_.load(std::memory_order_relaxed); }
     void bumpWriteGen() const { writeGen_.fetch_add(1, std::memory_order_relaxed); }
+    // (GPU-33) HM_REUSE: what the buffer's bytes are known to be (reuse.cpp). CPU writes the core makes count in cpuGen;
+    // OWNED: a texture's own memory, which nothing but the core writes (else what is known holds within one command
+    // buffer only); GPUWRITTEN: some command buffer writes it, so its bytes read at commit are not what a draw will read
+    void cpuWrote() const { cpuGen_.fetch_add(1, std::memory_order_relaxed); bumpWriteGen(); }
+    uint64_t cpuGen() const { return cpuGen_.load(std::memory_order_relaxed); }
+    void setOwned(bool on) const { owned_.store(on, std::memory_order_relaxed); }
+    bool owned() const { return owned_.load(std::memory_order_relaxed); }
+    void noteGpuWrite() const { gpuWritten_.store(true, std::memory_order_relaxed); }
+    bool gpuWritten() const { return gpuWritten_.load(std::memory_order_relaxed); }
+    struct Content { uint64_t id = 0, key = 0, cpuGen = 0, epoch = 0, serial = 0; };
+    Content& content() const { return content_; }   // (under reuse.cpp's lock)
 
 private:
     friend std::shared_ptr<Buffer> newBuffer(Gpu&, uint64_t, std::string*, PoolKind, bool);
@@ -135,6 +155,9 @@ private:
     std::vector<uint8_t> shadow_;   // (ws-hm-int12) HM_NOUC
     Gpu::HeapBlock heap_{};         // (redfin ui90) HM_HEAP
     mutable std::atomic<uint64_t> writeGen_{1};   // (GPU-03)
+    mutable std::atomic<uint64_t> cpuGen_{1};     // (GPU-33) HM_REUSE
+    mutable std::atomic<bool> owned_{false}, gpuWritten_{false};
+    mutable Content content_{};
 };
 
 // RECYCLABLE (ws-hm-pool): memory whose old contents nobody may read (a render target's, undefined when made, as
@@ -519,6 +542,7 @@ private:
     }
     void use(const Buffer& b, bool write) {
         if (write) b.bumpWriteGen();
+        if (reuseOn_) reuseUse(b, write);   // (GPU-33)
         useBo(b.bo(), write);
     }
 public:
@@ -748,12 +772,48 @@ private:
         bool cullOk = false;
         bool dceOk = false;   // (GPU-33) HM_CLEAR_DCE active on this sysmem pass
         std::vector<PassCullNote> cull;
+        int32_t reuse = -1;   // (GPU-33) HM_REUSE: its place in reusePasses_ (-1: not followed)
         // (GPU-33) HM_CLEAR_DCE: stream word span [start, end) of each attachment's initial sysmem clearStream in head
         struct ClearSpan { uint32_t start = 0, end = 0; } memlessClears[kMaxColorOutputs] = {};
         uint32_t tracePass = 0xffffffffu;
         uint32_t capPassIdx = 0xffffffffu;
         uint32_t capSlot = 0xffffffffu;
     };
+    // (GPU-33) HM_REUSE (reuse.cpp): what this buffer's passes draw and what it writes and reads, in order, until the
+    // commit, where each followed pass whose target already holds its result, or whose result nothing reads before a
+    // later pass covers it, has its draw packets (and Clear) made CP_NOPs
+    struct ReuseSource { const Buffer* buffer; uint64_t shape; };
+    struct ReuseBytes { const Buffer* buffer; uint64_t offset; uint32_t length, stride, count; int32_t index; };   // INDEX: indices_ entry, or -1
+    struct ReuseIndex { const Buffer* buffer; uint64_t offset; uint32_t size, count; int32_t base; };
+    struct ReuseDraw { size_t sources, bytes, indices; uint64_t state; bool opaque; };   // (what the pass held before the draw)
+    struct ReusePass {
+        const Buffer* target = nullptr;
+        uint64_t targetShape = 0, state = 0, px = 0;
+        bool keyed = false, clear = false, opaque = true, full = false, coverFirst = false, droppable = false, dropped = false;
+        const char* refused = nullptr;
+        std::vector<ReuseSource> sources;
+        std::vector<ReuseBytes> bytes;
+        std::vector<ReuseIndex> indices;
+        std::vector<ReuseDraw> draws;
+        std::vector<uint32_t> at;   // stream_ words of the packets to drop
+        std::shared_ptr<Buffer> after;   // (HM_REUSE=2) a copy of the target made after the pass
+        std::string name;
+    };
+    struct ReuseEvent { enum Kind : uint8_t { kPass, kWrite, kRead } kind; int32_t pass; const Buffer* buffer; };
+    static constexpr size_t kReuseMaxDraws = 8;
+    bool reuseOn_ = reuseMode() != 0;
+    bool reuseBroken_ = false;
+    std::vector<ReusePass> reusePasses_;
+    std::vector<ReuseEvent> reuseEvents_;
+    std::vector<const Buffer*> reuseTargets_;
+    void reuseUse(const Buffer& b, bool write);
+    void reuseOpen(const RenderPass& pass, bool given);
+    void reuseDraw(const Program& program, const RenderPass& pass, const Draw& d, const Bindings& vs, const Bindings& fs, bool opaque);
+    void reuseUndraw();
+    void reuseClose(const std::vector<PassCullNote>& notes);
+    void reuseSnapshot(int32_t pass, const std::shared_ptr<Buffer>& target);
+    void reuseResolve();   // (under reuseLock, in the order the buffers reach the GPU)
+    void reuseDrop(ReusePass& p);
     void cullResolve();   // (ws-hm-cull) HM_CULL: the open pass's covered draws made CP_NOPs (closePass, before anything else)
     // (ws-hm-perf2) LAZY (a draw opening the next pass, HM_PASS_FLUSH=lazy): a sysmem pass ends without its tail, its
     // attachments noted as left in the CCU (dirty_); otherwise the tail, and what earlier lazily ended passes left

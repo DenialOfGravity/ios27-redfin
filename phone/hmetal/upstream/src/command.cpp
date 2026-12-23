@@ -997,6 +997,7 @@ void CommandBuffer::finish(Status s, bool recycle) {
         gpuStamps_ = Piece{};
     }
     status_ = s;
+    if (s != kCompleted) reuseForget();   // (GPU-33) HM_REUSE: what it was to draw may not be there
     perfDone(s);   // (ws-hm-perf) HM_PERF's events (nothing with it unset)
     if (cap_ != nullptr) capResolveAll(s);
     if (s == kCompleted && counts_.binnedPasses != 0) queue_.checkVsc();
@@ -1494,6 +1495,13 @@ void CommandQueue::submit(std::shared_ptr<CommandBuffer> cb) {
         frPre->preFor_ = cb;
         submit(std::move(frPre));
     }
+    // (GPU-33) HM_REUSE: decided now, in the order the GPU gets the buffers (held until this one is sent)
+    std::unique_lock<std::mutex> reuse;
+    if (reuseMode() != 0) {
+        reuse = reuseLock();
+        for (auto& s : chainedSlices) s.buf->reuseResolve();
+        cb->reuseResolve();
+    }
     for (auto& s : chainedSlices) cb->chainedPre_.push_back(s.buf);
     // (redfin) the GPU's own start and end: the counter into a piece of this buffer's, first and after the idle above
     uint32_t pre[4] = {}, post[4] = {};
@@ -1563,6 +1571,7 @@ void CommandQueue::submit(std::shared_ptr<CommandBuffer> cb) {
         if (chainedYc) cb->ycbcrPublish(false);
         cb->error_ = "a command stream of " + std::to_string(preTotalWords + w.size()) + " words: more than the " + std::to_string(Gpu::kMaxSubmitCmds) +
                      " indirect buffers of " + std::to_string(pm4::kMaxIbWords) + " words one submission takes";
+        if (reuse.owns_lock()) reuse.unlock();
         cb->finish(CommandBuffer::kError);
         return;
     }
@@ -1577,6 +1586,7 @@ void CommandQueue::submit(std::shared_ptr<CommandBuffer> cb) {
         if (chainedXr) cb->xrPublish(false);
         if (chainedYc) cb->ycbcrPublish(false);
         cb->error_ = std::string("no memory for the command stream: ") + strerror(error);
+        if (reuse.owns_lock()) reuse.unlock();
         cb->finish(CommandBuffer::kError);
         return;
     }
@@ -1627,6 +1637,7 @@ void CommandQueue::submit(std::shared_ptr<CommandBuffer> cb) {
         cb->error_ = std::string("the driver refused the submission: ") + strerror(e);
         idle_.push_back(std::move(cb->commands_));
         g.unlock();                         // (the handlers may commit more: not under the queue's lock)
+        if (reuse.owns_lock()) reuse.unlock();
         cb->finish(CommandBuffer::kError);
         return;
     }
@@ -1656,6 +1667,7 @@ bool resetRecoverOn() {
 
 void CommandQueue::recoverAfterReset(CommandBuffer& hung, uint64_t faults) {
     // (lock_ held) inFlight_.front() is HUNG
+    reuseForget();   // (GPU-33)
     size_t behind = 0, after = 0;
     for (size_t i = 1; i < inFlight_.size(); i++) {
         if (inFlight_[i]->faultsAtCommit_ < faults) behind++; else after++;

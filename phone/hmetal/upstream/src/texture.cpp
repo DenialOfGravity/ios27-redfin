@@ -672,6 +672,7 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
         }
         std::shared_ptr<Buffer> buffer = newBuffer(gpu, l.size, why, kPoolTexture, (desc.usage & kTextureUsageRenderTarget) != 0);   // (ws-hm-pool) HM_RT_CACHE
         if (buffer == nullptr) return nullptr;
+        buffer->setOwned(true);   // (GPU-33) HM_REUSE
         uint32_t bw = 0, bh = 0;
         fdl6_get_ubwc_blockwidth(&l, &bw, &bh);
         auto log2ceil = [](uint32_t v) { uint32_t r = 0; while ((1u << r) < v) r++; return r; };
@@ -742,6 +743,7 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
     if (buffer == nullptr) {
         return nullptr;
     }
+    buffer->setOwned(true);   // (GPU-33) HM_REUSE
     uint32_t pitchAlign = ~0u;
     if (!info->depth && !info->twoPlane && info->blockW == 1 && desc.samples == 1 && desc.mipLevels == 1 &&
         pitch < texturePitch(*info, desc.width)) {
@@ -911,7 +913,7 @@ bool Texture::replace(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32
         const bool ok = staging_->replace(level, x, y, w, h, bytes, bytesPerRow, why);
         if (ok) {
             stale_ = true;
-            if (buffer_ != nullptr) buffer_->bumpWriteGen();
+            if (buffer_ != nullptr) buffer_->cpuWrote();
         }
         return ok;
     }
@@ -932,7 +934,7 @@ bool Texture::replace(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32
         auto* dst = static_cast<uint8_t*>(contents()) + L.offset;
         for (uint32_t r = 0; r < h; r++) memcpy(dst + uint64_t(r) * L.pitch, rgba.data() + uint64_t(r) * w * 4, uint64_t(w) * 4);
         (void)bytesPerRow;
-        if (buffer_ != nullptr) buffer_->bumpWriteGen();
+        if (buffer_ != nullptr) buffer_->cpuWrote();
         return true;
     }
     if (desc_.samples != 1) {
@@ -969,7 +971,7 @@ bool Texture::replace(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32
     }
     __asm__ volatile("dsb sy" ::: "memory");   // (GPU-16) drain CPU WC store buffer / dc cvac before cross-thread GPU submit
 #endif
-    if (buffer_ != nullptr) buffer_->bumpWriteGen();
+    if (buffer_ != nullptr) buffer_->cpuWrote();
     return true;
 }
 
@@ -1055,7 +1057,7 @@ bool Texture::replaceSlices(uint32_t level, uint32_t x, uint32_t y, uint32_t z, 
 #if defined(__aarch64__)
     __asm__ volatile("dsb sy" ::: "memory");   // (GPU-16) drain CPU WC store buffer / dc cvac before cross-thread GPU submit
 #endif
-    if (buffer_ != nullptr) buffer_->bumpWriteGen();
+    if (buffer_ != nullptr) buffer_->cpuWrote();
     return true;
 }
 

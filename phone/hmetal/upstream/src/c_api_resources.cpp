@@ -1099,7 +1099,7 @@ uint64_t hakios_metal_texture_resource_id(hakios_metal_texture* t) { return t->p
 uint64_t hakios_metal_sampler_resource_id(hakios_metal_sampler* s) { return s->sampler.id; }
 
 void hakios_metal_texture_free(hakios_metal_texture* t) { delete t; }
-void* hakios_metal_texture_contents(hakios_metal_texture* t) { markTexExposed(t); auto live = liveTex(t); return live != nullptr ? live->contents() : nullptr; }
+void* hakios_metal_texture_contents(hakios_metal_texture* t) { markTexExposed(t); auto live = liveTex(t); if (live != nullptr) live->buffer()->setOwned(false); return live != nullptr ? live->contents() : nullptr; }
 uint64_t hakios_metal_texture_bytes_per_row(hakios_metal_texture* t) { return t->purge != nullptr ? t->bytesPerRow : t->texture->bytesPerRow(); }
 uint64_t hakios_metal_texture_gpu_address(hakios_metal_texture* t) { markTexExposed(t); auto live = liveTex(t); return live != nullptr ? live->gpuAddress() : 0; }
 unsigned hakios_metal_texture_width(hakios_metal_texture* t) { return t->purge != nullptr ? t->desc.width : t->texture->width(); }

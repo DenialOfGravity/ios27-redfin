@@ -762,6 +762,7 @@ void reloadDrawEnvForTesting() {
         s->store(kEnvUnread);
     }
     reloadFetchEnv();
+    reloadReuseEnvForTesting();
 }
 }  // namespace render
 // (redfin memless) HM_MEMLESS, HM_MEMLESS_LOG (render.hpp)
@@ -2095,7 +2096,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             if (cullDdOn()) cullDd(std::string("dd: deadfill2: taken back under the full-target ") + (program.name != nullptr ? program.name : "?"));
         }
         // (ws-hm-cull) its HM_CULL note goes with it
-        if (!open_->cull.empty() && open_->cull.back().start >= open_->df.start) open_->cull.pop_back();
+        if (!open_->cull.empty() && open_->cull.back().start >= open_->df.start) {
+            open_->cull.pop_back();
+            if (open_->reuse >= 0) reuseUndraw();   // (GPU-33)
+        }
         if (!open_->gmem && hangDumpOn() && !marks_.empty() && marks_.back().word == open_->df.end) {
             // (HM_HANG_DUMP's marks: the one of the draw taken back goes, this draw's starts where that one did)
             Mark cur = marks_.back();
@@ -2506,6 +2510,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         open_->kind = kind;
         open_->ordinal = ordinal;
         open_->memlessKey = memlessKey;   // (redfin memless)
+        if (reuseOn_) reuseOpen(pass, &pass == &passGiven);   // (GPU-33) HM_REUSE
         useAttachments(pass);
         counts_.passes++;
         {   // (ws-hm-int6) the UBWC pass classes
@@ -2691,6 +2696,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             if (directDedup.tooManyDraws || cn.nAt == 0) cn.victim = false;
         } else {
             if (!cullFindDraws(into, cullStart, &cn)) cn.victim = false;
+        }
+        if (open_->reuse >= 0) {   // (GPU-33) HM_REUSE
+            reuseDraw(program, pass, d, *vsb, *fsb, !sideEffects(program, d) && !cn.fetch && cn.nAt != 0 && !cn.blends && (opaqueWrites(program, pass) & 1u) != 0);
+            if (sideEffects(program, d) || cn.fetch || cn.nAt == 0) reusePasses_[size_t(open_->reuse)].refused = "effects or a fetch";
         }
     }
     if (isMlOnly) {
@@ -3079,6 +3088,7 @@ bool CommandBuffer::append(CommandBuffer& other) {
     other.closeCompute();
     closePass();         // each pass ends in its own stream: nothing of this one's continues into the other's
     other.closePass();
+    reuseBroken_ = reuseBroken_ || other.reuseOn_ || reuseOn_;   // (GPU-33) HM_REUSE: what it recorded is not joined
     appendStream(stream_, other.stream_);
     other.stream_ = pm4::Stream{};
     uses_.insert(uses_.end(), other.uses_.begin(), other.uses_.end());
@@ -3997,6 +4007,11 @@ void CommandBuffer::cullResolve() {
     const bool gmemCull = open_->gmem && !open_->dual && render::gmemCullOn();
     if ((!open_->cullOk && mlDead == 0) || open_->dual || (open_->gmem && !gmemCull)) return;
     if (v.empty() && mlDead == 0) return;
+    struct AtEnd {   // (GPU-33) HM_REUSE: the notes as the culling leaves them
+        CommandBuffer* cb;
+        const std::vector<PassCullNote>& v;
+        ~AtEnd() { if (cb->open_->reuse >= 0) cb->reuseClose(v); }
+    } atEnd{this, v};
     pm4::Stream& dst = open_->gmem ? open_->bodies : stream_;
     const int level = open_->cullOk ? open_->cullLevel : 0;
     if (level != 0) gCull[2].fetch_add(1, std::memory_order_relaxed);
@@ -4650,7 +4665,10 @@ void CommandBuffer::closePass(bool lazy) {
                   t != nullptr ? t->height() : 0, t != nullptr ? uint32_t(t->format()) : 0, open_->draws, 0, 0, t, nullptr});
     }
     perfClose();   // (ws-hm-perf) HM_PERF: the pass's HM_PASS, and the stamps that waited for its tiles
+    const int32_t reuse = open_->reuse;
+    const std::shared_ptr<Buffer> reuseTarget = reuse >= 0 && reuseMode() == 2 && open_->pass.color0 != nullptr ? open_->pass.color0->buffer() : nullptr;
     retirePass();
+    if (reuseTarget != nullptr) reuseSnapshot(reuse, reuseTarget);   // (GPU-33) HM_REUSE=2
 }
 
 std::unique_ptr<CommandBuffer::OpenPass> CommandBuffer::takePass() {
@@ -4712,6 +4730,7 @@ void CommandBuffer::retirePass() {
         p->cullOk = false;
         p->dceOk = false;
         p->cull.clear();
+        p->reuse = -1;
         for (auto& mc : p->memlessClears) mc = {};
         p->tracePass = 0xffffffffu;
         p->capPassIdx = 0xffffffffu;
