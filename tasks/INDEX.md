@@ -3,18 +3,18 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (2)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-05](SYS-05.md) | Audit Touch ID / FPC / QSEE / Keymaster 4 against Pixel 5 vendor HAL decomps and test enrollment | SYS-05/claude | tier 3 of 4 | 4/5 (closes `touchid = partial` in `devices/redfin/device.conf` by validating Pixel 5's exact FPC/QSEE/Gatekeeper/Keymaster 4 contracts before/during live enrollment) / 3/5 | medium (`pa27 cycle` opt-in `sweettouchid`/`sweetpasscode`, `klog`, Settings Touch ID & Passcode test) | yes (hands-on finger enrollment & unlock test on the rear FPC sensor) | nothing |
-| [PWR-23](PWR-23.md) | Battery health and history: present Apple's battery-pack service from the kernel | PWR-23/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
-## paused (1)
+## paused (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
+| [PWR-23](PWR-23.md) | Battery health and history: present Apple's battery-pack service from the kernel | PWR-23/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## todo (7)
 
