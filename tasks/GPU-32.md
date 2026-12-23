@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/GPU-32` (worktree `~/wt27/GPU-32`) |
 | Priority | - |
@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-23 07:58 GPU-32/claude [r27-gpu32-3 (AF98B793)]: done: apfs run search, GPU wake 300->30 ms, lean kernel config, PMU + memlat tools, bench display-state fix; plan in tasks/GPU-32.md. Read learnings perf L1-L43, hmetal L1-L49, display L1-L28, apfs L1-L6. Levels: apfs + syscall verified (userland), GPU wake verified (driver) + bench; no frame-pacing gain claimed. r27-gpu32-3 (AF98B793) is RAM-running, no panic/CRASH. No userland changes. / next: owner frees disk (dsc-alt 6 GB), Wi-Fi check (never joined, same on base), hands-on, then merge
