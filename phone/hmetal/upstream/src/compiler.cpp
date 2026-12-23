@@ -3966,7 +3966,7 @@ void perfShader(const std::string& name, const Kernel& k, const Ir3Stats& s, uin
 }  // namespace
 
 // (GPU-31 / GPU-22) HM_FS_WAVE64=NAME,NAME,... (substrings of a fragment function's name; "all" every one; "" or "0" none;
-// unset: "downsample_8,blur_downsample"): those fragment stages are drawn in waves of 64 where ir3 let them double to 128. ir3's code
+// unset: "downsample_8,blur_downsample,narrow_blur"): those fragment stages are drawn in waves of 64 where ir3 let them double to 128. ir3's code
 // does not depend on the wave size (a stage that uses subgroup operations is never doubled, compileOnce), so the choice
 // is made on the stage handed out, after the cache and the memo: the disk cache, its key and the stage's record stay
 // ir3's. A stage with private memory keeps ir3's size (its per-wave layout was sized for it).
@@ -3974,13 +3974,17 @@ void perfShader(const std::string& name, const Kernel& k, const Ir3Stats& s, uin
 // variable_blur_downsample_frag_lph (~10.6 taps/px, GPU-22: 6,917 -> 3,132 us/Mpx, -54.7%, TP L1 miss 0.68 -> 0.28) --
 // are bound by the TP L1: each sample instruction of a 128-fibre wave touches twice the cache lines of a 64-fibre one,
 // and they do not stay between taps. Single-tap downsamples and ALU/composite shaders regress when throttled (GPU-31:
-// single_pass_blur_3 +15%; GPU-22: TimgA2Xhfue_Isrc +58%, TimgA3Xhfps_* +175%, glass_background_cr_lph +236%, blanket
-// narrow_blur_), so they stay in ir3's waves.
+// single_pass_blur_3 +15%; GPU-22: TimgA2Xhfue_Isrc +58%, TimgA3Xhfps_* +175%, glass_background_cr_lph +236%), so they
+// stay in ir3's waves.
+// (GPU-32) narrow_blur_N, the separable blur of the wallpaper and glass, is bound by the TP L1 the same way (TP busy 98 %,
+// ALU 20 %), but its best footprint is 12-14 registers: at the 24 GPU-22 tried, too few waves hide the latency and most of
+// the gain is lost. blurbench, 576x1280 RGBA16F, cycles/px V and H: N=11 1.19/0.92 -> 0.61/0.60, N=15 1.42/1.07 ->
+// 0.73/0.71, N=19 1.84/1.51 -> 1.08/1.02, N=27 -> -32 %/-21 %; the pixels are bit-identical. N=7 has no change to speak of.
 const std::vector<std::string>& fsWave64List() {
     static const std::vector<std::string> v = [] {
         std::vector<std::string> out;
         const char* e = getenv("HM_FS_WAVE64");
-        std::string s = e != nullptr ? std::string(e) : std::string("downsample_8,blur_downsample"), cur;
+        std::string s = e != nullptr ? std::string(e) : std::string("downsample_8,blur_downsample,narrow_blur"), cur;
         if (s == "0") return out;
         for (char c : s + ",") {
             if (c == ',' || c == ' ') {
@@ -4014,7 +4018,7 @@ bool fsWave64NoTexOn() {
 #endif
 }
 std::atomic<uint64_t> gFsWave64{0};
-// (GPU-37 / GPU-22) HM_FS_MIN_REGS=substr:N,substr2:N2 (default "downsample_8:24,downsample_4:24,blur_downsample:24"
+// (GPU-37 / GPU-22) HM_FS_MIN_REGS=substr:N,substr2:N2 (default "downsample_8:24,downsample_4:24,blur_downsample:24,narrow_blur:12"
 // on __APPLE__, "0" off): raise SP_FS_CTRL_REG0.FULLREGFOOTPRINT (maxReg = max(maxReg, N-1)) on TP-L1-thrashing
 // multi-tap blur downsamples to throttle concurrent waves competing for Adreno 620's 16 KB TP L1 (100% bit-exact,
 // zero shader change; GPU-22 iOS 27.3 variable_blur_downsample_frag_lph: 6,917 -> 3,132 us/Mpx, -54.7%).
@@ -4023,7 +4027,7 @@ uint32_t fsMinRegsFor(const std::string& name) {
         std::vector<std::pair<std::string, uint32_t>> out;
         const char* e = getenv("HM_FS_MIN_REGS");
 #ifdef __APPLE__
-        std::string s = (e != nullptr) ? std::string(e) : std::string("downsample_8:24,downsample_4:24,blur_downsample:24");
+        std::string s = (e != nullptr) ? std::string(e) : std::string("downsample_8:24,downsample_4:24,blur_downsample:24,narrow_blur:12");
 #else
         std::string s = (e != nullptr) ? std::string(e) : std::string();
 #endif

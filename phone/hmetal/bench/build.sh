@@ -100,6 +100,14 @@ python3 mkmetallib.py "$O/hmbench.metallib" tri_attr_vs:vertex:"$O/obj/tri_attr_
 strip -x "$O/hmbench" 2>/dev/null || true
 fix_ios27_macho "$O/hmbench" 0
 sign_adhoc "$O/hmbench" || true
+#    blurbench (GPU-32): QuartzCore's narrow_blur_N passes off screen, from the phone's own metallib
+"$CC" -x objective-c -fobjc-arc -O2 -Wall -Wno-deprecated-declarations -o "$O/blurbench" blurbench.m \
+	-framework Foundation -framework Metal -framework IOKit -framework CoreFoundation 2>&1 |
+	grep -v "was built for newer 'iOS' version" || true
+[ -f "$O/blurbench" ]
+strip -x "$O/blurbench" 2>/dev/null || true
+fix_ios27_macho "$O/blurbench" 0
+sign_adhoc "$O/blurbench" || true
 
 # 3. the hakios plug-in (manual reference counting; modular compiler-checked .m/.h sources under plugin/, -Wall -Werror)
 B=$O/HakiosMetal.bundle
