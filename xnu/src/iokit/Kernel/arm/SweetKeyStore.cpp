@@ -36,6 +36,8 @@ int sweet_pc_mode(void);
 int sweet_pc_is_set(void);
 void sweet_pc_aks_state(uint32_t *ss, uint32_t *sls, uint32_t *sfa, uint32_t *sb);
 uint32_t sweet_pc_generation(void);
+int sweet_pc_bio_pending(void);
+int sweet_pc_bio_confirm(int *was_pending);
 int sweet_pc_check_user(uint64_t uaddr, uint32_t len, int unlock);
 int sweet_pc_check_kbuf(const uint8_t *pw, uint32_t len, int unlock);
 int sweet_pc_change_user(uint64_t old_ua, uint32_t old_len, uint64_t new_ua, uint32_t new_len);
@@ -359,10 +361,18 @@ pc_ret(int e)
 }
 
 static IOReturn
-pc_device_state(IOExternalMethodArguments *args)
+pc_device_state(IOExternalMethodArguments *args, bool ext)
 {
 	uint32_t ss, sls, sfa, sb;
 	sweet_pc_aks_state(&ss, &sls, &sfa, &sb);
+	/*
+	 * 7 = InBioUnlock: unlocked by Touch ID, not yet confirmed (sweet_passcode.c, 1214). SpringBoardFoundation 27.3
+	 * -[SBFUserAuthenticationController _isInBioUnlockState] tests for it; without it a match on the passcode pad
+	 * unlocks the keybag and the pad stays up. Only the extended state (selector 35) says so.
+	 */
+	if (ext && sls == 0 && sweet_pc_bio_pending()) {
+		sls = 7;
+	}
 	const struct {
 		const char *key;
 		uint32_t value;
@@ -463,7 +473,7 @@ sweet_aks_pc(uint32_t selector, IOExternalMethodArguments *args, IOReturn *ret, 
 	case kAKSGetInternalState:
 		*logall = false;
 		args->scalarOutputCount = 0;
-		*ret = pc_device_state(args);
+		*ret = pc_device_state(args, selector == kAKSGetExtDeviceState);
 		return true;
 	case kAKSGetConfiguration:
 		*logall = false;
@@ -481,6 +491,14 @@ sweet_aks_pc(uint32_t selector, IOExternalMethodArguments *args, IOReturn *ret, 
 		return true;
 	case kAKSUnlockDevice:
 		args->scalarOutputCount = 0;
+		if (ns >= 3 && in[2] == 0) {
+			/* no passcode: SpringBoard's _performNilPasscodeCheck confirms a Touch ID unlock */
+			int pending = 0, e = sweet_pc_bio_confirm(&pending);
+			if (e != ENOTSUP) {
+				*ret = pc_ret(e);
+				return true;
+			}
+		}
 		*ret = (ns >= 3 && in[2] <= UINT32_MAX) ? pc_ret(sweet_pc_check_user(in[1], (uint32_t)in[2], 1)) : kIOReturnBadArgument;
 		return true;
 	case kAKSUnlockBag:
