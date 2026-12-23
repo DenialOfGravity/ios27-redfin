@@ -432,9 +432,16 @@ acm_cmd(uint32_t cmd, const uint8_t *p, uint32_t n, uint8_t *o, uint32_t ocap, u
 			pl++;
 		}
 		pol[pl] = 0;
+		/*
+		 * SYS-05 (iOS 27.3): the *WithBiometrics policies (plain, OrWatch, UserIdentification) ask for a finger, not
+		 * a passcode. ModuleACM loads the Touch ID mechanism for requirement type 3 and the passcode one for type 1,
+		 * so a type-1 answer made canEvaluatePolicy succeed with no finger enrolled, and Settings then refused to
+		 * turn the passcode off ("Touch ID Is Set Up"; it needs LAError -7, not enrolled).
+		 */
+		bool bio = strnstr(pol, "WithBiometrics", sizeof(pol)) != NULL;
 		IOLockLock(gL);
 		c = ctx_find(p);
-		bool sat = c != NULL && (fresh(c->pass_at, now) || fresh(c->bio_at, now));
+		bool sat = c != NULL && ((!bio && fresh(c->pass_at, now)) || fresh(c->bio_at, now));
 		IOLockUnlock(gL);
 		/*
 		 * passcode5 (iOS 27.2): Stolen Device Protection is off here (the SEPControl ratchet answer says so), so
@@ -455,15 +462,17 @@ acm_cmd(uint32_t cmd, const uint8_t *p, uint32_t n, uint8_t *o, uint32_t ocap, u
 		 * passcode5 (iOS 27.2): u32 satisfied, then the requirement: u32 type, u32 state, u32, u32 data length,
 		 * data (LibCall_ACMContextVerifyPolicyAndCopyRequirementEx 0x207ae1858 -> parser 0x207ae2218). The parser
 		 * refuses (-16) a data length below the size its type needs; the iOS 16 answer had 0 there, so every
-		 * VerifyPolicy failed as "ACM verification of ... failed: -16". 512 zero bytes cover the type-1 size.
+		 * VerifyPolicy failed as "ACM verification of ... failed: -16". 512 zero bytes cover the type-1 size and
+		 * type 3 (221 bytes: property flags, then a bound-identity list, both 0 here).
 		 */
 		if (ocap < 4 + 16 + 512) {
 			return ACM_ERR;
 		}
 		bzero(o, 4 + 16 + 512);
 		put32(o, sat ? 1 : 0);
-		put32(o + 4, 1);                /* requirement: type 1 (passcode) */
-		put32(o + 8, sat ? 1 : 0);      /* state */
+		put32(o + 4, bio ? 3 : 1);      /* requirement: type 3 (biometry matched) or 1 (passcode) */
+		/* ModuleACM: state 1 = still required, 2 = satisfied, 3 = unsatisfiable; type 1 keeps its known-good 0/1. */
+		put32(o + 8, bio ? (sat ? 2 : 1) : (sat ? 1 : 0));
 		put32(o + 16, 512);             /* data length */
 		*olen = 4 + 16 + 512;
 		return r;
