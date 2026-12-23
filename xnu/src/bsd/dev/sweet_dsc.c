@@ -12,12 +12,18 @@
  * original path.
  *
  * kern.sweet_dsc: "enabled redirected-opens failed-redirects".
+ *
+ * boot-arg sweetmgepoch=UNIXTIME: MobileGestalt answers that come from the device tree (button positions, Touch ID ...)
+ * are kept in com.apple.MobileGestalt.plist, which libMobileGestalt only drops when the OS build changes. A cache last
+ * written before UNIXTIME (when this image's device tree changed) is reported as absent, so iOS computes the answers
+ * again and writes a new cache itself; from then on the file is newer and is served as usual.
  */
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/fcntl.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include <sys/vnode.h>
 #include <kern/startup.h>
 #include <libkern/libkern.h>
 #include <os/atomic_private.h>
@@ -28,10 +34,60 @@ bool sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen);
 void sweet_dsc_result(const char *path, int error);
 
 TUNABLE(int, sweet_dsc_on, "sweetdsc", 0);
+TUNABLE(int, sweet_mg_epoch, "sweetmgepoch", 0);
 static uint32_t sweet_dsc_hits, sweet_dsc_fails, sweet_dsc_other;
 
 /* below "/", /System/Cryptexes/OS, /private/preboot/Cryptexes/OS or a directory fd; dyld may join with "//" */
 #define SWEET_DSC_DIR   "System/Library/Caches/com.apple.dyld"
+
+#define SWEET_MG_CACHE  "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/" \
+	"Library/Caches/com.apple.MobileGestalt.plist"
+
+bool sweet_mg_stale(user_addr_t path, int flags);
+
+/* true: this open is of a MobileGestalt cache older than the image's device tree: answer ENOENT */
+bool
+sweet_mg_stale(user_addr_t path, int flags)
+{
+	static bool fresh;
+	static uint32_t hidden;
+	char in[sizeof(SWEET_MG_CACHE)];
+	size_t got = 0;
+	vnode_t vp = NULLVP;
+	struct vnode_attr va;
+
+	if (__probable(sweet_mg_epoch == 0 || os_atomic_load(&fresh, relaxed)) ||
+	    (flags & (O_ACCMODE | O_CREAT | O_TRUNC)) != O_RDONLY ||
+	    copyinstr(path, in, sizeof(in), &got) != 0) {
+		return false;
+	}
+	/* "/var/..." and "/private/var/..." */
+	const char *want = SWEET_MG_CACHE;
+	if (strcmp(in, want) != 0 && strcmp(in, want + sizeof("/private") - 1) != 0) {
+		return false;
+	}
+	if (vnode_lookup(SWEET_MG_CACHE, 0, &vp, vfs_context_kernel()) != 0) {
+		return false;
+	}
+	VATTR_INIT(&va);
+	VATTR_WANTED(&va, va_modify_time);
+	int e = vnode_getattr(vp, &va, vfs_context_kernel());
+	vnode_put(vp);
+	if (e != 0 || !VATTR_IS_SUPPORTED(&va, va_modify_time)) {
+		return false;
+	}
+	if (va.va_modify_time.tv_sec >= sweet_mg_epoch) {
+		os_atomic_store(&fresh, true, relaxed);
+		printf("SWEET DSC: MobileGestalt cache is newer than the device tree: served (%u opens refused before)\n",
+		    os_atomic_load(&hidden, relaxed));
+		return false;
+	}
+	if (os_atomic_inc(&hidden, relaxed) <= 4) {
+		printf("SWEET DSC: pid %d: MobileGestalt cache of %ld is older than the device tree (%d): ENOENT\n",
+		    proc_selfpid(), (long)va.va_modify_time.tv_sec, sweet_mg_epoch);
+	}
+	return true;
+}
 
 /* true: out holds the path to open instead of the user's path */
 bool

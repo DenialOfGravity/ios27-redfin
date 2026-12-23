@@ -284,6 +284,15 @@ def apply_adt_edits(adt_bytes, mp_dir, repo_dir):
             changed = True
             edits.append(note)
 
+    if eff_mesa == '1':
+        try:
+            note = mkadt.apply_touchid_label(root)
+        except ValueError as e:
+            die(f'adt touchid label: {e}')
+        if note:
+            changed = True
+            edits.append(note)
+
     if changed:
         adt_bytes = adtlib.serialize(root)
 

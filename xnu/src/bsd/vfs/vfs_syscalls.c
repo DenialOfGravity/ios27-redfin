@@ -5399,6 +5399,7 @@ open_dprotected_np(__unused proc_t p, struct open_dprotected_np_args *uap, int32
 /* SYS-05: boot-arg sweetdsc (bsd/dev/sweet_dsc.c) */
 extern bool sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen);
 extern void sweet_dsc_result(const char *path, int error);
+extern bool sweet_mg_stale(user_addr_t path, int flags);
 #endif
 
 static int
@@ -5437,6 +5438,10 @@ openat_internal(vfs_context_t ctx, user_addr_t path, int flags, int mode,
 
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 	char alt[160];
+	if (segflg == UIO_USERSPACE && !objidp && sweet_mg_stale(path, flags)) {
+		error = ENOENT;
+		goto out;
+	}
 	if (segflg == UIO_USERSPACE && !objidp && sweet_dsc_redirect(path, flags, alt, sizeof(alt))) {
 		NDINIT(ndp, LOOKUP, OP_OPEN, FOLLOW | AUDITVNPATH1,
 		    UIO_SYSSPACE, CAST_USER_ADDR_T(alt), ctx);

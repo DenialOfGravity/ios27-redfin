@@ -566,6 +566,8 @@ mesa_fill_alignment(uint8_t *pl, uint32_t n)
  * Delivered from a thread call, after the Cancel command has returned to biometrickitd.
  */
 static IOReturn mesa_status(uint32_t st);
+static thread_call_t gRestTC;           /* SYS-05: Rest Finger to Open */
+static void mesa_rest_tc(thread_call_param_t p0, thread_call_param_t p1);
 
 static const char *const mesa_kind_names[4] = { "none", "enrol", "match", "finger-detect" };
 
@@ -970,6 +972,12 @@ mesa_locks(void)
 			thread_call_free(tc);
 		}
 	}
+	if (gRestTC == NULL) {
+		thread_call_t tc = thread_call_allocate(mesa_rest_tc, NULL);
+		if (tc != NULL && !OSCompareAndSwapPtr(NULL, tc, (void * volatile *)&gRestTC)) {
+			thread_call_free(tc);
+		}
+	}
 	if (gLockTC == NULL) {
 		thread_call_t tc = thread_call_allocate(mesa_lock_tc, NULL);
 		if (tc != NULL && !OSCompareAndSwapPtr(NULL, tc, (void * volatile *)&gLockTC)) {
@@ -1264,6 +1272,64 @@ static void mesa_prematch_event(uint32_t code, const uint8_t *d, uint32_t len); 
 static bool mesa_prematch_take(void);   /* 1255 */
 static volatile bool gPmLifted;         /* 1255: a FINGER_UP came after the stored pre-match */
 
+/*
+ * SYS-05: Rest Finger to Open with the finger that unlocked. On Apple's Touch ID devices without a Home button the
+ * sensor is the button that wakes the phone, so SpringBoard's SBZionUnlockTrigger (SBRequireFreshTouch, default on)
+ * ignores the unlocking touch and starts its 0.6 s rest timer only at a FingerOn that follows a FingerOff while already
+ * authenticated. The Pixel 5's sensor is on the back and is no button: a touch that unlocks is already deliberate.
+ * kern.sweet_mesa_rest_ms after a match that unlocked the keybag, a finger still on the sensor is reported once as
+ * FingerOff + FingerOn. Nothing is sent when the finger was lifted, or the finger-detect op iOS starts after the match
+ * has ended. 0 = off (stock behaviour: lift and touch again).
+ */
+#define REST_GAP_MS     40
+static volatile bool gTouchOn;          /* the real finger, as sweetfpcd reports it */
+static volatile UInt32 gTouchSeq;       /* +1 at each real FINGER_DOWN / FINGER_UP */
+static UInt32 gRestSeq;
+static int gRestPhase;                  /* 1 FingerOff next, 2 FingerOn next (thread call only, after arming) */
+static int gRestMs = 350;               /* SpringBoard is authenticated ~100-200 ms after the match record */
+static SInt32 nRest;
+
+static bool
+mesa_rest_held(void)
+{
+	return gTouchOn && gTouchSeq == gRestSeq && gOpKind == 3;
+}
+
+static void
+mesa_rest_tc(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+{
+	uint64_t dl;
+	if (!mesa_rest_held()) {
+		gRestPhase = 0;         /* lifted: the real FingerOff has been sent */
+		return;
+	}
+	if (gRestPhase == 1) {
+		gRestPhase = 2;
+		mesa_status(ST_FINGER_OFF);
+		clock_interval_to_deadline(REST_GAP_MS, kMillisecondScale, &dl);
+		thread_call_enter_delayed(gRestTC, dl);
+	} else if (gRestPhase == 2) {
+		gRestPhase = 0;
+		mesa_status(ST_FINGER_ON);
+		OSIncrementAtomic(&nRest);
+		SAY("rest to open: finger still on the sensor after the unlock -> FingerOff + FingerOn (fresh touch)\n");
+	}
+}
+
+static void
+mesa_rest_arm(void)
+{
+	uint64_t dl;
+	if (gRestMs <= 0 || gRestTC == NULL || !gTouchOn) {
+		return;
+	}
+	thread_call_cancel(gRestTC);
+	gRestSeq = gTouchSeq;
+	gRestPhase = 1;
+	clock_interval_to_deadline((uint32_t)gRestMs, kMillisecondScale, &dl);
+	thread_call_enter_delayed(gRestTC, dl);
+}
+
 /* replay (1255): the stored pre-match delivered to the next MatchMode: no wake check, no stale-generation check */
 static IOReturn
 fpcd_translate_ex(const uint8_t *d, uint32_t len, bool replay)
@@ -1277,6 +1343,10 @@ fpcd_translate_ex(const uint8_t *d, uint32_t len, bool replay)
 	uint8_t *b;
 	IOReturn r = kIOReturnSuccess;
 
+	if (!replay && (code == FEV_FINGER_DOWN || code == FEV_FINGER_UP)) {
+		gTouchOn = code == FEV_FINGER_DOWN;
+		OSIncrementAtomic((volatile SInt32 *)&gTouchSeq);
+	}
 	if (code == FEV_FINGER_DOWN && !replay && mesa_wake_finger()) {
 		return kIOReturnSuccess;        /* 1235: display off: a wake press (or skipped), never a FingerOn */
 	}
@@ -1488,6 +1558,9 @@ fpcd_translate_ex(const uint8_t *d, uint32_t len, bool replay)
 		}
 		r = mesa_deliver(MIDX_MATCH_RESULT, 2, 0, b, sz);
 		IOFreeData(b, sz);
+		if (identity && (mflags & (1u << 5))) {
+			mesa_rest_arm();
+		}
 		if (unlock_later && gUnlockTC != NULL) {
 			uint64_t dl;
 			clock_interval_to_deadline((uint32_t)gUnlockDelayMs, kMillisecondScale, &dl);
@@ -3654,6 +3727,25 @@ sysctl_sweet_mesa_cat_ms(__unused struct sysctl_oid *oidp, __unused void *arg1, 
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_cat_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_cat_ms, "I", "redfin 1206: how long 61 / 64 wait for sweetfpcd's TA store / load (300..30000)");
+
+static int
+sysctl_sweet_mesa_rest_ms(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,
+    struct sysctl_req *req)
+{
+	int v = gRestMs, changed = 0;
+	int e = sysctl_io_number(req, gRestMs, sizeof(gRestMs), &v, &changed);
+	if (e || !changed) {
+		return e;
+	}
+	if (v < 0 || v > 5000) {
+		return EINVAL;
+	}
+	gRestMs = v;
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_rest_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_mesa_rest_ms, "I", "SYS-05: Rest Finger to Open: ms after a Touch ID unlock until a finger still on the "
+    "sensor is reported as a fresh touch (default 350; 0 = never)");
 
 static int
 sysctl_sweet_mesa_cat_state(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2,

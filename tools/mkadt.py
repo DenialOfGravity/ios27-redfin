@@ -249,6 +249,46 @@ def apply_pixel5_buttons(root, spec=None):
     )
 
 
+def apply_touchid_label(root, center=0.5, width=0.272):
+    """SYS-05: keep the lock screen's "Rest to Open" text on the screen (Touch ID images only).
+
+    SBUIPoseidonIconView (SpringBoardUIServices) places it at MobileGestalt UserIntentPhysicalButtonNormalizedCGRect =
+    /product/side-button-location, right-aligned to x = W * (rect.x + length). A right-edge button (x = 1.0) puts it 31 pt
+    past the edge of a 375 pt screen; the layout is made for a Touch ID button on the top edge. The power button's press
+    animation asks for the location of display 0 first (SBButtonBezelGeometryInfo, MGCopyAnswerForDisplayAtIndex), so
+    /product/display0 (as in Apple's V68 tree) keeps the real positions and /product gets a top-edge rect.
+    libMobileGestalt counts display nodes by surface-type; every user of the count only asks whether it is > 1.
+    """
+    import adt
+    prod = next((c for c in root.children if c.name == 'product'), None)
+    if prod is None or prod.prop('side-button-location') is None:
+        raise ValueError('ADT has no /product/side-button-location')
+    if any(c.name == 'display0' for c in prod.children):
+        return None
+    keys = ('side-button-location', 'volume-up-button-location', 'volume-down-button-location')
+    side = prod.prop('side-button-location')
+    if len(side) != 24:
+        raise ValueError('side-button-location is not the 24-byte form')
+    hi, stack = 0, [root]
+    while stack:
+        n = stack.pop()
+        v = n.prop('AAPL,phandle')
+        hi = max(hi, struct.unpack('<I', v[:4])[0] if v and len(v) >= 4 else 0)
+        stack += n.children
+    d = adt.Node()
+    d.props = [('name', 0, cstr('display0')), ('AAPL,phandle', 0, u32(hi + 1)), ('display-index', 0, u32(0)),
+               ('surface-type', 0, u32(0))]
+    d.props += [(k, 0, prod.prop(k)) for k in keys if prod.prop(k) is not None]
+    prod.children.append(d)
+    w, h = struct.unpack('<2I', side[:8])
+    scale = struct.unpack('<I', side[16:20])[0]
+    length = round(w * width)
+    # edge 0 (top): libMobileGestalt computes x = (w - offset - length) / w
+    off = round(w - w * center - length / 2)
+    _set_prop(prod, 'side-button-location', u32(w, h, off, length, scale, 0))
+    return f'/product/display0 = real buttons, /product/side-button-location = top edge {off}+{length} (Rest to Open text)'
+
+
 def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backlight=False, gamut=False, mesa=False,
           pixel5_buttons=False, adt_path=None):
     """qemu=True: same tree, but with QEMU virt's GIC addresses and CNTFRQ (tools/legacy/qemu-sweet.py).
