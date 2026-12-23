@@ -1181,10 +1181,6 @@ int fetchOrderModeEnv() {
 // (redfin SYS-05) HM_FETCH_DBG: bits, to bisect a tile's framebuffer fetches: 1 a barrier before every fetching draw as
 // well as the raster order; 2 FLUSH_PER_OVERLAP_AND_OVERWRITE in tiles; 4 a WFI before the barrier's invalidate; 8 the
 // colour CCU flushed by the barrier; 16 every draw of a tiled pass in raster order; 32 a barrier before every draw
-uint32_t fetchDbg() {
-    static const uint32_t v = [] { const char* e = getenv("HM_FETCH_DBG"); return e != nullptr ? uint32_t(strtoul(e, nullptr, 0)) : 0u; }();
-    return v;
-}
 int fetchLightModeEnv() {
     int v = gEnvFetchLight.load(std::memory_order_relaxed);
     if (v == -999) {
@@ -3431,6 +3427,11 @@ bool gmemClearWords(const FormatInfo& f, const double rgba[4], uint32_t out[4]) 
         }
     }
     return false;
+}
+
+uint32_t fetchDbg() {
+    static const uint32_t v = [] { const char* e = getenv("HM_FETCH_DBG"); return e != nullptr ? uint32_t(strtoul(e, nullptr, 0)) : 0u; }();
+    return v;
 }
 
 bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {
