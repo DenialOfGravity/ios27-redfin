@@ -4178,16 +4178,26 @@ void fsWave64Apply(CompiledStage* s) {
     }
 }
 
+// (GPU-44) Stage::pad2[0], on a stage compiled now or read back from a cache alike. The front end does not read the
+// attribute: it is a string of the function's metadata (AGX's own compiler looks for this one), and a function's module
+// is its own, so the module holding it is the function having it (a module's metadata strings are bytes as they are)
+static void zOrderApply(CompiledStage* s, const void* bitcode, size_t size) {
+    if (s == nullptr || s->stage.kind != kStageFragment || (!s->writesMemory && !s->stage.hasKill)) return;
+    static const char kEarly[] = "early_fragment_test";
+    const bool early = memmem(bitcode, size, kEarly, sizeof kEarly - 1) != nullptr;
+    s->stage.pad2[0] = early ? Stage::kZEarly : s->writesMemory ? Stage::kZLate : Stage::kZAuto;
+}
+
 std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
                                            const KnownBuffer* known, uint8_t rotation, const YcbcrLowering* ycbcr, bool cacheOnly) {
     if (!perf::on(perf::kShaders)) {
         std::unique_ptr<CompiledStage> s = compileStageImpl(bitcode, size, why, constants, iboBase, known, rotation, ycbcr, cacheOnly);
-        fsWave64Apply(s.get());
+        fsWave64Apply(s.get()), zOrderApply(s.get(), bitcode, size);
         return s;
     }
     const int64_t t0 = hakios::trace::nowNs();
     std::unique_ptr<CompiledStage> s = compileStageImpl(bitcode, size, why, constants, iboBase, known, rotation, ycbcr, cacheOnly);
-    fsWave64Apply(s.get());
+    fsWave64Apply(s.get()), zOrderApply(s.get(), bitcode, size);
     if (s != nullptr) perfShader(s->name, s->stage.k, s->ir3, s->stage.kind == kStageFragment ? 1 : 0, hakios::trace::nowNs() - t0);
     return s;
 }

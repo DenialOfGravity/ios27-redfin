@@ -263,6 +263,9 @@ public:
     // memoryless attachments hold is dead from here on (HM_MEMLESS, closePass). A later draw that joins the pass
     // belongs to another encoder and takes the mark back.
     void encoderEnd();
+    // (GPU-44) -memoryBarrierWithScope:/-memoryBarrierWithResources: inside a render encoder: a later draw that reads a
+    // buffer the draws so far wrote waits for them (noteWrites, settleWrites). In order with the draws, no words by itself.
+    void memoryBarrier() { settleWrites(); }
     // (redfin hmv4) PASS with its extended-range attachments drawn through their companions (render.cpp); false with *why
     bool xrRedirect(const RenderPass& given, RenderPass* out, const RenderPass** use, std::string* why);
     // (GPU-26) Compute bindings with extended-range textures redirected through their RGBA16Float companions/copies
@@ -833,6 +836,14 @@ private:
     void memlessLog(const OpenPass& p, uint32_t load, uint32_t store);   // (redfin memless) HM_MEMLESS_LOG
     void useAttachments(const RenderPass& pass);
     std::vector<Range> dirty_, flushed_;
+    // (GPU-44) buffers the open encoder's vertex and fragment stages wrote. Metal orders a later encoder's reads after
+    // them (and a later draw's in the same one only across a memory barrier), so they join dirty_ as the encoder ends, at
+    // a barrier or as the pass closes (settleWrites), and the draw that reads one gets CommandBuffer::barrier first.
+    // With a tail and a batch start around every pass the hardware did that by itself; a lazily ended pass, a carried
+    // head and a merged pass (HM_PASS_FLUSH, HM_PASS_STATIC, HM_PASS_MERGE) have neither.
+    std::vector<Range> written_;
+    void noteWrites(const Buffer* b);
+    void settleWrites();
     render::Options dirtyOptions_;
     void flushDirty();               // the full tail for dirty_, with no pass open (closePass(false))
     void noteFlushed(const RenderPass& pass);
@@ -843,7 +854,7 @@ private:
     bool carryOk_ = false;
     void carryKeep(size_t before) { if (carryOk_ && before == carryEnd_) carryEnd_ = stream_.size(); }
     // a barrier as encodeBarrier puts it, into the stream (a draw's read of dirty or flushed memory); false: no memory
-    bool barrier(bool full);
+    bool barrier(bool full, bool cache = false);   // CACHE: render::encodeBarrier's
     int lastPassUbwc_ = -1;   // (ws-hm-int6) the class of the draw pass opened last: 1 compressed, 0 linear, -1 none yet
     std::unique_ptr<OpenPass> open_;
     uint32_t perfBeginEnc_ = 0xffff;

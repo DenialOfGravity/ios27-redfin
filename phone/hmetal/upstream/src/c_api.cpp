@@ -732,17 +732,24 @@ int hakios_metal_cb_fill(hakios_metal_cb* cb, hakios_metal_buffer* b, uint64_t o
 
 int hakios_metal_cb_blit(hakios_metal_cb* cb, hakios_metal_texture* from, unsigned fromLevel, unsigned sx, unsigned sy, unsigned sw, unsigned sh,
                          hakios_metal_texture* to, unsigned toLevel, unsigned dx, unsigned dy, unsigned dw, unsigned dh, int linear) {
+    return hakios_metal_cb_blit_slice(cb, from, fromLevel, 0, sx, sy, sw, sh, to, toLevel, 0, dx, dy, dw, dh, linear);
+}
+
+int hakios_metal_cb_blit_slice(hakios_metal_cb* cb, hakios_metal_texture* from, unsigned fromLevel, unsigned fromSlice, unsigned sx, unsigned sy, unsigned sw,
+                               unsigned sh, hakios_metal_texture* to, unsigned toLevel, unsigned toSlice, unsigned dx, unsigned dy, unsigned dw, unsigned dh,
+                               int linear) {
+    const render::BlitRect s{sx, sy, sw, sh, fromSlice}, d{dx, dy, dw, dh, toSlice};
     if (deferring(cb) && from != nullptr && to != nullptr) {
         std::shared_ptr<Texture> f = liveTex(from), t = liveTex(to);
-        cb->deferrer->post(cb->pending, [cb, f = std::move(f), fromLevel, sx, sy, sw, sh, t = std::move(t), toLevel, dx, dy, dw, dh, linear] {
+        cb->deferrer->post(cb->pending, [cb, f = std::move(f), fromLevel, s, t = std::move(t), toLevel, d, linear] {
             hakios_metal_texture fh{f}, th{t};
-            refusedThere(cb, hakios_metal_cb_blit(cb, &fh, fromLevel, sx, sy, sw, sh, &th, toLevel, dx, dy, dw, dh, linear));
+            refusedThere(cb, hakios_metal_cb_blit_slice(cb, &fh, fromLevel, s.slice, s.x, s.y, s.w, s.h, &th, toLevel, d.slice, d.x, d.y, d.w, d.h, linear));
         });
         return 0;
     }
     syncAll(cb);
     auto fl = liveTex(from), tl = liveTex(to);
-    if (!cb->cb->blit(*fl, fromLevel, render::BlitRect{sx, sy, sw, sh}, *tl, toLevel, render::BlitRect{dx, dy, dw, dh}, linear != 0)) {
+    if (!cb->cb->blit(*fl, fromLevel, s, *tl, toLevel, d, linear != 0)) {
         failed(cb->cb->error().empty() ? cb->cb->lastSkipped() : cb->cb->error());
         return -1;
     }
@@ -1421,6 +1428,7 @@ hakios_metal_program* programSpecializeImpl(hakios_metal_program* base, const vo
     p->program.blend = was.blend;
     for (uint32_t i = 0; i + 1 < kMaxColorOutputs; i++) p->program.moreBlend[i] = was.moreBlend[i];
     p->program.samples = was.samples;
+    p->program.alphaToCoverage = was.alphaToCoverage, p->program.alphaToOne = was.alphaToOne, p->program.rasterDiscard = was.rasterDiscard;
     auto* r = new hakios_metal_program;
     r->program = std::move(p);
     r->color = base->color;
@@ -1651,6 +1659,14 @@ int hakios_metal_program_set_samples(hakios_metal_program* p, unsigned samples) 
     return 0;
 }
 
+void hakios_metal_program_set_raster(hakios_metal_program* p, int alphaToCoverage, int alphaToOne, int rasterize) {   // (GPU-44)
+    Program& q = p->program->program;
+    q.alphaToCoverage = alphaToCoverage != 0;
+    q.alphaToOne = alphaToOne != 0;
+    q.rasterDiscard = rasterize == 0;
+    if (p->rot != nullptr) p->rot->invalidate();
+}
+
 int hakios_metal_program_set_blend_at(hakios_metal_program* p, unsigned index, int enabled, unsigned rgbOp, unsigned alphaOp, unsigned srcRgb,
                                       unsigned dstRgb, unsigned srcAlpha, unsigned dstAlpha, unsigned writeMask) {
     if (index >= kMaxColorOutputs) {
@@ -1734,6 +1750,7 @@ static std::shared_ptr<CompiledProgram> programForRotation(hakios_metal_program*
     linked->program.blend = was.blend;
     for (uint32_t i = 0; i + 1 < kMaxColorOutputs; i++) linked->program.moreBlend[i] = was.moreBlend[i];
     linked->program.samples = was.samples;
+    linked->program.alphaToCoverage = was.alphaToCoverage, linked->program.alphaToOne = was.alphaToOne, linked->program.rasterDiscard = was.rasterDiscard;
     rc.rotated[rot - 1] = std::move(linked);
     return rc.rotated[rot - 1];
 }
@@ -1774,6 +1791,7 @@ static std::shared_ptr<CompiledProgram> programForYcbcr(hakios_metal_program* p,
     linked->program.blend = was.blend;
     for (uint32_t i = 0; i + 1 < kMaxColorOutputs; i++) linked->program.moreBlend[i] = was.moreBlend[i];
     linked->program.samples = was.samples;
+    linked->program.alphaToCoverage = was.alphaToCoverage, linked->program.alphaToOne = was.alphaToOne, linked->program.rasterDiscard = was.rasterDiscard;
     std::shared_ptr<CompiledProgram> out = std::move(linked);
     rc.ycVariants.push_back(ProgramRotCache::YcVariant{rot, yc, out});
     return out;
@@ -1959,6 +1977,9 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
         d.cullMode = pass->cull_mode;
         d.depthBias = DepthBias{pass->depth_bias, pass->depth_slope_scale, pass->depth_bias_clamp};   // (redfin hm-int5)
         d.winding = pass->winding;
+        d.fillMode = pass->fill_mode;   // (GPU-44)
+        d.depthClamp = pass->depth_clamp != 0;
+        if (pass->line_width > 0) d.lineWidth = pass->line_width;
         if (pass->stencil_state_set) {
             auto face = [](const hakios_metal_render_pass::hakios_metal_stencil_face& f) {
                 return StencilFace{f.compare, f.stencil_fail, f.depth_fail, f.pass, f.read_mask, f.write_mask};
@@ -2264,6 +2285,12 @@ void hakios_metal_cb_encoder_end(hakios_metal_cb* cb) {   // (redfin memless)
         return cb->deferrer->postEncoderEnd(cb->pending, cb);
     }
     cb->cb->encoderEnd();
+}
+
+void hakios_metal_cb_memory_barrier(hakios_metal_cb* cb) {   // (GPU-44)
+    if (cb == nullptr) return;
+    if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb] { cb->cb->memoryBarrier(); });
+    cb->cb->memoryBarrier();
 }
 
 void hakios_metal_cb_fail(hakios_metal_cb* cb, const char* why) {

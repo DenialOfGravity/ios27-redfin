@@ -518,6 +518,9 @@ void hakios_metal_program_set_blend(hakios_metal_program *program, int enabled, 
 /* MTLRenderPipelineDescriptor.rasterSampleCount: 1 (the default), 2 or 4; a draw refuses attachments of another count.
  * -1 for any other count */
 int hakios_metal_program_set_samples(hakios_metal_program *program, unsigned samples);
+/* (GPU-44) MTLRenderPipelineDescriptor's alphaToCoverageEnabled, alphaToOneEnabled (both with rasterSampleCount 2 or 4) and
+ * rasterizationEnabled (0: the vertex function runs for what it writes, nothing is drawn); 0 0 1 by default */
+void hakios_metal_program_set_raster(hakios_metal_program *program, int alpha_to_coverage, int alpha_to_one, int rasterize);
 /* ...the same for colour attachment INDEX (0 to 7; 0 is the call above): -1 past 7 */
 int hakios_metal_program_set_blend_at(hakios_metal_program *program, unsigned index, int enabled, unsigned rgb_op, unsigned alpha_op,
     unsigned src_rgb, unsigned dst_rgb, unsigned src_alpha, unsigned dst_alpha, unsigned write_mask);
@@ -584,6 +587,11 @@ struct hakios_metal_render_pass {
 	float depth_bias, depth_slope_scale, depth_bias_clamp;
 	/* (DSP-15) direct rotated rasterization into an upright surface (0: none, 1..3: a6xx_rotation) */
 	unsigned rotation;
+	/* (GPU-44) -setTriangleFillMode: (Fill 0, Lines 1), -setDepthClipMode: (Clip 0, Clamp 1) and -setLineWidth: (0: 1), each draw
+	 * reads them */
+	unsigned fill_mode;
+	int depth_clamp;
+	float line_width;
 };
 
 /* One draw: PROGRAM over VERTEX_COUNT vertices from VERTEX_START, PRIMITIVE an MTLPrimitiveType (Point 0, Line 1,
@@ -644,6 +652,9 @@ int hakios_metal_cb_clear(hakios_metal_cb *cb, const struct hakios_metal_render_
 /* (redfin memless) the render encoder whose draws CB holds has ended (-endEncoding): its memoryless attachments' contents
  * are dead from here on (HM_MEMLESS). In order with the draws (deferred with them). */
 void hakios_metal_cb_encoder_end(hakios_metal_cb *cb);
+/* (GPU-44) a memory barrier inside a render encoder: a later draw of the encoder that reads a buffer its earlier draws'
+ * stages wrote waits for them. Between encoders the core orders that itself. In order with the draws (deferred with them). */
+void hakios_metal_cb_memory_barrier(hakios_metal_cb *cb);
 
 hakios_metal_queue *hakios_metal_queue_new(hakios_metal_device *device);
 void hakios_metal_queue_free(hakios_metal_queue *queue);
@@ -694,6 +705,10 @@ int hakios_metal_cb_fill(hakios_metal_cb *cb, hakios_metal_buffer *buffer, uint6
 int hakios_metal_cb_blit(hakios_metal_cb *cb, hakios_metal_texture *from, unsigned from_level, unsigned sx, unsigned sy,
     unsigned sw, unsigned sh, hakios_metal_texture *to, unsigned to_level, unsigned dx, unsigned dy, unsigned dw,
     unsigned dh, int linear);
+/* (GPU-44) ...between slices: an array's layer, a cube's face or a 3D texture's plane at either end */
+int hakios_metal_cb_blit_slice(hakios_metal_cb *cb, hakios_metal_texture *from, unsigned from_level, unsigned from_slice, unsigned sx, unsigned sy,
+			       unsigned sw, unsigned sh, hakios_metal_texture *to, unsigned to_level, unsigned to_slice, unsigned dx, unsigned dy,
+			       unsigned dw, unsigned dh, int linear);
 /* FROM's level 0 into TO's level 0 turned by the 2D engine (a6xx_rotation ROTATION: 1 and 3 quarter turns, which take
  * a TO of FROM's sides swapped, 2 a half turn, 4 and 5 the flips): one pixel format, copied pixel for pixel. A
  * framebuffer CoreAnimation renders landscape over the portrait display surface goes into it so. -1 with the reason. */

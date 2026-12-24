@@ -124,6 +124,7 @@ public:
         uint64_t vsTexConst = 0;                          // SP_VS_TEX_CONST
         uint32_t prefetchCount = 0, prefetchCmd[4] = {};  // SP_FS_PREFETCH_CNTL.COUNT, SP_FS_PREFETCH_CMD[i]
         uint32_t depthCntl = 0;                           // RB_DEPTH_CNTL
+        uint32_t clCntl = 0, polygonMode = 0;             // GRAS_CL_CNTL, PC_POLYGON_MODE
         uint32_t vsUbos = 0, fsUbos = 0;                  // the UBO descriptors each stage loaded
         uint32_t gfxIbos = 0;                             // SP_IBO_COUNT: the 3D IBO table's size
         uint64_t depthBase = 0;                           // RB_DEPTH_BUFFER_BASE when a depth buffer is bound
@@ -153,6 +154,7 @@ public:
         uint32_t fills = 0;         // CP_BLIT solid fills whose state held together: these ARE carried out, into the target's memory
         uint32_t copies = 0;        // CP_BLIT copies (render::encodeBlit), carried out texel for texel or bilinear
         uint32_t tiledFills = 0;    // ...of which into a TILE6_3 depth texture: judged, not written (the tiled order is not modelled)
+        uint32_t tiledCopies = 0;                   // (GPU-44) ...and the copies between tiled depth images
         uint32_t tiles = 0;         // GMEM tiles begun (CP_SET_MARKER RM6_BIN_RENDER_START | USES_GMEM)
         uint32_t ubwcCopies = 0;   // 2D copies into a UBWC image
         // (redfin ws-hm-ubwc) UBWC render targets: draws into one (RB_MRT TILE6_3 with FLAG_MRTS), 2D fills of one (a
