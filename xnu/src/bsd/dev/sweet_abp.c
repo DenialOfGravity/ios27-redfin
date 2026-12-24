@@ -664,6 +664,18 @@ static const uint32_t mg27_battauth_se[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd
  */
 #define MG27_BATTAUTH_ROW_D421  0x1e5469738ULL
 #define MG27_BATTAUTH_ROW_SE    0x1e5537bc0ULL
+/*
+ * Settings shows no battery health at all, only a spinner, while its "performance management state" is 0. On this model
+ * that state is +[CPMSAgent isCPMSSupported] (ApplePPM, which this phone does not have); thermalmonitord posts none. In
+ * Settings alone the answer is yes. It is used there for this gate and for which help page the links open; the text it
+ * would add under Peak Performance does not show, because powerd says it cannot rate this pack (service state 5: no
+ * WeightedRa, and we do not make one up).
+ */
+#define CPMS27_SUPPORTED_D421   0x25fccbe70ULL
+#define CPMS27_SUPPORTED_SE     0x25fe77e70ULL
+static const uint32_t cpms27_supported_d421[6] = { 0xd2800002, 0x140fd257, 0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd };
+static const uint32_t cpms27_supported_se[6] = { 0xd2800002, 0x14091c4b, 0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd };
+static const uint32_t dsc27_ret1_words[2] = { 0x52800020, 0xd65f03c0 }; /* mov w0, #1; ret */
 
 static int abm_state;                   /* 0 never tried, 1 patched, 2 already patched, 3 skipped (1071 real boot), < 0 failed step */
 static uint32_t abm_skipped;
@@ -783,6 +795,10 @@ sweet_batt_noauth_apply(proc_t p, const char *name, uint64_t cache_start)
 	if (abp_patch_dsc2(p, name, cache_start - map0, se ? MG27_BATTAUTH_SE : MG27_BATTAUTH_D421,
 	    se ? mg27_battauth_se : mg27_battauth_d421, dsc27_ret0_patch, "battery authentication=no") > 0) {
 		sweet_batt_noauth_uncache(name, cache_start - map0 + (se ? MG27_BATTAUTH_ROW_SE : MG27_BATTAUTH_ROW_D421));
+	}
+	if (strcmp(name, "Preferences") == 0) {
+		abp_patch_dsc2(p, name, cache_start - map0, se ? CPMS27_SUPPORTED_SE : CPMS27_SUPPORTED_D421,
+		    se ? cpms27_supported_se : cpms27_supported_d421, dsc27_ret1_words, "battery page on");
 	}
 }
 
