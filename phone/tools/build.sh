@@ -63,7 +63,7 @@ build netsvc netsvc.m -fobjc-arc -framework Foundation -framework SystemConfigur
 build uiprobe uiprobe.m -fobjc-arc -framework Foundation -framework CoreGraphics
 build surfinuse surfinuse.c -framework IOSurface -framework CoreFoundation
 build icostress icostress.m -fobjc-arc -framework Foundation -framework CoreGraphics
-build hm3dtest hm3dtest.m -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations -framework Foundation -framework CoreGraphics -framework IOKit -framework Metal -framework SceneKit
+build hm3dtest hm3dtest.m -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations -framework Foundation -framework CoreGraphics -framework IOKit -framework IOSurface -framework Metal -framework SceneKit
 build visiontest visiontest.m -fobjc-arc -Wno-unguarded-availability-new -framework Foundation -framework CoreGraphics -framework CoreVideo -framework ImageIO -framework Metal -framework Vision
 build mpstest mpstest.m -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations -framework Foundation -framework IOKit -framework Metal -framework MetalPerformanceShaders
 build esptest esptest.m -fobjc-arc -Wno-unguarded-availability-new -framework Foundation -framework Metal

@@ -13,6 +13,7 @@
 #import <SceneKit/SceneKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <IOKit/IOKitLib.h>
+#import <IOSurface/IOSurfaceRef.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -571,6 +572,96 @@ static void t_maptiles(void)
 		if (getenv("HM3D_EACH")) printf("frame %u size %.3f seam %.3f %.3f: %016llx\n", n, size, sx, sy, one);
 	}
 	result("map-tiles", !err, @"%.2f ms GPU a frame on average, pictures %016llx, %@", sum / 60, k, err);
+}
+
+/* (GPU-46) an app's screen: a surface drawn into by passes of many draws, which the plug-in draws compressed and copies
+ * (HM_UBWC_STANDIN), and by what comes between: a pass that loads the picture, one of few draws, a store action set at the end or
+ * not at all, the pixel under a shape read, the surface sampled. The hashes are the same with HM_UBWC_STANDIN=0, with 32,always and,
+ * for HM3D_FRAMES=200, where the queue tries both ways */
+static void t_surface(void)
+{
+	const unsigned w = 1125, h = 2436;
+	const MTLPixelFormat formats[] = { MTLPixelFormatBGRA8Unorm, MTLPixelFormatBGRA8Unorm_sRGB, MTLPixelFormatBGRA8Unorm };
+	for (unsigned c = 0; c < 3; c++) {
+		const MTLPixelFormat format = formats[c];
+		const unsigned W = c == 2 ? 700 : w, H = c == 2 ? 901 : h, row = (W * 4 + 63) & ~63u;
+		IOSurfaceRef surface = IOSurfaceCreate((__bridge CFDictionaryRef)@{ (id)kIOSurfaceWidth: @(W), (id)kIOSurfaceHeight: @(H), (id)kIOSurfaceBytesPerElement: @4,
+			(id)kIOSurfaceBytesPerRow: @(row), (id)kIOSurfacePixelFormat: @(0x42475241) });
+		MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:W height:H mipmapped:NO];
+		td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+		id<MTLTexture> t = surface ? [dev newTextureWithDescriptor:td iosurface:surface plane:0] : nil, z = sized(MTLPixelFormatDepth32Float, W, H, 1, YES);
+		id<MTLTexture> seen = sized(MTLPixelFormatBGRA8Unorm, W, H, 1, NO);
+		void (^with)(MTLRenderPipelineDescriptor *) = ^(MTLRenderPipelineDescriptor *d) {
+			d.colorAttachments[0].pixelFormat = format;
+			d.colorAttachments[0].blendingEnabled = YES;
+			d.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+			d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+		};
+		id<MTLRenderPipelineState> p = pipeline(@"vquad", @"flat", MTLPixelFormatDepth32Float, with);
+		id<MTLRenderPipelineState> under = pipeline(@"vquad", @"overit", MTLPixelFormatDepth32Float, ^(MTLRenderPipelineDescriptor *d) { d.colorAttachments[0].pixelFormat = format; });
+		id<MTLRenderPipelineState> look = pipeline(@"vquad", @"tex", MTLPixelFormatInvalid, ^(MTLRenderPipelineDescriptor *d) { d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm; });
+		NSMutableData *px = [NSMutableData dataWithLength:W * H * 4];
+		uint64_t k = 14695981039346656037ull;
+		double ms = 0;
+		NSString *err = t && z && p && under && look ? nil : @"not made";
+		void (^shapes)(id<MTLRenderCommandEncoder>, unsigned, unsigned) = ^(id<MTLRenderCommandEncoder> e, unsigned n, unsigned seed) {
+			[e setDepthStencilState:depthState(MTLCompareFunctionLessEqual, YES)];
+			for (unsigned i = 0; i < n; i++) {
+				const uint32_t q = (i + 1 + seed * 1000) * 2654435761u;
+				const float x = (q >> 20) / 2048.0f - 1, y = ((q >> 8) & 0xfff) / 2048.0f - 1;
+				draw(e, i % 29 == 9 ? under : p, (struct U){ { x, y, x + .3f, y + .15f }, { (q & 255) / 255.0f, (i & 63) / 63.0f, .3f, .6f }, .9f - i / 1024.0f, { 0 } });
+			}
+		};
+		const unsigned frames = getenv("HM3D_FRAMES") ? atoi(getenv("HM3D_FRAMES")) : 12;
+		for (unsigned n = 0; n < frames && err == nil; n++) {
+			id<MTLCommandBuffer> cb = [queue commandBuffer];
+			MTLRenderPassDescriptor *d = pass(t, z);
+			d.colorAttachments[0].clearColor = MTLClearColorMake(n / 12.0, .5, .25, 1);
+			if (n % 4 == 3) d.colorAttachments[0].storeAction = MTLStoreActionUnknown;
+			if (n % 4 == 2) d.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+			id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
+			if (n % 4 == 2) {
+				[e setDepthStencilState:depthState(MTLCompareFunctionAlways, YES)];
+				draw(e, p, (struct U){ { -1, -1, 1, 1 }, { .2f, .1f, n / 12.0f, 1 }, .95f, { 0 } });
+			}
+			shapes(e, n == 7 ? 5 : 150, n);
+			if (n % 4 == 3) [e setColorStoreAction:MTLStoreActionStore atIndex:0];
+			[e endEncoding];
+			if (n % 3 == 1) {   /* the same picture gone on with */
+				d = pass(t, z);
+				d.colorAttachments[0].loadAction = MTLLoadActionLoad;
+				e = [cb renderCommandEncoderWithDescriptor:d];
+				shapes(e, 80, n + 50);
+				[e endEncoding];
+			}
+			if (n % 5 == 4) {   /* and drawn over anew by another pass of many */
+				e = [cb renderCommandEncoderWithDescriptor:pass(t, z)];
+				shapes(e, 90, n + 90);
+				[e endEncoding];
+			}
+			e = [cb renderCommandEncoderWithDescriptor:pass(seen, nil)];
+			[e setFragmentTexture:t atIndex:0];
+			draw(e, look, kFull);
+			[e endEncoding];
+			err = finish(cb);
+			ms += (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
+			for (unsigned part = 0; part < 2; part++) {   /* what a later pass sampled, and what the processor reads in the surface */
+				uint64_t one = 14695981039346656037ull;
+				if (part == 0) [seen getBytes:px.mutableBytes bytesPerRow:W * 4 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
+				else {
+					IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL);
+					for (unsigned y = 0; y < H; y++) memcpy((char *)px.mutableBytes + y * W * 4, (char *)IOSurfaceGetBaseAddress(surface) + y * row, W * 4);
+					IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+				}
+				const uint32_t *v = px.bytes;
+				for (unsigned i = 0; i < W * H; i++) one = (one ^ v[i]) * 1099511628211ull;
+				k = (k ^ one) * 1099511628211ull;
+				if (getenv("HM3D_EACH")) printf("surface %u frame %u %s: %016llx\n", c, n, part ? "surface" : "sampled", one);
+			}
+		}
+		result(c == 0 ? "surface-bgra8" : c == 1 ? "surface-srgb" : "surface-small", !err, @"%.2f ms GPU a frame on average, pictures %016llx, %@", ms / frames, k, err);
+		if (surface) CFRelease(surface);
+	}
 }
 
 /* what a vertex and a triangle cost: a grid of 600 x 300 vertices, 358202 triangles, indexed as a mesh, without colour: kept out of the
@@ -1409,7 +1500,7 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		static const struct { const char *name; void (*run)(void); } tests[] = {
-			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "mstiles", t_mstiles }, { "mscost", t_mscost }, { "drawcost", t_drawcost }, { "vtxcost", t_vtxcost }, { "maptiles", t_maptiles }, { "zresolve", t_zresolve }, { "slices", t_slices },
+			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "mstiles", t_mstiles }, { "mscost", t_mscost }, { "drawcost", t_drawcost }, { "vtxcost", t_vtxcost }, { "maptiles", t_maptiles }, { "surface", t_surface }, { "zresolve", t_zresolve }, { "slices", t_slices },
 			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
 			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "levels", t_levels }, { "groups", t_groups }, { "morph", t_morph },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene }, { "omni", t_omni },

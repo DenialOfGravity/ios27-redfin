@@ -564,6 +564,16 @@ hm_dump_cfg_on(void)
 			       offscreenRT:(BOOL)offscreenRT syncUsedMs:(int32_t *)syncUsedMs;
 @end
 
+/* (GPU-46) HM_UBWC_STANDIN: one kind of pass into a surface: the draws its last had, and which way of drawing it is faster */
+struct hm_standin_kind {
+	uint64_t key;
+	unsigned draws, passes;         /* passes since the last decision (or the first pass) */
+	unsigned every;                 /* passes from a decision to the next trial */
+	unsigned issued;                /* the trial's passes so far */
+	unsigned got[2];                /* its times taken, drawn into the surface and compressed */
+	float ms[2][8];
+	BOOL trial, decided, standin;
+};
 @interface HakiosMetalCommandQueue : _MTLCommandQueue {
 	HakiosMetalDevice *_device;
 	hakios_metal_queue *_queue;
@@ -572,9 +582,9 @@ hm_dump_cfg_on(void)
 	dispatch_queue_t _deferred;              /* commits held for an event, in commit order; made on the first one */
 	long _deferring;                         /* commits on _deferred not yet made (atomic) */
 	BOOL _hmdDecided;                        /* (ws-hm-defer) HM_DEFER looked at, at the first command buffer */
-	/* (GPU-46) HM_UBWC_STANDIN: how many draws the last pass of each kind of target had, and the compressed pictures drawn into instead */
-	struct { uint64_t key; unsigned draws; } _hmPassDraws[8];
-	unsigned _hmPassNext, _hmStandinNext;
+	/* (GPU-46) HM_UBWC_STANDIN: the kinds of pass drawn into surfaces, and the compressed pictures drawn into instead */
+	struct hm_standin_kind _hmKinds[8];
+	unsigned _hmKindNext, _hmStandinNext;
 	HakiosMetalTexture *_hmStandin[2];
 	uint64_t _hmStandinKey[2];
 }
@@ -583,7 +593,8 @@ hm_dump_cfg_on(void)
 - (dispatch_queue_t)hakiosCompletionQueue;
 - (BOOL)hakiosDeferring;
 - (void)hakiosDefer:(dispatch_block_t)commit;
-- (HakiosMetalTexture *)hakiosStandinFor:(HakiosMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key;
+- (HakiosMetalTexture *)hakiosStandinFor:(HakiosMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key in:(HakiosMetalCommandBuffer *)buffer;
+- (void)hakiosPassOf:(uint64_t)key standin:(BOOL)standin took:(double)ms;
 - (void)hakiosPassOf:(uint64_t)key hadDraws:(unsigned)draws;
 @end
 
@@ -610,6 +621,8 @@ hm_dump_cfg_on(void)
 	int64_t _hmPfCommitNs;                   /* (redfin hm-int8) HM_PROF>=2 pace: a frame's commit (transport clock) */
 	double _hmCommitSecs;                    /* (redfin hmv4) HM_TRACE: the commit call's time */
 	void *_hmt;                              /* (redfin hm-trace) HM_TRACE's record (struct hmt_cb) */
+	uint64_t _hmStandinKey;                  /* (GPU-46, public as _hmFrame) HM_UBWC_STANDIN: the kind of pass in here that is being timed; 1 for more than one kind */
+	BOOL _hmStandinUsed;                     /* and whether it is drawn compressed */
 	BOOL _hmFrame;                           /* (redfin hmv3, public: hm_completed is a C function) a render pass here drew the display's IOSurface (hm_frame_target) */
 	BOOL _hmHasPresent;                      /* (GPU-10) presentDrawable: called on this CB */
 	BOOL _hmDeferred;                        /* (ws-hm-defer) recorded by its queue's deferred thread */

@@ -41,9 +41,23 @@ hm_completion_ivar(void)
 	return ivar;
 }
 
-/* (GPU-46) HM_UBWC_STANDIN=N (64; 0 off): a pass into a linear surface (an app's screen) that begins with a Clear or DontCare and
- * had N draws or more the last time is drawn into a compressed picture of the same size, copied into the surface after it. A
- * layer over the whole screen costs half as much compressed (1125x2436 BGRA8: 1.0 ms against 2.0), the copy 1.4 ms */
+/* (GPU-46) HM_UBWC_STANDIN=N (32; 0 off): a pass into a linear surface (an app's screen) that begins with a Clear or DontCare and
+ * had N draws or more the last time may be drawn into a compressed picture of the same size, copied into the surface after it. A
+ * layer over the whole screen costs half as much compressed (1125x2436 BGRA8: 1.0 ms against 2.0), the copy 1.4 ms, and tiles
+ * (HM_GMEM) can be faster than either: the queue tries both and keeps the faster (hakiosPassOf:standin:took:). HM_UBWC_STANDIN=N,always: no trial */
+static BOOL
+hm_ubwc_standin_always(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("HM_UBWC_STANDIN");
+
+		on = e != NULL && strstr(e, ",always") != NULL;
+	}
+	return on != 0;
+}
+
 static unsigned
 hm_ubwc_standin_draws(void)
 {
@@ -52,7 +66,7 @@ hm_ubwc_standin_draws(void)
 	if (n < 0) {
 		const char *e = getenv("HM_UBWC_STANDIN");
 
-		n = e != NULL && e[0] != '\0' ? MAX(atoi(e), 0) : 64;
+		n = e != NULL && e[0] != '\0' ? MAX(atoi(e), 0) : 32;
 	}
 	return (unsigned)n;
 }
@@ -61,7 +75,7 @@ hm_ubwc_standin_draws(void)
 
 /* the compressed picture to draw this pass into instead of TARGET, nil for none; KEY, when the pass is of a kind that could
  * have one, for -hakiosPassOf:hadDraws: at its end */
-- (HakiosMetalTexture *)hakiosStandinFor:(HakiosMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key
+- (HakiosMetalTexture *)hakiosStandinFor:(HakiosMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key in:(HakiosMetalCommandBuffer *)buffer
 {
 	const unsigned least = hm_ubwc_standin_draws();
 	HakiosMetalTexture *s = nil;
@@ -75,12 +89,35 @@ hm_ubwc_standin_draws(void)
 	}
 	*key = (uint64_t)[target width] | (uint64_t)[target height] << 20 | (uint64_t)[target pixelFormat] << 40 | (uint64_t)(pass->depth != NULL) << 60 | 1ull << 63;
 	@synchronized (self) {
-		unsigned drawn = 0;
+		struct hm_standin_kind *k = [self hakiosKind:*key];
+		BOOL use = hm_ubwc_standin_always();
 
-		for (unsigned i = 0; i < 8; i++) {
-			if (_hmPassDraws[i].key == *key) drawn = _hmPassDraws[i].draws;
+		if (k->draws < least) {
+			return nil;
 		}
-		if (drawn < least) {
+		k->passes++;
+		if (!use) {
+			if (!k->trial && k->passes >= k->every) {
+				k->trial = YES;
+				k->issued = k->got[0] = k->got[1] = 0;
+			}
+			if (buffer->_hmStandinKey == *key) {   /* (another of the kind in one command buffer: they are timed together) */
+				use = buffer->_hmStandinUsed;
+			} else if (!k->trial) {
+				use = k->standin;
+			} else {
+				use = (k->issued++ & 1) != 0;
+				if (k->issued > 64) {   /* no times to go by: as Metal says it */
+					k->trial = NO, k->decided = YES, k->standin = use = NO;
+					k->passes = 0, k->every = 4800;
+				}
+			}
+			if (k->trial) {
+				buffer->_hmStandinKey = buffer->_hmStandinKey == 0 || buffer->_hmStandinKey == *key ? *key : 1;
+				buffer->_hmStandinUsed = use;
+			}
+		}
+		if (!use) {
 			return nil;
 		}
 		for (slot = 0; slot < 2 && _hmStandinKey[slot] != *key; slot++) {}
@@ -98,29 +135,79 @@ hm_ubwc_standin_draws(void)
 				[_hmStandin[slot] release];
 				_hmStandin[slot] = nil;
 			}
-			hm_print("HM_UBWC_STANDIN: passes of %u draws into a %lux%lu surface of format %lu are drawn %s\n", drawn, (unsigned long)[target width],
-				 (unsigned long)[target height], (unsigned long)[target pixelFormat], _hmStandin[slot] != nil ? "compressed and copied" : "into it (no compressed picture)");
 		}
 		s = [[_hmStandin[slot] retain] autorelease];
 	}
 	return s;
 }
 
+/* (under self's lock) what is known of passes of KEY; one never seen is tried after its first 32 passes, when the core has settled
+ * between tiles and memory for it (HM_GMEM=auto) */
+- (struct hm_standin_kind *)hakiosKind:(uint64_t)key
+{
+	unsigned i = 0;
+
+	while (i < 8 && _hmKinds[i].key != key) i++;
+	if (i == 8) {
+		i = _hmKindNext++ % 8;
+		memset(&_hmKinds[i], 0, sizeof(_hmKinds[i]));
+		_hmKinds[i].key = key;
+		_hmKinds[i].every = 32;
+	}
+	return &_hmKinds[i];
+}
+
 - (void)hakiosPassOf:(uint64_t)key hadDraws:(unsigned)draws
 {
 	@synchronized (self) {
-		unsigned i = 0;
-
-		while (i < 8 && _hmPassDraws[i].key != key) i++;
-		if (i == 8) i = _hmPassNext++ % 8;
-		_hmPassDraws[i].key = key;
-		_hmPassDraws[i].draws = draws;
+		[self hakiosKind:key]->draws = draws;
 	}
 }
 
-+ (void)load
+static int
+hm_float_order(const void *a, const void *b)
 {
-	hm_adopt(self, @protocol(MTLCommandQueue), "MTLCommandQueue");
+	const float x = *(const float *)a, y = *(const float *)b;
+
+	return x < y ? -1 : x > y;
+}
+
+/* a completed command buffer of a trial: eight times each way, in turn, and the lower median stays; asked again after 600 passes,
+ * then twice as long each time the answer is the same */
+- (void)hakiosPassOf:(uint64_t)key standin:(BOOL)standin took:(double)ms
+{
+	@synchronized (self) {
+		struct hm_standin_kind *k = [self hakiosKind:key];
+		const unsigned way = standin ? 1 : 0;
+
+		if (!k->trial || k->got[way] == 8) {
+			return;
+		}
+		k->ms[way][k->got[way]++] = (float)ms;
+		if (k->got[0] < 8 || k->got[1] < 8) {
+			return;
+		}
+		qsort(k->ms[0], 8, sizeof(float), hm_float_order);
+		qsort(k->ms[1], 8, sizeof(float), hm_float_order);
+		const float plain = (k->ms[0][3] + k->ms[0][4]) / 2, other = (k->ms[1][3] + k->ms[1][4]) / 2;
+		const BOOL better = other < plain * 0.97f;
+
+		if (!k->decided || better != k->standin) {
+			hm_print("HM_UBWC_STANDIN: passes of %u draws into a %ux%u surface of format %u take %.1f ms, %.1f compressed and copied: %s\n", k->draws,
+				 (unsigned)(key & 0xfffff), (unsigned)(key >> 20 & 0xfffff), (unsigned)(key >> 40 & 0xfffff), plain, other, better ? "compressed" : "into it");
+			k->every = 600;
+		} else {
+			k->every = MIN(k->every * 2, 4800);
+		}
+		k->trial = NO, k->decided = YES, k->standin = better, k->passes = 0;
+		for (unsigned i = 0; i < 2 && !better; i++) {   /* (its memory, a screen's worth, goes when nothing draws into it) */
+			if (_hmStandinKey[i] == key) {
+				[_hmStandin[i] release];
+				_hmStandin[i] = nil;
+				_hmStandinKey[i] = 0;
+			}
+		}
+	}
 }
 
 HM_REFUSES_OUT_LOUD
@@ -1239,7 +1326,7 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 		[encoder hakiosTakeResolves:descriptor];   /* hm_read_render_pass judged them */
 		if ([[[descriptor colorAttachments] objectAtIndexedSubscript:0] resolveTexture] == nil) {   /* (GPU-46) HM_UBWC_STANDIN */
 			uint64_t key = 0;
-			HakiosMetalTexture *standin = [_queue hakiosStandinFor:texture pass:&pass key:&key];
+			HakiosMetalTexture *standin = [_queue hakiosStandinFor:texture pass:&pass key:&key in:self];
 
 			[encoder hakiosDrawInto:standin insteadOf:texture key:key];
 		}
@@ -2254,6 +2341,13 @@ hm_completed(hakios_metal_cb *cb, void *context)
 		if (self->_hmFrame) hm_pf_done(cb, self->_hmPfCommitNs);
 	}
 	hm_fail_note(cb);   /* (redfin hmv5) HM_FAILLOG */
+	if (self->_hmStandinKey > 1) {   /* (GPU-46) HM_UBWC_STANDIN */
+		int64_t start = 0, end = 0;
+
+		if (hakios_metal_cb_gpu_times(cb, &start, &end) == 0 && end > start) {
+			[self->_queue hakiosPassOf:self->_hmStandinKey standin:self->_hmStandinUsed took:(double)(end - start) / 1e6];
+		}
+	}
 	@autoreleasepool {
 		[self hakiosCompletedNow];
 	}
