@@ -33,3 +33,7 @@ Evidence: klog of the flashed boot of r27-krn16-6 (E5155CE4) at 13.810-13.835 s 
 ### L8 · 2026-12-24 17:08 · USB-02/claude · r27-usb02-1 (F2870873) · observed
 A start from the flashed slot has USB when sweet_usb_probe() first collapses usb30_prim's GDSC, resets the QMP and HS PHYs and then runs the whole cold-boot path (rails, clocks, femto HS PHY, QMP PHY, core init); an untouched controller is recognised by GEVNTADR = 0 and DEVTEN = 0 while the GDSC is on. Those registers hold random values right after a GDSC collapse, so test them before it, never after. The path can be tried without flashing: sweetusb=3 in the cmdline does the same after 'fastboot boot'. Replaces L6 and L7's 'untested'.
 Evidence: r27-usb02-1 (F2870873) flashed 2026-12-24 17:07: klog 'ABL did not set the controller up' at 13.776, SSH over USB 17:07:49, kern.sweet_usb_state cold=1 cfg=1; GEVNTADR 0x3b76a3a431cb91ea after the collapse
+
+### L9 · 2026-12-24 17:09 · USB-02/claude · r27-usb02-1 (F2870873) · observed
+L6 holds only for kernels without the untouched-controller check in sweet_usb_probe() (before USB-02): with it, a start from the flashed slot has USB Ethernet about 30 s after the reset, so pa27 to-fastboot goes over USB and does not run into the Wi-Fi shutdown stall (tooling L52).
+Evidence: r27-usb02-1 flashed 2026-12-24 17:07, SSH over USB 17:07:49; compare r27-krn16-6 flashed 16:50
