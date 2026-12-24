@@ -11,12 +11,19 @@ set -uo pipefail
 img=${1:?image}; n=${2:?count}; until_s=${3:-75}
 out=$P/logs/boot-count.tsv; good=0 a=0 b=0 lost=0
 q() { PA_FULL=1 pa27 sh "$1" 2>/dev/null | tr -d '\r'; }
+usb() { ping -c 1 -W 1 192.168.7.2 >/dev/null 2>&1; }
 in_fb() { pa27 status 2>/dev/null | tr -d '\r' | sed -n '/^fastboot devices/,/^adb devices/p' | grep -qw 'fastboot$'; }	# fb-info waits 70 s when there is none
 for ((i = 1; i <= n; i++)); do
 	t0=$(date +%s); cls="" why="" tz="" uuid=""
 	[ -n "${LEASE:-}" ] && { pa27 lease renew "$LEASE" --ttl 600 >/dev/null 2>&1 || pa27 lease acquire "$LEASE" --class exclusive --ttl 600 || exit 1; }
-	in_fb || pa27 to-fastboot >/dev/null 2>&1
-	for ((k = 0; k < 45; k++)); do in_fb && break; sleep 2; done
+	# Only ever over USB: with USB down pa27 to-fastboot reboots over Wi-Fi, which can stall in the unmount (tooling L6)
+	for ((try = 0; try < 3; try++)); do
+		in_fb && break
+		usb || { q '/var/local/bin/sctl kern.sweet_usb_reattach 1' >/dev/null; for ((k = 0; k < 30; k++)); do usb && break; sleep 2; done; }
+		usb && pa27 to-fastboot >/dev/null 2>&1
+		for ((k = 0; k < 20; k++)); do in_fb && break; sleep 2; done
+	done
+	in_fb || { echo "boot $i: the phone does not reach fastboot"; exit 1; }
 	bo=$(pa27 boot "$img" 2>&1) || { echo "boot $i: not sent: $(tail -2 <<<"$bo")"; exit 1; }
 	tb=$(date +%s); up=0
 	while [ $(($(date +%s) - tb)) -lt 200 ]; do
