@@ -236,3 +236,7 @@ Evidence: 2026-12-24 16:48-16:50, boot_a sha256 abc5ba2f before r27-krn16-6 was 
 ### L58 · 2026-12-24 17:31 · AGT-10/claude · r27-usb02-1 (F2870873) · observed
 A test that sets only PF/P in its environment still works on the real workspace: pf_env.get_pf() takes PF27/IOS27_PF (environment or ~/.config/ios27-redfin/env) first. Tests of the phone tools must set PF27, IOS27_PF, PF and P together (and PA_LOCK_DIR, REPO), and check that every path they write is inside their temp folder before the first test, as tools/agent/test_agt10.py does. logs/journal.jsonl has no backup and merge-check reads it.
 Evidence: 2026-12-24 17:23: test_agt10.py's first run deleted logs/journal.jsonl; entries marked 'recovered' were rebuilt from session logs
+
+### L59 · 2026-12-24 20:01 · FS-07/claude · r27-fs07-1 (6580E14A) · observed
+The iOS 16 root on redfin's userdata (sda19, HFSX, 64 GiB) can be read file by file from TWRP with pa27 twrp-hfs list|get: the reader loads the 343 MB catalog into RAM and maps extents itself, so no HFS+ kernel driver or mount is needed (WSL's kernel has none) and a listing takes 4 s. The volume is not cleanly unmounted and the journal is not replayed, so check what you copy: signed Mach-Os can be compared page by page with their CodeDirectory hashes.
+Evidence: 2026-12-24 TWRP: 82221 entries listed, 48 MB copied; all pages of 13 signed Mach-Os match their CodeDirectory
