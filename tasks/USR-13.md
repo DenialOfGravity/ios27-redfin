@@ -58,6 +58,20 @@ Ideas, cheapest first, none tested:
    partition to see whether it was provisioned there at all (names only, `pa27 twrp-hfs list`).
 3. The end response itself: does the server send an error inside a 200 because the request had no BAA certificate?
 
+## How iOS 16 did it (from its own files, 2026-12-24)
+
+- `tools/mkadt.py` gave iOS 16 the same synthetic ECID as iOS 27 gets, so the chip ID alone does not explain -43004.
+- The startup list had an extra job, `com.apple.redfin.appleidd` = `/var/local/appleid-construct` (88 KB). By the iOS 16 notes
+  it writes the primary Apple account into the accounts database itself (`ios16/siri` L11). `accountsd_wrap` inserts
+  `fix_cansave.dylib` (AAAccountNotificationPlugin canSaveAccount: -> yes) and `libmescal.dylib`. `ipatool` was on the phone.
+  Inferred, not shown: the account did not come from a normal sign-in in Settings, so `akd` may never have been provisioned.
+- Wrappers for `akd` (stub push token) and `apsd` (client identity from the keychain) existed and were withdrawn.
+- Its kernel had a private FairPlay add-on (`kern.sweet_fairplay`, `ios16/stability` L11), not in the public repository. `adid`
+  on iOS 27 is entitled to open `com_apple_driver_FairPlayIOKitUserClient` and imports IOServiceOpen and
+  IOConnectCallStructMethod. Whether it tries to, and whether that is what -43004 means, is not known.
+- Still only on the iOS 16 partition: `/private/var/local/appleid-construct`, `apsd_wrap.st-reverted`, `apsd.log`; perhaps the
+  iOS 16 kernel in the other boot slot. Next TWRP visit. Check for tokens and account data before opening or quoting them.
+
 ## Plan
 
 1. Done, see above. The owner's attempt comes after provisioning works; `oslogshow` reads the log back afterwards.
