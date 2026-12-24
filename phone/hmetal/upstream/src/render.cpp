@@ -966,6 +966,18 @@ static std::string capInputs(const Program& p, const RenderPass& pass, const Dra
     add(view, sizeof view);
     add(nums, sizeof nums);
     put(" st=%llx", (unsigned long long)framecap::hashBytes(st.data(), st.size()));
+    // (GPU-46) what the draw writes: the colour mask and blend (source, destination, operation: colour / alpha), depth compare and
+    // write, stencil compare, operations, masks and reference (Metal's numbers)
+    if (pass.color0 != nullptr) {
+        const ColorBlend& b = p.blend;
+        put(" cw=%x", b.writeMask);
+        if (b.enabled) put(":%u,%u,%u/%u,%u,%u", unsigned(b.srcRgb), unsigned(b.dstRgb), unsigned(b.rgbOp), unsigned(b.srcAlpha), unsigned(b.dstAlpha), unsigned(b.alphaOp));
+    }
+    if (pass.depth != nullptr) put(" z=%u%s%s", d.depth.compare, d.depth.write ? "w" : "", p.fs.depthRegid != a6xx::kRegidNone ? "f" : "");
+    if (pass.stencil != nullptr && d.stencil.enabled) {
+        const StencilFace& f = d.stencil.front;
+        put(" s=%u:%u,%u,%u:%x/%x:%x", f.compare, f.stencilFail, f.depthFail, f.pass, f.readMask, f.writeMask, d.stencil.frontReference);
+    }
     // the vertices' bytes: the indexed (or drawn) range of every per-vertex layout, and the indices rebased to it
     uint64_t geo = 0;
     uint32_t lo = d.vertexStart, hi = d.vertexStart + d.vertexCount;
