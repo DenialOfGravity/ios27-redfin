@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-24 02:21 PWR-25/claude [r27-pwr25-6 (C5BC58B6)]: verified (userland): Battery Health shows Maximum Capacity 100 % and 'unable to determine battery health' on r27-pwr25-6 (screenshot). PerfPowerServices taken out again: its modem trace request hangs CommCenter and with it Touch ID & Passcode. Next: five repeat boots, because 2 of the first 3 boots with the switch on died before 80 s.
