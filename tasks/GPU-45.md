@@ -41,3 +41,8 @@ Small buffers are served down to a lower floor. Large ones keep the whole reserv
 - backboardd or SpringBoard runs out of pool memory with the lower floors.
 
 ## Result log
+
+- 2026-12-24, r27-gpu45-2 (8ffd687): render server killed and restarted, then Spotlight and Maps. The pool fell to 121 MB
+  free, under the old 128 MB reserve; 0 buffers refused, 0 draws dropped (verified, driver). Both home pages complete:
+  all icons, widgets and the wallpaper, read with `scap` (verified, userland). No panic, touch and Wi-Fi fine.
+- The first boot, r27-gpu45-1, stalled in TrustZone (KRN-15, `stability` L6), not this change.
