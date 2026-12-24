@@ -292,3 +292,7 @@ Evidence: hm3dtest reflection, scene on r27-gpu42-3: FAIL with the installed dri
 ### L72 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
 Maps (VectorKit) writes [[clip_distance]] arrays in 17 vertex functions: route line, transit lines, globe and every Flyover mesh. On a6xx the distances are ordinary linked outputs, CLIP_DIST0 (0 to 3) and CLIP_DIST1 (4 to 7) placed after position and point size, and the same mask goes to VPC_VS_CLIP_CNTL and its _V2 copy, GRAS_VS_CL_CNTL and PC_VS_OUT_CNTL.CLIP_MASK. A draw with clip distances covers less than its triangles, so no optimisation may treat it as a full cover (dead fill, lazy clear, reuse).
 Evidence: ir3sweep over VectorKit default.metallib 302 to 322 of 340 functions; hm3dtest clipdist 1536 of 1536 pixels; tu_pipeline.cc 949-962
+
+### L73 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+A 3D framework chooses its path from capability getters MTLDevice answers from ivars, not from the GPU family: supportsBaseVertexInstanceDrawing, supportsTextureCubeArray, supportsTextureSwizzle, supportsMSAADepthResolve and more. They read 0 until -initLimits, -initGPUFamilySupport and -initFeatureQueries were sent, which MTLAddDevice does; a tool that allocs the device class itself must send them. A driver can thus keep featureProfile 1 (render-pass blurs for Liquid Glass) and still offer 3D features one by one (HM_3D_CAPS).
+Evidence: ~/redfin27-work/re/scripts/devcaps.py over 24C69 Metal; hm3dtest caps all 0 without the three messages, 1 with them
