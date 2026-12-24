@@ -1177,7 +1177,8 @@ static std::shared_ptr<CompiledKernel> packedKernel(hakios_metal_kernel* k, cons
     const CompiledKernel& plain = *k->kernel;
     if (!on || k->bitcode.empty()) return nullptr;
     const uint32_t shared = std::max(plain.kernel.sharedSize, plain.hasThreadgroupArg ? plain.threadgroupArgBase + argBytes : 0);
-    if (!compute::packFactors(groups, threads, shared, opts->pack)) return nullptr;
+    // (what 64 threads gain decides whether it is worth a compile; how wide the kernel then runs decides the factors)
+    if (!compute::packFactors(groups, threads, shared, 64, opts->pack)) return nullptr;
     std::lock_guard<std::mutex> lg(k->nuLock);
     if (k->packed == nullptr && !k->packRefused) {
         std::string why;
@@ -1185,6 +1186,7 @@ static std::shared_ptr<CompiledKernel> packedKernel(hakios_metal_kernel* k, cons
         k->packRefused = k->packed == nullptr;
     }
     opts->packed = k->packed != nullptr;
+    if (opts->packed && k->packed->kernel.doubleThreadsize) compute::packFactors(groups, threads, shared, 128, opts->pack);
     return k->packed;
 }
 

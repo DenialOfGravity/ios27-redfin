@@ -116,12 +116,12 @@ uint32_t maxLocalThreads(const Kernel& k) {
     return pow2;
 }
 
-bool packFactors(const uint32_t groups[3], const uint32_t local[3], uint32_t sharedBytes, uint32_t f[3]) {
+bool packFactors(const uint32_t groups[3], const uint32_t local[3], uint32_t sharedBytes, uint32_t wave, uint32_t f[3]) {
     constexpr uint64_t kMinSaved = 32;   // hardware groups
     f[0] = f[1] = f[2] = 1;
     const uint64_t threads = uint64_t(local[0]) * local[1] * local[2], all = uint64_t(groups[0]) * groups[1] * groups[2];
-    if (threads == 0 || threads * 2 > kThreadsizeBase || all < kMinSaved) return false;
-    uint32_t room = uint32_t(kThreadsizeBase / threads);
+    if (threads == 0 || threads * 2 > wave || all < kMinSaved) return false;
+    uint32_t room = uint32_t(wave / threads);
     if (sharedBytes != 0) room = std::min(room, kMaxSharedBytes / packedSharedStride(sharedBytes));
     uint32_t most[3];
     for (int i = 0; i < 3; i++) most[i] = (local[i] & (local[i] - 1)) == 0 ? std::min(room, groups[i]) : 1;
@@ -188,15 +188,15 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
     uint32_t hwLocal[3], hwGroups[3], packWord = 0;
     for (int i = 0; i < 3; i++) {
         const uint32_t f = o.packed ? o.pack[i] : 1;
-        if (f == 0 || f > kThreadsizeBase || (f > 1 && (local[i] & (local[i] - 1)) != 0)) {
+        if (f == 0 || f > 128 || (f > 1 && (local[i] & (local[i] - 1)) != 0)) {
             return refuse(why, "packing " + n(f) + " threadgroups of " + n(local[i]) + " along " + axis[i]);
         }
         hwLocal[i] = local[i] * f;
         hwGroups[i] = (groups[i] + f - 1) / f;
-        packWord |= (f - 1) << (6 * i) | (f > 1 ? log2u(local[i]) : 15u) << (18 + 4 * i);
+        packWord |= (f - 1) << (7 * i) | (f > 1 ? log2u(local[i]) : 7u) << (21 + 3 * i);
     }
     // (one wave and no more: the packed kernel's barriers and threadgroup memory rest on it)
-    if (o.packed && (indirect != 0 || k.hasBarrier || k.doubleThreadsize || uint64_t(hwLocal[0]) * hwLocal[1] * hwLocal[2] > kThreadsizeBase)) {
+    if (o.packed && (indirect != 0 || k.hasBarrier || uint64_t(hwLocal[0]) * hwLocal[1] * hwLocal[2] > (k.doubleThreadsize ? 2 : 1) * kThreadsizeBase)) {
         return refuse(why, std::string(k.name) + ": its threadgroups cannot be packed in this dispatch");
     }
     // --- the program ---

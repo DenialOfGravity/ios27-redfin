@@ -1912,8 +1912,8 @@ void lowerNonUniformGrid(nir_shader* nir) {
 // groups are spread over waves, so compute.cpp dispatches hardware groups of F.x * F.y * F.z of the program's, never more
 // threads than one wave, and here each thread gets back the ids Metal promises it:
 //   threadgroup_position = hardware group * F + (hardware local id >> S),   thread_position_in_threadgroup = low S bits
-// (S = log2 of the program's threadgroup along an axis, 15 where F is 1: then any size will do). F - 1 in 6 bits and S in
-// 4, per axis, come in ir3_driver_params_cs.subgroup_id_shift (params[11]), which only a kernel that uses its SIMD group
+// (S = log2 of the program's threadgroup along an axis, 7 where F is 1: then any size will do). F - 1 in 7 bits and S in
+// 3, per axis, come in ir3_driver_params_cs.subgroup_id_shift (params[11]), which only a kernel that uses its SIMD group
 // reads. The hardware groups may reach past the grid: lowerNonUniformGrid's guard skips those lanes.
 // Threadgroup memory: each of the program's groups has its own STRIDE bytes of the hardware group's (params[3], work_dim's
 // place, which no AIR kernel reads). Barriers: the lanes of a wave run in step and meet again where a group's threads all
@@ -1975,8 +1975,8 @@ void lowerPackedGroups(nir_shader* nir) {
     nir_def* packed = nir_load_subgroup_id_shift_ir3(&b);
     nir_def *factor[3], *shift[3];
     for (unsigned i = 0; i < 3; i++) {
-        factor[i] = nir_iadd_imm(&b, nir_iand_imm(&b, nir_ushr_imm(&b, packed, 6 * i), 63), 1);
-        shift[i] = nir_iand_imm(&b, nir_ushr_imm(&b, packed, 18 + 4 * i), 15);
+        factor[i] = nir_iadd_imm(&b, nir_iand_imm(&b, nir_ushr_imm(&b, packed, 7 * i), 127), 1);
+        shift[i] = nir_iand_imm(&b, nir_ushr_imm(&b, packed, 21 + 3 * i), 7);
     }
     nir_def* s = nir_vec(&b, shift, 3);
     nir_def* sub = nir_ushr(&b, id, s);   // which of the hardware group's program groups
@@ -2294,6 +2294,9 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why, uint8_t n
         // which held every fragment stage here to 64. A stage that works across its subgroup keeps 64, the size it was
         // given before
         if (v->type == MESA_SHADER_FRAGMENT && !usesSubgroup(nir)) {
+            v->shader_options.api_wavesize = v->shader_options.real_wavesize = IR3_SINGLE_OR_DOUBLE;
+        }
+        if (v->type == MESA_SHADER_COMPUTE && nonUniform == kKernelPacked && envOn("HM_CS_WAVE128", true)) {   // (GPU-46)
             v->shader_options.api_wavesize = v->shader_options.real_wavesize = IR3_SINGLE_OR_DOUBLE;
         }
         return v;
@@ -3770,10 +3773,12 @@ void verifyKernelLater(const std::string& name, const std::string& where, const 
 }  // namespace
 
 constexpr uint32_t kKernelNonUniformCacheTag = kKernelCacheTag - 1u;
-constexpr uint32_t kKernelPackedCacheTag = kKernelCacheTag - 2u;   // (GPU-46)
+// (GPU-46) HM_CS_WAVE128=1 (default): packed kernels in waves of 128 where their registers fit twice, a tag of its own
+bool csWave128On() { return envOn("HM_CS_WAVE128", true); }
+uint32_t kernelPackedCacheTag() { return kKernelCacheTag - (csWave128On() ? 4u : 3u); }
 
 std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint8_t nonUniform = kKernelPlain, const YcbcrLowering* ycbcr = nullptr) {   // (ws-hm-perf: compileAir below)
-    const uint32_t cacheTag = nonUniform == kKernelPacked ? kKernelPackedCacheTag : nonUniform == kKernelNonUniform ? kKernelNonUniformCacheTag : kKernelCacheTag;
+    const uint32_t cacheTag = nonUniform == kKernelPacked ? kernelPackedCacheTag() : nonUniform == kKernelNonUniform ? kKernelNonUniformCacheTag : kKernelCacheTag;
     const std::string name = stageCacheName(bitcode, size, constants, cacheTag, nullptr, 0, ycbcr);
     std::string memoKey = name;
     if (memoKey.empty() && memoOn()) {
@@ -3867,7 +3872,7 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
 bool compileManifestEntry(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
                           const KnownBuffer* known) {
     if (iboBase == kKernelCacheTag) return compileAir(bitcode, size, why, constants, false) != nullptr;
-    if (iboBase == kKernelPackedCacheTag) return compileAir(bitcode, size, why, constants, kKernelPacked) != nullptr;
+    if (iboBase == kernelPackedCacheTag()) return compileAir(bitcode, size, why, constants, kKernelPacked) != nullptr;
     if (iboBase == kKernelNonUniformCacheTag) return compileAir(bitcode, size, why, constants, true) != nullptr;
     return compileStage(bitcode, size, why, constants, iboBase, known) != nullptr;
 }

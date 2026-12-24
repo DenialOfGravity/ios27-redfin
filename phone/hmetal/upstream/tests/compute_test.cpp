@@ -1632,7 +1632,7 @@ TEST(gpu46_pack_factors) {
     };
     for (const Case& c : cases) {
         uint32_t f[3] = {9, 9, 9};
-        CHECK(compute::packFactors(c.groups, c.local, c.shared, f) == c.packs);
+        CHECK(compute::packFactors(c.groups, c.local, c.shared, 64, f) == c.packs);
         CHECK(uint64_t(f[0]) * f[1] * f[2] * c.local[0] * c.local[1] * c.local[2] <= 64 || !c.packs);
         CHECK(uint64_t(f[0]) * f[1] * f[2] * c.shared <= compute::kMaxSharedBytes);
         const bool same = f[0] == c.f[0] && f[1] == c.f[1] && f[2] == c.f[2];
