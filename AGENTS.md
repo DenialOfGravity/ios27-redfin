@@ -37,7 +37,8 @@ Standalone monorepo mirroring `~/ios-redfin`'s structure and guardrails for the 
   are advisory. Nothing counts userland changes, so say in the checkpoint if a task made any.
 - **Kernel changes:** commit directly in `xnu/src/` on a `task/<ID>` worktree branch. Keep the
   `xnu-12377.121.6-base` tag intact so `git diff xnu-12377.121.6-base -- xnu/src/` stays clean.
-- **Worktrees:** keep `~/ios27-redfin` on `main`; do task work in `git worktree add ~/wt27/<ID> -b task/<ID> main`.
+- **Worktrees:** keep `~/ios27-redfin` on `main`; do task work in `~/wt27/<ID>` on `task/<ID>`, which
+  `pa27 start <ID>` makes from `main` when it is missing (`--no-worktree`: not).
 - **Reading code: use whatever is fastest for you.** `ctx27` is optional. Ignore it, and any `pa27` command that only
   reads files on the PC, when your own tools do the job faster or with less output. What matters is the concept:
   - The code running on the phone is often not the code in your checkout: the kernel, the Metal driver and each daemon
