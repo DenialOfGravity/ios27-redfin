@@ -322,7 +322,7 @@ public:
     // What the buffer holds, counted as it is recorded: passes opened (each a pass start, its flushes and the wait for
     // idle at its tail, which is a fixed cost whatever is drawn), the draws in them, and dispatches, copies and clears
     // (each a pass of its own). What a frame's GPU time goes to is read off these beside the time (metal_fps).
-    struct Counts { uint32_t passes = 0, draws = 0, dispatches = 0, copies = 0, clears = 0, gmemPasses = 0, tiles = 0, binnedPasses = 0,
+    struct Counts { uint32_t passes = 0, draws = 0, dispatches = 0, copies = 0, clears = 0, gmemPasses = 0, tileResolves = 0, tiles = 0, binnedPasses = 0,
                     fillsDropped = 0,
                     // (ws-hm-perf2) HM_PASS_FLUSH=lazy / HM_PASS_STATIC / HM_PASS_MERGE: pass tails left out (the pass ended with
                     // its colour in the CCU), barriers put down before a read of such colour (full: the CCU flushed; invalidate
@@ -744,6 +744,10 @@ private:
         uint32_t clearsElided = 0;  // (GPU-16) GMEM clears elided by HM_CLEAR_DCE (skip DRAM load when inside)
         bool mlIsolated = false;    // (GPU-16) HM_GMEM_ISOLATE_ML=1|2: pass opened for a color1..N bracket; split back once read
         uint32_t clearWords[kMaxColorOutputs][4] = {};
+        // (GPU-46) a multisample pass in tiles whose encoder has ended: the resolves its tiles' stores do (resolveInTiles), and
+        // the attachments a later copy reads the samples of, stored whatever their store action
+        render::TileResolve resolves[kMaxColorOutputs] = {};
+        uint32_t keepSamples = 0;
         uint32_t perfEnc = 0xffff;  // (ws-hm-perf) the encoder that opened it (HM_PASS)
         uint64_t kind = 0;          // render::tuneKeyOf the pass and its ordinal in the buffer among passes of that kind
         uint32_t ordinal = 0, draws = 0;
@@ -824,6 +828,7 @@ private:
     void reuseResolve();   // (under reuseLock, in the order the buffers reach the GPU)
     void reuseDrop(ReusePass& p);
     void reuseCompare(ReusePass& p);
+    bool resolveInTiles(const Texture& src, uint32_t srcLevel, const render::BlitRect& s, const Texture& dst, uint32_t dstLevel, const render::BlitRect& d);   // (GPU-46)
     void cullResolve();   // (ws-hm-cull) HM_CULL: the open pass's covered draws made CP_NOPs (closePass, before anything else)
     // (ws-hm-perf2) LAZY (a draw opening the next pass, HM_PASS_FLUSH=lazy): a sysmem pass ends without its tail, its
     // attachments noted as left in the CCU (dirty_); otherwise the tail, and what earlier lazily ended passes left

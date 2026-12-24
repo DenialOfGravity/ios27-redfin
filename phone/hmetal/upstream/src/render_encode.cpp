@@ -2399,7 +2399,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
                                                    m == MSAA_ONE ? A6XX_GRAS_DEST_MSAA_CNTL_MSAA_DISABLE : A6XX_GRAS_DEST_MSAA_CNTL_SAMPLES(m), 0});   // ..., GRAS_SAMPLE_CONFIG
         regs(stream, REG_A6XX_RB_RAS_MSAA_CNTL, {A6XX_RB_RAS_MSAA_CNTL_SAMPLES(m),
                                                  m == MSAA_ONE ? A6XX_RB_DEST_MSAA_CNTL_MSAA_DISABLE : A6XX_RB_DEST_MSAA_CNTL_SAMPLES(m), 0});       // ..., RB_SAMPLE_CONFIG
-        reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, 0);
+        reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, gmem != nullptr ? A6XX_RB_BLIT_GMEM_MSAA_CNTL_SAMPLES(m) : 0u);   // (GPU-46: the tiles' stores after it)
     }
     // 7. RB_RENDER_CNTL: CCUSINGLECACHELINESIZE 2 in both pipelines (tu_cmd_buffer.cc:633-693; fd6_gmem.cc:531-552), 0 in
     // r3d_dst (tu_clear_blit.cc:1408) -- renderCntlZero for the bisect. A plain type-4: has_cp_reg_write is false here.
@@ -3310,6 +3310,31 @@ static bool gmemDepthOn() {
     return on;
 }
 
+bool gmemMsaaOn() {
+    static const bool on = [] {
+        const char* e = getenv("HM_GMEM_MSAA");
+        return e == nullptr || e[0] == 0 || atoi(e) != 0;
+    }();
+    return on;
+}
+
+static a3xx_msaa_samples msaaOf(uint32_t samples) { return samples == 4 ? MSAA_FOUR : samples == 2 ? MSAA_TWO : MSAA_ONE; }
+
+bool tileResolves(const Texture& from, const TileResolve& r, uint32_t w, uint32_t h) {
+    const Texture& t = *r.to;
+    const FormatInfo &a = from.info(), &b = t.info();
+    if (from.samples() == 1 || t.samples() != 1 || from.format() != t.format() || a.srgb || a.xr != 0 || a.element != kElemFloat || b.depth ||
+        (a.fmt6 != FMT6_8_8_8_8_UNORM && a.fmt6 != FMT6_10_10_10_2_UNORM)) {
+        return false;
+    }
+    if (r.level >= t.levels() || r.slice >= std::max(1u, t.depth()) || t.buffer() == nullptr) return false;
+    const TextureLevel L = t.level(r.level);
+    if (L.width != w || L.height != h) return false;
+    if (t.compressed()) return gmemUbwcMode() != 0 && r.level == 0 && r.slice == 0 && t.flagAddress() != 0 && t.flagPitch() != 0;
+    // (the rows past the last are not loaded first, and may be another level's, another slice's or not the texture's)
+    return h % chip().gmemAlignH == 0 && L.pitch % 64 == 0 && L.pitch >= uint64_t(alignUp(w, chip().gmemAlignW)) * b.bytesPerPixel;
+}
+
 bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t likely, uint32_t skip) {
     const bool hasZs = pass.depth != nullptr || pass.stencil != nullptr;
     if (pass.color0 == nullptr || (hasZs && !gmemDepthOn())) {
@@ -3321,6 +3346,8 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
     if (pass.layers() > 1) return refuse(why, "a layered pass: sysmem");   // (GPU-44: a tile holds one layer)
     const auto [W, H] = windowOf(pass);
     if (W == 0 || H == 0 || W > 0x3fff || H > 0x3fff) return refuse(why, "an empty or oversized window");
+    const uint32_t ns = pass.color0->samples();   // (GPU-46: checkTarget holds every attachment to one count)
+    if (ns != 1 && !gmemMsaaOn()) return refuse(why, "a multisample pass with HM_GMEM_MSAA=0: sysmem");
     uint32_t bytes = 0;   // a pixel's, every attachment's together
     skip &= memlessAttachments(pass) & ~1u;   // (redfin memless: memoryless ones past 0 alone)
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
@@ -3331,10 +3358,10 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
         const std::string which = "colour attachment " + n(i) + " (" + f.name + " " + n(t.width()) + "x" + n(t.height()) + ")";
         // (the formats the phone's GMEM test draws; GPU-15 adds linear 2-byte FMT6_16_FLOAT under HM_GMEM_R16F=1)
         const bool r16fOk = gmemR16fOn() && f.fmt6 == FMT6_16_FLOAT && f.bytesPerPixel == 2 && !t.compressed();
-        if (t.samples() != 1 || f.depth || f.twoPlane || f.blockW != 1 || f.blockH != 1 || f.pvrtcBpp != 0 ||
+        if (t.samples() != ns || f.depth || f.twoPlane || f.blockW != 1 || f.blockH != 1 || f.pvrtcBpp != 0 ||
             (!r16fOk && f.bytesPerPixel != 4 && f.bytesPerPixel != 8) ||
             (f.element != kElemFloat && f.element != kElemUint && f.element != kElemInt)) {
-            return refuse(why, which + ": GMEM takes single-sampled 4- and 8-byte float or integer formats");
+            return refuse(why, which + ": GMEM takes 4- and 8-byte float or integer formats of one sample count");
         }
         if (a.level >= t.levels()) return refuse(why, which + ": no such level");
         if (t.compressed()) {
@@ -3353,17 +3380,17 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
         const uint64_t base = t.levelAddress(a.level) + (a.slice != 0 ? uint64_t(a.slice) * t.sliceBytes() : 0);
         const uint64_t start = base - t.buffer()->gpuAddress();
         const uint32_t alignH = t.compressed() ? 16u : chip().gmemAlignH;
-        if (L.pitch < uint64_t(alignUp(W, chip().gmemAlignW)) * f.bytesPerPixel || L.pitch % 64 != 0 ||
+        if (L.pitch < uint64_t(alignUp(W, chip().gmemAlignW)) * f.bytesPerPixel * ns || L.pitch % 64 != 0 ||
             start + uint64_t(alignUp(H, alignH)) * L.pitch > t.buffer()->length()) {
             return refuse(why, which + ": rows without room for the event blit's granules past the edge");
         }
         if (((likely >> i) & 1) == 0) continue;
-        bytes += f.bytesPerPixel;
+        bytes += f.bytesPerPixel * ns;
     }
     uint32_t depthBpp = 0, stencilBpp = 0;
     if (pass.depth != nullptr) {
         const Texture& d = *pass.depth;
-        if (d.samples() != 1 || pass.depthLevel != 0 || pass.depthSlice != 0 || d.width() != W || d.height() != H ||
+        if (d.samples() != ns || pass.depthLevel != 0 || pass.depthSlice != 0 || d.width() != W || d.height() != H ||
             (d.format() != PixelFormat::kDepth32Float && d.format() != PixelFormat::kDepth32FloatStencil8 && d.format() != PixelFormat::kDepth16Unorm)) {
             return refuse(why, "depth attachment shape/format unsupported in GMEM");
         }
@@ -3381,10 +3408,10 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
                 return refuse(why, "stencil plane without room for GMEM event-blit granules");
             }
         }
-        depthBpp = d.format() == PixelFormat::kDepth16Unorm ? 2u : 4u;
+        depthBpp = (d.format() == PixelFormat::kDepth16Unorm ? 2u : 4u) * ns;
         bytes += depthBpp;
         if (pass.stencil != nullptr) {
-            stencilBpp = 1u;
+            stencilBpp = ns;
             bytes += stencilBpp;
         }
     }
@@ -3393,6 +3420,7 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
     // their share whatever the bins' shape)
     GmemPlan p;
     p.skip = skip;
+    p.samples = ns;
     uint32_t before = 0;
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const Attachment a = attachmentOf(pass, i);
@@ -3401,7 +3429,7 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
             p.unplanned |= 1u << i;
             continue;
         }
-        p.bpp[i] = a.texture->info().bytesPerPixel;
+        p.bpp[i] = a.texture->info().bytesPerPixel * ns;
         p.base[i] = uint32_t(uint64_t(gmemCcuColorOffset(chip())) * before / bytes) & ~0x3fffu;
         before += p.bpp[i];
         p.room[i] = (uint32_t(uint64_t(gmemCcuColorOffset(chip())) * before / bytes) & ~0x3fffu) - p.base[i];
@@ -3432,18 +3460,42 @@ bool gmemTiles(GmemPlan* plan, const uint32_t area[4]) {
     // The bin width is fixed once a plan has one: a framebuffer fetch's descriptor holds it as its pitch (encodeInPass,
     // written before the area was known), and a tile laid out narrower read through it as sheared rows (the screen in
     // stripes over two tile columns). Only the grid's corner, the columns, the rows and the bin height follow the area.
+    // the rows a bin of this width holds, every attachment in its room
+    auto fits = [&](uint32_t binW) {
+        uint32_t fit = chip().tileMaxH;
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            if (p.bpp[i] != 0) fit = std::min(fit, p.room[i] / (binW * p.bpp[i]) / chip().tileAlignH * chip().tileAlignH);
+        }
+        if (p.depthBpp != 0) fit = std::min(fit, p.depthRoom / (binW * p.depthBpp) / chip().tileAlignH * chip().tileAlignH);
+        if (p.stencilBpp != 0) fit = std::min(fit, p.stencilRoom / (binW * p.stencilBpp) / chip().tileAlignH * chip().tileAlignH);
+        return fit;
+    };
     if (p.binW == 0) {
         p.cols = divUp(alignUp(w, chip().tileAlignW), chip().tileMaxW);
         p.binW = alignUp(divUp(w, p.cols), chip().tileAlignW);
+        // (GPU-46) four samples of colour, depth and stencil are 36 bytes a pixel: the widest bins are then a few rows of the
+        // alignment tall and waste the rest. So the width is looked for that makes the fewest bins, and among those within a
+        // sixteenth of that the squarest (a triangle over an edge is drawn on both sides of it)
+        uint32_t fewest = ~0u, side = ~0u;
+        for (int pass = 0; p.samples > 1 && pass < 2; pass++) {
+            for (uint32_t cols = p.cols, last = 0; cols <= divUp(w, chip().tileAlignW); cols++) {
+                const uint32_t binW = alignUp(divUp(w, cols), chip().tileAlignW), fit = fits(binW);
+                if (binW == last || fit < chip().tileAlignH) continue;
+                last = binW;
+                const uint32_t bins = divUp(w, binW) * divUp(h, fit), longer = std::max(binW, std::min(fit, h));
+                if (pass == 0) {
+                    fewest = std::min(fewest, bins);
+                } else if (bins <= fewest + fewest / 16 && longer < side) {
+                    side = longer;
+                    p.binW = binW;
+                }
+            }
+        }
+        p.cols = divUp(w, p.binW);
     } else {
         p.cols = divUp(w, p.binW);
     }
-    uint32_t fit = chip().tileMaxH;
-    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
-        if (p.bpp[i] != 0) fit = std::min(fit, p.room[i] / (p.binW * p.bpp[i]) / chip().tileAlignH * chip().tileAlignH);
-    }
-    if (p.depthBpp != 0) fit = std::min(fit, p.depthRoom / (p.binW * p.depthBpp) / chip().tileAlignH * chip().tileAlignH);
-    if (p.stencilBpp != 0) fit = std::min(fit, p.stencilRoom / (p.binW * p.stencilBpp) / chip().tileAlignH * chip().tileAlignH);
+    const uint32_t fit = fits(p.binW);
     if (fit < chip().tileAlignH) return false;
     p.rows = divUp(h, fit);
     p.binH = alignUp(divUp(h, p.rows), chip().tileAlignH);
@@ -3615,6 +3667,9 @@ bool gmemDrawOk(const Program& program, const RenderPass& pass, const Draw& draw
     }
     if (program.rasterDiscard) return refuse(why, "a pipeline that rasterizes nothing");
     if (pass.layers() > 1) return refuse(why, "a layered pass");
+    if (program.fs.fbRead != 0 && firstAttachment(pass) != nullptr && firstAttachment(pass)->samples() != 1) {
+        return refuse(why, "a framebuffer fetch from samples in GMEM");   // (GPU-46)
+    }
     if (program.vs.writesViewport && draw.viewports != nullptr) return refuse(why, "a draw into several viewports");
     if (draw.visibilityMode != 0) return refuse(why, "a visibility result: the tiles would count each sample once a tile");
     for (const Bindings* b : {&vsBindings, &fsBindings}) {
@@ -3635,7 +3690,8 @@ bool gmemDrawOk(const Program& program, const RenderPass& pass, const Draw& draw
 
 void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& plan, const std::vector<std::pair<uint64_t, uint32_t>>& bodies,
                 uint64_t table, const Options& o, uint32_t load, uint32_t store, bool fetch, uint32_t clear,
-                const uint32_t (*clearWords)[4], uint64_t vsc, const LrzState* lrz) {
+                const uint32_t (*clearWords)[4], uint64_t vsc, const LrzState* lrz, const TileResolve* resolves) {
+    const a3xx_msaa_samples ms = msaaOf(plan.samples);   // (GPU-46) what a pixel of a bin holds; memory too, but for a resolve
     const auto [W, H] = windowOf(pass);
     const bool hasLrz = lrz != nullptr && lrz->base != 0;
     auto emitLrzBuf = [&]() {
@@ -3667,17 +3723,20 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
     stream.waitForIdle();
     reg(stream, REG_A6XX_RB_CCU_CNTL, rbCcuCntlGmem(chip()));
     // the event blit's state common to every load and store (event_blit_setup): over the render area in granules
-    // (tu6_emit_blit_scissor with align), single-sampled
+    // (tu6_emit_blit_scissor with align), at the pass's sample count
     const uint32_t bx1 = std::min(alignUp(plan.area[2] + 1, chip().gmemAlignW), alignUp(W, chip().gmemAlignW)) - 1;
     const uint32_t by1 = std::min(alignUp(plan.area[3] + 1, chip().gmemAlignH), alignUp(H, chip().gmemAlignH)) - 1;
     regs(stream, REG_A6XX_RB_BLIT_SCISSOR_TL, {regXY(plan.area[0] & ~(chip().gmemAlignW - 1), plan.area[1] & ~(chip().gmemAlignH - 1)), regXY(bx1, by1)});
-    reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, 0);
+    reg(stream, REG_A6XX_RB_BLIT_GMEM_MSAA_CNTL, A6XX_RB_BLIT_GMEM_MSAA_CNTL_SAMPLES(ms));
     reg(stream, REG_A6XX_RB_UNKNOWN_88D0, 0);
     // one attachment's load or store (event_blit_run): its memory as the destination, its bin where RB_MRT's BASE_GMEM
     // puts it (plan.base, which the draws were given)
-    auto blit = [&](uint32_t i, a6xx_blit_event_type type) {
-        const Attachment a = attachmentOf(pass, i);
+    // (GPU-46) INTO: a texture of one sample the store resolves the bin's into, their mean
+    auto blit = [&](uint32_t i, a6xx_blit_event_type type, const TileResolve* into = nullptr) {
+        Attachment a = attachmentOf(pass, i);
+        if (into != nullptr) a.texture = into->to, a.level = into->level, a.slice = into->slice;
         const Texture& t = *a.texture;
+        const a3xx_msaa_samples held = into != nullptr ? MSAA_ONE : ms;
         const FormatInfo& f = t.info();
         const uint64_t base = t.levelAddress(a.level) + (a.slice != 0 ? uint64_t(a.slice) * t.sliceBytes() : 0);
         if (t.compressed()) {
@@ -3691,7 +3750,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
                   A6XX_RB_MRT_FLAG_BUFFER_PITCH_PITCH(t.flagPitch()) | A6XX_RB_MRT_FLAG_BUFFER_PITCH_ARRAY_PITCH(t.flagLayerSize() >> 2)});
         } else {
             regs(stream, REG_A6XX_RB_BLIT_DST_INFO,
-                 {rbBlitDstInfo(colorFmt(f), TILE6_LINEAR, f.swap), uint32_t(base), uint32_t(base >> 32), uint32_t(t.level(a.level).pitch) >> 6});
+                 {rbBlitDstInfo(colorFmt(f), TILE6_LINEAR, f.swap, held), uint32_t(base), uint32_t(base >> 32), uint32_t(t.level(a.level).pitch) >> 6});
             regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {0, 0, 0});
         }
         reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.base[i]);
@@ -3703,7 +3762,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
         const a6xx_format dfmt = d.format() == PixelFormat::kDepth16Unorm ? FMT6_16_UNORM : FMT6_32_FLOAT;
         const uint64_t base = d.levelAddress(pass.depthLevel) + uint64_t(pass.depthSlice) * d.sliceBytes();
         regs(stream, REG_A6XX_RB_BLIT_DST_INFO,
-             {rbBlitDstInfo(dfmt, TILE6_3, WZYX), uint32_t(base), uint32_t(base >> 32), uint32_t(d.level(pass.depthLevel).pitch) >> 6});
+             {rbBlitDstInfo(dfmt, TILE6_3, WZYX, ms), uint32_t(base), uint32_t(base >> 32), uint32_t(d.level(pass.depthLevel).pitch) >> 6});
         regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {0, 0, 0});
         reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.depthBase);
         reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(type, true, 0, true));
@@ -3713,7 +3772,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
         const Texture& d = *pass.depth;
         const uint64_t base = d.gpuAddress() + d.stencilOffset();
         regs(stream, REG_A6XX_RB_BLIT_DST_INFO,
-             {rbBlitDstInfo(FMT6_8_UINT, TILE6_3, WZYX), uint32_t(base), uint32_t(base >> 32), uint32_t(d.stencilPitch()) >> 6});
+             {rbBlitDstInfo(FMT6_8_UINT, TILE6_3, WZYX, ms), uint32_t(base), uint32_t(base >> 32), uint32_t(d.stencilPitch()) >> 6});
         regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {0, 0, 0});
         reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.stencilBase);
         reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(type, true, 0, true));
@@ -3906,6 +3965,7 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
             command1(stream, CP_SET_MARKER, setMarker0(RM6_BIN_RESOLVE) | A6XX_CP_SET_MARKER_0_USES_GMEM);
             for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
                 if ((store >> i) & 1) blit(i, BLIT_EVENT_STORE);
+                if (resolves != nullptr && resolves[i].to != nullptr) blit(i, BLIT_EVENT_STORE, &resolves[i]);
             }
             if (pass.depth != nullptr && (pass.depthStore == StoreAction::kStore || ((store >> 8) & 1))) blitDepth(BLIT_EVENT_STORE);
             if (pass.stencil != nullptr && (pass.stencilStore == StoreAction::kStore || ((store >> 9) & 1))) blitStencil(BLIT_EVENT_STORE);

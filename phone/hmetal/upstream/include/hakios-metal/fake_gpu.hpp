@@ -167,6 +167,7 @@ public:
         // and the last one that was not, named
         uint32_t ubwcFetchDraws = 0, ubwcFetchFlushed = 0;
         std::string lastUbwcFetch;
+        uint32_t tileResolves = 0;   // (GPU-46) of the stores, those into fewer samples than GMEM holds
         uint32_t tileLoads = 0, tileStores = 0;   // event blits, carried out between memory and the model's GMEM
         uint32_t ubwcTileLoads = 0, ubwcTileStores = 0;   // (ui90 ubwc-gmem) those through a UBWC image's flags (bytes not modelled)
         uint32_t tileClears = 0;    // ...and clears in GMEM

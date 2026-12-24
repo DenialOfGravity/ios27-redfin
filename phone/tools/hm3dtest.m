@@ -3,7 +3,7 @@
  * bundle loaded into this process alone. Nothing of the system is changed.
  *   hm3dtest [NAME,...]           the tests (all without a name); one line each, "ok" or "FAIL" with the numbers
  *   HM3D_BUNDLE=PATH              the bundle (default /var/local/hmetal/lib/HakiosMetal.bundle); HM_* variables apply
- *   HM3D_OUT=DIR                  SceneKit's picture there as raw RGBA8 (scene-WxH.rgba)
+ *   HM3D_OUT=DIR                  pictures there as raw pixels: SceneKit's (scene-WxH.rgba), the multisample cases' (ms-CASE.raw)
  *   HM3D_DUMP=DIR                 every pipeline's functions there as AIR bitcode (NAME-N.air), for air2nir on the build host
  * The shaders are Metal source below, compiled by the phone's own MTLCompilerService.
  */
@@ -258,6 +258,109 @@ static void t_msaa(void)
 	uint32_t in = pixel(arr, 30, 30, 2), out = pixel(arr, 30, 30, 1);
 
 	result("a2c+slice", !err && (in & 0xff) > 90 && (in & 0xff) < 165, @"slice 2 has %08x (half red), slice 1 %08x, %@", in, out, err);
+}
+
+/* (GPU-46) 4-sample passes over many tiles: triangles with depth, resolved. Each case's picture is hashed, and written to
+ * HM3D_OUT/ms-CASE.raw when that is set: HM_GMEM_MSAA=0 (samples in memory, the 2D engine's resolve) is the one to match */
+static id<MTLTexture> sized(MTLPixelFormat f, NSUInteger w, NSUInteger h, NSUInteger n, BOOL memoryless)
+{
+	return texture(f, w, h, MTLTextureUsageRenderTarget | (n == 1 ? MTLTextureUsageShaderRead : 0), ^(MTLTextureDescriptor *d) {
+		if (n > 1) {
+			d.textureType = MTLTextureType2DMultisample;
+			d.sampleCount = n;
+			d.storageMode = memoryless ? MTLStorageModeMemoryless : MTLStorageModePrivate;
+		}
+	});
+}
+static void triangles(id<MTLRenderCommandEncoder> e, id<MTLRenderPipelineState> p, unsigned seed, unsigned count, float size)
+{
+	srand(seed);
+	[e setRenderPipelineState:p];
+	[e setDepthStencilState:depthState(MTLCompareFunctionLess, YES)];
+	for (unsigned i = 0; i < count; i++) {
+		float r[8];
+		for (unsigned k = 0; k < 8; k++) r[k] = (float)(rand() % 10000) / 10000;
+		struct U u = { { r[0] * 2 - 1, r[1] * 2 - 1, r[0] * 2 - 1 + (r[2] - 0.5f) * size, r[1] * 2 - 1 + (r[3] - 0.5f) * size }, { r[4], r[5], r[6], 1 }, r[7], { 0 } };
+		[e setVertexBytes:&u length:sizeof(u) atIndex:0];
+		[e drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:3];
+	}
+}
+static void t_mstiles(void)
+{
+	static const struct { const char *name; MTLPixelFormat f; unsigned w, h, mode; } cases[] = {
+		{ "rgba8", MTLPixelFormatRGBA8Unorm, 700, 444, 0 }, { "bgra8", MTLPixelFormatBGRA8Unorm, 1080, 1200, 0 }, { "odd-height", MTLPixelFormatBGRA8Unorm, 301, 203, 0 },
+		{ "srgb", MTLPixelFormatBGRA8Unorm_sRGB, 700, 444, 0 }, { "half", MTLPixelFormatRGBA16Float, 700, 444, 0 },
+		{ "two-passes", MTLPixelFormatBGRA8Unorm, 700, 444, 1 }, { "resolve-only", MTLPixelFormatBGRA8Unorm, 700, 444, 2 },
+	};
+	const char *dir = getenv("HM3D_OUT");
+
+	for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+		const unsigned w = cases[c].w, h = cases[c].h, mode = cases[c].mode;
+		const MTLPixelFormat f = cases[c].f;
+		const NSUInteger bpp = f == MTLPixelFormatRGBA16Float ? 8 : 4;
+		id<MTLTexture> ms = sized(f, w, h, 4, mode == 0), z = sized(MTLPixelFormatDepth32Float_Stencil8, w, h, 4, mode == 0), out = sized(f, w, h, 1, NO);
+		id<MTLRenderPipelineState> p = pipeline(@"vquad", @"flat", MTLPixelFormatDepth32Float_Stencil8, ^(MTLRenderPipelineDescriptor *d) {
+			d.rasterSampleCount = 4;
+			d.colorAttachments[0].pixelFormat = f;
+			d.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+		});
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
+		MTLRenderPassDescriptor *d = pass(ms, z);
+		d.stencilAttachment.texture = z;
+		d.colorAttachments[0].clearColor = MTLClearColorMake(0.25, 0.5, 0.75, 1);
+		if (mode != 0) {   /* the samples and depths kept by one pass and loaded by the next */
+			id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
+			triangles(e, p, 1, 150, 1);
+			[e endEncoding];
+			d.colorAttachments[0].loadAction = d.depthAttachment.loadAction = MTLLoadActionLoad;
+		}
+		d.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+		d.colorAttachments[0].resolveTexture = out;
+		d.depthAttachment.storeAction = d.stencilAttachment.storeAction = MTLStoreActionDontCare;
+		id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
+		triangles(e, p, 2, mode == 2 ? 1 : 150, mode == 2 ? 0.1f : 1);
+		[e endEncoding];
+		NSString *err = finish(cb);
+		NSMutableData *px = [NSMutableData dataWithLength:w * h * bpp];
+		[out getBytes:px.mutableBytes bytesPerRow:w * bpp fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+		uint64_t k = 0xcbf29ce484222325ull;
+		const uint8_t *b = px.bytes;
+		unsigned colours = 0;
+		for (NSUInteger i = 0; i < px.length; i++) k = (k ^ b[i]) * 0x100000001b3ull;
+		for (NSUInteger i = bpp; i < px.length; i += bpp) colours += memcmp(b + i, b + i - bpp, bpp) != 0;
+		if (dir) [px writeToFile:[NSString stringWithFormat:@"%s/ms-%s.raw", dir, cases[c].name] atomically:NO];
+		result([NSString stringWithFormat:@"ms-%s", cases[c].name].UTF8String, !err && colours > w, @"%ux%u, %016llx, %u edges, %@", w, h, k, colours, err);
+	}
+}
+/* (GPU-46) what a screen of 4 samples with depth and stencil costs the GPU, 300 small shapes and 20 large ones */
+static void t_mscost(void)
+{
+	const unsigned w = 1080, h = 2340;
+	id<MTLTexture> ms = sized(MTLPixelFormatBGRA8Unorm, w, h, 4, YES), z = sized(MTLPixelFormatDepth32Float_Stencil8, w, h, 4, YES), out = sized(MTLPixelFormatBGRA8Unorm, w, h, 1, NO);
+	id<MTLRenderPipelineState> p = pipeline(@"vquad", @"flat", MTLPixelFormatDepth32Float_Stencil8, ^(MTLRenderPipelineDescriptor *d) {
+		d.rasterSampleCount = 4;
+		d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+		d.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+	});
+	double best = 1e9, sum = 0;
+	NSString *err = nil;
+
+	for (unsigned n = 0; n < 60; n++) {
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
+		MTLRenderPassDescriptor *d = pass(ms, z);
+		d.stencilAttachment.texture = z;
+		d.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
+		d.colorAttachments[0].resolveTexture = out;
+		d.depthAttachment.storeAction = d.stencilAttachment.storeAction = MTLStoreActionDontCare;
+		id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
+		triangles(e, p, 3, 300, 0.2f);
+		triangles(e, p, 4, 20, 2);
+		[e endEncoding];
+		err = finish(cb) ?: err;
+		const double t = (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
+		if (n >= 30) best = MIN(best, t), sum += t;
+	}
+	result("ms-cost", !err, @"%.2f ms GPU a frame at best, %.2f on average (30 frames), %@", best, sum / 30, err);
 }
 
 static void t_zresolve(void)
@@ -1043,7 +1146,7 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		static const struct { const char *name; void (*run)(void); } tests[] = {
-			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "zresolve", t_zresolve }, { "slices", t_slices },
+			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "mstiles", t_mstiles }, { "mscost", t_mscost }, { "zresolve", t_zresolve }, { "slices", t_slices },
 			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
 			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "levels", t_levels }, { "groups", t_groups }, { "morph", t_morph },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene }, { "omni", t_omni },

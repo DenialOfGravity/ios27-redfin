@@ -1860,6 +1860,13 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
          (open_->pass.stencil != nullptr && open_->pass.stencil == pass.stencil && pass.stencilLoad == LoadAction::kLoad))) {
         open_->goesOn = true;
     }
+    // (GPU-46) and samples the next pass loads: a parallel encoder's next sub-encoder, a pass that could not go on
+    if (!joins && open_ != nullptr && open_->gmem && open_->plan.samples > 1) {
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const render::Attachment now = render::attachmentOf(pass, i);
+            if (now.texture != nullptr && now.load == LoadAction::kLoad && now.texture == render::attachmentOf(open_->pass, i).texture) open_->goesOn = true;
+        }
+    }
     const uint64_t pPassT0 = (!joins && prof::on()) ? prof::now() : 0;
     if (!joins) {
             // (redfin hmv4) why a pass on the same target as the last did not go on (CommandBuffer::passSplits)
@@ -1951,16 +1958,20 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         const bool memlessDepth = pass.depth != nullptr && pass.depth->memoryless() && pass.depth->samples() == 1;
         const bool memlessLift = (memless != 0 && (render::memlessMode() >= 2 || (memless & ~plan.skip) != 0)) || memlessDepth;
         const bool ubwcLift = hasUbwc && ubwcGmem >= 1 && plan.tiles() <= 64;
-        if (gmem && gmemMaxTiles_ != 0 && plan.tiles() > gmemMaxTiles_ && !memlessLift && !ubwcLift) {
+        // (GPU-46) samples are always worth the tiles: in sysmem each is a write of its own to memory, and the resolve reads
+        // them all back; in tiles a pixel leaves GMEM once. So no tile limit, no fewest draws, no trial runs
+        const bool samplesInTiles = gmem && plan.samples > 1;
+        if (gmem && gmemMaxTiles_ != 0 && plan.tiles() > gmemMaxTiles_ && !memlessLift && !ubwcLift && !samplesInTiles) {
             // (redfin hmv3, HM_GMEM=N,T) too many bins: each loads and stores its share and replays the draws
             gmem = false;
             gmemWhy_ = std::to_string(plan.tiles()) + " tiles, more than HM_GMEM's limit of " + std::to_string(gmemMaxTiles_);
         }
-        if (gmem && (gmemMinDraws_ != 0 || tuning_)) {
+        if (gmem && !samplesInTiles && (gmemMinDraws_ != 0 || tuning_)) {
             kind = render::tuneKeyOf(pass);
             ordinal = ordinals_[kind]++;
         }
-        if (gmem && !(mlIsolated && isoMl == 2) && gmemMinDraws_ != 0) {
+        if (samplesInTiles) {
+        } else if (gmem && !(mlIsolated && isoMl == 2) && gmemMinDraws_ != 0) {
             const uint32_t minBar = (hasUbwc && ubwcGmem >= 2) ? std::max(gmemMinDraws_, 32u) : gmemMinDraws_;
             const uint32_t peak = queue_.peakDraws(kind, ordinal), last = queue_.lastDraws(kind, ordinal);
             uint32_t steady = 0;
@@ -2980,6 +2991,35 @@ bool CommandBuffer::freshen(const Bindings& b, const render::Options& options) {
     return true;
 }
 
+// (GPU-46) the resolve that follows a multisample pass's encoder, taken by the pass itself while it is still open: its tiles'
+// stores write the samples' mean straight into DST (closePass), and the samples never leave GMEM. False: the copy goes on as
+// before, the samples it reads stored by the tiles whatever their store action.
+bool CommandBuffer::resolveInTiles(const Texture& src, uint32_t srcLevel, const render::BlitRect& s, const Texture& dst, uint32_t dstLevel, const render::BlitRect& d) {
+    if (src.samples() == 1 || open_ == nullptr || !open_->gmem || open_->dual) return false;
+    const auto [W, H] = render::windowOf(open_->pass);
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        const render::Attachment a = render::attachmentOf(open_->pass, i);
+        if (a.texture != &src) continue;
+        const render::TileResolve r{&dst, dstLevel, d.slice};
+        bool ok = open_->encoderEnded && open_->resolves[i].to == nullptr && open_->plan.bpp[i] != 0 && a.level == srcLevel && a.slice == s.slice && s.x == 0 &&
+                  s.y == 0 && d.x == 0 && d.y == 0 && s.w == W && s.h == H && d.w == W && d.h == H && render::tileResolves(src, r, W, H);
+        // (a texture this buffer already uses may be one the pass's draws sample: the first tile's store would change what the
+        // second tile's draws read)
+        const Bo* bo = ok ? &dst.buffer()->bo() : nullptr;
+        for (const BoUse& u : uses_) ok = ok && u.bo != bo;
+        if (!ok) {
+            open_->keepSamples |= 1u << i;
+            return false;
+        }
+        open_->resolves[i] = r;
+        use(*dst.buffer(), true);
+        keep(dst.buffer());
+        counts_.tileResolves++;
+        return true;
+    }
+    return false;
+}
+
 std::shared_ptr<CommandBuffer> CommandBuffer::freshenDeferred() {
     if (freshenLate_.empty()) return nullptr;
     std::shared_ptr<CommandBuffer> pre = queue_.commandBuffer();
@@ -3029,6 +3069,7 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
             return false;
         }
     }
+    if (resolveInTiles(src, srcLevel, s, dst, dstLevel, d)) return true;   // (GPU-46)
     closeCompute();
     closePass();   // the copy reads what the draws before it wrote: their pass's tail first
     std::string why;
@@ -3184,6 +3225,7 @@ bool CommandBuffer::append(CommandBuffer& other) {
     counts_.copies += other.counts_.copies;
     counts_.clears += other.counts_.clears;
     counts_.gmemPasses += other.counts_.gmemPasses;
+    counts_.tileResolves += other.counts_.tileResolves;
     counts_.binnedPasses += other.counts_.binnedPasses;
     counts_.tiles += other.counts_.tiles;
     other.counts_ = Counts{};
@@ -4595,11 +4637,13 @@ void CommandBuffer::closePass(bool lazy) {
         // (a Clear in the tiles clears what they cover: a pass that clears so is tiled over the whole window, as the
         // fill it stands in for covers it -- over the draws' area alone the rest kept its old pixels, probe "a Clear in
         // the tiles": 1224468 of them)
-        const uint32_t touched = (gmemOff_ & kGmemEveryAttachment) ? ~0u : (open_->written | open_->read | open_->clears);
+        uint32_t resolving = 0;   // (GPU-46) attachments the tiles resolve: every pixel of the window, drawn into or not
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) resolving |= open_->resolves[i].to != nullptr ? 1u << i : 0u;
+        const uint32_t touched = (gmemOff_ & kGmemEveryAttachment) ? ~0u : (open_->written | open_->read | open_->clears | resolving);
         const bool shared = !(gmemOff_ & kGmemNoShare) && render::gmemShare(&plan, touched);
-        if (open_->area[0] <= open_->area[2] && open_->area[1] <= open_->area[3] && !(gmemOff_ & kGmemWholeArea) && open_->clears == 0) {
+        if (open_->area[0] <= open_->area[2] && open_->area[1] <= open_->area[3] && !(gmemOff_ & kGmemWholeArea) && open_->clears == 0 && resolving == 0) {
             render::gmemTiles(&plan, open_->area);
-        } else if (shared) {
+        } else if (shared || resolving != 0) {
             const uint32_t whole[4] = {0, 0, W - 1, H - 1};
             render::gmemTiles(&plan, whole);
         }
@@ -4616,7 +4660,7 @@ void CommandBuffer::closePass(bool lazy) {
             const Texture* t = i == 0 ? open_->pass.color0 : open_->pass.more[i - 1].texture;
             const bool every = (gmemOff_ & kGmemEveryAttachment) != 0;
             const bool cleared = (open_->clears >> i) & 1;   // (cleared in the tiles: stored though no draw wrote it)
-            if (t == nullptr || (!every && !cleared && (((open_->written | open_->read) >> i) & 1) == 0)) continue;
+            if (t == nullptr || (!every && !cleared && (((open_->written | open_->read | resolving) >> i) & 1) == 0)) continue;
             if ((plan.skip >> i) & 1) continue;   // (redfin memless: no bin)
             const LoadAction la = i == 0 ? open_->pass.load : open_->pass.more[i - 1].load;
             const StoreAction sa = i == 0 ? open_->pass.store : open_->pass.more[i - 1].store;
@@ -4633,7 +4677,8 @@ void CommandBuffer::closePass(bool lazy) {
             const bool inside = render::alignUp(plan.area[3] + 1, t->compressed() ? 16u : a6xx::chip().gmemAlignH) <= H;
             const bool clearElided = ((open_->clearsElided >> i) & 1) != 0;
             if (!cleared && (every || !((la == LoadAction::kDontCare || clearElided) && inside))) load |= 1u << i;
-            if ((every || cleared || ((open_->written >> i) & 1)) && (sa != StoreAction::kDontCare || open_->goesOn)) store |= 1u << i;
+            if ((every || cleared || ((open_->written >> i) & 1)) && (sa != StoreAction::kDontCare || open_->goesOn ||
+                (t->samples() > 1 && (((open_->keepSamples >> i) & 1) != 0 || !open_->encoderEnded)))) store |= 1u << i;
         }
         // (upstream 6d7ddb062) hardware binning grid starts at (0,0); partial-screen tiled passes must not use visibility streams
         logLoad = load, logStore = store;
@@ -4655,7 +4700,7 @@ void CommandBuffer::closePass(bool lazy) {
         for (const auto& [first, words] : pm4::ibRuns(w)) bodies.emplace_back(ib.gpuAddress() + 4ull * first, words);
         pm4::Stream tiles;
         render::encodeGmem(tiles, open_->pass, plan, bodies, open_->table, open_->options, load, store, open_->read != 0,
-                           open_->clears, open_->clearWords, vsc, open_->lrz.base != 0 ? &open_->lrz : nullptr);
+                           open_->clears, open_->clearWords, vsc, open_->lrz.base != 0 ? &open_->lrz : nullptr, open_->resolves);
         if (cap_ != nullptr && open_->capPassIdx != 0xffffffffu) {
             const uint32_t capPassSlot = capStampBefore(true);
             open_->capSlot = capPassSlot;
@@ -4751,6 +4796,10 @@ void CommandBuffer::closePass(bool lazy) {
         render::encodeTail(tail, open_->table, open_->options, depth);
         appendStream(stream_, tail);
         noteFlushed(open_->pass);
+        for (const render::TileResolve& r : open_->resolves) {   // (GPU-46)
+            uint64_t lo, hi;
+            if (memoryOf(r.to, &lo, &hi)) flushed_.push_back(Range{lo, hi, false});
+        }
     }
     if ((profile_ || tuning_) && open_->tracePass < profiled_.size()) {
         stamp(uint32_t(2 * open_->tracePass + 1));
@@ -4808,6 +4857,8 @@ void CommandBuffer::retirePass() {
         p->clearsElided = 0;
         p->mlIsolated = false;
         memset(p->clearWords, 0, sizeof p->clearWords);
+        for (render::TileResolve& r : p->resolves) r = render::TileResolve{};
+        p->keepSamples = 0;
         p->perfEnc = 0xffff;
         p->kind = 0;
         p->ordinal = p->draws = p->fetches = p->missed = 0;

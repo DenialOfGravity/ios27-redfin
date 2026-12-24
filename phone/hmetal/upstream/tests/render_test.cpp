@@ -5778,6 +5778,101 @@ TEST(a_multisample_texture_is_cleared_whole_and_resolved_to_the_mean) {
     expectRefusal(cb->error(), "a resolve that scales or filters: a multisample source is resolved pixel for pixel");
 }
 
+// (GPU-46) a multisample pass in tiles: the samples loaded, the pass's resolve done by the tiles' stores and the samples
+// themselves written back only when their store action or a later copy asks for them
+TEST(gpu46_a_multisample_pass_in_tiles_resolves_with_its_stores) {
+    Rig r;
+    auto run = [&](StoreAction sa, uint32_t w, uint32_t h, bool srgb, bool half) {
+        const uint32_t kW = w, kH = h;
+        TextureDesc md;
+        md.type = TextureType::k2DMultisample;
+        md.samples = 4;
+        md.width = kW, md.height = kH;
+        md.format = srgb ? PixelFormat::kBGRA8UnormSrgb : PixelFormat::kBGRA8Unorm;
+        md.usage = kTextureUsageRenderTarget;
+        std::string why;
+        auto ms = Texture::make(*r.gpu, md, &why);
+        CHECK(ms != nullptr);
+        auto out = target(r, kW, kH, kTextureUsageRenderTarget | kTextureUsageRead, md.format);
+        auto* raw = static_cast<uint8_t*>(ms->buffer()->contents());
+        for (uint64_t i = 0; i < ms->buffer()->length(); i++) raw[i] = uint8_t(i * 7 + (i >> 8) * 13);
+        const std::vector<uint8_t> before(raw, raw + ms->buffer()->length());
+        RenderPass pass;
+        pass.color0 = ms.get();
+        pass.load = LoadAction::kLoad;
+        pass.store = sa;
+        const auto s0 = r.fake->stats();
+        auto cb = r.queue->commandBuffer();
+        cb->setGmem(true);
+        Program p = flatProgram();
+        p.samples = 4;
+        Draw d = wholeDraw();
+        d.viewport = {0, 0, double(kW), double(kH), 0, 1};
+        CHECK(cb->draw(p, pass, d, Bindings{}, Bindings{}));
+        cb->encoderEnd();
+        const render::BlitRect all{0, 0, kW, kH}, part{0, 0, kW / 2, kH};
+        CHECK(cb->blit(*ms, 0, half ? part : all, *out, 0, half ? part : all, false));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        if (cb->status() != CommandBuffer::kCompleted) std::printf("       %s | %s\n", cb->error().c_str(), r.fake->stats().lastFault.c_str());
+        const auto s1 = r.fake->stats();
+        const uint32_t tiles = cb->counts().tiles, resolves = s1.tileResolves - s0.tileResolves, stores = s1.tileStores - s0.tileStores;
+        CHECK(tiles != 0 && cb->counts().gmemPasses == 1);
+        CHECK_EQ(s1.tileLoads - s0.tileLoads, tiles);
+        const bool inTiles = !srgb && !half && kH % 4 == 0;
+        CHECK_EQ(resolves, inTiles ? tiles : 0u);
+        CHECK_EQ(cb->counts().copies, inTiles ? 0u : 1u);
+        // (the samples: stored when asked, or for the copy the tiles could not do)
+        CHECK_EQ(stores - resolves, sa == StoreAction::kStore || !inTiles ? tiles : 0u);
+        CHECK(memcmp(raw, before.data(), before.size()) == 0);   // (nothing is rasterized: what was loaded is what is stored)
+        auto* px = static_cast<const uint8_t*>(out->buffer()->contents());
+        uint32_t wrong = 0;
+        for (uint32_t y = 0; y < kH; y++) {
+            for (uint32_t x = 0; x < (half ? kW / 2 : kW) * 4; x++) {
+                uint32_t sum = 0;
+                for (uint32_t k = 0; k < 4; k++) sum += before[y * ms->bytesPerRow() + (x / 4) * 16 + k * 4 + x % 4];
+                wrong += px[y * out->bytesPerRow() + x] != (sum + 2) / 4;
+            }
+        }
+        CHECK_EQ(wrong, 0u);
+    };
+    run(StoreAction::kDontCare, 1080, 2340, false, false);
+    run(StoreAction::kStore, 300, 200, false, false);
+    run(StoreAction::kDontCare, 300, 201, false, false);   // (rows past the last: the 2D engine's)
+    run(StoreAction::kDontCare, 300, 200, false, true);    // (part of the window)
+    run(StoreAction::kDontCare, 64, 64, true, false);      // (sRGB: averaged as linear light)
+}
+
+TEST(gpu46_a_multisample_plan_makes_few_bins) {
+    Rig r;
+    TextureDesc md;
+    md.type = TextureType::k2DMultisample;
+    md.samples = 4;
+    md.width = 1080, md.height = 2340;
+    md.usage = kTextureUsageRenderTarget;
+    std::string why;
+    auto ms = Texture::make(*r.gpu, md, &why);
+    md.format = PixelFormat::kDepth32FloatStencil8;
+    auto z = Texture::make(*r.gpu, md, &why);
+    CHECK(ms != nullptr && z != nullptr);
+    RenderPass a;
+    a.color0 = ms.get();
+    render::GmemPlan p;
+    CHECK(render::gmemPlan(a, &p, &why));
+    std::printf("       4 samples of colour: %u x %u tiles of %u x %u\n", p.cols, p.rows, p.binW, p.binH);
+    CHECK_EQ(p.bpp[0], 16u);
+    CHECK(p.tiles() * uint64_t(p.binW) * p.binH < 1080ull * 2340 * 5 / 4);
+    CHECK(uint64_t(p.binW) * p.binH * 16 <= a6xx::kGmemCcuColorOffset);
+    // four times one sample's 23 bins and a little over: the bins stay full
+    CHECK(p.tiles() <= 110);
+    a.depth = a.stencil = z.get();
+    if (render::gmemPlan(a, &p, &why)) {   // (HM_GMEM_DEPTH: on the phone)
+        std::printf("       with depth and stencil: %u x %u tiles of %u x %u\n", p.cols, p.rows, p.binW, p.binH);
+        CHECK_EQ(p.depthBpp + p.stencilBpp, 20u);
+    }
+}
+
 // A depth texture sampled (a shadow map's lookup): tri_shadow_fs compares each pixel's texel of a Depth32Float texture
 // with REF through a Less sampler. The FS's table holds the tiled view (TILE6_3, TILE_ALL), which the fake reads as the
 // depth layout; the same draw with TILE_ALL taken off that descriptor is refused by the fake (the twin: its rule bites).

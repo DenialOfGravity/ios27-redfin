@@ -485,6 +485,8 @@ inline constexpr uint32_t REG_A6XX_RB_BLIT_BASE_GMEM = 0x88d6;                  
 inline constexpr uint32_t REG_A6XX_RB_BLIT_DST_INFO = 0x88d7;                                // a6xx.xml.h:6295
 inline constexpr uint32_t A6XX_RB_BLIT_DST_INFO_TILE_MODE__MASK = 0x00000003;                // a6xx.xml.h:6296
 inline constexpr uint32_t A6XX_RB_BLIT_DST_INFO_TILE_MODE__SHIFT = 0;                        // a6xx.xml.h:6297
+inline constexpr uint32_t A6XX_RB_BLIT_DST_INFO_SAMPLES__MASK = 0x00000018;                  // a6xx.xml RB_BLIT_DST_INFO SAMPLES (3..4, a3xx_msaa_samples)
+inline constexpr uint32_t A6XX_RB_BLIT_DST_INFO_SAMPLES__SHIFT = 3;
 inline constexpr uint32_t A6XX_RB_BLIT_DST_INFO_COLOR_SWAP__MASK = 0x00000060;               // a6xx.xml.h:6309
 inline constexpr uint32_t A6XX_RB_BLIT_DST_INFO_COLOR_SWAP__SHIFT = 5;                       // a6xx.xml.h:6310
 inline constexpr uint32_t A6XX_RB_BLIT_DST_INFO_COLOR_FORMAT__MASK = 0x00007f80;             // a6xx.xml.h:6315
@@ -498,8 +500,9 @@ inline constexpr uint32_t A6XX_RB_BLIT_INFO_TYPE__MASK = 0x00000003;            
 inline constexpr uint32_t A6XX_RB_BLIT_INFO_TYPE__SHIFT = 0;                                 // a6xx.xml.h:6382
 inline constexpr uint32_t A6XX_RB_BLIT_INFO_SAMPLE_0 = 0x00000004;                           // a6xx.xml.h:6387  integer formats: turnip sets it (no averaging)
 inline constexpr uint32_t A6XX_RB_BLIT_INFO_DEPTH = 0x00000008;                              // a6xx.xml.h:6388  depth/stencil clear or resolve
-constexpr uint32_t rbBlitDstInfo(a6xx_format fmt, a6xx_tile_mode tile, a3xx_color_swap swap) {
-    return field(tile, A6XX_RB_BLIT_DST_INFO_TILE_MODE__SHIFT, A6XX_RB_BLIT_DST_INFO_TILE_MODE__MASK) |
+constexpr uint32_t rbBlitDstInfo(a6xx_format fmt, a6xx_tile_mode tile, a3xx_color_swap swap, a3xx_msaa_samples samples = MSAA_ONE) {
+    return field(samples, A6XX_RB_BLIT_DST_INFO_SAMPLES__SHIFT, A6XX_RB_BLIT_DST_INFO_SAMPLES__MASK) |
+           field(tile, A6XX_RB_BLIT_DST_INFO_TILE_MODE__SHIFT, A6XX_RB_BLIT_DST_INFO_TILE_MODE__MASK) |
            field(swap, A6XX_RB_BLIT_DST_INFO_COLOR_SWAP__SHIFT, A6XX_RB_BLIT_DST_INFO_COLOR_SWAP__MASK) |
            field(fmt, A6XX_RB_BLIT_DST_INFO_COLOR_FORMAT__SHIFT, A6XX_RB_BLIT_DST_INFO_COLOR_FORMAT__MASK);
 }
