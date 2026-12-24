@@ -107,7 +107,7 @@ struct Stage {
     uint32_t instanceIdRegid; // SYSTEM_VALUE_INSTANCE_ID -> VFD_CONTROL_1.REGID4INST
     uint32_t positionRegid;   // VARYING_SLOT_POS -> the linkage's position entry, VPC_VS_PACK.POSITIONLOC; refused when kRegidNone
     uint32_t pointSizeRegid;  // VARYING_SLOT_PSIZ; refused when valid
-    uint8_t clipMask, cullMask, writesLayer, writesViewport;   // refused when non-zero
+    uint8_t clipMask, cullMask, writesLayer, writesViewport;   // cull distances refused; (GPU-44) the layer and viewport index linked (Linkage::layerLoc, viewLoc)
 
     // --- a fragment stage ---
     uint32_t totalIn;         // fs->total_in: VPC_CNTL_0.NUMNONPOSVAR and .VARYING, SP_FS_CTRL_REG0.VARYING, HLSQ_FS_CNTL_0.VARYINGS, RB_RENDER_CONTROL0.UNK10
@@ -146,6 +146,7 @@ struct Linkage {
     uint32_t psReplMode[8];   // VPC_VARYING_PS_REPL_MODE[i]: zeros (no point sprites); written as fd6 writes them, all eight
     uint32_t mrtComponents;   // SP_FS_RENDER_COMPONENTS / RB_RENDER_COMPONENTS: 0xf per colour output written
     uint32_t psizeLoc = 0xff; // VPC_VS_PACK.PSIZELOC: the VS's [[point_size]], linked after the position (0xff: none written)
+    uint32_t layerLoc = 0xff, viewLoc = 0xff;    // (GPU-44) VPC_VS_LAYER_CNTL's: the VS's [[render_target_array_index]] and [[viewport_array_index]]
     uint32_t clip0Loc = 0xff, clip1Loc = 0xff;   // (GPU-44) VPC_VS_CLIP_CNTL's: clip distances 0 to 3 and 4 to 7, after the point size
 };
 
@@ -360,6 +361,14 @@ enum class Primitive : uint32_t { kPoint = 0, kLine = 1, kLineStrip = 2, kTriang
 
 struct Viewport { double x, y, width, height, znear, zfar; };   // MTLViewport, Metal's top-left origin
 struct Scissor { uint32_t x, y, width, height; };               // MTLScissorRect
+// (GPU-44) -setViewports:count: and -setScissorRects:count: with more than one, which a vertex stage that writes
+// [[viewport_array_index]] picks from: COUNT viewports, and SCISSORS scissors (a viewport past them: the whole target)
+constexpr uint32_t kMaxViewports = 16;
+struct ViewportSet {
+    uint32_t count = 0, scissors = 0;
+    Viewport viewport[kMaxViewports];
+    Scissor scissor[kMaxViewports];
+};
 
 // a colour attachment past 0 (MTLRenderPassColorAttachmentDescriptor at index 1 to 7), with attachment 0's rules
 struct ColorAttachment {
@@ -399,6 +408,10 @@ struct RenderPass {
     uint32_t clearStencil = 0;
     // (DSP-15) direct rotated rasterization into an upright surface (0: none, 1: 90 CCW, 2: 180, 3: 90 CW = a6xx_rotation)
     uint8_t rotation = 0;
+    // (GPU-44) MTLRenderPassDescriptor.renderTargetArrayLength: 0, one slice of each attachment is drawn into; else that
+    // many from it on, a vertex stage's [[render_target_array_index]] naming which. A Clear is of them all. Sysmem alone
+    uint32_t arrayLength = 0;
+    uint32_t layers() const { return arrayLength > 1 ? arrayLength : 1; }
 };
 
 // MTLDepthStencilDescriptor's depth half, the encoder's state each draw reads: COMPARE an MTLCompareFunction (Never 0,
@@ -458,6 +471,7 @@ struct Draw {
     uint64_t indirectOffset = 0;
     Viewport viewport{};
     Scissor scissor{};                           // width 0: the whole target
+    const ViewportSet* viewports = nullptr;      // (GPU-44) more than one viewport, read by a VS that writes the viewport index; VIEWPORT is [0] then
     float blendColor[4] = {0, 0, 0, 0};          // -setBlendColorRed:green:blue:alpha: (RB_BLEND_*_F32), read by the BlendColor/BlendAlpha factors
     DepthState depth{};                          // -setDepthStencilState: (Metal no-op when pass has no depth attachment)
     DepthBias depthBias{};                       // (redfin hm-int5) -setDepthBias:slopeScale:clamp:

@@ -53,6 +53,8 @@ buffers inside argument buffers (12).
 
 ## What 3D still needs, in order
 
+Done on `task/GPU-43` (test tool on the phone, 28 tests): 1, 2, 5, and kernel `stage_in` of 3. Next: 6, the rest of 3, and 9.
+
 1. Several viewports and scissors, `[[render_target_array_index]]`, `[[viewport_array_index]]`, layered passes: cube shadow maps and
    reflections in one pass (SceneKit, CoreRE, VectorKit, VFX send viewport arrays). The core's Stage already carries writesLayer and
    writesViewport; the draw refuses them.
@@ -63,6 +65,9 @@ buffers inside argument buffers (12).
 6. Visible function tables: CoreImage's uber shader, VFX lighting.
 7. Indirect command buffers, counter sample buffers, rasterization rate maps.
 8. Tessellation. Tile and mesh pipelines last: only offered to a device that says it has them, and ours does not.
+
+9. Multisample passes in tile memory: `gmemPlan` takes one sample only, so 4 samples cost Maps seven times the frame time
+   (`hmetal` L81). Until then `Maps:HM_MSAA_FALLBACK=2`. Any 3D app that draws with 4 samples has the same cost.
 
 Known risks left: a callee of more than one block still gets a copy of a struct that holds a pointer, so its writes are lost without a
 message; writes through pointers inside argument buffers are not in the hazard list; block-format uploads to array layers go by CPU at
@@ -89,3 +94,7 @@ encode time; a vertex stride over 4095 is refused.
 - 2026-12-24 12:47 GPU-44/claude [r27-gpu42-3 (03675C14)]: Left on the phone for the owner to try (owner, 2026-12-24: what works stays on): HakiosMetal of build task_GPU-44-cafaa4f4a2 (sha 73e5d59efe38a9ce, state put --temp) and its cache-seed. Undo: pa27 state revert file:/System/Library/Extensions/HakiosMetal.bundle/HakiosMetal; in /var/local/hmetal swap cache-seed.pre-gpu44 back to cache-seed; sweetctl render. Next: OWNER ACTION look at the UI, Maps (transit, 3D) and the wallpaper; then merge.
 - 2026-12-24 12:57 GPU-44/claude [r27-gpu42-3 (03675C14)]: merged: task/GPU-44 (88cca9f). Owner, 2026-12-24, after trying the build on the phone: 'merge and push. looks good, performance could be improved but we'll get to that later' (human-verified: general use). Verified (userland): Maps transit lines, 0 refused Maps draws, SceneKit scene, hm3dtest 16/16; smoke: 8 h uptime, 0 panic/CRASH, Wi-Fi ok. Phone runs HakiosMetal cafaa4f4a2 = manifest, new cache-seed (4898 stages) and key; $PF27/hmetal-cache-seed.{tgz,key} replaced, old ones kept as hmetal-cache-seed.pre-gpu44.*. Undo: revert b2f4fc0 (build task_GPU-42-bf7cfd2bbf is still in builds/) and unpack the pre-gpu44 seed. My phone test files are gone; my put of cache-seed.key replaced a PWR-21 temp record of the same file (now the manifest value). Not checked: Flyover/3D Maps, other VFX posters, effect of queue priority 1/3. Later: performance (owner), pool reserve after a render-server restart (perf L55 and the one after), 3D plan in tasks/GPU-44.md (viewport arrays / layered passes first).
 - 2026-12-24 13:46 GPU-44/claude [r27-dsp22-2 (127BB96C)]: Learnings read: hmetal L1-L68, perf L49-L56, ios16/gpu L20-L25. Done (branch, not on the phone's system driver): 3D plan steps 1 (layered passes, 16 viewports/scissors), 2 (own Stencil8, stencil resolve), 5 (multisample Depth32Float_Stencil8), 3 first half (kernel stage_in). verified (userland) with hm3dtest 26/26 on r27-dsp22-2 over a test-only bundle: SceneKit point-light shadow cube in one pass, morph deformer; host 488 tests 0 failed. iOS UI with this driver unchecked. Next: GPU-43 (its fix may touch the front end too), then one build + cache seed, UI/Maps look.
+- 2026-12-24, correction (GPU-43 session): the sweep after the layered-pass change did alter compiled code. 27 shaders differ
+  (23 in CoreRE-default, 4 in CoreRE-mxi), every one of them reads the layer or viewport index, which the old driver answered
+  with a fixed 0. They grow by 6 to 55 instructions; one shrinks by 1. VFX and MetalFX are unchanged. The later parts of the
+  3D plan (layers, viewports, separate stencil, multisample depth-stencil, kernel stage_in) are on `task/GPU-43`, not merged.

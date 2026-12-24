@@ -766,6 +766,22 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 			}
 		}
 	}
+	if ([st isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)st hmMsWanted] > 1) {   /* (GPU-44) the stencil's the same way */
+		MTLRenderPassStencilAttachmentDescriptor *sa = [d stencilAttachment];
+		const MTLStoreAction a = [sa storeAction];
+
+		if (a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve) {
+			id sr = [sa resolveTexture];
+
+			if (n == nil) n = [[d copy] autorelease];
+			MTLRenderPassStencilAttachmentDescriptor *nsa = [n stencilAttachment];
+			const BOOL into = [sr isKindOfClass:[HakiosMetalTexture class]] && hakios_metal_texture_samples([(HakiosMetalTexture *)sr hakiosTexture]) == 1;
+
+			if (into) [nsa setTexture:sr];
+			[nsa setResolveTexture:nil];
+			[nsa setStoreAction:into || a == MTLStoreActionStoreAndMultisampleResolve ? MTLStoreActionStore : MTLStoreActionDontCare];
+		}
+	}
 	{
 		static int told;
 
@@ -908,9 +924,8 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 	}
 	depth = [[d depthAttachment] texture];
 	stencil = [[d stencilAttachment] texture];
-	if (stencil != nil && stencil != depth) {
-		snprintf(why, size, "a stencil attachment (%s) that is not the depth attachment's texture; the stencil served is the S8 "
-			 "plane of the one Depth32Float_Stencil8 texture both name", class_getName(object_getClass(stencil)));
+	if (stencil != nil && ![stencil isKindOfClass:[HakiosMetalTexture class]]) {
+		snprintf(why, size, "the stencil attachment is a %s, not a texture of this device", class_getName(object_getClass(stencil)));
 		return NO;
 	}
 	if (depth != nil && ![depth isKindOfClass:[HakiosMetalTexture class]]) {
@@ -926,10 +941,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		}
 		pass->visibility = [(HakiosMetalBuffer *)[d visibilityResultBuffer] hakiosBuffer];
 	}
-	if ([d renderTargetArrayLength] > 1) {
-		snprintf(why, size, "renderTargetArrayLength %lu (layered rendering); one layer is served", (unsigned long)[d renderTargetArrayLength]);
-		return NO;
-	}
+	pass->array_length = (unsigned)[d renderTargetArrayLength];   /* (GPU-44: the core checks it against every attachment) */
 	if ([d defaultRasterSampleCount] > 1) {
 		snprintf(why, size, "defaultRasterSampleCount %lu; one sample is served", (unsigned long)[d defaultRasterSampleCount]);
 		return NO;
@@ -945,9 +957,9 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 	}
 	/* Unknown (4) is Metal's "decided later by -setColorStoreAction:"; until then it is a store, which is what sysmem does
 	 * anyway: the RB writes the memory as it draws, there is no tile to store from */
-	if (t0 == nil && depth == nil && pass->more[0].texture == NULL && pass->more[1].texture == NULL && pass->more[2].texture == NULL &&
+	if (t0 == nil && depth == nil && stencil == nil && pass->more[0].texture == NULL && pass->more[1].texture == NULL && pass->more[2].texture == NULL &&
 	    pass->more[3].texture == NULL && pass->more[4].texture == NULL && pass->more[5].texture == NULL && pass->more[6].texture == NULL) {
-		snprintf(why, size, "the pass has no attachment at all (no colour texture, no depth); nothing to draw into");
+		snprintf(why, size, "the pass has no attachment at all (no colour texture, no depth, no stencil); nothing to draw into");
 		return NO;
 	}
 	pass->color0 = t0 != nil ? [(HakiosMetalTexture *)t0 hakiosTexture] : NULL;
@@ -1004,12 +1016,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 
 		pass->stencil = [(HakiosMetalTexture *)stencil hakiosTexture];
 		pass->stencil_load_action = (unsigned)[sa loadAction];
-		if ([sa resolveTexture] != nil && ([sa storeAction] == MTLStoreActionMultisampleResolve ||
-						   [sa storeAction] == MTLStoreActionStoreAndMultisampleResolve)) {
-			snprintf(why, size, "a stencil resolve (store action %lu); -supportsMSAAStencilResolve says NO", (unsigned long)[sa storeAction]);
-			return NO;
-		}
-		pass->stencil_store_action = hm_depth_store_of([sa storeAction], NO);
+		pass->stencil_store_action = hm_depth_store_of([sa storeAction], [sa resolveTexture] != nil);
 		pass->clear_stencil = [sa clearStencil] & 0xff;
 	}
 	pass->rotation = t0 != nil ? [t0 hakiosDirectRotation] : 0;   /* (DSP-15) */

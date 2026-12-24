@@ -30,8 +30,7 @@ compile)
 	HM_SCRATCH_FOLD="${HM_SCRATCH_FOLD:-1}" "$HERE/hm-seed" build "$CACHE" "$SEED" --chip 0x06020000 > "$SEED.log" 2>&1 || { cat "$SEED.log"; exit 1; }
 	cat "$SEED.log"
 	sed -n 's/.*key "\([^"]*\)".*/\1/p' "$SEED.log" | head -1 > "$(dirname "$SEED")/$(basename "$SEED").key"
-	m=$(copy_masks)
-	[ "$m" -eq 0 ] || echo "mkseed: $m read-masks copied into $SEED/mask" ;;
+	;;	# (GPU-43) hm-seed files the masks itself: one copied from CACHE/mask is named by the phone's old key, never found
 harvest)
 	n=0; for f in "$CACHE"/*.stage; do [ -f "$f" ] || continue; cp "$f" "$SEED/"; n=$((n + 1)); done
 	m=$(copy_masks)

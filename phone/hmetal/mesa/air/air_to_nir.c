@@ -3528,16 +3528,26 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
    }
 
    /* The layer and the viewport a fragment was drawn into, read BY the fragment
-    * stage: this GPU's passes here draw one layer through one viewport (a layered
-    * draw is refused where it is set up), so both are 0. VFX's particle_quad_frag
-    * reads them behind function constants for its stereo and cube passes. */
+    * stage: a flat varying of the slot the vertex stage writes them to. After a
+    * vertex stage that writes none the link makes it 0 (link.cpp, GPU-44). */
    if (c->nir->info.stage == MESA_SHADER_FRAGMENT &&
        (md_key(node, "air.render_target_array_index") >= 0 ||
         md_key(node, "air.viewport_array_index") >= 0)) {
       if (t->kind != AIR_TYPE_INT)
          return air_error(c, "interface: a fragment's layer or viewport index that is not "
                              "an integer");
-      c->params[param] = air_val_ssa(c, nir_imm_intN_t(&c->b, 0, t->bits));
+      gl_varying_slot slot = md_key(node, "air.viewport_array_index") >= 0 ? VARYING_SLOT_VIEWPORT
+                                                                            : VARYING_SLOT_LAYER;
+      nir_variable *var = nir_find_variable_with_location(c->nir, nir_var_shader_in, slot);
+      if (!var) {
+         var = nir_variable_create(c->nir, nir_var_shader_in, glsl_uint_type(),
+                                   slot == VARYING_SLOT_LAYER ? "layer" : "viewport");
+         var->data.location = slot;
+         var->data.interpolation = INTERP_MODE_FLAT;
+         var->data.driver_location = c->nir->num_inputs++;
+      }
+      nir_def *index = nir_load_var(&c->b, var);
+      c->params[param] = air_val_ssa(c, t->bits < 32 ? nir_u2uN(&c->b, index, t->bits) : index);
       return true;
    }
 
@@ -3734,11 +3744,11 @@ air_image_level_slots(struct air_ctx *c, unsigned binding, bool read, bool write
       return air_error(c, "intrinsic: an image at texture %u reached at a run-time mip level", binding);
    if (!c->level_base_plus1[binding]) {
       unsigned s = next_binding_index(c, AIR_RESOURCE_IMAGE);
-      if (s + 2 > AIR_MAX_TEXTURES)
+      if (s + 2 > AIR_LEVEL_SLOTS_END)
          return air_error(c, "intrinsic: image %u at a run-time mip level: no room past texture %u for "
                              "a slot a level in the %u the table holds", binding, s - 1,
-                          AIR_MAX_TEXTURES);
-      unsigned n = MIN2(AIR_MAX_TEXTURES - 1 - s, 15u);
+                          AIR_LEVEL_SLOTS_END);
+      unsigned n = MIN2(AIR_LEVEL_SLOTS_END - 1 - s, 15u);
       for (unsigned j = 0; j <= n; j++) {
          struct air_resource *r = add_resource(c, AIR_RESOURCE_IMAGE, s + j, 0, read, write, ~0u, NULL);
          if (!r)

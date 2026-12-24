@@ -199,6 +199,13 @@ typedef struct hakios_metal_constant {
     uint64_t bits;
     uint64_t more[3];   /* bits 64 to 255 of a vector wider than 64 bits (float3/float4/long2), else 0 */
 } hakios_metal_constant;
+/* (GPU-44) A compute pipeline's stageInputDescriptor goes with its constants, in indexes no module can declare: where a kernel's
+ * [[stage_in]] attributes come from is, as a constant is, what the pipeline adds to the function, and is part of the same keys.
+ * ATTRIBUTE + [[attribute(n)]]: BITS its MTLAttributeFormat, MORE its offset and buffer index. LAYOUT + buffer index: BITS the
+ * stride, MORE the MTLStepFunction and step rate. INDEX: BITS the MTLIndexType, MORE[0] the index buffer's index. */
+#define HAKIOS_METAL_STAGE_IN_ATTRIBUTE 0xfff00000u
+#define HAKIOS_METAL_STAGE_IN_LAYOUT 0xfff10000u
+#define HAKIOS_METAL_STAGE_IN_INDEX 0xfff20000u
 hakios_metal_kernel *hakios_metal_kernel_compile_bitcode_constants(const void *bitcode, size_t size,
     const hakios_metal_constant *constants, unsigned count);
 void hakios_metal_kernel_free(hakios_metal_kernel *kernel);
@@ -557,7 +564,8 @@ struct hakios_metal_render_pass {
 		unsigned slice;                   /* the 2D array's layer, cube's face or 3D texture's plane drawn into */
 	} more[7];
 	unsigned color0_level;                    /* color0's mip level drawn into (MTLRenderPassAttachmentDescriptor.level) */
-	/* the stencil attachment: the depth texture itself when it is Depth32Float_Stencil8 (260), or NULL; its MTLLoadAction,
+	/* the stencil attachment: the depth texture itself when it is Depth32Float_Stencil8 (260), another texture of that format or
+	 * a Stencil8 (253) one, or NULL; its MTLLoadAction,
 	 * MTLStoreAction and clear value (read for a Clear) */
 	hakios_metal_texture *stencil;
 	unsigned stencil_load_action, stencil_store_action;
@@ -592,6 +600,9 @@ struct hakios_metal_render_pass {
 	unsigned fill_mode;
 	int depth_clamp;
 	float line_width;
+	/* (GPU-44) MTLRenderPassDescriptor.renderTargetArrayLength: 0, or how many slices of every attachment, from the one it
+	 * names on, a vertex function's [[render_target_array_index]] picks from; a Clear is of them all */
+	unsigned array_length;
 };
 
 /* One draw: PROGRAM over VERTEX_COUNT vertices from VERTEX_START, PRIMITIVE an MTLPrimitiveType (Point 0, Line 1,
@@ -639,6 +650,11 @@ int hakios_metal_cb_draw_indexed(hakios_metal_cb *cb, hakios_metal_program *prog
     hakios_metal_buffer *const *fs_buffers, const uint64_t *fs_offsets, unsigned fs_count,
     hakios_metal_texture *const *fs_textures, unsigned fs_texture_count,
     hakios_metal_sampler *const *fs_samplers, unsigned fs_sampler_count);
+/* (GPU-44) the next draw's several viewports and scissors (-setViewports:count:, -setScissorRects:count:; 16 at most), which
+ * a vertex function that writes [[viewport_array_index]] picks from; one past SCISSOR_COUNT is not scissored. The draw's own
+ * VIEWPORT and SCISSOR serve every other function. */
+void hakios_metal_cb_set_viewports(hakios_metal_cb *cb, const struct hakios_metal_viewport *viewports, unsigned count,
+				   const struct hakios_metal_scissor *scissors, unsigned scissor_count);
 /* The vertex stage's [[texture(n)]] and [[sampler(m)]] for the draws that follow on CB (setVertexTexture /
  * setVertexSamplerState): TEXTURES[n] for n < TEXTURE_COUNT and SAMPLERS[m] for m < SAMPLER_COUNT, NULL nothing
  * there; the tables are copied, and stay until the next call (counts of 0 clear them). The draws judge them as they
@@ -709,6 +725,9 @@ int hakios_metal_cb_blit(hakios_metal_cb *cb, hakios_metal_texture *from, unsign
 int hakios_metal_cb_blit_slice(hakios_metal_cb *cb, hakios_metal_texture *from, unsigned from_level, unsigned from_slice, unsigned sx, unsigned sy,
 			       unsigned sw, unsigned sh, hakios_metal_texture *to, unsigned to_level, unsigned to_slice, unsigned dx, unsigned dy,
 			       unsigned dw, unsigned dh, int linear);
+/* (GPU-44) the stencil half of a resolve: sample 0 of FROM's S8 plane (a multisample Depth32Float_Stencil8 or Stencil8 texture)
+ * into TO's, one sample a pixel and as large. -1 with the reason. */
+int hakios_metal_cb_resolve_stencil(hakios_metal_cb *cb, hakios_metal_texture *from, hakios_metal_texture *to);
 /* FROM's level 0 into TO's level 0 turned by the 2D engine (a6xx_rotation ROTATION: 1 and 3 quarter turns, which take
  * a TO of FROM's sides swapped, 2 a half turn, 4 and 5 the flips): one pixel format, copied pixel for pixel. A
  * framebuffer CoreAnimation renders landscape over the portrait display surface goes into it so. -1 with the reason. */

@@ -36,6 +36,7 @@
 #include "util/ralloc.h"
 #include "hakios-metal/a6xx.hpp"
 #include "hakios-metal/render.hpp"
+#include "hakios-metal/hakios_metal.h"   // HAKIOS_METAL_STAGE_IN_*
 #include "hakios-metal/trace.hpp"   // (redfin hm-trace)
 #include "hakios-metal/perf.hpp"    // (ws-hm-perf)
 #endif
@@ -252,7 +253,41 @@ uint8_t elementOf(nir_alu_type t) {
 // nir_tex_instr_need_sampler); an image intrinsic addresses src[0], a constant the front end wrote from the binding
 // (air_intrinsics.c:2306-2347), through IBO slot numSsbos + index (ir3_image.c:50-52). The front end emits no deref,
 // no handle and no texture_offset, so a non-constant index is refused by name rather than guessed at.
-bool walkTextures(nir_shader* nir, Kernel& k, uint32_t* highestSampler, std::string* why) {
+// (GPU-43) The texture (its index + 1) whose level slots an image index chosen at run time runs over, 0 when that cannot
+// be told. The front end writes level < COUNT ? BASE + level : BASE + COUNT (air_intrinsics.c: image_index_at_level); the
+// passes since may have moved the sum about, so what is looked for is the one constant that names a texture's slots.
+uint32_t levelImageOf(nir_src src, const air_shader_info& info) {
+    uint32_t only = 0, groups = 0, found = 0;
+    for (unsigned i = 0; i < info.num_resources; i++) {
+        const air_resource& r = info.resources[i];
+        if (r.kind == AIR_RESOURCE_IMAGE && r.level_of_plus1 != 0 && r.level == ~0u) only = r.level_of_plus1, groups++;
+    }
+    if (groups <= 1) return only;
+    std::vector<std::pair<nir_def*, unsigned>> todo{{src.ssa, 0u}};
+    while (!todo.empty()) {
+        const auto [def, depth] = todo.back();
+        todo.pop_back();
+        if (def->parent_instr->type != nir_instr_type_alu || depth > 6) continue;
+        nir_alu_instr* alu = nir_instr_as_alu(def->parent_instr);
+        for (unsigned s = 0; s < nir_op_infos[alu->op].num_inputs; s++) {
+            if (!nir_src_is_const(alu->src[s].src)) {
+                todo.emplace_back(alu->src[s].src.ssa, depth + 1);
+                continue;
+            }
+            const uint64_t v = nir_src_comp_as_uint(alu->src[s].src, alu->src[s].swizzle[0]);
+            for (unsigned i = 0; i < info.num_resources; i++) {
+                const air_resource& r = info.resources[i];
+                if (r.kind != AIR_RESOURCE_IMAGE || r.level_of_plus1 == 0 || r.level != ~0u || r.index != v) continue;
+                if (found != 0 && found != r.level_of_plus1) return 0;
+                found = r.level_of_plus1;
+            }
+        }
+    }
+    return found;
+}
+
+// LEVELS: the front end's resources, for a kernel whose image slots may be mip levels; null where they are not served
+bool walkTextures(nir_shader* nir, Kernel& k, uint32_t* highestSampler, std::string* why, const air_shader_info* levels = nullptr) {
     const std::string name = nir->info.name ? nir->info.name : "the kernel";
     *highestSampler = 0;
     bool anySampler = false;
@@ -310,33 +345,50 @@ bool walkTextures(nir_shader* nir, Kernel& k, uint32_t* highestSampler, std::str
                         return refuse(why, name + " uses an image atomic: not served yet");
                     }
                     if (!load && !store && !size) continue;
-                    if (!nir_src_is_const(in->src[0])) {
+                    uint32_t levelOf = 0;
+                    if (!nir_src_is_const(in->src[0]) && (levels == nullptr || (levelOf = levelImageOf(in->src[0], *levels)) == 0)) {
                         return refuse(why, name + " stores or loads through an image chosen at run time: only Metal's own [[texture(n)]] indices are served");
                     }
-                    uint32_t index = uint32_t(nir_src_as_uint(in->src[0]));
-                    KernelTexture* t = nullptr;
-                    if (!slot(index, "image", &t)) return false;
-                    const char* dimName = nullptr;
-                    uint8_t dim = 0;
-                    if (!textureDim(nir_intrinsic_image_dim(in), &dim, &dimName)) {
-                        return refuse(why, name + ": image " + std::to_string(index) + " is " + dimName + ": not served yet");
+                    auto image = [&](uint32_t index) -> bool {
+                        KernelTexture* t = nullptr;
+                        if (!slot(index, "image", &t)) return false;
+                        const char* dimName = nullptr;
+                        uint8_t dim = 0;
+                        if (!textureDim(nir_intrinsic_image_dim(in), &dim, &dimName)) {
+                            return refuse(why, name + ": image " + std::to_string(index) + " is " + dimName + ": not served yet");
+                        }
+                        if (t->kind == kTexSampled) {
+                            return refuse(why, name + " both samples and stores through texture " + std::to_string(index));
+                        }
+                        t->kind = kTexImage;
+                        t->dim = dim;
+                        t->isArray = nir_intrinsic_image_array(in) ? 1 : 0;
+                        // the width is the value's own (the front end's src_type/dest_type carry the class without a size:
+                        // "src_type=uint" in the listings); a half image stores a 16-bit value
+                        if (store) {
+                            t->element = elementOf(nir_intrinsic_src_type(in));
+                            t->bits = uint8_t(nir_src_bit_size(in->src[3]));
+                            t->write = 1;
+                        } else if (load) {
+                            t->element = elementOf(nir_intrinsic_dest_type(in));
+                            t->bits = uint8_t(in->def.bit_size);
+                            t->read = 1;
+                        }
+                        for (unsigned i = 0; levels != nullptr && i < levels->num_resources; i++) {
+                            const air_resource& r = levels->resources[i];
+                            if (r.kind != AIR_RESOURCE_IMAGE || r.level_of_plus1 == 0 || r.index != index) continue;
+                            t->levelOf = uint8_t(r.level_of_plus1);
+                            t->level = r.level == ~0u ? kLevelHole : uint8_t(r.level);
+                        }
+                        return true;
+                    };
+                    if (levelOf == 0) {
+                        if (!image(uint32_t(nir_src_as_uint(in->src[0])))) return false;
+                        continue;
                     }
-                    if (t->kind == kTexSampled) {
-                        return refuse(why, name + " both samples and stores through texture " + std::to_string(index));
-                    }
-                    t->kind = kTexImage;
-                    t->dim = dim;
-                    t->isArray = nir_intrinsic_image_array(in) ? 1 : 0;
-                    // the width is the value's own (the front end's src_type/dest_type carry the class without a size:
-                    // "src_type=uint" in the listings); a half image stores a 16-bit value
-                    if (store) {
-                        t->element = elementOf(nir_intrinsic_src_type(in));
-                        t->bits = uint8_t(nir_src_bit_size(in->src[3]));
-                        t->write = 1;
-                    } else if (load) {
-                        t->element = elementOf(nir_intrinsic_dest_type(in));
-                        t->bits = uint8_t(in->def.bit_size);
-                        t->read = 1;
+                    for (unsigned i = 0; i < levels->num_resources; i++) {   // any of the texture's levels
+                        const air_resource& r = levels->resources[i];
+                        if (r.kind == AIR_RESOURCE_IMAGE && r.level_of_plus1 == levelOf && !image(r.index)) return false;
                     }
                 }
             }
@@ -366,6 +418,14 @@ struct Translation {
     uint32_t iboBase = 0;                       // (DSP-14) fragment stage's SSBO index offset in the shared 3D IBO table
     uint8_t uboMap[kMaxHwUbos] = {};            // (GPU-18) dense hw ST6_UBO slot -> Bindings::buffers index when uboMapped
     bool uboMapped = false;
+    uint8_t texMap[kMaxTextureSlots] = {};      // (GPU-43) texture slot -> Metal texture index when texMapped (kernel.hpp)
+    bool texMapped = false;
+    uint32_t textureSlot(uint32_t metal) const {   // where a Metal texture index is addressed; kMaxTextureSlots: nowhere
+        for (uint32_t i = 0; texMapped && i < kMaxTextureSlots; i++) {
+            if (texMap[i] == metal) return i;
+        }
+        return texMapped || metal >= kMaxTextureSlots ? kMaxTextureSlots : metal;
+    }
     Translation() = default;
     Translation(const Translation&) = delete;
     Translation& operator=(const Translation&) = delete;
@@ -816,6 +876,30 @@ FrontEndMemo* feMemoFind(uint64_t hash, size_t size, const FeConstKey& constants
     return nullptr;
 }
 
+// (GPU-44) the stageInputDescriptor among a pipeline's constants (hakios_metal.h: HAKIOS_METAL_STAGE_IN_*); false when there is none
+bool stageInOf(const FunctionConstants& supplied, air_stage_in* si) {
+    *si = air_stage_in{};
+    bool any = false;
+    for (const FunctionConstant& f : supplied) {
+        const uint32_t n = f.index & 0xffffu;
+        switch (f.index & 0xffff0000u) {
+        case HAKIOS_METAL_STAGE_IN_ATTRIBUTE:
+            if (si->num_attributes < 31) si->attributes[si->num_attributes++] = air_stage_in_attribute{n, unsigned(f.bits), unsigned(f.more[0]), unsigned(f.more[1])};
+            break;
+        case HAKIOS_METAL_STAGE_IN_LAYOUT:
+            if (si->num_layouts < 31) si->layouts[si->num_layouts++] = air_stage_in_layout{n, unsigned(f.bits), unsigned(f.more[0]), unsigned(f.more[1])};
+            break;
+        case HAKIOS_METAL_STAGE_IN_INDEX:
+            si->index_type = unsigned(f.bits);
+            si->index_buffer_index = unsigned(f.more[0]);
+            break;
+        default: continue;
+        }
+        any = true;
+    }
+    return any;
+}
+
 bool translate(const void* bitcode, size_t size, Translation& t, std::string* why, const FunctionConstants& supplied, const KnownBuffer* known = nullptr,
                bool memoWanted = false, FrontEndMemo** memoOut = nullptr) {
     t.mem = ralloc_context(nullptr);
@@ -834,6 +918,8 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
     options.constants = constants;
     options.num_constants = numConstants;
     options.keep_false_outputs = !fcOutputFoldOn();   // (redfin hm-int4) HM_FC_OUTPUT_FOLD=0
+    air_stage_in stageIn;
+    options.stage_in = stageInOf(supplied, &stageIn) ? &stageIn : nullptr;
     std::vector<air_stitch_function> linked;
     for (const LinkedFunction& l : tLinked)
         linked.push_back(air_stitch_function{l.name.c_str(), l.bitcode.data(), l.bitcode.size()});
@@ -2203,8 +2289,9 @@ bool fillKernel(Translation& t, const KernelHome& out, uint32_t highestSampler, 
         }
         // the shape the instructions address the index with, from the walk; a declared texture no instruction touches
         // keeps its zeros (kTexDimNone), which the dispatch then does not check a binding against
-        if ((kind == Resource::kTexture || kind == Resource::kImage) && r.index < kMaxTextureSlots) {
-            const KernelTexture& tx = k.textures[r.index];
+        const uint32_t slot = kind == Resource::kTexture || kind == Resource::kImage ? t.textureSlot(r.index) : kMaxTextureSlots;
+        if (slot < kMaxTextureSlots) {
+            const KernelTexture& tx = k.textures[slot];
             if ((kind == Resource::kTexture && tx.kind == kTexSampled) || (kind == Resource::kImage && tx.kind == kTexImage)) {
                 res.textureDim = tx.dim;
                 res.textureArray = tx.isArray;
@@ -2284,6 +2371,8 @@ bool fillKernel(Translation& t, const KernelHome& out, uint32_t highestSampler, 
     k.constantDataSize = v->constant_data_size;
     k.constantDataUbo = cs->consts_ubo.idx >= 0 ? uint32_t(cs->consts_ubo.idx) + 1 : 0;
     k.uboMapped = t.uboMapped ? 1 : 0;
+    k.texMapped = t.texMapped ? 1 : 0;
+    for (uint32_t i = 0; i < kMaxTextureSlots; i++) k.texMap[i] = t.texMapped ? t.texMap[i] : 0;
     k.hasBarrier = v->has_barrier ? 1 : 0;
     for (uint32_t i = 0; i < kMaxHwUbos; i++) k.uboMap[i] = t.uboMapped ? t.uboMap[i] : 0;
     // (GPU-18) If NIR emits untyped global pointer stores, conservatively mark all buffers writable.
@@ -2735,6 +2824,81 @@ bool lowerYcbcrTex(Translation& t, const YcbcrLowering& yc, std::string* why) {
     return true;
 }
 
+// (GPU-43) The texture indices past the descriptor table moved to slots the kernel leaves free (kernel.hpp: texMap). Runs
+// before walkTextures. A kernel with none, with more textures than slots, or with one chosen at run time is left as it is:
+// the walk then serves it or refuses it by name.
+void compactTextures(Translation& t) {
+    nir_shader* nir = t.nir;
+    uint64_t used[4] = {};   // by Metal index, 0 to 255
+    bool past = false, fixed = true;
+    auto each = [&](auto&& f) {
+        nir_foreach_function_impl(impl, nir) {
+            nir_builder b = nir_builder_create(impl);
+            nir_foreach_block(block, impl) {
+                nir_foreach_instr(instr, block) {
+                    if (instr->type == nir_instr_type_tex) {
+                        f(b, nir_instr_as_tex(instr), static_cast<nir_intrinsic_instr*>(nullptr));
+                    } else if (instr->type == nir_instr_type_intrinsic) {
+                        nir_intrinsic_instr* in = nir_instr_as_intrinsic(instr);
+                        switch (in->intrinsic) {
+                        case nir_intrinsic_image_load: case nir_intrinsic_image_store: case nir_intrinsic_image_size: case nir_intrinsic_image_levels:
+                        case nir_intrinsic_image_samples: case nir_intrinsic_image_atomic: case nir_intrinsic_image_atomic_swap:
+                            f(b, static_cast<nir_tex_instr*>(nullptr), in);
+                            break;
+                        default: break;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    each([&](nir_builder&, nir_tex_instr* tex, nir_intrinsic_instr* in) {
+        if (in != nullptr && !nir_src_is_const(in->src[0])) {
+            fixed = false;
+            return;
+        }
+        const uint32_t i = tex != nullptr ? tex->texture_index : uint32_t(nir_src_as_uint(in->src[0]));
+        if (i > 255) {
+            fixed = false;
+            return;
+        }
+        used[i / 64] |= 1ull << (i % 64);
+        past |= i >= kMaxTextureSlots;
+    });
+    if (!past || !fixed) return;
+    uint8_t slotOf[256] = {};
+    uint32_t free = 0;
+    memset(t.texMap, 0xff, sizeof(t.texMap));
+    for (uint32_t i = 0; i < 256; i++) {   // (ascending, so the indices under kMaxTextureSlots have taken their own slots)
+        if ((used[i / 64] >> (i % 64) & 1) == 0) continue;
+        uint32_t slot = i;
+        if (i >= kMaxTextureSlots) {
+            while (free < kMaxTextureSlots && t.texMap[free] != 0xff) free++;
+            if (free == kMaxTextureSlots) return;   // more textures than slots
+            slot = free;
+        }
+        t.texMap[slot] = uint8_t(i);
+        slotOf[i] = uint8_t(slot);
+    }
+    t.texMapped = true;
+    BITSET_ZERO(nir->info.textures_used);
+    BITSET_ZERO(nir->info.images_used);
+    nir->info.num_images = nir->info.num_textures = 0;
+    each([&](nir_builder& b, nir_tex_instr* tex, nir_intrinsic_instr* in) {
+        if (tex != nullptr) {
+            tex->texture_index = slotOf[tex->texture_index];
+            BITSET_SET(nir->info.textures_used, tex->texture_index);
+            nir->info.num_textures = MAX2(nir->info.num_textures, tex->texture_index + 1);
+            return;
+        }
+        const uint32_t slot = slotOf[nir_src_as_uint(in->src[0])];
+        b.cursor = nir_before_instr(&in->instr);
+        nir_src_rewrite(&in->src[0], nir_imm_intN_t(&b, slot, nir_src_bit_size(in->src[0])));
+        BITSET_SET(nir->info.images_used, slot);
+        nir->info.num_images = MAX2(nir->info.num_images, slot + 1);
+    });
+}
+
 // (redfin hm-int3) one compile of a kernel, no cache; the caller holds the compiler (compileAirFresh's CompileTurn)
 std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, bool nonUniform = false, const YcbcrLowering* ycbcr = nullptr) {
     if (theCompiler() == nullptr) {
@@ -2753,7 +2917,8 @@ std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size,
     // the textures, images and samplers as the instructions address them, before any lowering touches them
     auto out = std::make_unique<CompiledKernel>();
     uint32_t highestSampler = 0;
-    if (!walkTextures(t.nir, out->kernel, &highestSampler, why)) return nullptr;
+    compactTextures(t);
+    if (!walkTextures(t.nir, out->kernel, &highestSampler, why, &t.info)) return nullptr;
     if (!nullTextures(t, out->kernel, false, why)) return nullptr;
     if (!inlineSamplersOf(t, &out->inlineSamplers, why)) return nullptr;
     if (!compileVariant(t, PassOrder::kCompute, why, nonUniform)) return nullptr;
@@ -3992,6 +4157,17 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
         // and the point size after it, which turnip adds itself (tu6_emit_vpc, tu_pipeline.cc:944-947), not ir3_link_shaders
         if (V.pointSizeRegid != a6xx::kRegidNone) {
             ir3_link_add(&ml, VARYING_SLOT_PSIZ, uint8_t(V.pointSizeRegid), 0x1, uint8_t(ml.max_loc));
+        }
+        // the layer and the viewport index the VS writes and no fragment input took above (tu_pipeline.cc:925-936)
+        for (const auto& [slot, writes] : {std::pair<uint8_t, uint8_t>{VARYING_SLOT_LAYER, V.writesLayer}, {VARYING_SLOT_VIEWPORT, V.writesViewport}}) {
+            static_assert(VARYING_SLOT_LAYER == 22 && VARYING_SLOT_VIEWPORT == 23, "link.cpp's kVaryingSlotLayer and kVaryingSlotViewport");
+            bool linked = !writes;
+            for (uint32_t i = 0; i < ml.cnt; i++) linked |= ml.var[i].slot == slot;
+            for (uint32_t i = 0; !linked && i < V.numOutputs; i++) {
+                if (V.outputs[i].slot != slot) continue;
+                ir3_link_add(&ml, slot, V.outputs[i].regid, 0x1, uint8_t(ml.max_loc));
+                linked = true;
+            }
         }
         for (uint32_t half = 0; half < 2; half++) {   // and the clip distances (tu_pipeline.cc:953-962)
             static_assert(VARYING_SLOT_CLIP_DIST0 == 17 && VARYING_SLOT_CLIP_DIST1 == 18, "link.cpp's kVaryingSlotClipDist0");

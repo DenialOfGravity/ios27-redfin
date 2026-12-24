@@ -168,7 +168,7 @@ static uint64_t      sweet_surface_wired;       /* bytes of buffer surfaces */
 static struct {
 	volatile uint64_t purgeCalls, setVolatile, setNonVolatile, setEmpty;
 	volatile uint64_t purgedExplicit, purgedPressure, purgedBytes;
-	volatile uint64_t rebacked, rebackedBytes, gpuEvicted;
+	volatile uint64_t rebacked, rebackedBytes, gpuEvicted, gpuRemapped;
 	volatile uint64_t ownerCalls, ownerIdCalls, ownerMoves, ownerDisowns;
 	volatile uint64_t detachCalls, releaseCalls, detachRaceSkips;
 	volatile uint64_t eventsCreated, eventSignals, eventListeners, eventNotifies, eventWakes, eventWaits;
@@ -1778,7 +1778,9 @@ sweet_surface_set_purgeable(SweetSurface *s, uint32_t newState, uint32_t *oldSta
 				IOByteCount seg = 0;
 				curPa = s->memory->getPhysicalSegment(0, &seg, kIOMemoryMapperNone);
 			}
-			uint32_t ev = sweet_mtl_evict_surface(s->id, curPa);
+			static uint64_t evictions;      /* sweet_owner_lock */
+			s->evictToken = ++evictions;
+			uint32_t ev = sweet_mtl_evict_surface(s->id, curPa, s->evictToken);
 			if (ev > 0) {
 				__atomic_fetch_add(&sweet_surf_st.gpuEvicted, ev, __ATOMIC_RELAXED);
 			}
@@ -1849,6 +1851,7 @@ sweet_surface_set_purgeable(SweetSurface *s, uint32_t newState, uint32_t *oldSta
 				return kIOReturnNoMemory;
 			}
 			bzero(newMem->getBytesNoCopy(), s->allocSize);
+			(void)newMem->performOperation(kIOMemoryIncoherentIOFlush, 0, s->allocSize);
 			IOByteCount seg = 0;
 			uint64_t newPa = newMem->getPhysicalSegment(0, &seg, kIOMemoryMapperNone);
 
@@ -1885,6 +1888,7 @@ sweet_surface_set_purgeable(SweetSurface *s, uint32_t newState, uint32_t *oldSta
 				}
 				IOLockUnlock(sweet_clients_lock);
 			}
+			__atomic_fetch_add(&sweet_surf_st.gpuRemapped, sweet_mtl_reback_surface(s->id, newMem, newPa, s->evictToken), __ATOMIC_RELAXED);
 			__atomic_fetch_add(&sweet_surf_st.rebacked, 1, __ATOMIC_RELAXED);
 			__atomic_fetch_add(&sweet_surf_st.rebackedBytes, s->allocSize, __ATOMIC_RELAXED);
 		}
@@ -1974,7 +1978,7 @@ sweet_surf_stats(char *buf, size_t len)
 	int n = snprintf(buf, len,
 	    "surfaces=%u wired_kb=%llu volatile=%u(%lluKB) empty=%u owned=%u | "
 	    "purge_calls=%llu set_nv=%llu set_vol=%llu set_emp=%llu purged_pressure=%llu purged_explicit=%llu "
-	    "purged_kb=%llu rebacked=%llu(%lluKB) gpu_evicted=%llu | "
+	    "purged_kb=%llu rebacked=%llu(%lluKB) gpu_evicted=%llu gpu_remapped=%llu | "
 	    "owner_calls=%llu owner_id_calls=%llu moves=%llu disowns=%llu | "
 	    "detach=%llu release=%llu race_skips=%llu | "
 	    "events=%llu signals=%llu listeners=%llu notifies=%llu wakes=%llu waits=%llu | pools=%llu ops=%llu",
@@ -1990,6 +1994,7 @@ sweet_surf_stats(char *buf, size_t len)
 	    (unsigned long long)sweet_surf_st.rebacked,
 	    (unsigned long long)(sweet_surf_st.rebackedBytes >> 10),
 	    (unsigned long long)sweet_surf_st.gpuEvicted,
+	    (unsigned long long)sweet_surf_st.gpuRemapped,
 	    (unsigned long long)sweet_surf_st.ownerCalls,
 	    (unsigned long long)sweet_surf_st.ownerIdCalls,
 	    (unsigned long long)sweet_surf_st.ownerMoves,
@@ -4387,9 +4392,20 @@ IOSurfaceRootUserClient::trapTransactions(void *id, void *, void *, void *, void
 }
 
 __attribute__((weak)) uint32_t
-sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa)
+sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa, uint64_t token)
 {
 	(void)surf_id;
+	(void)surf_pa;
+	(void)token;
+	return 0;
+}
+
+__attribute__((weak)) uint32_t
+sweet_mtl_reback_surface(uint32_t surf_id, IOMemoryDescriptor *mem, uint64_t surf_pa, uint64_t token)
+{
+	(void)token;
+	(void)surf_id;
+	(void)mem;
 	(void)surf_pa;
 	return 0;
 }

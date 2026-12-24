@@ -748,6 +748,23 @@ hm_clamped_sampler(id sampler, float lodMinClamp, float lodMaxClamp)
  * length ends, a layout the front end does not make, so a real length there fails the encoder's dispatches rather than
  * have the kernel read memory nobody gave it. (The compositor sends this for its display-dimming kernel.)
  */
+/* (GPU-44) the region of the grid a kernel's [[stage_in]] is read for: the kernel fetches by its thread's position (air_to_nir.c), so
+ * a region from 0, which covers the grid that is dispatched, is what happens anyway */
+- (void)setStageInRegion:(MTLRegion)region
+{
+	if (region.origin.x != 0 || region.origin.y != 0 || region.origin.z != 0) {
+		HM_ONCE("a stage-in region at (%lu, %lu, %lu): the attributes are read from the grid's own start\n", (unsigned long)region.origin.x,
+			(unsigned long)region.origin.y, (unsigned long)region.origin.z);
+	}
+}
+
+- (void)setStageInRegionWithIndirectBuffer:(id<MTLBuffer>)buffer indirectBufferOffset:(NSUInteger)offset
+{
+	(void)buffer;
+	(void)offset;
+	HM_ONCE("a stage-in region out of a buffer: the attributes are read for the grid that is dispatched\n");
+}
+
 - (void)setThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
@@ -1039,9 +1056,9 @@ hm_resolve_slice(MTLRenderPassAttachmentDescriptor *a)
 	return (unsigned)([[a resolveTexture] textureType] == MTLTextureType3D ? [a resolveDepthPlane] : [a resolveSlice]);
 }
 
-/* whether a depth attachment has samples of its own and a texture of this device to resolve them into */
+/* whether a depth or stencil attachment has samples of its own and a texture of this device to resolve them into */
 static BOOL
-hm_depth_resolves(MTLRenderPassDepthAttachmentDescriptor *a)
+hm_depth_resolves(MTLRenderPassAttachmentDescriptor *a)
 {
 	id from = [a texture], to = [a resolveTexture];
 
@@ -1057,6 +1074,16 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 
 	if (hakios_metal_cb_blit_slice(cb, [from hakiosTexture], 0, 0, 0, 0, w, h, [to hakiosTexture], level, slice, 0, 0, w, h, 0) != 0) {
 		hm_print("refused: the resolve of %s attachment %u: %s\n", what, index, hakios_metal_error());
+		hakios_metal_cb_refuse(cb, hakios_metal_error());
+	}
+}
+
+/* (GPU-44) the stencil's, sample 0: Metal's default stencil resolve filter, and the depth resolve's sample as well */
+static void
+hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to)
+{
+	if (hakios_metal_cb_resolve_stencil(cb, [from hakiosTexture], [to hakiosTexture]) != 0) {
+		hm_print("refused: the resolve of the stencil attachment: %s\n", hakios_metal_error());
 		hakios_metal_cb_refuse(cb, hakios_metal_error());
 	}
 }
@@ -1091,6 +1118,15 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 			HM_ONCE("depth resolve filter %lu (min or max): sample 0 is what is resolved\n", (unsigned long)[da depthResolveFilter]);
 		}
 	}
+	MTLRenderPassStencilAttachmentDescriptor *sa = [descriptor stencilAttachment];
+
+	if (hm_depth_resolves(sa)) {
+		const MTLStoreAction a = [sa storeAction];
+
+		_stencilResolveFrom = [(HakiosMetalTexture *)[sa texture] retain];
+		_stencilResolveTo = [(HakiosMetalTexture *)[sa resolveTexture] retain];
+		_stencilResolving = a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown;
+	}
 }
 
 - (void)dealloc
@@ -1101,6 +1137,8 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 	}
 	[_depthResolveFrom release];
 	[_depthResolveTo release];
+	[_stencilResolveFrom release];
+	[_stencilResolveTo release];
 	[_colorTexture release];
 	[_pipeline release];
 	for (unsigned i = 0; i < HM_MAX_BUFFERS; i++) {
@@ -1167,6 +1205,7 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 	_viewport.znear = viewport.znear;
 	_viewport.zfar = viewport.zfar;
 	_hasViewport = YES;
+	_viewportCount = 0;
 	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
 		uint32_t a[6] = {(uint32_t)(int32_t)viewport.originX, (uint32_t)(int32_t)viewport.originY,
 				 (uint32_t)(int32_t)viewport.width, (uint32_t)(int32_t)viewport.height,
@@ -1178,13 +1217,18 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 - (void)setViewports:(const MTLViewport *)viewports count:(NSUInteger)count
 {
 	HMT(HMT_STATE, _commandBuffer);   /* (redfin hm-trace) */
-	if (count != 1 || viewports == NULL) {
-		hm_print("refused: %lu viewports; one viewport is served (no viewport arrays, no layer/viewport index output); the next draw is failed\n",
-			 (unsigned long)count);
-		snprintf(_refused, sizeof(_refused), "%lu viewports were set; one is served", (unsigned long)count);
+	if (count == 0 || count > 16 || viewports == NULL) {
+		hm_print("refused: %lu viewports; 1 to 16 are served; the next draw is failed\n", (unsigned long)count);
+		snprintf(_refused, sizeof(_refused), "%lu viewports were set; 1 to 16 are served", (unsigned long)count);
 		return;
 	}
 	[self setViewport:viewports[0]];
+	if (count == 1) return;
+	for (NSUInteger i = 0; i < count; i++) {
+		_viewports[i] = (struct hakios_metal_viewport){ viewports[i].originX, viewports[i].originY, viewports[i].width, viewports[i].height,
+								viewports[i].znear, viewports[i].zfar };
+	}
+	_viewportCount = (unsigned)count;
 }
 
 - (void)setScissorRect:(MTLScissorRect)rect
@@ -1195,6 +1239,7 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 	_scissor.width = (unsigned)rect.width;
 	_scissor.height = (unsigned)rect.height;
 	_hasScissor = YES;
+	_scissorCount = 0;
 	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
 		uint32_t a[6] = {(uint32_t)rect.x, (uint32_t)rect.y, (uint32_t)rect.width, (uint32_t)rect.height, 0, 0};
 		hakios_metal_framecap_cb_event([self hakiosCb], 23, 0, 0, 0, 0, a, NULL, NULL, NULL, 0);
@@ -1204,12 +1249,17 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 - (void)setScissorRects:(const MTLScissorRect *)rects count:(NSUInteger)count
 {
 	HMT(HMT_STATE, _commandBuffer);   /* (redfin hm-trace) */
-	if (count != 1 || rects == NULL) {
-		hm_print("refused: %lu scissor rectangles; one is served; the next draw is failed\n", (unsigned long)count);
-		snprintf(_refused, sizeof(_refused), "%lu scissor rectangles were set; one is served", (unsigned long)count);
+	if (count == 0 || count > 16 || rects == NULL) {
+		hm_print("refused: %lu scissor rectangles; 1 to 16 are served; the next draw is failed\n", (unsigned long)count);
+		snprintf(_refused, sizeof(_refused), "%lu scissor rectangles were set; 1 to 16 are served", (unsigned long)count);
 		return;
 	}
 	[self setScissorRect:rects[0]];
+	if (count == 1) return;
+	for (NSUInteger i = 0; i < count; i++) {
+		_scissors[i] = (struct hakios_metal_scissor){ (unsigned)rects[i].x, (unsigned)rects[i].y, (unsigned)rects[i].width, (unsigned)rects[i].height };
+	}
+	_scissorCount = (unsigned)count;
 }
 
 /* --- the buffer tables, one per stage, stored by index as the compute encoder stores its own --- */
@@ -1696,7 +1746,10 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 		HM_ONCE("a stencil store action (%lu) was set on a pass with no stencil attachment; nothing to store\n", (unsigned long)action);
 		return;
 	}
-	_pass.stencil_store_action = action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
+	const BOOL resolves = action == MTLStoreActionMultisampleResolve || action == MTLStoreActionStoreAndMultisampleResolve;
+
+	_stencilResolving = resolves && _stencilResolveTo != nil;
+	_pass.stencil_store_action = resolves || action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
 }
 
 - (void)setColorStoreActionOptions:(MTLStoreActionOptions)options atIndex:(NSUInteger)index
@@ -2051,6 +2104,10 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 		}
 		hakios_metal_cb_set_indirect(cb, [(HakiosMetalBuffer *)indirectArgs hakiosBuffer], (uint64_t)indirectOffset);
 	}
+	if (__builtin_expect(_viewportCount > 1, 0)) {   /* (GPU-44) for a vertex function that names one of them */
+		hakios_metal_cb_set_viewports(cb, _viewports, _viewportCount, _scissorCount > 1 ? _scissors : _hasScissor ? &_scissor : NULL,
+					      _scissorCount > 1 ? _scissorCount : _hasScissor ? 1 : 0);
+	}
 	const double coreBegan = hm_fps_on() ? hm_now() : 0;
 	if (indexBuffer != nil) {
 		drawn = hakios_metal_cb_draw_indexed(cb, program, &_pass, _hasViewport ? &_viewport : NULL, _hasScissor ? &_scissor : NULL,
@@ -2325,6 +2382,10 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 	    (hakios_metal_cb_pending([self hakiosCb]) > 0 || hakios_metal_cb_error([self hakiosCb])[0] == '\0')) {
 		hm_resolve([self hakiosCb], _depthResolveFrom, _depthResolveTo, _depthResolveLevel, _depthResolveSlice, "depth", 0);
 	}
+	if (_stencilResolving && _stencilResolveTo != nil &&
+	    (hakios_metal_cb_pending([self hakiosCb]) > 0 || hakios_metal_cb_error([self hakiosCb])[0] == '\0')) {
+		hm_resolve_stencil([self hakiosCb], _stencilResolveFrom, _stencilResolveTo);
+	}
 	/* the bindings were handed to hakios-metal at each draw, which holds them until the GPU is done */
 	[_scratch release];
 	_scratch = nil;
@@ -2454,6 +2515,13 @@ HM_REFUSES_OUT_LOUD
 		    (a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
 			hm_resolve(cb, (HakiosMetalTexture *)[da texture], (HakiosMetalTexture *)[da resolveTexture], (unsigned)[da resolveLevel],
 				   hm_resolve_slice(da), "depth", 0);
+		}
+		MTLRenderPassStencilAttachmentDescriptor *sa = [_descriptor stencilAttachment];
+		const MTLStoreAction s = [sa storeAction];
+
+		if (hm_depth_resolves(sa) && hakios_metal_cb_error(cb)[0] == '\0' &&
+		    (s == MTLStoreActionMultisampleResolve || s == MTLStoreActionStoreAndMultisampleResolve || s == MTLStoreActionUnknown)) {
+			hm_resolve_stencil(cb, (HakiosMetalTexture *)[sa texture], (HakiosMetalTexture *)[sa resolveTexture]);
 		}
 	}
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */

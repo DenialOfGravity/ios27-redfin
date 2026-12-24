@@ -85,7 +85,12 @@ struct KernelTexture {
     uint8_t fbTarget;  // a slot a framebuffer fetch reads ([[color(n)]] as an argument): n + 1, and the draw binds colour
                        // attachment n there at the level it draws; 0 for any other slot (compiler.cpp: lowerFbRead)
     uint8_t lutBuffer = 0; // (DSP-14) read-only 131072-byte 16-bit LUT [[buffer(n)]] lowered to 256x256 R16Uint TP texture: n + 1
+    // (GPU-43) an image slot that is a mip level of another texture, for a kernel that picks the level at run time
+    // (nir_air.h, level_of_plus1): the texture's index + 1, and the level (kLevelHole: the slot past the last)
+    uint8_t levelOf = 0;
+    uint8_t level = 0;
 };
+constexpr uint8_t kLevelHole = 0xff;
 
 struct Kernel {
     // The shader binary: instructions, their padding to instrlen, and the NIR
@@ -177,6 +182,11 @@ struct Kernel {
     uint8_t uboMapped = 0;
     uint8_t hasBarrier = 0;              // (GPU-03) 1 when the compiled variant executes a workgroup barrier (v->has_barrier)
     uint64_t bufferWriteMask = ~0ull;   // bit i: buffer slot i may be written by this kernel/stage
+    // (GPU-43) A compute kernel naming Metal texture indices at or past kMaxTextureSlots (MPSCNNMath_Arithmetic: 20) has
+    // those moved to slots it leaves free; textures[], numTextureSlots and the instructions then speak of slots, and
+    // slot i holds the caller's texture texMap[i]. texMapped == 0: a slot is the Metal index, as in every other kernel.
+    uint8_t texMap[kMaxTextureSlots] = {};
+    uint8_t texMapped = 0;
 };
 
 } // namespace hakios::metal

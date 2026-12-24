@@ -124,6 +124,7 @@ struct air_sampler_state {
  * air_resource.null_texture), and inventing one that nothing can bind would be
  * worse than refusing to.
  */
+#define AIR_LEVEL_SLOTS_END 16   /* an image's level slots (level_of_plus1) lie below it: HakiosMetal's kMaxTextureSlots */
 #define AIR_MAX_TEXTURES 32   /* a kernel's (arcturus-engine kMaxTextureSlots); a draw stage's are 16, refused there */
 
 struct air_resource {

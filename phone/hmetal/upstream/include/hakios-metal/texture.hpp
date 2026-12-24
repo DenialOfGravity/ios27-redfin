@@ -119,6 +119,7 @@ enum class PixelFormat : uint32_t {
     kRGBA32Float = 125,
     kDepth16Unorm = 250,   // (redfin hm-int4) a depth attachment as Depth32Float is, 2 bytes a pixel: Z16 (DEPTH6_16, FMT6_16_UNORM)
     kDepth32Float = 252,   // a depth attachment only: tiled (TILE6_3), since the hardware has no linear depth buffer
+    kStencil8 = 253,       // (GPU-44) a stencil attachment of its own: the S8 plane as a texture (FMT6_8_UINT, TILE6_3)
     kDepth32FloatStencil8 = 260,
     kX32Stencil8 = 261,    // a view of a Depth32Float_Stencil8 texture's S8 plane, sampled as a uint: Texture::view alone   // the same depth plane and a separate S8 plane after it (turnip's D32_SFLOAT_S8_UINT)
     // Metal's private 500, the format CoreAnimation asks for over a '420f' or '420v' IOSurface (a decoded photo): both
@@ -354,6 +355,9 @@ public:
     uint64_t levelAddress(uint32_t l) const { return gpuAddress() + level(l).offset; }
     // a depth format's planes: the depth plane's bytes (its layer), and for Depth32Float_Stencil8 the S8 plane after it,
     // TILE6_3 as the depth one: fdl6_tile_alignment for cpp 1 (pitch to 128 bytes, rows to 32), 4096-aligned
+    // (GPU-44) A multisample one: both planes at cpp = its bytes a sample times the samples (fdl6_layout). hasStencil: an S8
+    // plane is there, beside a depth one or as a Stencil8 texture, whose only plane it is (stencilOffset 0)
+    bool hasStencil() const { return info_->stencil || desc_.format == PixelFormat::kStencil8; }
     uint64_t depthPlaneBytes() const;
     uint64_t depthLevelBytes(uint32_t l) const;   // (GPU-44) level L's own tiled layout, 0 for a colour format
     uint64_t stencilOffset() const;
@@ -419,6 +423,8 @@ public:
     // DEPTH 1, ARRAY_PITCH the layer's bytes, the format's swap and swizzle (fd6_view.c:232-250)
     // (with mip levels: all of them, MIPLVLS levels - 1 and the layer the whole of them, fd6_view.c:232-250)
     a6xx::TexConst sampledDescriptor() const;
+    // (GPU-43) what a stib writes mip level LEVEL of a 2D texture through: that level as a 2D image of its own
+    a6xx::TexConst storageDescriptor(uint32_t level) const;
     // ...of mip level L alone: what a framebuffer fetch reads of an attachment drawn at that level
     a6xx::TexConst levelDescriptor(uint32_t level) const;
     // (redfin hmv3) a UBWC texture's fields into D (TILE6_3, WZYX, TILE_ALL, FLAG and the flag buffer): sampledDescriptor's and levelDescriptor's

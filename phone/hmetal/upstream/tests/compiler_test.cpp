@@ -2081,6 +2081,14 @@ TEST(gpu19_compute_stagein_cleanly_refused) {
     auto k = compileAir(bc.data(), bc.size(), &why, {});
     CHECK(k == nullptr);
     CHECK(why.find("stage_in") != std::string::npos);
+    // (GPU-44) with the pipeline's stageInputDescriptor it compiles: every attribute a float4 out of buffer 3, 16 bytes apart
+    FunctionConstants si;
+    for (uint32_t a = 0; a < 8; a++) si.push_back(FunctionConstant{HAKIOS_METAL_STAGE_IN_ATTRIBUTE + a, 31, {a * 16, 3, 0}});
+    si.push_back(FunctionConstant{HAKIOS_METAL_STAGE_IN_LAYOUT + 3, 128, {5, 1, 0}});
+    k = compileAir(bc.data(), bc.size(), &why, si);
+    CHECK(k != nullptr);
+    if (k == nullptr) std::printf("       %s\n", why.c_str());
+    else CHECK(std::any_of(k->resources.begin(), k->resources.end(), [](const Resource& r) { return r.kind == Resource::kDeviceBuffer && r.index == 3; }));
 }
 
 TEST(gpu19_vec9_const_cleanly_refused) {

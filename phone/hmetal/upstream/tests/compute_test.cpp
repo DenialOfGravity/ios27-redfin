@@ -1116,6 +1116,38 @@ TEST(a_dispatch_of_tex_copy_loads_the_texture_table_with_a_zero_slot_0_and_one_z
     CHECK_EQ(s.lastDispatch.iboTable, s.lastDispatch.texConstTable - compute::kTableTexConstAt);
 }
 
+TEST(a_kernel_with_a_texture_slot_map_takes_its_texture_from_the_metal_index_the_map_names) {
+    // (GPU-43) in at [[texture(20)]], past the table's 16: the compiler moved it to slot 1 (Kernel::texMap)
+    Rig r;
+    auto in = texture(r, PixelFormat::kR32Uint, 64, 32, kTextureUsageRead);
+    auto decoy = texture(r, PixelFormat::kR32Uint, 64, 32, kTextureUsageRead);
+    auto out = texture(r, PixelFormat::kR32Uint, 64, 32, kTextureUsageWrite);
+    Kernel k = texCopyLike();
+    memset(k.texMap, 0xff, sizeof(k.texMap));
+    k.texMap[0] = 0;
+    k.texMap[1] = 20;
+    k.texMapped = 1;
+    std::vector<const Texture*> bound(21, nullptr);
+    bound[0] = out.get();
+    bound[1] = decoy.get();
+    bound[20] = in.get();
+    std::string why;
+    auto queue = CommandQueue::make(*r.gpu, &why);
+    CHECK(queue != nullptr);
+    auto cb = queue->commandBuffer();
+    const uint32_t groups[3] = {4, 4, 1}, local[3] = {8, 8, 1};
+    CHECK(cb->dispatch(k, groups, local, bind({}, bound), nullptr, {}));
+    if (!cb->error().empty()) std::printf("       %s\n", cb->error().c_str());
+    cb->commit();
+    cb->waitUntilCompleted();
+    const FakeGpu::Stats s = r.fake->stats();
+    CHECK_EQ(s.lastDispatch.tex.size(), size_t(2));
+    if (s.lastDispatch.tex.size() == 2) checkIs2d(s.lastDispatch.tex[1], *in, true);
+    if (!s.lastDispatch.ibo.empty()) checkIs2d(s.lastDispatch.ibo[0], *out, false);
+    bound[20] = nullptr;   // the decoy at 1 is no stand-in for it
+    CHECK(!queue->commandBuffer()->dispatch(k, groups, local, bind({}, bound), nullptr, {}));
+}
+
 TEST(a_dispatch_of_tex_sample_gid_loads_the_sampler_it_was_given) {
     // texture 0 sampled with sampler 0, out at [[buffer(0)]] (IBO 0 a buffer descriptor); the sampler's four words land
     // at TEX_SAMP slot 0 as makeSampler made them
