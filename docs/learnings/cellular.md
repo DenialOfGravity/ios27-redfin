@@ -98,3 +98,7 @@ Evidence: r27-tel06-1 (3A17F96E): klog mbn reads, pdcread before/after and after
 ### L24 · 2026-12-25 00:51 · TEL-06/claude · r27-tel06-1 (3A17F96E) · observed
 IMSA (0x21) and IMSS (0x12) on the Pixel 5 modem refuse every query with error 0x46 until the client binds to a SIM: IMSA 0x33 with TLV 0x10, IMSS 0x98 with TLV 0x01 (u32 0 = first SIM). Then IMSA 0x20 TLV 0x12 is the registration (0 not registered, 1 registering, 2 registered, 3 limited) and IMSS 0x90 which services are switched on (0x11 voice, 0x15 Wi-Fi calling, 0x19 registration, 0x1b SMS). Switched on does not mean registered.
 Evidence: phone/tools/pdcread.c -r on r27-tel06-1; message layouts from libqmi and the Pixel's libqmiservices.so
+
+### L25 · 2026-12-25 00:51 · TEL-06/claude · r27-tel06-1 (3A17F96E) · inferred
+The Pixel 5 modem's own IMS contains a client for QMI service 0x302 (IMS DCM, the IMS data connection manager), which on Android the phone side serves from imsdatadaemon (PDP activate/deactivate, get IP address, link address; 17 messages, 7 indications). Our kernel announces only 0x40, 0x1000, 0xe and 0xf to the modem. So the modem's IMS may stay unregistered with error 0 because nobody answers its request for the ims connection; it may also apply only in hybrid mode (/nv/item_files/ims/ims_hybrid_enable, set to 1 by the Pixel's mcfg_hw files).
+Evidence: modem firmware strings ims_qmi_dcm_client.c, qpDcm.c; service object 0x302 in vendor imsdatadaemon at 0x28ab8; kern.sweet_bb_state on r27-tel06-1
