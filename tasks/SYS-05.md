@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | paused |
 | Owner | SYS-05/claude |
 | Branch | `task/SYS-05` (worktree `~/wt27/SYS-05`) |
 | Priority | tier 3 of 4 |
@@ -67,3 +67,4 @@ Cross-check our `sweet_fpc` / `sweet_fpcd` / `sweet_qsee` / `sweet_passcode` imp
 - 2026-12-23 23:47 SYS-05/claude [r27-next-4 (125081D5)]: human-verified on r27-next-4: owner set a new passcode and says 'pin code is correct now' (number pad). Owner then turned the passcode off and freed the phone for tests. Next: Wi-Fi sleep filter A/B, icon strips
 - 2026-12-24 00:47 SYS-05/claude [r27-next-4 (125081D5)]: icon damage root-caused and fixed in the Metal driver (2 bugs: dirty depth flushed over a later Clear; a memoryless Clear done in memory not loaded into tiles). d9c9307 installed, host tests 478/18/232 pass incl. 2 new ones that fail without the fix. verified (userland): icostress 252 pictures in 3 modes, none over 12 px off; home screen shot after backboardd restart: Clock, Safari, Maps, widgets clean; the Music dock icon is an old cached picture (cache clear needs the owner). Read hmetal learnings L60. next: Wi-Fi filter A/B
 - 2026-12-24 01:07 SYS-05/claude [r27-next-4 (125081D5)]: Clock dial: verified (userland) clean in 10/10 UI restarts; the striped one came from an iconservicesagent still running the driver from before the fix (earlier 'clean' claim at 00:47 was premature). Exit-time crash in the driver's compile memo found and fixed (4/60 -> 0/120), HakiosMetal 5a3e8a0 installed. Photos and Music still show damaged pictures cached by the old driver; the same icons draw clean now. Next: owner's OK to clear the icon cache once more
+- 2026-12-24 01:13 SYS-05/claude [r27-next-4 (125081D5)]: merged: task/SYS-05 (5a3e8a0, merge 17c4f26); kernel = r27-next-4 as running, HakiosMetal 5a3e8a0 as installed. Icon cache cleared with the owner's OK, all home screen icons redrawn clean: verified (userland). Open: Touch ID opening from the passcode page and Rest Finger to Open need the owner's finger; icon service memory (15 MB limit), Espresso textures, slow widgets
