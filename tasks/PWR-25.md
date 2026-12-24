@@ -40,7 +40,9 @@ Maximum Capacity from a real measurement of this cell; no claim that it is a gen
    learned (4148 mAh; the stock R3 profiles say 4169..4197, so it is not a default).
 3. No WeightedRa: we have no value in Apple's unit, so powerd rates the pack "unknown" (service state 5) and Settings
    says it cannot determine the battery's health. That is true, and stays.
-4. PerfPowerServices + powerlogHelperd back in the launchd plist (owner approved 2026-12-24).
+4. PerfPowerServices + powerlogHelperd: tried in the launchd plist 2026-12-24 and taken out again. It asks CommCenter for a
+   modem trace property that our baseband never answers; CommCenter then hangs, and with it Settings > Touch ID &
+   Passcode. Needs that request answered (or refused) from the kernel side first; until then the drop list stays.
 
 ## Done when
 
