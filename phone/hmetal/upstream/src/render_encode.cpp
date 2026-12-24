@@ -3323,6 +3323,14 @@ bool gmemMsaaOn() {
     return on;
 }
 
+uint32_t gmemMesh() {
+    static const uint32_t n = [] {
+        const char* e = getenv("HM_GMEM_MESH");
+        return e == nullptr || e[0] == 0 ? 8192u : uint32_t(strtoul(e, nullptr, 0));
+    }();
+    return n;
+}
+
 static a3xx_msaa_samples msaaOf(uint32_t samples) { return samples == 4 ? MSAA_FOUR : samples == 2 ? MSAA_TWO : MSAA_ONE; }
 
 bool tileResolves(const Texture& from, const TileResolve& r, uint32_t w, uint32_t h) {

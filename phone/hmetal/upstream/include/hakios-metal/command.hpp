@@ -345,7 +345,7 @@ public:
     // what each costs, beside what it was (a draw pass with its target's size and its draws, a copy, a clear, a
     // dispatch). Read once the buffer has completed. metal_fps names a frame's slowest passes with it.
     enum PassKind : uint32_t { kPassDraw = 0, kPassCopy = 1, kPassClear = 2, kPassDispatch = 3 };
-    struct PassTime { PassKind kind; uint32_t width, height, draws; double us; uint32_t tiles = 0; uint64_t tuneKey = 0; uint8_t attached = 0, touched = 0; std::string sysmemWhy;
+    struct PassTime { PassKind kind; uint32_t width, height, draws; double us; uint32_t tiles = 0; uint64_t tuneKey = 0; bool rest = false; uint8_t attached = 0, touched = 0; std::string sysmemWhy;
                       // (redfin hmv2, HM_PROF) colour attachment 0's MTLPixelFormat and layout (0 linear, 1 UBWC), and the
                       // bytes the pass's colour attachments had cleared (the sysmem fill, or a GMEM clear's tiles), loaded
                       // into GMEM and stored back from it (a sysmem pass loads and stores nothing: it draws into memory)
@@ -353,6 +353,7 @@ public:
                       // (redfin hmv3, HM_PROF) colour attachment 0's MTLLoadAction and MTLStoreAction as the pass asked them
                       // (0xff: no colour attachment)
                       uint8_t loadAction = 0xff, storeAction = 0xff; };   // ATTACHED / TOUCHED: the colour attachments set, and those its draws wrote or read (a GMEM pass's)   // tiles 0: in sysmem; tuneKey: CommandQueue::preferGmem's
+    // REST: (GPU-46) the part in memory of the tiled pass before it (HM_GMEM_MESH), timed as one with it for preferGmem
     static constexpr uint32_t kMaxProfiled = 64;
     void setProfile(bool on) { profile_ = on; }
     // ...and each draw of a sysmem pass on its own, the first kMaxProfiledDraws: a wait for idle before it and after it,

@@ -27,6 +27,10 @@ static NSString *const kSource = @""
 "struct U { float4 rect; float4 color; float z; };\n"
 "vertex V vquad(uint i [[vertex_id]], constant U &u [[buffer(0)]]) {\n"
 "  float2 k = float2(i & 1, (i >> 1) & 1); V o; o.p = float4(mix(u.rect.xy, u.rect.zw, k), u.z, 1); o.c = u.color; return o; }\n"
+/* cell N of 82 x 82 over the rect's corner and size, two triangles, a little relief in its colour */
+"vertex V vmesh(uint i [[vertex_id]], constant U &u [[buffer(0)]]) {\n"
+"  const uint k[6] = { 0, 1, 2, 2, 1, 3 }; uint c = i / 6, v = k[i % 6]; float2 g = float2(c % 82 + (v & 1), c / 82 + (v >> 1)) / 82; V o;\n"
+"  float h = sin(g.x * 20) * cos(g.y * 20); o.p = float4(u.rect.xy + g * u.rect.zw, u.z + h * 0.01, 1); o.c = float4(u.color.rgb + h * 0.1, 1); return o; }\n"
 "struct VL { float4 p [[position]]; float4 c; uint layer [[render_target_array_index]]; };\n"
 /* instance N into layer N, or (vport) through viewport N; its red is (N + 1) / 8 */
 "vertex VL vlayer(uint i [[vertex_id]], uint n [[instance_id]], constant U &u [[buffer(0)]]) {\n"
@@ -363,6 +367,64 @@ static void t_mscost(void)
 		if (n >= 30) best = MIN(best, t), sum += t;
 	}
 	result("ms-cost", !err, @"%.2f ms GPU a frame at best, %.2f on average (30 frames), %@", best, sum / 30, err);
+}
+
+/* (GPU-46) a map's screen: one sample with depth and stencil, 8 full fills and N small shapes of their own constants, two
+   pipelines in turn: what N adds in tiles is their state replayed a tile. The picture's hash is the same however it is drawn */
+static void t_drawcost(void)
+{
+	const unsigned w = 1125, h = 2436, counts[] = { 0, 100, 400, 800, 800 };
+	id<MTLTexture> t = sized(MTLPixelFormatBGRA8Unorm, w, h, 1, NO), z = sized(MTLPixelFormatDepth32Float_Stencil8, w, h, 1, YES);
+	void (^with)(MTLRenderPipelineDescriptor *) = ^(MTLRenderPipelineDescriptor *d) {
+		d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+		d.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+	};
+	id<MTLRenderPipelineState> p = pipeline(@"vquad", @"flat", MTLPixelFormatDepth32Float_Stencil8, with);
+	id<MTLRenderPipelineState> q = pipeline(@"vquad", @"flat", MTLPixelFormatDepth32Float_Stencil8, ^(MTLRenderPipelineDescriptor *d) {
+		with(d);
+		d.colorAttachments[0].blendingEnabled = YES;
+		d.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+		d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+	});
+	id<MTLRenderPipelineState> mesh = pipeline(@"vmesh", @"flat", MTLPixelFormatDepth32Float_Stencil8, with);
+	for (unsigned c = 0; c < 5; c++) {
+		double best = 1e9, sum = 0;
+		NSString *err = nil;
+		for (unsigned n = 0; n < 40 && err == nil; n++) {
+			id<MTLCommandBuffer> cb = [queue commandBuffer];
+			MTLRenderPassDescriptor *d = pass(t, z);
+			d.stencilAttachment.texture = z;
+			d.depthAttachment.storeAction = d.stencilAttachment.storeAction = MTLStoreActionDontCare;
+			id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
+			[e setDepthStencilState:depthState(MTLCompareFunctionAlways, YES)];
+			for (unsigned i = 0; i < 8; i++) draw(e, p, (struct U){ { -1, -1, 1, 1 }, { i / 8.0f, 0.5f, 1 - i / 8.0f, 1 }, 0.5f, { 0 } });
+			[e setDepthStencilState:depthState(MTLCompareFunctionLess, YES)];
+			for (unsigned i = 0; i < counts[c]; i++) {
+				const uint32_t r = (i + 1) * 2654435761u;
+				const float x = (r >> 20) / 2048.0f - 1, y = ((r >> 8) & 0xfff) / 2048.0f - 1;
+				draw(e, (i / 8) & 1 ? q : p, (struct U){ { x, y, x + 0.12f, y + 0.05f }, { (r & 255) / 255.0f, (i & 63) / 63.0f, 0.3f, 0.6f }, 0.4f - (i & 255) / 1024.0f, { 0 } });
+			}
+			/* the last case: 14 meshes of 40000 vertices, as Maps' ground, and a few shapes over them */
+			for (unsigned i = 0; c == 4 && i < 14; i++) {
+				struct U u = { { (i % 4) * 0.5f - 1, (i / 4) * 0.5f - 1, 0.5f, 0.5f }, { 0.2f, i / 14.0f, 0.4f, 0.5f }, 0.1f, { 0 } };
+				[e setRenderPipelineState:mesh];
+				[e setVertexBytes:&u length:sizeof u atIndex:0];
+				[e setFragmentBytes:&u length:sizeof u atIndex:0];
+				[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:40344];   /* 82 x 82 cells */
+			}
+			for (unsigned i = 0; c == 4 && i < 10; i++) draw(e, q, (struct U){ { i / 5.0f - 1, -0.5f, i / 5.0f - 0.9f, 0.5f }, { 1, 1, i / 10.0f, 0.5f }, 0.05f, { 0 } });
+			[e endEncoding];
+			err = finish(cb) ?: err;
+			const double ms = (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
+			if (n >= 20) best = MIN(best, ms), sum += ms;
+		}
+		uint64_t k = 14695981039346656037ull;
+		NSMutableData *px = [NSMutableData dataWithLength:w * h * 4];
+		[t getBytes:px.mutableBytes bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+		const uint32_t *v = px.bytes;
+		for (unsigned i = 0; i < w * h; i++) k = (k ^ v[i]) * 1099511628211ull;
+		result([NSString stringWithFormat:@"draw-cost-%u%s", counts[c], c == 4 ? "-mesh" : ""].UTF8String, !err, @"%.2f ms GPU a frame at best, %.2f on average, picture %016llx, %@", best, sum / 20, k, err);
+	}
 }
 
 static void t_zresolve(void)
@@ -1148,7 +1210,7 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		static const struct { const char *name; void (*run)(void); } tests[] = {
-			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "mstiles", t_mstiles }, { "mscost", t_mscost }, { "zresolve", t_zresolve }, { "slices", t_slices },
+			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "mstiles", t_mstiles }, { "mscost", t_mscost }, { "drawcost", t_drawcost }, { "zresolve", t_zresolve }, { "slices", t_slices },
 			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
 			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "levels", t_levels }, { "groups", t_groups }, { "morph", t_morph },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene }, { "omni", t_omni },

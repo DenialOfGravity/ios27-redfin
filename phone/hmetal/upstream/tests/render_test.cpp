@@ -6665,6 +6665,33 @@ TEST(a_gmem_pass_split_by_a_draw_stores_what_dontcare_would_drop) {
     }
 }
 
+// (HM_GMEM_MESH) a dense mesh after a tiled pass's light draws sends the rest of the pass to memory, colour stored for it; one
+// among its first draws, or a few vertices, does not
+TEST(gpu46_a_dense_mesh_late_in_a_tiled_pass_goes_to_memory) {
+    for (const auto& [light, vertices, split] : {std::tuple<uint32_t, uint32_t, bool>{40, 9000, true}, {4, 9000, false}, {40, 3000, false}}) {
+        Rig r;
+        auto t = target(r);
+        fillCoords(*t);
+        RenderPass a;
+        a.color0 = t.get();
+        a.store = StoreAction::kDontCare;
+        auto cb = r.queue->commandBuffer();
+        for (uint32_t i = 0; i < light; i++) CHECK(cb->draw(flatProgram(), a, wholeDraw(), Bindings{}, Bindings{}));
+        Draw d = wholeDraw();
+        d.vertexCount = vertices;
+        CHECK(cb->draw(flatProgram(), a, d, Bindings{}, Bindings{}));
+        CHECK(cb->draw(flatProgram(), a, wholeDraw(), Bindings{}, Bindings{}));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        const auto s = r.fake->stats();
+        CHECK_EQ(s.faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, 1u);
+        CHECK_EQ(cb->counts().passes, split ? 2u : 1u);
+        CHECK_EQ(s.tileStores, split ? 1u : 0u);
+    }
+}
+
 TEST(a_pass_tiled_over_a_corner_is_not_binned) {
     Rig r;
     auto t = target(r, 1024, 1536);

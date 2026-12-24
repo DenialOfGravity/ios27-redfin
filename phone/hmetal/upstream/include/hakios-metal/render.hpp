@@ -641,6 +641,9 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
 // (GPU-46) HM_GMEM_MSAA=1 (default): a multisample pass is drawn in tiles too, whatever its draws or its tile count: its
 // samples then live in GMEM alone, and each tile's store writes their mean straight into the resolve texture
 bool gmemMsaaOn();
+// (GPU-46) HM_GMEM_MESH=N (default 8192; 0: never): the vertices (or indices) from which one draw is a dense mesh, which ends a
+// tiled pass of one sample that has had its light draws; the pass goes on in memory (CommandBuffer::draw)
+uint32_t gmemMesh();
 // where a tile's store resolves a colour attachment's samples to (TO nullptr: it does not)
 struct TileResolve {
     const Texture* to = nullptr;

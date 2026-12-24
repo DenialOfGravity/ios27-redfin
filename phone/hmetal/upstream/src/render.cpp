@@ -66,6 +66,7 @@ void appendStream(pm4::Stream& to, const pm4::Stream& from) {
 // time for a draw (12.4 us measured, probe "pass cost") goes on reading them. Written whatever it holds: a register
 // that is a command (HLSQ_INVALIDATE_CMD). Forgotten: everything, at a packet that may change registers behind the
 // stream's back -- anything but the waits, loads, draws, events and markers a draw is made of.
+constexpr uint32_t kGmemMeshAfter = 32;   // (GPU-46) HM_GMEM_MESH: the light draws a tiled pass has before a mesh may end it
 // (redfin SYS-05) HM_GMEM_RANGE=A,B: of the passes tiles can have, in the order they open, only those from A up to B (not
 // itself) may take them: finds by halving the one a damaged picture comes from. HM_GMEM_RANGE_LOG=1 names each.
 static bool gmemInRange(const RenderPass& pass) {
@@ -1813,7 +1814,16 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     // GMEM is decided as a pass opens, before its first draw is encoded (a draw in a tile is encoded for the tile:
     // encodeInPass). A draw a tile cannot replay ends a GMEM pass and opens a sysmem one of its own.
     std::string gmemWhy;
-    const bool tileable = options.gmem && gmem_ && render::gmemDrawOk(program, pass, d, *vsb, *fsb, &gmemWhy);
+    bool tileable = options.gmem && gmem_ && render::gmemDrawOk(program, pass, d, *vsb, *fsb, &gmemWhy);
+    // (GPU-46) HM_GMEM_MESH: a dense mesh late in a tiled pass goes to memory, and the rest of the pass with it. The binning
+    // pass shades its vertices once more, and each tile it reaches walks its triangles again: Maps' ground (14 draws, 576000
+    // of the frame's 698000 vertices, after 730 light ones over the whole screen) made the tiled frame half as long again
+    const bool mesh = tileable && joins && open_->gmem && !open_->dual && open_->plan.samples <= 1 && render::gmemMesh() != 0 &&
+                      open_->draws >= kGmemMeshAfter && uint64_t(d.vertexCount) * std::max(1u, d.instanceCount) >= render::gmemMesh();
+    if (mesh) {
+        tileable = false;
+        gmemWhy = "a dense mesh after the pass's light draws: its vertices are shaded and walked once in memory";
+    }
     const uint32_t needs = render::gmemNeeds(program, pass);
     const bool missed = tileable && joins && open_->gmem && (needs & open_->plan.unplanned) != 0;
     if (missed) {
@@ -2465,6 +2475,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             tracePass_ = profiled_.size() > stamped ? uint32_t(profiled_.size() - 1) : 0xffffffffu;   // (redfin hm-trace)
             if (profiled_.size() > stamped) {
                 profiled_.back().tuneKey = tuneKey;
+                profiled_.back().rest = mesh;   // (GPU-46)
                 // (redfin hmv2, HM_PROF) the targets' format, layout and cleared bytes (load and store: the GMEM tail's)
                 PassTime& pt = profiled_.back();
                 for (uint32_t i = 0; i < kMaxColorOutputs; i++) {

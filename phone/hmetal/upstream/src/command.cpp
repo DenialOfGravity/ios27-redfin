@@ -1003,8 +1003,12 @@ void CommandBuffer::finish(Status s, bool recycle) {
     if (cap_ != nullptr) capResolveAll(s);
     if (s == kCompleted && counts_.binnedPasses != 0) queue_.checkVsc();
     if (s == kCompleted && tuning_) {
-        for (const PassTime& t : passTimes()) {
-            if (t.tuneKey != 0) queue_.tuned(t.tuneKey, t.tiles != 0, t.us);
+        const std::vector<PassTime> times = passTimes();
+        for (size_t i = 0; i < times.size(); i++) {
+            const PassTime& t = times[i];
+            if (t.tuneKey == 0) continue;
+            const double rest = i + 1 < times.size() && times[i + 1].rest ? times[i + 1].us : 0;   // (GPU-46)
+            queue_.tuned(t.tuneKey, t.tiles != 0, t.us + rest);
         }
     }
     if (!chainedPre_.empty()) {
