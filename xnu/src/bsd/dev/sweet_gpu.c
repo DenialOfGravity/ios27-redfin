@@ -3908,6 +3908,15 @@ sweet_gpu_ibmax(void)
 	return a6_submit_max;
 }
 
+/* GPU-42: the ring the calling process's jobs go to (as sweet_gpu_submit_v2 picks it): the compositor 0, others 1 */
+unsigned sweet_gpu_submit_ring(void);
+unsigned
+sweet_gpu_submit_ring(void)
+{
+	return (a6_preempt_mode > 0 && gpu.preempt_ready && gpu_irq_on && scangate_flag_pid > 0 &&
+	       proc_selfpid() != scangate_flag_pid) ? 1u : 0u;
+}
+
 /* Queue up to kern.sweet_gpu_ibmax IBs: the fence, 0 when the GPU is not usable, or 0 with *busy when the ring is full. */
 uint32_t
 sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, uint32_t flags, bool *busy)

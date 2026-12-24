@@ -3577,7 +3577,9 @@ sweet_surface_client_use(void *id, void *category, int delta)
  *   bit 2  (4) no GPU holds (use counts only: tells the two effects apart)
  *   bit 3  (8) IOSurfaceLock waits (<= 200 ms) for the GPU: a read-only lock for the last job that writes the
  *          surface, a read-write lock for the last job that uses it (as IOSurfaceLock syncs with the GPU on iOS)
- * One GPU ring: jobs of all processes run in order, so GPU-to-GPU use across processes needs no wait.
+ * GPU-to-GPU: jobs of one ring run in order. The compositor has a ring of its own since GPU-13 (preemption) and
+ * overtakes the others' jobs: SweetSurfaceCoh.cpp sweet_surface_xring_wait (GPU-42) holds a job until the other ring
+ * has finished writing the surfaces it uses. Fences of two rings do not compare, so each ring's newest is kept.
  */
 static int sweet_inuse_mode = -1;
 static IOLock *sweet_inuse_lock;
@@ -3765,6 +3767,24 @@ sweet_inuse_stats_locked(void)
 	    st_importMiss, st_lockWait, st_lockWaitNs / 1000, st_lockWaitLate);
 }
 
+/* GPU-42: a ring's newest fence (f[bit 31 of the fence]); its 31-bit numbers compare within the ring only */
+static bool
+sweet_inuse_note_fence(uint32_t f[2], uint32_t fence)
+{
+	uint32_t *slot = &f[(fence >> 31) & 1u];
+	if (fence == 0 || (*slot != 0 && (int32_t)((fence - *slot) << 1) <= 0)) {
+		return false;
+	}
+	*slot = fence;
+	return true;
+}
+
+static bool
+sweet_inuse_no_fence(const SweetSurface *s)
+{
+	return s->gpuFence[0] == 0 && s->gpuFence[1] == 0;
+}
+
 /*
  * 1258: drops GPU holds whose fence has landed (woken by the GPU interrupt, else every 5 ms while any is held); a
  * hold older than 2 s is dropped anyway (a fence lost in a GPU reset must not keep a surface in use for ever).
@@ -3784,15 +3804,16 @@ sweet_inuse_loop(void *arg __unused)
 		for (uint32_t i = 0; i < sweet_inuse_n;) {
 			SweetSurface *s = sweet_inuse_held[i];
 			bool late = now - s->gpuHoldAbs > two_s;
-			bool cancelled = s->gpuPending == 0 && s->gpuFence == SWEET_SURF_FENCE_PENDING;
-			bool done = s->gpuPending == 0 && s->gpuFence != SWEET_SURF_FENCE_PENDING &&
-			    sweet_gpu_fence_done(s->gpuFence);
+			bool cancelled = s->gpuPending == 0 && sweet_inuse_no_fence(s);
+			bool done = s->gpuPending == 0 && !cancelled &&
+			    (s->gpuFence[0] == 0 || sweet_gpu_fence_done(s->gpuFence[0])) &&
+			    (s->gpuFence[1] == 0 || sweet_gpu_fence_done(s->gpuFence[1]));
 			if (done || cancelled || late || mode == 0 || (mode & 4) != 0) {
 				bool had_pend = s->gpuPending != 0 || s->gpuWritePending != 0;
 				__atomic_store_n(&s->gpuHold, 0, __ATOMIC_RELAXED);
 				s->gpuPending = 0;
 				s->gpuWritePending = 0;
-				s->gpuFence = 0;
+				s->gpuFence[0] = s->gpuFence[1] = 0;
 				sweet_surface_publish_use(s);
 				__atomic_fetch_add(&sweet_inuse_st.holdEnd, 1, __ATOMIC_RELAXED);
 				if (late) {
@@ -3904,14 +3925,13 @@ sweet_surface_gpu_hold(const uint32_t *ids, const uint64_t *pas, const uint8_t *
 					if (pbit == 2 && s->gpuWritePending > 0 && --s->gpuWritePending == 0) {
 						wake_pend = true;
 					}
-					if (s->gpuPending == 0 && s->gpuFence == SWEET_SURF_FENCE_PENDING) {
+					if (s->gpuPending == 0 && sweet_inuse_no_fence(s)) {
 						wake_loop = true;
 					}
 				}
 			}
-			if (wr && s->pa0 == pas[i] &&
-			    (s->gpuWriteFence == 0 || (int32_t)(fence - s->gpuWriteFence) > 0)) {
-				s->gpuWriteFence = fence;
+			if (wr && s->pa0 == pas[i]) {
+				(void)sweet_inuse_note_fence(s->gpuWriteFence, fence);
 			}
 			IOLockUnlock(sweet_inuse_lock);
 			s->release();
@@ -3966,7 +3986,7 @@ sweet_surface_gpu_hold(const uint32_t *ids, const uint64_t *pas, const uint8_t *
 			if (s->gpuHold == 0) {
 				if (sweet_inuse_n < SWEET_INUSE_MAX) {
 					kept = true;
-					s->gpuFence = SWEET_SURF_FENCE_PENDING;
+					s->gpuFence[0] = s->gpuFence[1] = 0;
 					s->gpuPending = 1;
 					s->gpuWritePending = (pbit == 2) ? 1 : 0;
 					s->gpuHoldAbs = now;
@@ -4009,7 +4029,7 @@ sweet_surface_gpu_hold(const uint32_t *ids, const uint64_t *pas, const uint8_t *
 					if (pbit == 2 && s->gpuWritePending > 0 && --s->gpuWritePending == 0) {
 						wake_pend = true;
 					}
-					if (s->gpuPending == 0 && s->gpuFence == SWEET_SURF_FENCE_PENDING) {
+					if (s->gpuPending == 0 && sweet_inuse_no_fence(s)) {
 						added = true;   /* the thread drops it at its next look */
 					}
 					__atomic_fetch_add(&sweet_inuse_st.cancel, 1, __ATOMIC_RELAXED);
@@ -4031,7 +4051,8 @@ sweet_surface_gpu_hold(const uint32_t *ids, const uint64_t *pas, const uint8_t *
 			if (s->gpuHold == 0) {
 				if (sweet_inuse_n < SWEET_INUSE_MAX) {
 					kept = true;
-					s->gpuFence = fence;
+					s->gpuFence[0] = s->gpuFence[1] = 0;
+					(void)sweet_inuse_note_fence(s->gpuFence, fence);
 					s->gpuHoldAbs = now;
 					__atomic_store_n(&s->gpuHold, 1, __ATOMIC_RELAXED);
 					uint32_t nn = sweet_inuse_n + 1;
@@ -4046,13 +4067,11 @@ sweet_surface_gpu_hold(const uint32_t *ids, const uint64_t *pas, const uint8_t *
 				} else {
 					__atomic_fetch_add(&sweet_inuse_st.holdOverflow, 1, __ATOMIC_RELAXED);
 				}
-			} else if (s->gpuFence == SWEET_SURF_FENCE_PENDING || (int32_t)(fence - s->gpuFence) > 0) {
-				s->gpuFence = fence;    /* one ring: the newest fence covers the older jobs */
-				s->gpuHoldAbs = now;
+			} else if (sweet_inuse_note_fence(s->gpuFence, fence)) {
+				s->gpuHoldAbs = now;    /* a ring's newest fence covers its older jobs */
 			}
-			if (writes != NULL && writes[i] &&
-			    (s->gpuWriteFence == 0 || (int32_t)(fence - s->gpuWriteFence) > 0)) {
-				s->gpuWriteFence = fence;
+			if (writes != NULL && writes[i]) {
+				(void)sweet_inuse_note_fence(s->gpuWriteFence, fence);
 			}
 		}
 			keptArr[k] = kept;
@@ -4107,19 +4126,26 @@ sweet_inuse_lock_wait(SweetSurface *s, bool readOnly)
 		}
 		IOLockSleepDeadline(sweet_inuse_lock, &sweet_inuse_pend_chan, dl, THREAD_UNINT);
 	}
-	uint32_t f = s->gpuWriteFence;
-	if (!readOnly && s->gpuHold != 0 && s->gpuFence != SWEET_SURF_FENCE_PENDING &&
-	    (f == 0 || (int32_t)(s->gpuFence - f) > 0)) {
-		f = s->gpuFence;
+	uint32_t f[2] = { s->gpuWriteFence[0], s->gpuWriteFence[1] };
+	if (!readOnly && s->gpuHold != 0) {
+		(void)sweet_inuse_note_fence(f, s->gpuFence[0]);
+		(void)sweet_inuse_note_fence(f, s->gpuFence[1]);
 	}
 	IOLockUnlock(sweet_inuse_lock);
-	if (f == 0 || sweet_gpu_fence_done(f)) {
+	bool waited = false, late = false;
+	for (uint32_t r = 0; r < 2; r++) {
+		if (f[r] == 0 || sweet_gpu_fence_done(f[r])) {
+			continue;
+		}
+		uint64_t elapsed_ns = 0;
+		absolutetime_to_nanoseconds(mach_absolute_time() - t0, &elapsed_ns);
+		uint64_t rem_ns = elapsed_ns < budget_ns ? budget_ns - elapsed_ns : 1;
+		waited = true;
+		late |= sweet_gpu_wait_fence_ns(f[r], rem_ns) != 0;
+	}
+	if (!waited) {
 		return;
 	}
-	uint64_t now = mach_absolute_time(), elapsed_ns = 0;
-	absolutetime_to_nanoseconds(now - t0, &elapsed_ns);
-	uint64_t rem_ns = elapsed_ns < budget_ns ? budget_ns - elapsed_ns : 1;
-	bool late = sweet_gpu_wait_fence_ns(f, rem_ns) != 0;
 	uint64_t ns = 0;
 	absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
 	__atomic_fetch_add(&sweet_inuse_st.lockWait, 1, __ATOMIC_RELAXED);

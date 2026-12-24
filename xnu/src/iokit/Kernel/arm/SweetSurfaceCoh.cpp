@@ -18,6 +18,7 @@
 #if defined(SWEET)
 #include <IOKit/IOLib.h>
 #include <kern/clock.h>
+#include <sys/sysctl.h>
 #include "SweetSurface.h"
 
 extern "C" {
@@ -25,6 +26,8 @@ void FlushPoC_DcacheRegion(vm_offset_t va, unsigned length);
 bool sweet_gpu_fence_done(uint32_t fence);
 int sweet_gpu_wait_fence_ns(uint32_t fence, uint64_t timeout_ns);
 int sweet_surf_coh_stats(char *buf, size_t len);
+unsigned sweet_gpu_submit_ring(void);
+void proc_selfname(char *buf, int size);
 }
 
 static struct {
@@ -106,6 +109,90 @@ sweet_surface_coh_after(const uint32_t *ids, const uint64_t *pas, const uint8_t 
 }
 
 /*
+ * GPU-42: a job that uses a surface the other GPU ring is still writing.
+ *
+ * A Metal client may present a drawable as soon as its command buffer is scheduled (CAMetalLayer
+ * presentsWithTransaction: commit, waitUntilScheduled, present; MercuryPosterExtension, the 3D wallpaper, does): on
+ * iOS the GPU stack makes the compositor's job wait for the drawing. With one ring the order of submission did that.
+ * With preemption (kern.sweet_gpu_preempt) backboardd has ring 0 to itself and overtakes ring 1, so it composed
+ * half-drawn wallpapers: pieces of it flashed. So the submitter waits here, before its job is queued, for the other
+ * ring's newest fence that writes a surface it uses (no wait in the CP: a waiting ring 0 would keep ring 1 out).
+ *   kern.sweet_gpu_xring   0 off, 1 count only, 2 wait (default)
+ */
+#define SWEET_XRING_WAIT_NS     200000000ULL
+static int sweet_gpu_xring = 2;
+SYSCTL_INT(_kern, OID_AUTO, sweet_gpu_xring, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_gpu_xring, 0,
+    "SWEET GPU (GPU-42): job uses a surface the other ring still writes: 0 ignore, 1 count, 2 wait for it (default)");
+static struct {
+	volatile uint64_t jobs, hits, waitNs, maxNs, late, overwrites;
+	char last[16];
+	uint32_t w, h;
+} xring_st;
+
+void
+sweet_surface_xring_wait(const uint32_t *ids, const uint64_t *pas, const uint8_t *writes, uint32_t n)
+{
+	int mode = sweet_gpu_xring;
+	if (mode == 0) {
+		return;
+	}
+	uint32_t other = sweet_gpu_submit_ring() ^ 1u, fence = 0, w = 0, h = 0;
+	for (uint32_t i = 0; i < n; i++) {
+		SweetSurface *s = sweet_surface_copy(ids[i]);
+		if (s == NULL) {
+			continue;
+		}
+		if (s->pa0 == pas[i]) {
+			uint32_t f = __atomic_load_n(&s->cohWriteFence[other], __ATOMIC_ACQUIRE);
+			uint32_t u = __atomic_load_n(&s->gpuFence[other], __ATOMIC_ACQUIRE);
+			if (f != 0 && !sweet_gpu_fence_done(f) && (fence == 0 || (int32_t)((f - fence) << 1) > 0)) {
+				fence = f;
+				w = s->width;
+				h = s->height;
+			}
+			if (writes[i] && u != 0 && u != f && !sweet_gpu_fence_done(u)) {
+				__atomic_fetch_add(&xring_st.overwrites, 1, __ATOMIC_RELAXED);
+			}
+		}
+		s->release();
+	}
+	__atomic_fetch_add(&xring_st.jobs, 1, __ATOMIC_RELAXED);
+	if (fence == 0) {
+		return;
+	}
+	__atomic_fetch_add(&xring_st.hits, 1, __ATOMIC_RELAXED);
+	proc_selfname(xring_st.last, sizeof(xring_st.last));
+	xring_st.w = w;
+	xring_st.h = h;
+	if (mode < 2) {
+		return;
+	}
+	uint64_t t0 = mach_absolute_time(), ns = 0;
+	if (sweet_gpu_wait_fence_ns(fence, SWEET_XRING_WAIT_NS) != 0) {
+		__atomic_fetch_add(&xring_st.late, 1, __ATOMIC_RELAXED);
+	}
+	absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
+	__atomic_fetch_add(&xring_st.waitNs, ns, __ATOMIC_RELAXED);
+	if (ns > xring_st.maxNs) {
+		xring_st.maxNs = ns;
+	}
+}
+
+static int
+sysctl_sweet_gpu_xring_stats SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char buf[224];
+	snprintf(buf, sizeof(buf), "mode %d: jobs with surfaces %llu, used one the other ring was writing %llu "
+	    "(last %.15s %ux%u), waited %llu us (max %llu us, gave up %llu), wrote one the other ring was using %llu",
+	    sweet_gpu_xring, xring_st.jobs, xring_st.hits, xring_st.last, xring_st.w, xring_st.h,
+	    xring_st.waitNs / 1000, xring_st.maxNs / 1000, xring_st.late, xring_st.overwrites);
+	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_xring_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+    sysctl_sweet_gpu_xring_stats, "A", "SWEET GPU (GPU-42): jobs that used a surface the other ring was still writing");
+
+/*
  * 1318: who locks surfaces a flagged GPU job is still writing (the last 8: process, size, wait or skip). With
  * kern.sweet_surf_coh 1 (default) such a lock does not wait: it goes ahead as before 1314 (the CPU sees what memory
  * holds now) and the invalidate stays pending for the first lock after the job. 2: it waits for the job (<= 1 s) as
@@ -114,7 +201,6 @@ sweet_surface_coh_after(const uint32_t *ids, const uint64_t *pas, const uint8_t 
 #define kSweetLockAvoidSync     0x2u
 static struct { char name[16]; uint32_t w, h, us, how; } coh_who[8];
 static uint32_t coh_who_n;
-extern "C" void proc_selfname(char *buf, int size);
 
 static void
 coh_note(SweetSurface *s, uint32_t us, uint32_t how)
