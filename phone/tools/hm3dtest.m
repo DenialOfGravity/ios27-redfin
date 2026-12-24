@@ -37,6 +37,11 @@ static NSString *const kSource = @""
 "vertex float4 vwork(uint i [[vertex_id]], constant U &u [[buffer(0)]]) { float2 g = float2(i % 600, i / 600); float4 a = float4(g, u.z, 1);\n"
 "  for (int k = 0; k < 40; k++) a = fma(a, u.color, a.yzwx); return float4(u.rect.xy + g * u.rect.zw + a.xy * 1e-30, u.z, 1); }\n"
 "vertex float4 vread(uint i [[vertex_id]], constant U &u [[buffer(0)]], const device float2 *g [[buffer(1)]]) { return float4(u.rect.xy + g[i] * u.rect.zw, u.z, 1); }\n"
+/* a matrix of its own an instance, as Maps' ground reads one; and a colour out of a 3D table a vertex */
+"vertex float4 vinst(uint i [[vertex_id]], uint n [[instance_id]], constant U &u [[buffer(0)]], const device float4x4 *m [[buffer(1)]]) {\n"
+"  return m[n] * float4(u.rect.xy + float2(i % 600, i / 600) * u.rect.zw, u.z, 1); }\n"
+"vertex V vlut(uint i [[vertex_id]], constant U &u [[buffer(0)]], texture3d<half> t [[texture(0)]]) {\n"
+"  constexpr sampler s(filter::linear); V o; float2 g = float2(i % 600, i / 600); o.p = float4(u.rect.xy + g * u.rect.zw, u.z, 1); o.c = float4(t.sample(s, float3(g / 600, 0.5), level(0))); return o; }\n"
 "struct VV { float4 p [[position]]; float4 a, b, c, d; };\n"
 "vertex VV vwide(uint i [[vertex_id]], constant U &u [[buffer(0)]]) { VV o; float2 g = float2(i % 600, i / 600); o.p = float4(u.rect.xy + g * u.rect.zw, u.z, 1); o.a = g.xyxy; o.b = g.yxyx; o.c = o.p; o.d = o.p.yxwz; return o; }\n"
 "fragment float4 fwide(VV v [[stage_in]]) { return v.a + v.b + v.c + v.d; }\n"
@@ -584,10 +589,16 @@ static void t_vtxcost(void)
 		memcpy(p, q, sizeof q), p += 6;
 	}
 	for (unsigned i = 0; i < W * H; i++) g[2 * i] = i % W, g[2 * i + 1] = i / W;
+	const float one[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+	id<MTLBuffer> matrix = [dev newBufferWithBytes:one length:sizeof one options:0];
+	id<MTLTexture> table = texture(MTLPixelFormatRGBA8Unorm, 32, 32, MTLTextureUsageShaderRead, ^(MTLTextureDescriptor *d) {
+		d.textureType = MTLTextureType3D;
+		d.depth = 32;
+	});
 	const struct { const char *name; NSString *vs, *fs; BOOL off; float size; } cases[] = {
 		{ "vtx-off", @"vgrid", nil, YES, 1 }, { "vtx-off-work", @"vwork", nil, YES, 1 }, { "vtx-flat", @"vgrid", @"fone", NO, 0 }, { "vtx-small", @"vgrid", @"fone", NO, 1 },
 		{ "vtx-small-work", @"vwork", @"fone", NO, 1 }, { "vtx-small-read", @"vread", @"fone", NO, 1 }, { "vtx-small-wide", @"vwide", @"fwide", NO, 1 },
-		{ "vtx-large", @"vgrid", @"fone", NO, 3 },
+		{ "vtx-large", @"vgrid", @"fone", NO, 3 }, { "vtx-small-matrix", @"vinst", @"fone", NO, 1 }, { "vtx-small-table", @"vlut", @"flat", NO, 1 },
 	};
 	for (unsigned c = 0; c < sizeof cases / sizeof *cases; c++) {
 		const BOOL off = cases[c].off;
@@ -604,7 +615,8 @@ static void t_vtxcost(void)
 			struct U u = { { -0.9f, -0.9f, cases[c].size * 2 / 1125, cases[c].size * 2 / 2436 }, { 0.5f, 0.25f, 0.5f, 0.25f }, 0.5f, { 0 } };
 			[e setRenderPipelineState:s];
 			[e setVertexBytes:&u length:sizeof u atIndex:0];
-			[e setVertexBuffer:at offset:0 atIndex:1];
+			[e setVertexBuffer:[cases[c].vs isEqual:@"vinst"] ? matrix : at offset:0 atIndex:1];
+			[e setVertexTexture:table atIndex:0];
 			for (unsigned i = 0; i < 4; i++) [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:n indexType:MTLIndexTypeUInt32 indexBuffer:ix indexBufferOffset:0];
 			[e endEncoding];
 			err = finish(cb);

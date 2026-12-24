@@ -994,6 +994,17 @@ static std::string capInputs(const Program& p, const RenderPass& pass, const Dra
             lo = std::min(lo, v[i]), hi = std::max(hi, v[i] + 1);
         }
         for (uint32_t& x : v) x -= lo;
+        // (GPU-46) how often the vertex shader has to run: the vertices that differ, and the misses of a cache of the last 16
+        std::vector<uint8_t> seen(hi > lo ? hi - lo : 0);
+        uint32_t differ = 0, misses = 0, last[16];
+        for (uint32_t& x : last) x = ~0u;
+        for (uint32_t x : v) {
+            if (!seen[x]) seen[x] = 1, differ++;
+            bool hit = false;
+            for (uint32_t y : last) hit = hit || y == x;
+            if (!hit) last[misses++ % 16] = x;
+        }
+        put(" vx=%u/%u/%u", differ, misses, d.vertexCount);
         geo = framecap::hashBytes(v.data(), v.size() * 4);
     }
     uint32_t vbs = 0;
