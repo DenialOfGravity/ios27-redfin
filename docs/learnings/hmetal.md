@@ -235,6 +235,7 @@ Evidence: r27-next-1 klog 156.096 EXITMEM iconservicesagent[348]; footprint -p 6
 ### L58 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · inferred
 MPS/CoreML style texture sets fill the GPU cap through layer padding: MobilePhone and Spotlight each make a burst of private RGBA16Float array textures (1x1, 6x6, 12x12 ... 180x180, up to about 1800 layers) soon after launch, and every linear array layer is rounded to 4096 bytes (ARRAY_PITCH counts 4 KB units), so a 1x1 layer of 8 bytes costs 4 KB. They stop at kern.sweet_gpu_cap_mb (320) with 'refused: a texture'. makeAliasable is not involved: neither process ever logged it.
 Evidence: netlog-20261223-203713.txt 592.5 (MobilePhone), netlog-20261223-145517.txt 5304.1 (Spotlight); phone/hmetal/upstream/src/texture.cpp layer computation
+- CONTRADICTED 2026-12-24 03:41 by USR-12/claude on r27-usr12-1 (95D1EDF7): The padding is real (4 KB array pitch) but not what fills the cap: Espresso does rely on MTLHeap aliasing; makeAliasable was never seen because our textures answered heap nil. With heap memory shared Spotlight peaks at 74 MB instead of 319 (USR-12).
 
 ### L59 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · observed
 Damaged cached icons are still produced occasionally on the current driver: after clearing com.apple.IconsCache, a Music icon among 208 redrawn ones came out with thin light lines through the black note, spaced by a few rows, the same row-wise pattern as the older cutouts. iOS never redraws a cached icon, so one bad drawing stays until the cache is cleared.
@@ -263,3 +264,11 @@ Evidence: strings of 24C69 SpringBoardHome; agent CPU time +160 ms per SpringBoa
 ### L65 · 2026-12-24 01:07 · SYS-05/claude · r27-next-4 (125081D5) · observed
 Process-wide C++ objects in HakiosMetal must not be destroyed at exit: RenderBox compiles pipelines on its own dispatch queue and goes on while main returns, so exit()'s static destructors free the compile memo (compiler_cache.cpp gMemo/gMemoLock) under it: SIGSEGV in comp::memoFind/memoKeep or 'mutex lock failed: Invalid argument' abort, in short-lived processes only, and buffered stdout is lost. clang -fc++-static-destructors=thread-local stops it and keeps thread_local ones (ThreadCompiler) freed; plain -fno-c++-static-destructors would leak those too.
 Evidence: SYS-05 5a3e8a0: 60 fresh icostress runs with UI restarts, 4 died before, 0 of 120 after; backtraces in logs/pa-out/sh-1224-010125-1829511.txt
+
+### L66 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
+Espresso shares memory between a network's blobs only through MTLHeap: one heap per graph colour, and makeAliasable is sent only to textures whose -heap is not nil. With heap nil every blob had its own memory and a network held the sum: Spotlight 319 MB (its cap, then refused textures), 74 MB with the textures in the heap's memory (HM_HEAP_ALIAS). Safe here because the driver waits for idle after every dispatch and all queues feed one ring. Layer padding (L58) is real but not the main cause.
+Evidence: ~/redfin27-work/re/espresso/ANALYSIS.md; klog r27-usr12-1 'v2 Spotlight closed ... peak 74 MB'; visiontest hashes equal with HM_HEAP_ALIAS=0 and 1 (cap 600)
+
+### L67 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
+Vision networks run on the GPU by HakiosMetal are still wrong on iOS 27.3, with or without heap sharing: VNClassifyImageRequest gives recreation 0.068 where the CPU gives outdoor 0.489, and a second request in the same process page-faults the GPU (smmu fsr 2) and resets it. Not caused by HM_HEAP_ALIAS, HM_NOCOPY_MAP, HM_CS_BATCH or HM_HEAP. A process HakiosMetal does not list (HM_SHOWN) has no device and Vision answers from the CPU: check the device line before trusting a match.
+Evidence: phone/tools/visiontest.m on r27-usr12-1: hash 63e124ad (GPU) vs 806484a2 (CPU); klog 542.451 pid 1108, 861-909 pids 1331 1368 1398

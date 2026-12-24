@@ -210,3 +210,11 @@ Evidence: r27-next-1 netlog-20261223-230024.txt EXITBT chronod 71.175 and 76.591
 ### L51 · 2026-12-23 23:42 · SYS-05/claude · r27-next-4 (125081D5) · observed
 UserManagement's current user is the kernel's commpage word multiuser_config (_COMM_PAGE_MULTIUSER_CONFIG): a value above 500, or bit 31, gives the UID; 0 gives UID -1 and every per-user call (keybag opaque data, session attributes) fails with ENOENT, 'USESSION_SET_UID was set but no UserSessionID was given!' in /private/var/logs/usermanagerd.log.0. usermanagerd writes 501 only when it loads a foreground user with its own data volume, which this port lacks, and host_set_multiuser_config_flags is compiled out under XNU_TARGET_OS_OSX (KERN_NOT_SUPPORTED), so the kernel has to start with 501. The passcode keypad type goes this way: MobileGestalt HasSEP is false here (no /arm-io/sep), so profiled saves it through setKeybagOpaqueDataForUser after the change, not in the change and not per passcode generation.
 Evidence: umprobe on r27-next-2: currentUser UID -1, ENOENT; r27-next-4 (24bf3c1): UID 501, 'userKeybagOpaqueData retrieval successful'; ~/redfin27-work/re/managedconfiguration/ANALYSIS.md
+
+### L52 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
+IOMFB_bics_daemon needs /chosen/osenvironment in the device tree: it calls CFDataGetLength on it before its NULL check and dies with SIGSEGV at every launch without it. The property must have a length: a zero length strncmp-matches darwinos-ramdisk and parks it in a 1 s loop. iBoot writes 32 NULs.
+Evidence: ~/redfin27-work/re/bics/ANALYSIS.md; r27-usr12-1: one start, still pid 98 after 18 min
+
+### L53 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
+The widget extensions killed at boot by ChronodWidgetExtensionWatchdog (about 15 s after launch) are starved, not broken: from about 70 to 130 s all 8 cores are 100 % busy while thermal caps gold to 1728 MHz, and FindMy, Calendar, Weather and World Clock need longer than the watchdog just to reach their sandbox call. The relaunch at about 117 s takes 0.3 s to get there and stays up.
+Evidence: klog r27-usr12-1: CalendarWidgetExtension spawn 85.9, container 98.6, killed 116.5; relaunch 116.6, container 116.9; CPUFREQ lines 72.9-128.4
