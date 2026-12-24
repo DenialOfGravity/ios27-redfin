@@ -3335,7 +3335,75 @@ struct sweet_log_header {
 	char magic[8];
 	uint32_t version, size;
 	uint64_t total, seq;
+	char uuid[40];          /* KRN-15: which kernel wrote it (zeros from older kernels) */
 };
+
+/*
+ * KRN-15: a boot that TrustZone or the PMIC resets without a panic leaves no crash record, and RAM does not survive
+ * the way through fastboot (kern.sweet_canary says "lost" every time). What does survive is the SWEETLOG area, until
+ * the next boot's first flush: so read its last 64 KiB before that. kern.sweet_prevlog says what it is,
+ * kern.sweet_prevlog_text is the text. While booting (SWEET_LOG_EARLY_S) the area is written every second.
+ */
+#define SWEET_PREVLOG_MAX       (64u << 10)
+#define SWEET_LOG_EARLY_S       120u
+static char sweet_prevlog_text[SWEET_PREVLOG_MAX + 1];
+static uint32_t sweet_prevlog_len;
+static char sweet_prevlog[160] = "no log of the previous boot";
+SYSCTL_STRING(_kern, OID_AUTO, sweet_prevlog, CTLFLAG_RD | CTLFLAG_LOCKED, sweet_prevlog, sizeof(sweet_prevlog),
+    "KRN-15: the previous boot's console log on UFS, as it was last flushed (text: kern.sweet_prevlog_text)");
+
+static int
+sysctl_sweet_prevlog_text SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	return SYSCTL_OUT(req, sweet_prevlog_text, sweet_prevlog_len + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_prevlog_text, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_prevlog_text, "A", "KRN-15: the last 64 KiB of the previous boot's console log");
+
+static void
+sweet_prevlog_read(void)
+{
+	const uint8_t *bounce = (const uint8_t *)(su.dma + DMA_BOUNCE);
+	uint64_t base = su.first_block + su.nblocks - SWEET_LOG_BLOCKS;
+	struct sweet_log_header h;
+
+	lck_mtx_lock(&sweet_ufs_lock);
+	int error = ufs_read_blocks(base, 1);
+	if (!error) {
+		memcpy(&h, bounce, sizeof(h));
+		if (memcmp(h.magic, "SWEETLOG", 8) != 0 || h.version != 1 || h.size != SWEET_LOG_SIZE || h.total == 0) {
+			lck_mtx_unlock(&sweet_ufs_lock);
+			return;
+		}
+		uint64_t pos = h.total > SWEET_PREVLOG_MAX ? h.total - SWEET_PREVLOG_MAX : 0;
+		while (pos < h.total && !error) {
+			uint32_t off = (uint32_t)(pos % SWEET_LOG_SIZE), in = off % UFS_BLOCK;
+			uint32_t n = (uint32_t)MIN((uint64_t)(UFS_BLOCK - in), h.total - pos);
+
+			error = ufs_read_blocks(base + 1 + off / UFS_BLOCK, 1);
+			if (!error) {
+				memcpy(sweet_prevlog_text + sweet_prevlog_len, bounce + in, n);
+				sweet_prevlog_len += n;
+				pos += n;
+			}
+		}
+	}
+	lck_mtx_unlock(&sweet_ufs_lock);
+	if (error) {
+		printf("SWEET LOG: reading the previous boot's log failed (%d)\n", error);
+		return;
+	}
+	for (uint32_t i = 0; i < sweet_prevlog_len; i++) {
+		if (sweet_prevlog_text[i] == 0) {
+			sweet_prevlog_text[i] = ' ';    /* it is read as one string */
+		}
+	}
+	h.uuid[sizeof(h.uuid) - 1] = 0;
+	snprintf(sweet_prevlog, sizeof(sweet_prevlog), "%llu bytes, %llu flushes, uuid %s", h.total, h.seq,
+	    h.uuid[0] ? h.uuid : "?");
+	printf("SWEET LOG: previous boot's log: %s\n", sweet_prevlog);
+}
 
 static void
 sweet_log_thread(__unused void *arg, __unused wait_result_t wr)
@@ -3347,7 +3415,8 @@ sweet_log_thread(__unused void *arg, __unused wait_result_t wr)
 	printf("SWEET LOG: console log to the last %u KiB of the partition (block 0x%llx)\n",
 	    SWEET_LOG_BLOCKS * UFS_BLOCK >> 10, base);
 	for (;;) {
-		(void)tsleep(&sweet_log_chan, PZERO, "sweetlog", hz * (int)sweet_log_secs);
+		bool early = sweet_abs_to_ms(mach_absolute_time()) < SWEET_LOG_EARLY_S * 1000ull;
+		(void)tsleep(&sweet_log_chan, PZERO, "sweetlog", hz * (early ? 1 : (int)sweet_log_secs));
 		uint64_t total = os_atomic_load(&sweet_log_total, relaxed);
 		if (total == flushed) {
 			continue;
@@ -3371,6 +3440,8 @@ sweet_log_thread(__unused void *arg, __unused wait_result_t wr)
 				.magic = { 'S', 'W', 'E', 'E', 'T', 'L', 'O', 'G' },
 				.version = 1, .size = SWEET_LOG_SIZE, .total = total, .seq = ++seq,
 			};
+			extern char kernel_uuid_string[];
+			strlcpy(h.uuid, kernel_uuid_string, sizeof(h.uuid));
 			bzero(bounce, UFS_BLOCK);
 			memcpy(bounce, &h, sizeof(h));
 			error = ufs_write_blocks(base, 1, UFS_W_LOG);
@@ -3573,6 +3644,7 @@ sweet_log_start(void)
 		sweet_log_secs = SWEET_LOG_SECS;
 	}
 	sweet_crash_read_boot();        /* 1400 (SYS-01): read previous UFS crash record if present */
+	sweet_prevlog_read();           /* KRN-15: before the first flush writes over it */
 	if (kernel_thread_start(sweet_log_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	}

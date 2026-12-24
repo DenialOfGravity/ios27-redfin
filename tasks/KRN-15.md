@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | KRN-15/claude |
 | Branch | `task/KRN-15` (worktree `~/wt27/KRN-15`) |
 | Priority | tier 1 of 4 |
@@ -91,3 +91,4 @@ Every boot gets through the TrustZone calls: no stuck cores, no silent resets.
 ## Result log
 - 2026-12-24 14:26 KRN-15/claude [r27-dsp22-3 (E15C548E)]: Brief written from the saved netlogs, crash bundles and the boot journal at the owner's request (2026-12-24). Nothing changed or tested yet. Next: steps 1 and 2
 - 2026-12-24 14:50 KRN-15/claude [r27-gpu45-2 (5F66393F)]: Learnings read: stability L2 L6, tooling L6 L20 L50, no ios16 entry on SCM. Done on the branch (7913a28, image r27-krn15-1, not booted yet): sweet_adsp.c uses sweet_smc; sweet_smc holds one mutex over a call with its resumes, no resume limit, warns each second; kern.sweet_tz counts calls, waits and the longest call; sweetlog flushed each second for the first 120 s and the previous boot's last 64 KiB kept (kern.sweet_prevlog, _text), because RAM (alt_ramoops, mirror) is lost on every way through fastboot (kern.sweet_canary). The PON line (kern.sweet_pon) already exists and reads the same on every boot seen, so it cannot tell a B reset. Script: tools/agent/prof/boot-count.sh. Next: wait for the GPU-43/GPU-45 session to free the phone, then first boot, Touch ID/GPU-wake waits on the lock, 30 boots
+- 2026-12-24 15:37 KRN-15/claude [r27-krn15-2 (502B0704)]: merged: task/KRN-15 (a846e51). 22 boots of r27-krn15-2 in a row, no A, no B (owner ended the series early instead of 30, 2026-12-24); 4 of the 22 needed 110-141 resumes for the audio DSP and would have been abandoned by the old limit of 100. Case A: verified (driver), mechanism shown. Case B (silent reset): none seen, but 0 of 22 at the old ~1 in 14 rate happens by chance about 20 % of the time, so not proven; the next one leaves kern.sweet_prevlog_text. After it: Wi-Fi HTTPS 200 and SpringBoard/GPU sleep-wake (29 ms, no lock wait) verified (userland); sound played through avplay with the DSP and amplifiers on, modem NAS indications, fingerprint app loaded: verified (driver), Touch ID match not tried (no finger enrolled). Phone left on r27-krn15-2 (RAM boot, includes GPU-45); undo: boot r27-gpu45-2. Nothing flashed
