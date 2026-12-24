@@ -2709,9 +2709,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         capRecordStateIfStandalone(program, pass, d, *vsb, *fsb, capPipeId);
     }
     const uint32_t capDrawSlot = (capActive && !gmem && !dual && &into == &stream_) ? capStampBefore(false) : 0xffffffffu;
+    const uint32_t capTileSlot = capActive && gmem && !dual ? capTileBefore(into) : 0xffffffffu;   // (GPU-46)
     // (redfin hm-int4) HM_DEADFILL: this draw may be taken back by the next: the stream and dedup state from before it
     const bool dfAllow = !open_->dual && (!open_->gmem || render::gmemCullOn());
-    const bool dfArm = !isMlOnly && (dfRole != 0 || df2Victim) && dfAllow && !timed && !traceTs && capDrawSlot == 0xffffffffu;   // (hm-trace: a stamped draw is not taken back)
+    const bool dfArm = !isMlOnly && (dfRole != 0 || df2Victim) && dfAllow && !timed && !traceTs && capDrawSlot == 0xffffffffu && capTileSlot == 0xffffffffu;   // (hm-trace: a stamped draw is not taken back)
     const size_t cullStart = direct ? directStart : into.size();   // (ws-hm-cull)
     if (dfArm) {
         open_->dfVictim = df2Victim;   // (ws-hm-cull) HM_DEADFILL=2
@@ -2802,6 +2803,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     if (timed) drawStamp(uint32_t(2 * (drawsProfiled_.size() - 1) + 1));
     if (traceTs) traceStamp(uint32_t(traceDraws_.size() - 1));   // (redfin hm-trace)
     if (capDrawSlot != 0xffffffffu) capStampAfter(capDrawSlot);
+    if (capTileSlot != 0xffffffffu) capTileAfter(into, capTileSlot);
     if (dfArm) {
         open_->df.end = into.size();
         std::swap(open_->df.key, dfKey);   // (ws-hm-int13: the old key's storage reused next draw)
@@ -2858,7 +2860,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
                   : d.indexBuffer != nullptr ? framecap::CallKind::kDrawIndexed
                                              : framecap::CallKind::kDraw;
         dr.pipelineId = capPipeId;
-        dr.stampSlot = capDrawSlot;
+        dr.stampSlot = capTileSlot != 0xffffffffu ? capTileSlot : capDrawSlot;
         dr.cpuStartNs = capTimer.t0;
         dr.cpuDurNs = capTimer.elapsedNs();
         if (open_->gmem) dr.lowerFlags |= framecap::kLowerGmem;

@@ -27,6 +27,7 @@ static NSString *const kSource = @""
 "struct U { float4 rect; float4 color; float z; };\n"
 "vertex V vquad(uint i [[vertex_id]], constant U &u [[buffer(0)]]) {\n"
 "  float2 k = float2(i & 1, (i >> 1) & 1); V o; o.p = float4(mix(u.rect.xy, u.rect.zw, k), u.z, 1); o.c = u.color; return o; }\n"
+"fragment float4 overit(V v [[stage_in]], float4 under [[color(0)]]) { return float4(mix(under.rgb, v.c.rgb, v.c.a), 1); }\n"
 /* cell N of 82 x 82 over the rect's corner and size, two triangles, a little relief in its colour */
 "vertex V vmesh(uint i [[vertex_id]], constant U &u [[buffer(0)]]) {\n"
 "  const uint k[6] = { 0, 1, 2, 2, 1, 3 }; uint c = i / 6, v = k[i % 6]; float2 g = float2(c % 82 + (v & 1), c / 82 + (v >> 1)) / 82; V o;\n"
@@ -373,7 +374,7 @@ static void t_mscost(void)
    pipelines in turn: what N adds in tiles is their state replayed a tile. The picture's hash is the same however it is drawn */
 static void t_drawcost(void)
 {
-	const unsigned w = 1125, h = 2436, counts[] = { 0, 100, 400, 800, 800 };
+	const unsigned w = 1125, h = 2436, counts[] = { 0, 100, 400, 800, 800, 800 };
 	id<MTLTexture> t = sized(MTLPixelFormatBGRA8Unorm, w, h, 1, NO), z = sized(MTLPixelFormatDepth32Float_Stencil8, w, h, 1, YES);
 	void (^with)(MTLRenderPipelineDescriptor *) = ^(MTLRenderPipelineDescriptor *d) {
 		d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -386,8 +387,9 @@ static void t_drawcost(void)
 		d.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
 		d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
 	});
+	id<MTLRenderPipelineState> fetch = pipeline(@"vquad", @"overit", MTLPixelFormatDepth32Float_Stencil8, with);
 	id<MTLRenderPipelineState> mesh = pipeline(@"vmesh", @"flat", MTLPixelFormatDepth32Float_Stencil8, with);
-	for (unsigned c = 0; c < 5; c++) {
+	for (unsigned c = 0; c < 6; c++) {
 		double best = 1e9, sum = 0;
 		NSString *err = nil;
 		for (unsigned n = 0; n < 40 && err == nil; n++) {
@@ -402,7 +404,8 @@ static void t_drawcost(void)
 			for (unsigned i = 0; i < counts[c]; i++) {
 				const uint32_t r = (i + 1) * 2654435761u;
 				const float x = (r >> 20) / 2048.0f - 1, y = ((r >> 8) & 0xfff) / 2048.0f - 1;
-				draw(e, (i / 8) & 1 ? q : p, (struct U){ { x, y, x + 0.12f, y + 0.05f }, { (r & 255) / 255.0f, (i & 63) / 63.0f, 0.3f, 0.6f }, 0.4f - (i & 255) / 1024.0f, { 0 } });
+				/* (the fifth case: 40 small shapes that read the pixel under them, each after one that does not, as Maps' dashed roads) */
+				draw(e, c == 5 && i % 20 == 7 ? fetch : (i / 8) & 1 ? q : p, (struct U){ { x, y, x + 0.12f, y + 0.05f }, { (r & 255) / 255.0f, (i & 63) / 63.0f, 0.3f, 0.6f }, 0.4f - (i & 255) / 1024.0f, { 0 } });
 			}
 			/* the last case: 14 meshes of 40000 vertices, as Maps' ground, and a few shapes over them */
 			for (unsigned i = 0; c == 4 && i < 14; i++) {
@@ -423,7 +426,7 @@ static void t_drawcost(void)
 		[t getBytes:px.mutableBytes bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
 		const uint32_t *v = px.bytes;
 		for (unsigned i = 0; i < w * h; i++) k = (k ^ v[i]) * 1099511628211ull;
-		result([NSString stringWithFormat:@"draw-cost-%u%s", counts[c], c == 4 ? "-mesh" : ""].UTF8String, !err, @"%.2f ms GPU a frame at best, %.2f on average, picture %016llx, %@", best, sum / 20, k, err);
+		result([NSString stringWithFormat:@"draw-cost-%u%s", counts[c], c == 4 ? "-mesh" : c == 5 ? "-fetch" : ""].UTF8String, !err, @"%.2f ms GPU a frame at best, %.2f on average, picture %016llx, %@", best, sum / 20, k, err);
 	}
 }
 

@@ -2167,6 +2167,42 @@ void CommandBuffer::capStampAfter(uint32_t slot) {
     use(*capStamps_, true);
 }
 
+namespace {
+void capTicks(pm4::Stream& s, uint64_t to) {
+    s.waitForIdle();
+    const uint32_t w[3] = {a6xx::CP_REG_TO_MEM_0_REG(kAlwaysOnCounter) | a6xx::CP_REG_TO_MEM_0_CNT(2) | a6xx::CP_REG_TO_MEM_0_64B, uint32_t(to), uint32_t(to >> 32)};
+    s.packet(a6xx::CP_REG_TO_MEM, w, 3);
+}
+}  // namespace
+
+uint32_t CommandBuffer::capTileBefore(pm4::Stream& s) {
+    static const bool on = [] { const char* e = getenv("HM_FRAMECAP_TILES"); return e != nullptr && atoi(e) != 0; }();
+    if (!on || cap_ == nullptr || capDead_ || capSlots_ + 2 > kCapMaxSlots) return 0xffffffffu;
+    if (capStamps_ == nullptr) {   // (the first slot makes the buffer; it goes unused)
+        capStampBefore(true);
+        if (capStamps_ == nullptr || capSlots_ + 2 > kCapMaxSlots) return 0xffffffffu;
+    }
+    const size_t stride = 2 + 2 * capCounters_.size();
+    const uint32_t slot = capSlots_;
+    capSlots_ += 2;
+    auto* q = reinterpret_cast<uint64_t*>(static_cast<uint8_t*>(capStamps_->contents())) + slot * stride;
+    q[0] = q[1] = 1;   // (capResolveAll takes [1] - [0]; the tiles add to [1]; the next slot is where each writes its start and end)
+    capTicks(s, capStamps_->gpuAddress() + 8ull * stride * (slot + 1));
+    use(*capStamps_, true);
+    return slot;
+}
+
+void CommandBuffer::capTileAfter(pm4::Stream& s, uint32_t slot) {
+    const size_t stride = 2 + 2 * capCounters_.size();
+    const uint64_t sum = capStamps_->gpuAddress() + 8ull * stride * slot + 8, start = capStamps_->gpuAddress() + 8ull * stride * (slot + 1), end = start + 8;
+    capTicks(s, end);
+    s.packet(a6xx::CP_WAIT_MEM_WRITES, nullptr, 0);
+    const uint32_t w[9] = {a6xx::CP_MEM_TO_MEM_0_DOUBLE | a6xx::CP_MEM_TO_MEM_0_NEG_C, uint32_t(sum), uint32_t(sum >> 32), uint32_t(sum), uint32_t(sum >> 32),
+                           uint32_t(end), uint32_t(end >> 32), uint32_t(start), uint32_t(start >> 32)};
+    s.packet(a6xx::CP_MEM_TO_MEM, w, 9);
+    s.packet(a6xx::CP_WAIT_MEM_WRITES, nullptr, 0);
+}
+
 void CommandBuffer::capResolveAll(Status s) {
     if (cap_ == nullptr) return;
     if (s == kCompleted && capStamps_ != nullptr && capSlots_ > 0) {

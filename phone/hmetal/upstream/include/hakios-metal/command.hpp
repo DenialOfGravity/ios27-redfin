@@ -480,6 +480,10 @@ private:
     void capRecordComputeStateIfStandalone(const Kernel& k, const Bindings& bindings, uint64_t pipeId);
     uint32_t capStampBefore(bool gmem);
     void capStampAfter(uint32_t slot);
+    // (GPU-46) HM_FRAMECAP_TILES=1: a draw of a tiled pass timed too, the sum of what it took in every tile and in the binning
+    // pass, idle before and after it (the pass as a whole is slower so). It takes two slots; the words go into its draws'
+    uint32_t capTileBefore(pm4::Stream& s);
+    void capTileAfter(pm4::Stream& s, uint32_t slot);
     void capResolveAll(Status s);
     std::shared_ptr<framecap::CbCollector> cap_;
     std::vector<framecap::CounterDesc> capCounters_;
