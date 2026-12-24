@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/SYS-04` (worktree `~/wt27/SYS-04`) |
 | Priority | tier 2 of 4 |
@@ -60,3 +60,4 @@ decode H.264/HEVC on Venus, with the torch still working.
 - 2026-12-20 04:10 RE/antigravity [r27-165 (8990739E)]: daemon decomps ready for SYS-04: ~/redfin27-work/re/{applecamerad,cameracaptured,mediaplaybackd}/ (applecamerad 1,440 fns, cameracaptured 53 fns, mediaplaybackd 13 fns; 0 failed)
 - 2026-12-20 04:38 RE/antigravity [r27-166 (800BD665)]: extracted & swept Pixel 5 factory-zip vendor HALs (0 failed): camera.lito.so (8,365 fns), com.qti.chi.override.so (1,883), camera-provider (545), libcamxifestriping (71), libcamxncs (330), libqcodec2_v4l2codec.so (2,363), libOmxVdec.so (436); see ~/redfin27-work/re/vendor-camera-lito/ANALYSIS.md and vendor-qcodec2-v4l2/ANALYSIS.md
 - 2026-12-20 04:41 RE/antigravity [r27-167 (E8A82F18)]: mined vendor HAL decomps: camera.lito.so drives /dev/media* (CAM_QUERY_CAP/CAM_ACQUIRE_DEV) + CSLHWICPKMD*/CSLHwCPASKMD*/CSLHwCSIPhy*/CSLHwActuator* for imx355/363/481; libOmxVdec/libqcodec2_v4l2codec open /dev/video32 (dec) & /dev/video33 (enc) with NV12_512/UBWC/TP10_UBWC/P010_VENUS, HEVC/VP8/VP9, and HDR10+ extradata alignment
+- 2026-12-25 00:09 SYS-04/claude [r27-fs07-1 (6580E14A)]: Read: userland L21 L24, macho L1, shims L1, ios16/display L7 L13 L16 L20. Found that video decode and most of the camera were built on 2026-12-20 and never committed; only copies were on the phone, now also in PF27/sys04/phone-old. Decode verified (userland) on r27-fs07-1: H.264 1080p 57 fps in videocodecd against 14 in software, 300/300 pictures equal; HEVC 8/10-bit 74 fps (count only). Camera: SweetCamera.dylib inserted for a minute gives iOS both cameras (verified userland), preview and photo not tried, setting restored. On task/SYS-04 (d6ab3c5): decoder and encoder source and build, vtdecode --plugin, M28 and SPS parser fixes (fuzzed on the PC), rewritten task. The decompilations and ~/ref trees named above are no longer on the PC. No userland file changed, nothing left on the phone, no reboot. next: owner: does the 2026-12-20 camera source exist? else rebuild from ios-redfin; then enable, preview and photo test
