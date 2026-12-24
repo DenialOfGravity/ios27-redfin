@@ -12,7 +12,7 @@ what tools/mkios27root-wsl.sh step 11 and the later live edits produced (plistli
 
 Edits, in the order they were made on the phone:
   1. mkios27root-wsl.sh step 11: _PanicOnCrash -> _PanicOnCrasX, _Conclave and _LimitLoadToDeviceTree stripped,
-     fairplayd.H2 / cameracaptured / PerfPowerServices / ScreenTimeAgent / syncdefaultsd / osanalytics* dropped,
+     fairplayd.H2 / cameracaptured / ScreenTimeAgent / syncdefaultsd / osanalytics* dropped,
      backboardd + SpringBoard environment, libEDR.Notification Mach service removed, com.sweet.dropbear added.
   2. USR-04 (docs/learnings/userland.md L1): watchdogd, wifip2pd, spaceattributiond, SepUpdateTimer, prngseedd,
      securityresearchdeviceinit dropped (no hardware watchdog / Wi-Fi P2P / SEP), CommCenter-noncellular dropped
@@ -22,8 +22,9 @@ Edits, in the order they were made on the phone:
      are kept for parity only; kern.sweet_exec_inject is what loads the shims.
   4. SYS-01 Bluetooth: bluetoothd BT_HCI_TRANSPORT, BlueTool -> /var/local/bin/bluetool (phone/bt).
   5. PWR-02 idle heat: com.apple.lskdd (SEP-backed FairPlay LSKD, 36,868 pacstrip PAC insns -> SIGSEGV rc=139
-     every 1.06 s with ThrottleInterval=0, 24k+ spawns/7.75 h) and com.apple.powerlogHelperd (SQLite ENOENT
-     without dropped PerfPowerServices) dropped.
+     every 1.06 s with ThrottleInterval=0, 24k+ spawns/7.75 h) dropped.
+  6. PWR-25: com.apple.PerfPowerServices (dropped by step 11 until then) and com.apple.powerlogHelperd (dropped by
+     PWR-02 because it respawned without the other's database) are in again: Settings > Battery's usage card needs them.
 
 --add-mesa (SYS-05, only for boot-arg sweetdsc=1, /var/local/dsc-alt/launchd.plist): the deployed plist plus the job
 com.apple.biometrickitd.mesa of a Touch ID device's 24C69 (iPhone19,4 or iPhone14,6), _LimitLoadToDeviceTree stripped,
@@ -35,7 +36,7 @@ import sys
 
 SHIMS = '/var/local/lib/ios27-shims'
 STEP11_DROP_LABELS = {
-    'com.apple.fairplayd.H2', 'com.apple.cameracaptured', 'com.apple.PerfPowerServices',
+    'com.apple.fairplayd.H2', 'com.apple.cameracaptured',
     'com.apple.ScreenTimeAgent', 'com.apple.syncdefaultsd',
 }
 STEP11_DROP_PREFIXES = ('com.apple.osanalytics',)
@@ -44,7 +45,7 @@ USR04_DROP_LABELS = {
     'com.apple.prngseedd', 'com.apple.securityresearchdeviceinit',
 }
 PWR02_DROP_LABELS = {
-    'com.apple.lskdd', 'com.apple.powerlogHelperd',
+    'com.apple.lskdd',
 }
 USR04_DROP_KEYS = {'/System/Library/LaunchDaemons/com.apple.CommCenter-noncellular.plist'}
 DROPBEAR_KEY = '/System/Library/LaunchDaemons/com.sweet.dropbear.plist'
