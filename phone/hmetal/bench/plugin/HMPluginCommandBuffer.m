@@ -792,6 +792,7 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 		}
 		if (r == nil || ![r isKindOfClass:[HakiosMetalTexture class]] || hakios_metal_texture_samples([(HakiosMetalTexture *)r hakiosTexture]) != 1 ||
 		    !(a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
+			[(HakiosMetalTexture *)t setHmMsKept:a != MTLStoreActionDontCare];
 			if (hakios_metal_texture_samples([(HakiosMetalTexture *)t hakiosTexture]) > 1) {
 				id s = a == MTLStoreActionDontCare ? hm_msaa_discard_standin(t) : nil;
 
@@ -822,6 +823,12 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 		[nc setDepthPlane:[c resolveDepthPlane]];
 		[nc setResolveTexture:nil];
 		[nc setStoreAction:a == MTLStoreActionUnknown ? MTLStoreActionUnknown : MTLStoreActionStore];
+		/* (GPU-46) a Load of samples the pass before did not store (VectorKit's screen: resolved and dropped each frame, then
+		 * loaded) finds nothing in Metal, and the resolve target's old picture is not them: not loaded */
+		if ([c loadAction] == MTLLoadActionLoad && ![(HakiosMetalTexture *)t hmMsKept]) {
+			[nc setLoadAction:MTLLoadActionDontCare];
+		}
+		[(HakiosMetalTexture *)t setHmMsKept:a != MTLStoreActionMultisampleResolve];
 		*subst |= 1u << i;
 	}
 	if ([dt isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)dt hmMsWanted] > 1) {   /* (GPU-15/GPU-16) depth resolve on 1x stand-in */

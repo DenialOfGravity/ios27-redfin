@@ -1200,6 +1200,8 @@ HM_REFUSES_OUT_LOUD
 }
 - (NSUInteger)sampleCount           { return _hmMsWanted > 1 ? _hmMsWanted : hakios_metal_texture_samples(_texture); }
 - (NSUInteger)hmMsWanted            { return _hmMsWanted; }   /* (ws-hm-camfix) */
+- (BOOL)hmMsKept                    { return _hmMsKept; }   /* (GPU-46) */
+- (void)setHmMsKept:(BOOL)kept     { _hmMsKept = kept; }
 - (void)hmSetMsWanted:(NSUInteger)samples { _hmMsWanted = samples; }
 - (BOOL)hmAllowRenderTarget
 {

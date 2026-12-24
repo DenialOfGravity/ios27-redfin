@@ -292,6 +292,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 	hakios_metal_texture *_texture;
 	MTLTextureUsage _usage;             /* what hakios-metal was given: ShaderRead, ShaderWrite, or both */
 	NSUInteger _hmMsWanted;             /* (ws-hm-camfix) HM_MSAA_FALLBACK: the samples asked for, made as one (0: as made) */
+	BOOL _hmMsKept;                     /* (GPU-46) the last pass into it stored its samples: a Load finds them */
 	MTLResourceOptions _askedOptions;   /* the descriptor's, for -unfilteredResourceOptions; what was GIVEN is shared memory */
 	BOOL _allowGPUOptimizedContents;    /* the descriptor's word; the layout is linear either way */
 	uint64_t _uniqueIdentifier;         /* from a counter, never 0 and never the object's address: see hm_next_resource_id */
@@ -369,6 +370,8 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 
 @interface HakiosMetalTexture (HMMsaa)
 - (NSUInteger)hmMsWanted;
+- (BOOL)hmMsKept;
+- (void)setHmMsKept:(BOOL)kept;
 - (void)hmSetMsWanted:(NSUInteger)samples;
 - (BOOL)hakiosSwizzle:(MTLTextureSwizzleChannels)swizzle;   /* (GPU-44) */
 - (BOOL)hmAllowRenderTarget;
