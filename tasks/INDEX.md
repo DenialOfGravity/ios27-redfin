@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [USB-02](USB-02.md) | USB networking on a normal start from the flashed slot | USB-02/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
-
 ## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -27,7 +21,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-46](GPU-46.md) | Speed of heavy GPU work: Vision's compute kernels and 4-sample passes, then the rest of the 3D plan | unassigned | tier 3 of 4 | 4/5 (image recognition faster than on the CPU; smooth edges in Maps and 3D apps at today's speed; games and 3D apps draw fully) / 5/5 | light: test tools and a temporary driver; short exclusive leases for measuring | a look at Maps when it draws with 4 samples | nothing |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (104)
+## done (105)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -133,5 +127,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [PWR-23](PWR-23.md) | Battery health and history: present Apple's battery-pack service from the kernel | PWR-23/claude | - | ?/5 / ?/5 | light | no | nothing |
 | [PWR-25](PWR-25.md) | Battery page: health without battery authentication (Pixel 5 has none), and PerfPowerServices for the usage graph | unassigned | - | ?/5 / ?/5 | light | no | nothing |
 | [TEL-05](TEL-05.md) | Bring modem online out of mode 5 (shutting-down) when CommCenter skips DMS SetOperatingMode(0) | TEL-05/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [USB-02](USB-02.md) | USB networking on a normal start from the flashed slot | USB-02/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [USR-06](USR-06.md) | Fix Safari com.apple.WebKit.GPU SIGABRT ('a problem occurred') | USR-06/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [USR-12](USR-12.md) | Small iOS service bugs: photo analysis, display wear, icon service, widgets, Spotlight image memory | unassigned | - | 3/5 (photo search, late icons, blank widgets) / 3/5 (A, B, G small; C, E medium; D, F open) | light: a boot and a few minutes per part | no (a look at icons and widgets at the end; an OK before a deliberate panic in G) | nothing |
