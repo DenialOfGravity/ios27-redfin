@@ -28,6 +28,7 @@
 #   flash-boot NAME            flash NAME to the current boot slot (the fallback a power press boots and the base new
 #                              images build on), then reboot into it and verify. Needs the owner's approval first:
 #                              the owner types  pa27 approve flash-boot NAME  in a terminal (once, 30 min)
+#                              (or pa27 autoflash does it, for a build that passed its rules)
 #   twrp-pull                  TWRP: /vendor mounted read-only, ADSP + amplifier firmware and the audio
 #                              configuration copied to $P/recon/fw-adsp
 #   twrp-pull-sensors          TWRP: /vendor/etc/sensors, /vendor/dsp, /vendor/etc/acdbdata and /sys/devices/soc0 (read
@@ -606,7 +607,10 @@ run_action() {	# one request line
 		local fimg=$P/$rest/redfin-$rest.img fslot frc i
 		[ -f "$fimg" ] || { echo "no $fimg"; return 1; }
 		(cd "$P/$rest" && sha256sum -c "redfin-$rest.sha256" 2>&1 | grep "redfin-$rest.img") || { echo "checksum failed"; return 1; }
-		P="$P" python3 -I "$T/phonelog.py" use-approval flash-boot "$rest" || return 1
+		# AGT-10: or the automatic flashing rules the owner agreed to (autoflash.py checks them again here).
+		local how=owner-approved
+		if P="$P" python3 -I "$T/autoflash.py" permit "$rest"; then how="automatic (AGT-10 rules)"
+		else P="$P" python3 -I "$T/phonelog.py" use-approval flash-boot "$rest" || return 1; fi
 		if ! fb_here; then
 			to_fastboot_any || return 1
 			for i in $(seq 45); do fb_here && break; sleep 2; done
@@ -614,7 +618,7 @@ run_action() {	# one request line
 		fi
 		fslot=$(timeout 10 "$FB" getvar current-slot 2>&1 | sed -n 's/^current-slot: *\([ab]\).*/\1/p'); fslot=${fslot:-a}
 		timeout 180 "$FB" flash "boot_$fslot" "$(winpath "$FB" "$fimg")"; frc=$?
-		P="$P" python3 -I "$T/phonelog.py" add flash-boot --args "boot_$fslot $rest" --rc $frc --detail "owner-approved; image sha256 $(cut -c1-16 "$P/$rest/redfin-$rest.sha256")"
+		P="$P" python3 -I "$T/phonelog.py" add flash-boot --args "boot_$fslot $rest" --rc $frc --detail "$how; image sha256 $(cut -c1-16 "$P/$rest/redfin-$rest.sha256")"
 		[ $frc = 0 ] || { echo "flash FAILED (rc $frc): boot_$fslot may hold a partial image; RAM boots work as before (pa27 boot NAME)"; return $frc; }
 		P="$P" python3 -I "$T/phonelog.py" flashed "$rest"
 		FB="$FB" P="$P" python3 -I "$T/phonelog.py" slot-check --when "after flash-boot $rest" --verbose

@@ -17,20 +17,24 @@
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+A good build reaches the boot slot only when the owner types an approval, so the slot falls behind and new images build
+on an old base (it held a kernel of 2026-12-15 until USB-02).
 
 ## Goal
 
-## Steps
-
-1. 
+`pa27 autoflash` flashes a build that proved itself, by the rules the owner agreed to on 2026-12-24, and undoes it when
+the phone does not come up well. The rules are at the top of `tools/agent/autoflash.py`.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+1. Every rule and the way back pass on a fake phone: `python3 tools/agent/test_agt10.py`.
+2. The timer samples the real phone and `pa27 autoflash` shows starts and running time adding up.
+3. OWNER ACTION: the first flash, with the owner watching (`pa27 autoflash run --owner-watching`); it switches the mode
+   from `watched` to `on`.
 
 ## Stop and report if
+
+- A flash fails and the old image cannot be put back.
 
 ## Result log
 

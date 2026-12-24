@@ -32,7 +32,7 @@ on the command line: a task tests its own with `git:task/<ID>:state/redfin.toml`
   kernel_dir/branch/sha, `kernel_uuid` (= `kern.uuid` on the phone; `diff` checks it and `kern.bootargs`),
   cmdline_file. Not applied: booting is `cycle`/`boot`.
 - `[flashed]` the boot slot: what a power press or a reset boots. Same keys + `flashed` (date). Changes only when the
-  owner flashes; record it with `pa27 flashed NAME --manifest ~/wt27/ID/state/redfin.toml`, commit, merge (`pa27 flashed`
+  owner (or `pa27 autoflash`, which records it itself) flashes; record it with `pa27 flashed NAME --manifest ~/wt27/ID/state/redfin.toml`, commit, merge (`pa27 flashed`
   alone shows the live record in `PF/state/flashed-boot.json` and whether main's manifest agrees). `diff` reports a
   `[flashed]` older than `[boot]` as information (`flashed`), not drift, and names the fallback when the phone runs
   it instead of the baseline (after a reset).

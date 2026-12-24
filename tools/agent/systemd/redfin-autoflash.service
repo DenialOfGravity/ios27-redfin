@@ -1,0 +1,8 @@
+[Unit]
+Description=ios27-redfin: sample the running build, flash one that passed its rules (pa27 autoflash, AGT-10)
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/pa27 autoflash tick
+TimeoutStartSec=30min
+Environment=PATH=%h/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
