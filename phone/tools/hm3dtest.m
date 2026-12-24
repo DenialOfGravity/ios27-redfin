@@ -4,6 +4,7 @@
  *   hm3dtest [NAME,...]           the tests (all without a name); one line each, "ok" or "FAIL" with the numbers
  *   HM3D_BUNDLE=PATH              the bundle (default /var/local/hmetal/lib/HakiosMetal.bundle); HM_* variables apply
  *   HM3D_OUT=DIR                  pictures there as raw pixels: SceneKit's (scene-WxH.rgba), the multisample cases' (ms-CASE.raw)
+ *   HM3D_CASE=NAME                one of the multisample cases (bgra8, half, ...) alone
  *   HM3D_DUMP=DIR                 every pipeline's functions there as AIR bitcode (NAME-N.air), for air2nir on the build host
  * The shaders are Metal source below, compiled by the phone's own MTLCompilerService.
  */
@@ -295,6 +296,7 @@ static void t_mstiles(void)
 	const char *dir = getenv("HM3D_OUT");
 
 	for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+		if (getenv("HM3D_CASE") && strcmp(getenv("HM3D_CASE"), cases[c].name) != 0) continue;
 		const unsigned w = cases[c].w, h = cases[c].h, mode = cases[c].mode;
 		const MTLPixelFormat f = cases[c].f;
 		const NSUInteger bpp = f == MTLPixelFormatRGBA16Float ? 8 : 4;
@@ -345,7 +347,7 @@ static void t_mscost(void)
 	double best = 1e9, sum = 0;
 	NSString *err = nil;
 
-	for (unsigned n = 0; n < 60; n++) {
+	for (unsigned n = 0; n < 60 && err == nil; n++) {
 		id<MTLCommandBuffer> cb = [queue commandBuffer];
 		MTLRenderPassDescriptor *d = pass(ms, z);
 		d.stencilAttachment.texture = z;

@@ -1344,17 +1344,22 @@ void depthClearStream(pm4::Stream& stream, const Texture& depth, double clearDep
 // SOLID_C0, FMT6_8_UINT through R2D_INT8, TILE6_3 as the plane is laid out), then the colour CCU and the depth CCU
 // cleaned -- the depth CCU holds stencil -- and the depth one invalidated, as depthClearStream does
 void stencilClearStream(pm4::Stream& stream, const Texture& t, uint32_t value, uint64_t table) {
-    // (a multisample plane whole, as fillStream fills a multisample depth)
-    const uint32_t W = t.samples() > 1 ? uint32_t(t.stencilPitch()) : t.width(), H = t.samples() > 1 ? (t.height() + 15) / 16 * 16 : t.height();
-    const uint32_t blit = rb2dBlitCntlClear(FMT6_8_UINT, R2D_INT8);
+    // (a multisample plane whole, as fillStream fills a multisample depth. GPU-46: in a format as wide as a pixel's samples, whose
+    // tiles are 16 rows tall as the plane's are: as an 8-bit image its tiles are 32 tall, and a plane whose rows are no multiple
+    // of 32 was written half a tile past its end -- into the next buffer, or into nothing, which hung the GPU)
+    const uint32_t ns = t.samples();
+    const uint32_t W = ns > 1 ? uint32_t(t.stencilPitch() / ns) : t.width(), H = ns > 1 ? (t.height() + 15) / 16 * 16 : t.height();
+    const a6xx_format fmt = ns == 4 ? FMT6_8_8_8_8_UINT : ns == 2 ? FMT6_16_UINT : FMT6_8_UINT;   // (two 8-bit channels tile 32 rows tall too)
+    const uint32_t blit = rb2dBlitCntlClear(fmt, ns == 2 ? R2D_INT16 : R2D_INT8);
     const uint64_t at = t.gpuAddress() + t.stencilOffset();
     reg(stream, REG_A6XX_RB_2D_UNKNOWN_8C01, 0);
     reg(stream, REG_A6XX_RB_2D_BLIT_CNTL, blit);
     reg(stream, REG_A6XX_GRAS_2D_BLIT_CNTL, blit);
-    reg(stream, REG_A6XX_SP_2D_DST_FORMAT, sp2dDstFormat(FMT6_8_UINT, false, true, false));
+    reg(stream, REG_A6XX_SP_2D_DST_FORMAT, sp2dDstFormat(fmt, false, true, false));
     regs(stream, REG_A6XX_GRAS_2D_DST_TL, {regXY(0, 0), regXY(W - 1, H - 1)});
-    regs(stream, REG_A6XX_RB_2D_SRC_SOLID_C0, {value & 0xffu, 0, 0, 0});
-    regs(stream, REG_A6XX_RB_2D_DST_INFO, {rb2dDstInfo(FMT6_8_UINT, TILE6_3, WZYX, false), uint32_t(at), uint32_t(at >> 32), A6XX_RB_2D_DST_PITCH(uint32_t(t.stencilPitch()))});
+    const uint32_t v = value & 0xffu;
+    regs(stream, REG_A6XX_RB_2D_SRC_SOLID_C0, {ns == 2 ? v | v << 8 : v, ns == 4 ? v : 0u, ns == 4 ? v : 0u, ns == 4 ? v : 0u});
+    regs(stream, REG_A6XX_RB_2D_DST_INFO, {rb2dDstInfo(fmt, TILE6_3, WZYX, false), uint32_t(at), uint32_t(at >> 32), A6XX_RB_2D_DST_PITCH(uint32_t(t.stencilPitch()))});
     regs(stream, REG_A6XX_RB_2D_DST_FLAGS, {0, 0, 0});
     command1(stream, CP_BLIT, cpBlit0(BLIT_OP_SCALE));
     eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, table + kTableStencilClearFlushAt, kStencilClearFlushValue, false);

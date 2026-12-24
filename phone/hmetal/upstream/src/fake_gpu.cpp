@@ -1051,7 +1051,8 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
     // a linear image of a known format, or the one tiled image this driver makes: a depth texture (FMT6_32_FLOAT, TILE6_3)
     const uint32_t tile = fieldOf(info, A6XX_RB_2D_DST_INFO_TILE_MODE__MASK, A6XX_RB_2D_DST_INFO_TILE_MODE__SHIFT);
     // (redfin hm-int5) or a Depth16Unorm's (FMT6_16_UNORM, TILE6_3), filled as tu_clear_blit.cc clears Z16: R2D_FLOAT32
-    const bool tiled = tile == TILE6_3 && (fmt == FMT6_32_FLOAT || fmt == FMT6_8_UINT || fmt == FMT6_16_UNORM);
+    const bool tiled = tile == TILE6_3 && (fmt == FMT6_32_FLOAT || fmt == FMT6_8_UINT || fmt == FMT6_16_UNORM ||
+                                           fmt == FMT6_8_8_8_8_UINT || fmt == FMT6_16_UINT);   // (GPU-46: a multisample S8 plane)
     // ...or a UBWC one (TILE6_3 with FLAGS, RGBA8/RGBA16Float, WZYX): what a copy fills a compressed texture through, and
     // (redfin ws-hm-ubwc / GPU-14) what a Clear of a compressed render target fills
     const bool ubwc = tile == TILE6_3 && (info & A6XX_RB_2D_DST_INFO_FLAGS) != 0 &&
@@ -1075,7 +1076,7 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
     case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT: want = R2D_FLOAT32; break;
     case FMT6_32_UINT: case FMT6_32_SINT: case FMT6_32_32_UINT: case FMT6_32_32_SINT:
     case FMT6_32_32_32_32_UINT: case FMT6_32_32_32_32_SINT: want = R2D_INT32; break;
-    case FMT6_16_16_UINT: case FMT6_16_16_SINT: case FMT6_16_16_16_16_UINT: case FMT6_16_16_16_16_SINT: want = R2D_INT16; break;
+    case FMT6_16_UINT: case FMT6_16_16_UINT: case FMT6_16_16_SINT: case FMT6_16_16_16_16_UINT: case FMT6_16_16_16_16_SINT: want = R2D_INT16; break;
     case FMT6_8_UINT: case FMT6_8_8_8_8_UINT: case FMT6_8_8_8_8_SINT: want = R2D_INT8; break;
     case FMT6_16_UNORM: want = tiled ? uint32_t(R2D_FLOAT32) : 0u; break;   // (redfin hm-int5) Z16's clear
     default: break;

@@ -5844,6 +5844,39 @@ TEST(gpu46_a_multisample_pass_in_tiles_resolves_with_its_stores) {
     run(StoreAction::kDontCare, 64, 64, true, false);      // (sRGB: averaged as linear light)
 }
 
+// a multisample stencil plane whose rows are a multiple of 16 and not of 32: its Clear stays inside the texture (filled as an
+// 8-bit image, tiles 32 rows tall, it wrote past the end: the GPU hung on a 1080 x 1200 pass, and a Maps-sized one)
+TEST(gpu46_a_multisample_stencil_clear_stays_in_its_plane) {
+    Rig r;
+    for (uint32_t samples : {2u, 4u}) {
+        for (uint32_t h : {1200u, 203u, 2340u, 444u}) {
+            TextureDesc md;
+            md.type = TextureType::k2DMultisample;
+            md.samples = samples;
+            md.width = 1080, md.height = h;
+            md.usage = kTextureUsageRenderTarget;
+            std::string why;
+            auto ms = Texture::make(*r.gpu, md, &why);
+            md.format = PixelFormat::kDepth32FloatStencil8;
+            auto z = Texture::make(*r.gpu, md, &why);
+            CHECK(ms != nullptr && z != nullptr);
+            CHECK_EQ(z->buffer()->length(), z->stencilOffset() + z->stencilPlaneBytes());
+            RenderPass pass;
+            pass.color0 = ms.get();
+            pass.load = LoadAction::kClear;
+            pass.depth = pass.stencil = z.get();
+            pass.depthLoad = pass.stencilLoad = LoadAction::kClear;
+            pass.clearStencil = 0x5a;
+            auto cb = r.queue->commandBuffer();
+            CHECK(cb->clear(pass));
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            if (cb->status() != CommandBuffer::kCompleted) std::printf("       %u samples, %u rows: %s\n", samples, h, r.fake->stats().lastFault.c_str());
+        }
+    }
+}
+
 TEST(gpu46_a_multisample_plan_makes_few_bins) {
     Rig r;
     TextureDesc md;
