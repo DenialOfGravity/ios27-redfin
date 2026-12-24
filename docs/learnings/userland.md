@@ -226,3 +226,7 @@ Evidence: r27-fs07-1 (6580E14A) sweetdsc=6: logs/oslog/biometrickitd-1224-195814
 ### L55 · 2026-12-24 20:07 · FS-07/claude · r27-fs07-1 (6580E14A) · observed
 Touch ID on the iPhone12,3 build of iOS 27.3 does not need the whole iPhone14,6 dyld cache (against L41): one library, libBKDM1.dylib, relinked out of that cache to a standalone file and redirected at /usr/lib/libBKDM1.dylib, is enough, because all 809 symbols it imports exist in the stock cache. Everything else Touch ID uses (BiometricKit, Settings pane, biometrickitd) is in the stock cache already.
 Evidence: r27-fs07-1 sweetdsc=6; owner 2026-12-24: 'no touchid regression, all working fine'
+
+### L56 · 2026-12-24 20:22 · FS-07/claude · r27-fs07-1 (6580E14A) · observed
+Apple sign-in on iOS 27.3 on redfin stops before any password: akd cannot provision anisette. The ADI work is in /usr/libexec/adid (Mach service com.apple.adid), not in akd (corrects L22). Sequence: gsa.apple.com lookup 200, start provisioning 200, ADIProvisioningStart ok, end request, then ADIProvisioningEnd fails with -43004 (AKAnisetteError -8004) every time; the missing-file errors (adid A7: 2, -45052) before that are normal for a phone that is not provisioned. akd retries about 30 times in 2 min and then gets HTTP 503. SEP key creation for the BAA certificate fails too (-26275) in the same run; whether that causes -43004 is not known.
+Evidence: r27-fs07-1, oslogshow of akd/adid 20:17-20:19 on 2026-12-24 ($P/usr13/baseline-1224-2017.txt)
