@@ -400,10 +400,16 @@ sweet_ipcc_syssleep_exit(void)
 	}
 }
 
+extern uint32_t sweet_syssleep_last_wake(uint32_t *sleep_no);  /* PWR-22 (sweet_power.c) */
+static volatile uint32_t mw_arm;
 void sweet_ipcc_syssleep_post_wake(void);
 void
 sweet_ipcc_syssleep_post_wake(void)
 {
+	uint32_t no = 0;
+	if (sweet_syssleep_last_wake(&no) == IPCC_INTID) {
+		os_atomic_store(&mw_arm, no + 1, relaxed);
+	}
 	sweet_ipcc_drain();
 	void (*fn)(void) = ipcc_adsp_wake;
 	if (fn) {
@@ -1084,6 +1090,123 @@ chan_broadcast_ctrl(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n, 
 }
 
 /* a whole QRTR packet from the modem (ml_lock held): sorted into the queues; nothing is sent from here but GLINK commands */
+/*
+ * ---- PWR-22: what the modem sends, and which of it ends AP sleep ----
+ * Ids only (service, message, kind), never contents. kern.sweet_modem_wakes: per modem wake (INTID 261) the first
+ * things read from the GLINK FIFO after it. kern.sweet_modem_msgs: every QMI message by (service, message, kind).
+ */
+#define MW_WAKES        24
+#define MW_ITEMS        4
+#define MW_TYPES        160
+struct mw_item { uint32_t svc, sport, dport; uint16_t cmd, msg; uint8_t qtype, kind; };
+static struct { uint32_t sleep_no, n; uint64_t t; struct mw_item it[MW_ITEMS]; } mw[MW_WAKES];
+static uint32_t mw_next;
+static volatile uint32_t mw_arm;        /* sleep number + 1 of a modem wake whose first message is still to be read */
+static bool mw_open;
+static struct { uint32_t svc, count, first; uint16_t msg; uint8_t kind; } mw_type[MW_TYPES];
+static uint32_t mw_ntype, mw_lost;
+
+/* ml_lock held. qtype 0: a GLINK command without data. */
+static void
+mw_note(uint16_t cmd, const struct sbb_qrtr_hdr *h, const uint8_t *p, uint32_t pl)
+{
+	struct mw_item it = { .cmd = cmd };
+	if (h != NULL) {
+		it.qtype = (uint8_t)h->type;
+		it.sport = h->src_port;
+		it.dport = h->dst_port;
+		if (h->type == SBB_QRTR_DATA && pl >= 7) {
+			it.kind = p[0];
+			it.msg = (uint16_t)(p[3] | (p[4] << 8));
+			for (int i = 0; i < NSRV; i++) {
+				if (srv[i].up && srv[i].node == h->src_node && srv[i].port == h->src_port) {
+					it.svc = srv[i].svc;
+					break;
+				}
+			}
+		}
+	}
+	uint32_t arm = mw_arm ? os_atomic_xchg(&mw_arm, 0u, relaxed) : 0;
+	bool first = arm != 0;
+	if (first) {
+		uint32_t k = mw_next++ % MW_WAKES;
+		bzero(&mw[k], sizeof(mw[k]));
+		mw[k].sleep_no = arm - 1;
+		mw[k].t = sbb_ms();
+		mw_open = true;
+	}
+	if (mw_open) {
+		uint32_t k = (mw_next - 1) % MW_WAKES;
+		if (mw[k].n < MW_ITEMS && sbb_ms() - mw[k].t < 100) {
+			mw[k].it[mw[k].n++] = it;
+		} else {
+			mw_open = false;
+		}
+	}
+	if (it.qtype != SBB_QRTR_DATA) {
+		return;
+	}
+	for (uint32_t i = 0; i < mw_ntype; i++) {
+		if (mw_type[i].svc == it.svc && mw_type[i].msg == it.msg && mw_type[i].kind == it.kind) {
+			mw_type[i].count++;
+			mw_type[i].first += first;
+			return;
+		}
+	}
+	if (mw_ntype == MW_TYPES) {
+		mw_lost++;
+		return;
+	}
+	mw_type[mw_ntype].svc = it.svc;
+	mw_type[mw_ntype].msg = it.msg;
+	mw_type[mw_ntype].kind = it.kind;
+	mw_type[mw_ntype].count = 1;
+	mw_type[mw_ntype++].first = first;
+}
+
+static int
+sysctl_modem_msgs SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1)
+	size_t cap = 8192;
+	char *s = kalloc_data(cap, Z_WAITOK | Z_ZERO);
+	if (s == NULL) {
+		return ENOMEM;
+	}
+	int o = 0;
+	lck_mtx_lock(&ml_lock);
+	if (arg2 == 0) {
+		o = scnprintf(s, cap, "%u types, %u lost | svc msg kind(0 req 2 resp 4 ind) count wakes\n", mw_ntype, mw_lost);
+		for (uint32_t i = 0; i < mw_ntype; i++) {
+			o += scnprintf(s + o, cap - (size_t)o, "%02x %04x %u %u %u\n", mw_type[i].svc, mw_type[i].msg,
+			    mw_type[i].kind, mw_type[i].count, mw_type[i].first);
+		}
+	} else {
+		o = scnprintf(s, cap, "%u modem wakes\n", mw_next);
+		for (uint32_t k = mw_next > MW_WAKES ? mw_next - MW_WAKES : 0; k != mw_next; k++) {
+			o += scnprintf(s + o, cap - (size_t)o, "#%u", mw[k % MW_WAKES].sleep_no);
+			for (uint32_t i = 0; i < mw[k % MW_WAKES].n; i++) {
+				const struct mw_item *it = &mw[k % MW_WAKES].it[i];
+				if (it->qtype == 0) {
+					o += scnprintf(s + o, cap - (size_t)o, " | glink cmd %u", it->cmd);
+				} else {
+					o += scnprintf(s + o, cap - (size_t)o, " | t%u svc %02x msg %04x kind %u %x>%x", it->qtype,
+					    it->svc, it->msg, it->kind, it->sport, it->dport);
+				}
+			}
+			o += scnprintf(s + o, cap - (size_t)o, "\n");
+		}
+	}
+	lck_mtx_unlock(&ml_lock);
+	int e = SYSCTL_OUT(req, s, (size_t)o + 1);
+	kfree_data(s, cap);
+	return e;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_modem_msgs, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_modem_msgs, "A",
+    "PWR-22: QMI messages from the modem by service, message and kind, and how many of them ended AP sleep");
+SYSCTL_PROC(_kern, OID_AUTO, sweet_modem_wakes, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 1, sysctl_modem_msgs, "A",
+    "PWR-22: the last modem wakes (number as in kern.sweet_syssleep_log) and the first things the modem had sent");
+
 static void
 qrtr_in(const uint8_t *d, uint32_t n)
 {
@@ -1100,6 +1223,7 @@ qrtr_in(const uint8_t *d, uint32_t n)
 	gl.rx_pkts++;
 	gl.rx_bytes += pl;
 	gl.last_traffic = sbb_ms();
+	mw_note(GLINK_CMD_TX_DATA, &h, p, pl);
 	if (h.type == SBB_QRTR_DATA) {
 		if ((sweet_bb & SBB_DATA) && sweet_ipa_port(h.dst_port)) {  /* 1076: the kernel IPA QMI ports (sweet_ipa.c) */
 			sweet_ipa_qrtr_in(h.type, h.src_node, h.src_port, h.dst_port, h.confirm_rx, p, pl);
@@ -1224,6 +1348,9 @@ rx_one(void)
 	memcpy(&p2, h + 4, 4);
 	uint32_t adv = 8;
 
+	if (cmd != GLINK_CMD_TX_DATA && cmd != GLINK_CMD_TX_DATA_CONT) {
+		mw_note(cmd, NULL, NULL, 0);
+	}
 	switch (cmd) {
 	case GLINK_CMD_VERSION:
 		glink_cmd(GLINK_CMD_VERSION_ACK, 1, p2 & FEAT_INTENT_REUSE, NULL, 0);

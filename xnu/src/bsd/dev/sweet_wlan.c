@@ -1872,6 +1872,7 @@ htc_rx(uint32_t c, const uint8_t *d, uint32_t len)
 #define WMI_EV_MGMT_RX           0x7001U
 #define WMI_CMD_INIT             0x1U
 #define CMD_START_SCAN           0x3001U
+#define CMD_STOP_SCAN            0x3002U
 #define CMD_SCAN_CHAN_LIST       0x3003U
 #define CMD_VDEV_CREATE          0x5001U
 #define TAG_ARRAY_UINT32         0x10U
@@ -1887,6 +1888,7 @@ htc_rx(uint32_t c, const uint8_t *d, uint32_t len)
 #define TAG_RESOURCE_CONFIG      0x4bU
 #define TAG_HOST_MEM_CHUNK       0x4cU
 #define TAG_START_SCAN_CMD       0x4dU
+#define TAG_STOP_SCAN_CMD        0x4eU
 #define TAG_SCAN_CHAN_LIST_CMD   0x4fU
 #define TAG_CHANNEL              0x50U
 #define TAG_VDEV_CREATE_CMD      0x56U
@@ -2087,7 +2089,201 @@ static uint32_t nbss, scans, scan_frames;
 static int scan_started, scanning;
 static uint64_t next_scan_ms;
 
+/*
+ * PWR-22: a scan in flight when the AP enters system sleep. The firmware goes on scanning, its completion event can get
+ * lost, and the driver then waits for it until the 20 s watchdog. So: stop the scan before the sleep (the completion
+ * event of the stopped scan ends it as usual, with the networks seen so far), start none until the wake, and if a scan
+ * is still open after the wake without an event, start it again. kern.sweet_wlan_scan_sleep 0 = the old behaviour.
+ */
+static int sw_scan_sleep = 1;
+static bool sw_slp_gate;                /* between sweet_wlan_syssleep(true) and (false): start no scan */
+static uint64_t sw_slp_check_ms;        /* after a wake with a scan still open: when to call it lost */
+static uint32_t sw_slp_salt;            /* makes the restarted scan's id differ from the lost one's */
+static uint32_t sw_slp_inflight, sw_slp_stopped, sw_slp_stop_tmo, sw_slp_restarts;
+
+/*
+ * PWR-22: which frame ended a system sleep: INTID 113 is CE1 (HTT: received data, transmit completions), 447 is CE2 (WMI:
+ * management frames and events). The first message after a sleep that a CE interrupt ended is counted by kind; no addresses.
+ */
+#define NWK 48U
+static struct sw_wk { uint8_t kind, cast, proto; uint16_t et, port; uint32_t n; } sw_wk[NWK], sw_wk_first;
+static int sw_wk_arm;                   /* 0 off, 1 asleep: keep the first one, 2 woken by a CE interrupt: count the next one */
+static bool sw_wk_have, sw_slp_in;      /* sw_slp_in: between sweet_wlan_syssleep(true) and (false) */
+static uint32_t sw_wk_no;               /* number of the last sleep when armed: until it changes the CPU has not slept yet */
+static uint32_t sw_wk_wakes, sw_wk_lost;
+static uint8_t sw_my_ip[4];             /* our IPv4 address, as last sent */
+static uint8_t sw_my_ip6[6][3];         /* the last 3 bytes of the IPv6 addresses we sent from: the solicited-node groups */
+static uint32_t sw_my_ip6_n;
+extern uint32_t sweet_syssleep_last_wake(uint32_t *sleep_no);
+extern bool sweet_gic_is_wlan_intid(uint32_t intid);
+
+static void
+wk_count(const struct sw_wk *w)
+{
+	for (uint32_t i = 0; i < NWK; i++) {
+		struct sw_wk *t = &sw_wk[i];
+		if (t->n == 0) {
+			*t = *w;
+		} else if (t->kind != w->kind || t->cast != w->cast || t->proto != w->proto || t->et != w->et || t->port != w->port) {
+			continue;
+		}
+		t->n++;
+		return;
+	}
+	sw_wk_lost++;
+}
+
+/*
+ * kind: 'd' data frame, 'h' other HTT message (et = its type; 7 = transmit completion), 'w' WMI event (et = its id),
+ * 'm' management frame (et = subtype: 4 probe request, 5 probe response, 8 beacon, 10 disassoc, 12 deauth, 13 action;
+ * proto 1 = from our access point; port = the action category)
+ */
+static void
+wk_note(uint8_t kind, uint8_t cast, uint16_t et, uint8_t proto, uint16_t port)
+{
+	struct sw_wk w = { .kind = kind, .cast = cast, .proto = proto, .et = et, .port = port, .n = 0 };
+	uint32_t no;
+	(void)sweet_syssleep_last_wake(&no);
+	if (no == sw_wk_no) {
+		return;
+	}
+	if (sw_wk_arm == 2) {
+		sw_wk_arm = 0;
+		wk_count(&w);
+	} else if (sw_wk_arm == 1 && !sw_wk_have) {
+		sw_wk_have = true;
+		sw_wk_first = w;
+	}
+}
+
+/* e: the frame as Ethernet */
+static void
+wk_note_data(const uint8_t *e, uint32_t n)
+{
+	uint8_t cast = !(e[0] & 1) ? 'u' : (e[0] == 0xff && e[1] == 0xff && e[2] == 0xff) ? 'b' : 'm', proto = 0;
+	uint16_t et = (uint16_t)(e[12] << 8 | e[13]), port = 0;
+	const uint8_t *ip = e + 14, *l4 = NULL;
+	if (et == 0x0806 && n >= 14 + 28) {
+		proto = ip[7];                  /* 1 request, 2 reply; port: 1 = for our address, 2 = for another one */
+		port = memcmp(ip + 24, sw_my_ip, 4) == 0 ? 1 : 2;
+	} else if (et == 0x0800 && n >= 14 + 20) {
+		proto = ip[9];
+		l4 = ip + (ip[0] & 0xf) * 4U;
+	} else if (et == 0x86dd && n >= 14 + 40) {
+		proto = ip[6];
+		l4 = ip + 40;
+	}
+	if (l4 && l4 + 4 <= e + n) {
+		if (proto == 6 || proto == 17) {        /* the lower port is the service */
+			uint16_t a = (uint16_t)(l4[0] << 8 | l4[1]), b = (uint16_t)(l4[2] << 8 | l4[3]);
+			port = MIN(a, b);
+		} else if (proto == 58 || proto == 1) {
+			port = l4[0];                   /* ICMP type */
+			if (proto == 58 && port == 135 && l4 + 24 <= e + n) {   /* 'o': asks for another device's address */
+				bool own = false;
+				for (uint32_t i = 0; i < MIN(sw_my_ip6_n, 6U); i++) {
+					own |= memcmp(l4 + 21, sw_my_ip6[i], 3) == 0;
+				}
+				cast = own ? cast : 'o';
+			}
+		}
+	}
+	wk_note('d', cast, et, proto, port);
+}
+
+/*
+ * PWR-22: what the firmware keeps to itself while the phone sleeps, as Android's driver has it do. Bits 1 and 2: group-addressed
+ * data (gHwFilterMode; WMI_HW_DATA_FILTER_CMDID, works in the DTIM power save we use with the display off). Bit 4: beacons of our
+ * access point, unless one of the elements in bcn_ies changed (Android sets this at every connect). Kept: everything addressed to
+ * us, ARP, ICMPv6, EAPOL and every other management frame (deauth, disassoc); the firmware itself reports lost beacons. On from
+ * the first system sleep, off when the display lights or after 3 s awake, so the short dark wakes between sleeps send nothing.
+ */
+#define CMD_ADD_BCN_FILTER      0x12001U
+#define CMD_RMV_BCN_FILTER      0x12002U
+#define TAG_ADD_BCN_FILTER_CMD  0x75U
+#define TAG_RMV_BCN_FILTER_CMD  0x76U
+#define SVC_BCN_FILTER          11U
+#define CMD_HW_DATA_FILTER      0x3b001U
+#define TAG_HW_DATA_FILTER_CMD  0x26cU
+#define SVC_HW_DATA_FILTERING   119U
+#define FLT_DATA                3U
+#define FLT_BCN                 4U
+static int sw_slp_filter = 7;           /* 1 = broadcast but ARP, 2 = multicast but ICMPv6, 4 = unchanged beacons, 0 = off */
+static uint32_t sw_flt_cur, sw_flt_on_n, sw_flt_off_n, sw_flt_err;
+static uint64_t sw_flt_off_ms;
+
+static bool
+w_data_filter(uint32_t enable, uint32_t mode)
+{
+	uint8_t m[4 + 12], *c = put_tlv(m, TAG_HW_DATA_FILTER_CMD, 12);
+	c = put32(c, 0);                /* vdev */
+	c = put32(c, enable);
+	put32(c, mode);
+	return wmi_send(CMD_HW_DATA_FILTER, m, sizeof(m)) == 0;
+}
+
+static bool
+w_bcn_filter(bool enable)
+{
+	/* DS parameters, EDCA, ERP, QoS capability, HT operation, VHT operation, operating mode: Android's beacon_filter_table */
+	static const uint8_t bcn_ies[] = { 3, 12, 42, 46, 61, 192, 199 };
+	uint8_t m[4 + 4 + 4 + 32], *c = put_tlv(m, enable ? TAG_ADD_BCN_FILTER_CMD : TAG_RMV_BCN_FILTER_CMD, 4);
+	uint32_t map[8] = { 0 };
+	c = put32(c, 0);                /* vdev */
+	if (!enable) {
+		return wmi_send(CMD_RMV_BCN_FILTER, m, 8) == 0;
+	}
+	for (uint32_t i = 0; i < sizeof(bcn_ies); i++) {
+		map[bcn_ies[i] / 32] |= 1U << (bcn_ies[i] % 32);
+	}
+	c = put_tlv(c, TAG_ARRAY_UINT32, sizeof(map));
+	for (uint32_t i = 0; i < 8; i++) {
+		c = put32(c, map[i]);
+	}
+	return wmi_send(CMD_ADD_BCN_FILTER, m, sizeof(m)) == 0;
+}
+
+/* A command that could not be queued leaves its bits as they were: tried again at the next sleep, or by the thread. */
+static void
+w_slp_filter(uint32_t mode)
+{
+	uint32_t was = sw_flt_cur;
+	if (((was ^ mode) & FLT_DATA) && (was & FLT_DATA) && w_data_filter(0, was & FLT_DATA)) {
+		sw_flt_cur &= ~FLT_DATA;
+	}
+	if ((mode & FLT_DATA) && !(sw_flt_cur & FLT_DATA) && w_data_filter(1, mode & FLT_DATA)) {
+		sw_flt_cur |= mode & FLT_DATA;
+	}
+	if (((was ^ mode) & FLT_BCN) && w_bcn_filter((mode & FLT_BCN) != 0)) {
+		sw_flt_cur ^= FLT_BCN;
+	}
+	if (sw_flt_cur != mode) {
+		sw_flt_err++;
+	} else if (mode) {
+		sw_flt_on_n++;
+	} else {
+		sw_flt_off_n++;
+	}
+}
+
 static int w_pdev_param(uint32_t param, uint32_t value);
+
+static uint32_t
+scan_id(void)
+{
+	return 0xa000U | ((scans + 1 + sw_slp_salt) & 0xfffU);
+}
+
+static int
+scan_send_stop(void)
+{
+	uint8_t m[4 + 16], *c = put_tlv(m, TAG_STOP_SCAN_CMD, 16);
+	c = put32(c, 0xa000U | 1U);     /* requestor, as in scan_send_start() */
+	c = put32(c, scan_id());
+	c = put32(c, 0);                /* stop the one with this id */
+	put32(c, 0);                    /* vdev */
+	return wmi_send(CMD_STOP_SCAN, m, sizeof(m));
+}
 
 static int
 scan_send_start(void)
@@ -2098,7 +2294,7 @@ scan_send_start(void)
 
 	memset(m, 0, sizeof(m));
 	c = put_tlv(p, TAG_START_SCAN_CMD, 100);
-	c = put32(c, 0xa000U | (scans + 1));
+	c = put32(c, scan_id());
 	c = put32(c, 0xa000U | 1U);
 	c = put32(c, 0);
 	c = put32(c, 1);
@@ -2245,6 +2441,10 @@ scan_event(const uint8_t *t, uint32_t len)
 		return;
 	}
 	if (e[0] == 0x002 || e[0] == 0x040 || e[0] == 0x010) {
+		if (sw_slp_salt && e[4] != scan_id()) { /* PWR-22: the late end of a scan that was started again */
+			WLOG("scan: end of an older scan (id %#x, now %#x, ev %#x reason %u) ignored", e[4], scan_id(), e[0], e[1]);
+			return;
+		}
 		scanning = 0;
 		scan_start_ms = 0;
 		sw_scan_consec_tmo = 0;
@@ -2253,7 +2453,7 @@ scan_event(const uint8_t *t, uint32_t len)
 			sw_hello_pend = true;
 		}
 		next_scan_ms = scans < 3 ? now_ms() + 10000ULL : 0;
-		WLOG("scan %u done (ev %#x): %u bss, %u frames", scans, e[0], nbss, scan_frames);
+		WLOG("scan %u done (ev %#x reason %u): %u bss, %u frames", scans, e[0], e[1], nbss, scan_frames);
 	}
 }
 
@@ -3102,6 +3302,17 @@ w_tx_ether(const uint8_t *e, uint32_t len, int clear)
 	static const uint8_t snap[6] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00 };
 	if (len < 14 || len - 14 + 32 > sizeof(f)) {
 		return -1;
+	}
+	if (e[12] == 0x08 && e[13] == 0x00 && len >= 34) {
+		memcpy(sw_my_ip, e + 26, 4);
+	} else if (e[12] == 0x86 && e[13] == 0xdd && len >= 54) {
+		uint32_t i = 0;
+		while (i < MIN(sw_my_ip6_n, 6U) && memcmp(sw_my_ip6[i], e + 35, 3) != 0) {
+			i++;
+		}
+		if (i == MIN(sw_my_ip6_n, 6U)) {
+			memcpy(sw_my_ip6[sw_my_ip6_n++ % 6U], e + 35, 3);
+		}
 	}
 	memset(f, 0, 24);
 	f[0] = 0x08;
@@ -4232,8 +4443,14 @@ sta_rx_native(const uint8_t *f, uint32_t len)
 		sw_last_act_ms = now_ms();
 	}
 	if (e[12] == 0x88 && e[13] == 0x8e) {
+		if (sw_wk_arm) {
+			wk_note_data(e, 14 + plen);
+		}
 		w_eapol_rx(e, 14 + plen);
 		return;
+	}
+	if (sw_wk_arm) {
+		wk_note_data(e, 14 + plen);
 	}
 	if (s_state == S_UP) {
 		rx_up++;
@@ -4255,6 +4472,9 @@ htt_rx(const uint8_t *p, uint32_t len)
 	static uint8_t frame[HTT_BUF_SIZE];
 	uint8_t type = len ? p[0] : 0xff;
 	htt_msgs++;
+	if (sw_wk_arm && type != T2H_RX_IN_ORD_PADDR_IND) {
+		wk_note('h', 0, type, 0, 0);
+	}
 	if (type == T2H_TX_COMPL_IND && len >= 4) {
 		htt_tx_compl(p, len);
 		return;
@@ -4394,6 +4614,9 @@ scan_mgmt_rx(const uint8_t *t, uint32_t len)
 		return;
 	}
 	flen = MIN(hdr[4], flen);
+	if (sw_wk_arm && flen >= 24) {
+		wk_note('m', f[4] & 1 ? 'b' : 'u', f[0] >> 4, memcmp(f + 16, s_bssid, 6) == 0, (f[0] >> 4) == 13 && flen > 24 ? f[24] : 0);
+	}
 	if (flen >= 24 && (f[0] & 0x0c) == 0 && (f[0] >> 4) != 8 && (f[0] >> 4) != 5) {
 		if (ap_mgmt_rx(f, flen)) {
 			return;
@@ -4502,6 +4725,9 @@ wmi_rx(const uint8_t *d, uint32_t len)
 	}
 	memcpy(&id, d, 4);
 	id &= 0xffffffU;
+	if (sw_wk_arm && id != WMI_EV_MGMT_RX) {
+		wk_note('w', 0, (uint16_t)id, (uint8_t)(id >> 16), 0);
+	}
 	switch (id) {
 	case WMI_EV_SERVICE_AVAILABLE: {
 		uint16_t tag;
@@ -4679,6 +4905,7 @@ wlfw_reset_state(void)
 	wmiq_head = 0;
 	wmiq_tail = 0;
 	bzero(ep, sizeof(ep));
+	sw_flt_cur = 0;
 	htt_ring_pa = htt_idx_pa = htt_bank_pa = htt_buf_pa = 0;
 	tx_busy = 0;
 	tx_pool_pa = 0;
@@ -4710,6 +4937,7 @@ wlfw_reset_state_soft(void)
 	wmiq_head = 0;
 	wmiq_tail = 0;
 	bzero(ep, sizeof(ep));
+	sw_flt_cur = 0;
 	htt_state = 0;
 	htt_alloc = 0;
 	htt_ring_pa = htt_idx_pa = htt_bank_pa = htt_buf_pa = 0;
@@ -4722,6 +4950,7 @@ wlfw_reset_state_soft(void)
 	scan_started = 0;
 	scanning = 0;
 	scan_start_ms = 0;
+	sw_slp_check_ms = 0;
 	next_scan_ms = 0;
 	sw_scan_consec_tmo = 0;
 	wmi_tx_wait_ms = 0;
@@ -4783,7 +5012,7 @@ sw_begin_join_locked(void)
 static void
 sw_process_reqs_and_timers_locked(uint64_t now)
 {
-	if (req_scan_pend) {
+	if (req_scan_pend && !sw_slp_gate) {
 		req_scan_pend = false;
 		if (!br_scan_pend) {
 			if (s_state == S_UP && now - br_last_bg_scan < 15000ULL) {
@@ -5227,12 +5456,27 @@ sweet_wlan_thread(void *arg __unused, wait_result_t wr __unused)
 					sw_recover_req = 1;
 				}
 			}
-			if (scan_started && !scanning && next_scan_ms && now >= next_scan_ms) {
+			if (sw_slp_check_ms && now >= sw_slp_check_ms) {        /* PWR-22 */
+				sw_slp_check_ms = 0;
+				if (scanning) {
+					(void)scan_send_stop();
+					sw_slp_salt++;
+					sw_slp_restarts++;
+					scanning = !scan_send_start();
+					scan_start_ms = scanning ? now : 0;
+					WLOG("scan: no end event after the wake: started again (%s)", scanning ? "ok" : "FAIL");
+				}
+			}
+			if (scan_started && !scanning && next_scan_ms && now >= next_scan_ms && !sw_slp_gate) {
 				next_scan_ms = 0;
 				if (s_state == S_IDLE && !s_join_asked && ap_state == AP_IDLE) {
 					scanning = !scan_send_start();
 					scan_start_ms = scanning ? now : 0;
 				}
+			}
+			if (sw_flt_cur && wmi_ready && !sw_slp_in && (s_state != S_UP || !sweet_display_off ||
+			    (sw_flt_off_ms && now >= sw_flt_off_ms))) {    /* PWR-22 */
+				w_slp_filter(0);
 			}
 			SWEET_WHERE(SWEET_STALL_WLAN, "wlan:sta_poll");  /* 1311 */
 			sta_poll();
@@ -5278,6 +5522,124 @@ sweet_wlan_thread(void *arg __unused, wait_result_t wr __unused)
 		sw_wake_count++;
 	}
 }
+
+/*
+ * PWR-22: IOPMrootDomain, power management thread, right before the CPUs go down and right after they are back. The
+ * driver's thread still runs, so it takes the completion event of the scan stopped here.
+ */
+bool sweet_wlan_on(void);
+void sweet_wlan_syssleep(bool enter);
+void
+sweet_wlan_syssleep(bool enter)
+{
+	if (!sweet_wlan_on()) {
+		return;
+	}
+	lck_mtx_lock(&sw_lock);
+	if (!enter) {
+		uint32_t no;
+		bool wl = sweet_gic_is_wlan_intid(sweet_syssleep_last_wake(&no)) && no != sw_wk_no;
+		sw_slp_in = false;
+		sw_wk_wakes += wl ? 1 : 0;
+		if (wl && sw_wk_have) {
+			wk_count(&sw_wk_first);
+		}
+		sw_wk_arm = wl && !sw_wk_have ? 2 : 0;
+		sw_slp_gate = false;
+		sw_flt_off_ms = now_ms() + 3000ULL;
+		if (scanning && ce_up) {
+			WLOG("scan: still open after the wake (started %llu ms ago)", now_ms() - scan_start_ms);
+			if (sw_scan_sleep) {
+				sw_slp_check_ms = now_ms() + 500ULL;
+			}
+		}
+		lck_mtx_unlock(&sw_lock);
+		sw_kick();
+		return;
+	}
+	bool stop = scanning && ce_up;
+	uint64_t t0 = now_ms();
+	if (stop) {
+		sw_slp_inflight++;
+		if (sw_scan_sleep) {
+			(void)scan_send_stop();
+		} else {
+			WLOG("scan: in flight at system sleep (started %llu ms ago)", t0 - scan_start_ms);
+		}
+	}
+	sw_slp_gate = sw_scan_sleep != 0;
+	sw_slp_in = true;
+	sw_slp_check_ms = 0;
+	sw_wk_arm = 1;
+	sw_wk_have = false;
+	(void)sweet_syssleep_last_wake(&sw_wk_no);
+	sw_flt_off_ms = 0;
+	uint32_t flt = 0;
+	if (s_state == S_UP && ap_state == AP_IDLE && wmi_ready && sw_ps_cur && sweet_display_off) {
+		flt = (uint32_t)sw_slp_filter & ((wmi_svc(SVC_HW_DATA_FILTERING) ? FLT_DATA : 0U) | (wmi_svc(SVC_BCN_FILTER) ? FLT_BCN : 0U));
+	}
+	const volatile struct htc_ep *we = NULL;
+	uint32_t cr = 0;
+	if (flt != sw_flt_cur && wmi_ready && wmi_eid < EP_MAX) {
+		we = &ep[wmi_eid];
+		cr = we->credits;
+		w_slp_filter(flt);
+	}
+	const volatile uint64_t *txb = &tx_busy;
+	bool txw = s_state == S_UP && *txb != 0;
+	lck_mtx_unlock(&sw_lock);
+	if (we || txw) {                /* the credit, or the completion of a frame just sent, is a message too: take it now */
+		sw_kick();
+		for (int i = 0; i < 10 && ((we && we->credits < cr) || (txw && *txb)); i++) {
+			delay_for_interval(2, NSEC_PER_MSEC);
+		}
+	}
+	if (!stop || !sw_scan_sleep) {
+		return;
+	}
+	sw_kick();
+	while (scanning && now_ms() - t0 < 200ULL) {
+		delay_for_interval(2, NSEC_PER_MSEC);
+	}
+	if (scanning) {
+		sw_slp_stop_tmo++;
+	} else {
+		sw_slp_stopped++;
+	}
+	WLOG("scan: stopped for system sleep: %s after %llu ms", scanning ? "NO end event" : "ended", now_ms() - t0);
+}
+
+SYSCTL_INT(_kern, OID_AUTO, sweet_wlan_sleep_filter, CTLFLAG_RW | CTLFLAG_LOCKED, &sw_slp_filter, 0,
+    "PWR-22: frames the Wi-Fi firmware drops during system sleep: 1 broadcast but ARP, 2 multicast but ICMPv6, 4 unchanged beacons (7, default: all; 0 none)");
+
+static int
+sysctl_wlan_wakes SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	const size_t cap = 3072;
+	char *s = kalloc_data(cap, Z_WAITOK | Z_ZERO);
+	if (s == NULL) {
+		return ENOMEM;
+	}
+	lck_mtx_lock(&sw_lock);
+	size_t o = (size_t)scnprintf(s, cap, "wlan wakes %u, other kinds %u | filter %d svc %d/%d now %u on %u off %u err %u | "
+	    "kind/cast/ethertype/proto/port count", sw_wk_wakes, sw_wk_lost, sw_slp_filter, wmi_svc(SVC_HW_DATA_FILTERING), wmi_svc(SVC_BCN_FILTER),
+	    sw_flt_cur, sw_flt_on_n, sw_flt_off_n, sw_flt_err);
+	for (uint32_t i = 0; i < NWK && sw_wk[i].n; i++) {
+		const struct sw_wk *w = &sw_wk[i];
+		o += (size_t)scnprintf(s + o, cap - o, "\n%c/%c/%04x/%u/%u %u", w->kind, w->cast ? w->cast : '-', w->et, w->proto,
+		    w->port, w->n);
+	}
+	lck_mtx_unlock(&sw_lock);
+	int e = SYSCTL_OUT(req, s, o + 1);
+	kfree_data(s, cap);
+	return e;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_wakes, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_wlan_wakes, "A",
+    "PWR-22: the first Wi-Fi message after each system sleep that Wi-Fi ended, by kind");
+
+SYSCTL_INT(_kern, OID_AUTO, sweet_wlan_scan_sleep, CTLFLAG_RW | CTLFLAG_LOCKED, &sw_scan_sleep, 0,
+    "PWR-22: 1 (default) = stop a running Wi-Fi scan before system sleep and restart a lost one after it; 0 = leave it");
 
 /* ---- Entry points called by flame_wlan.c ---- */
 
@@ -5669,14 +6031,16 @@ sysctl_sweet_wlan_stats SYSCTL_HANDLER_ARGS
 			ap_nsta++;
 		}
 	}
-	char buf[720];
+	char buf[800];
 	int n = snprintf(buf, sizeof(buf),
 	    "on %d smmu %d rails %d crypto %d wlfw %d/%d ce %d htc %d/%d wmi %d htt %u hello %d | state %u ht %d qos %d bss %u scans %u | tx %u/%u fail %u rx %u msdus %u qdrop %u rxdrop %u | sleep %u ms wakes %llu"
+	    " | slp scan %u stop %u tmo %u again %u"
 	    " | kick %llu tmo %llu | bk busy %llu up %llu off %llu setup %llu | irq %d/%#x/%llu | ps %d/%d/%u/%d | wow %d/%d/%d/%d bmiss %u/%u | rec %u wd %u/%u/%u | ap %d/%u ch %u stas %u tx %u rx %u",
 	    sweet_wlan_on() ? 1 : 0, sw_smmu_ok ? 1 : 0, sw_rails_ok ? 1 : 0, sw_crypto_ok ? 1 : 0,
 	    wlfw_up ? 1 : 0, wlfw_done ? 1 : 0, ce_up ? 1 : 0, htc_ready, htc_setup, wmi_ready, htt_state,
 	    sw_hello_sent ? 1 : 0, (unsigned)s_state, s_ht, s_qos, nbss, scans, tx_sent, tx_done, tx_fail,
 	    rx_up, htt_msdus, sw_q_drop, sw_rx_drop, sw_last_sleep_ms, (unsigned long long)sw_wake_count,
+	    sw_slp_inflight, sw_slp_stopped, sw_slp_stop_tmo, sw_slp_restarts,
 	    (unsigned long long)sw_wake_kick, (unsigned long long)sw_wake_tmo,
 	    (unsigned long long)sw_wake_bk[SW_BK_BUSY], (unsigned long long)sw_wake_bk[SW_BK_UP],
 	    (unsigned long long)sw_wake_bk[SW_BK_OFF], (unsigned long long)sw_wake_bk[SW_BK_SETUP],

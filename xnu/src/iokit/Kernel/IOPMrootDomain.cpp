@@ -239,6 +239,7 @@ extern volatile int sweet_display_off;
 int sweet_syssleep_mode_get(void);
 bool sweet_keys_consume_rd_wake(void);
 void sweet_ipcc_syssleep_post_wake(void);
+void sweet_wlan_syssleep(bool enter);           /* PWR-22 (sweet_wlan.c) */
 static volatile uint64_t sweet_syssleep_demand_dl;
 void sweet_wake_stage(int stage);
 int sweet_power_external(void);
@@ -3228,11 +3229,15 @@ IOPMrootDomain::powerChangeDone( unsigned long previousPowerState )
 		}
 #endif
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+		sweet_wlan_syssleep(true);      /* PWR-22: no Wi-Fi scan across the sleep */
+#endif
 		getPlatform()->sleepKernel();
 
 		// The CPU(s) are off at this point,
 		// Code will resume execution here upon wake.
 #if defined(ARM64_BOARD_CONFIG_SWEET)
+		sweet_wlan_syssleep(false);
 		sweet_syssleep_demand_dl = 0;
 		sweet_ipcc_syssleep_post_wake();
 		sweet_wake_stage(0);
@@ -9053,6 +9058,22 @@ IOPMrootDomain::handlePowerNotification( UInt32 msg )
 			clock_get_uptime(&userActivityTime);
 		}
 	}
+
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/*
+	 * PWR-22: the display or kern.sweet_syssleep changed (this XNU has no use for the message itself). A display lit in
+	 * dark wake (after a modem or alarm wake, or kept awake by the cable) makes it a full wake: in dark wake
+	 * evaluatePolicy() drops everything but its own stimuli, so iOS ran on in dark wake and the next display off never
+	 * led to sleep. With the display off: look at sleep again.
+	 */
+	if (msg & kIOPMAllowSleep) {
+		if (!sweet_display_off) {
+			reportUserInput();      /* does nothing in full wake */
+		} else {
+			evaluatePolicy( systemDarkWake ? kStimulusDarkWakeEvaluate : kStimulusAllowSystemSleepChanged );
+		}
+	}
+#endif
 
 	/*
 	 * Enable Clamshell (external display disappear)
