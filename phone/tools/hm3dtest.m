@@ -32,6 +32,15 @@ static NSString *const kSource = @""
 "vertex V vmesh(uint i [[vertex_id]], constant U &u [[buffer(0)]]) {\n"
 "  const uint k[6] = { 0, 1, 2, 2, 1, 3 }; uint c = i / 6, v = k[i % 6]; float2 g = float2(c % 82 + (v & 1), c / 82 + (v >> 1)) / 82; V o;\n"
 "  float h = sin(g.x * 20) * cos(g.y * 20); o.p = float4(u.rect.xy + g * u.rect.zw, u.z + h * 0.01, 1); o.c = float4(u.color.rgb + h * 0.1, 1); return o; }\n"
+/* vertices of a grid 600 wide by their index alone: nothing but the position; the same with N rounds of arithmetic; and read from a buffer */
+"vertex float4 vgrid(uint i [[vertex_id]], constant U &u [[buffer(0)]]) { return float4(u.rect.xy + float2(i % 600, i / 600) * u.rect.zw, u.z, 1); }\n"
+"vertex float4 vwork(uint i [[vertex_id]], constant U &u [[buffer(0)]]) { float2 g = float2(i % 600, i / 600); float4 a = float4(g, u.z, 1);\n"
+"  for (int k = 0; k < 40; k++) a = fma(a, u.color, a.yzwx); return float4(u.rect.xy + g * u.rect.zw + a.xy * 1e-30, u.z, 1); }\n"
+"vertex float4 vread(uint i [[vertex_id]], constant U &u [[buffer(0)]], const device float2 *g [[buffer(1)]]) { return float4(u.rect.xy + g[i] * u.rect.zw, u.z, 1); }\n"
+"struct VV { float4 p [[position]]; float4 a, b, c, d; };\n"
+"vertex VV vwide(uint i [[vertex_id]], constant U &u [[buffer(0)]]) { VV o; float2 g = float2(i % 600, i / 600); o.p = float4(u.rect.xy + g * u.rect.zw, u.z, 1); o.a = g.xyxy; o.b = g.yxyx; o.c = o.p; o.d = o.p.yxwz; return o; }\n"
+"fragment float4 fwide(VV v [[stage_in]]) { return v.a + v.b + v.c + v.d; }\n"
+"fragment float4 fone() { return float4(1); }\n"
 "struct VL { float4 p [[position]]; float4 c; uint layer [[render_target_array_index]]; };\n"
 /* instance N into layer N, or (vport) through viewport N; its red is (N + 1) / 8 */
 "vertex VL vlayer(uint i [[vertex_id]], uint n [[instance_id]], constant U &u [[buffer(0)]]) {\n"
@@ -376,8 +385,17 @@ static void t_mscost(void)
    pipelines in turn: what N adds in tiles is their state replayed a tile. The picture's hash is the same however it is drawn */
 static void t_drawcost(void)
 {
-	const unsigned w = 1125, h = 2436, counts[] = { 0, 100, 400, 800, 800, 800, 160 };
-	id<MTLTexture> t = sized(MTLPixelFormatBGRA8Unorm, w, h, 1, NO), z = sized(MTLPixelFormatDepth32Float_Stencil8, w, h, 1, YES);
+	const unsigned w = 1125, h = 2436, counts[] = { 0, 100, 400, 800, 800, 800, 160, 0 };
+	/* HM3D_PRIVATE=1: a private colour target, which HM_UBWC_RT compresses; the hash is then of a copy */
+	const BOOL private = getenv("HM3D_PRIVATE") != NULL;
+	id<MTLTexture> shown = sized(MTLPixelFormatBGRA8Unorm, w, h, 1, NO), t = shown;
+	if (private) {
+		MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:h mipmapped:NO];
+		td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+		td.storageMode = MTLStorageModePrivate;
+		t = [dev newTextureWithDescriptor:td];
+	}
+	id<MTLTexture> z = sized(MTLPixelFormatDepth32Float_Stencil8, w, h, 1, YES);
 	void (^with)(MTLRenderPipelineDescriptor *) = ^(MTLRenderPipelineDescriptor *d) {
 		d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
 		d.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
@@ -393,10 +411,14 @@ static void t_drawcost(void)
 		with(d);
 		d.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
 	});
+	id<MTLRenderPipelineState> alphaOnly = pipeline(@"vquad", @"flat", MTLPixelFormatDepth32Float_Stencil8, ^(MTLRenderPipelineDescriptor *d) {
+		with(d);
+		d.colorAttachments[0].writeMask = MTLColorWriteMaskAlpha;
+	});
 	id<MTLRenderPipelineState> fetch = pipeline(@"vquad", @"overit", MTLPixelFormatDepth32Float_Stencil8, with);
 	id<MTLRenderPipelineState> mesh = pipeline(@"vmesh", @"flat", MTLPixelFormatDepth32Float_Stencil8, with);
 	const char *only = getenv("HM3D_CASE");   /* one case alone, for a frame capture */
-	for (unsigned c = only != NULL ? atoi(only) : 0; c < (only != NULL ? atoi(only) + 1u : 7u); c++) {
+	for (unsigned c = only != NULL ? atoi(only) : 0; c < (only != NULL ? atoi(only) + 1u : 8u); c++) {
 		double best = 1e9, sum = 0;
 		NSString *err = nil;
 		for (unsigned n = 0; n < 40 && err == nil; n++) {
@@ -421,6 +443,8 @@ static void t_drawcost(void)
 				[e setDepthStencilState:depthState(MTLCompareFunctionLess, YES)];
 				for (unsigned k = 0; k < 20; k++) draw(e, q, (struct U){ { k / 10.0f - 1, i / 4.0f - 1, k / 10.0f - 0.8f, i / 4.0f - 0.7f }, { k / 20.0f, i / 8.0f, 1, 0.5f }, 0.3f + (k * 7 + i) % 20 / 32.0f, { 0 } });
 			}
+			/* the eighth: the alpha alone written over the whole screen 8 times, as Maps does once a frame */
+			for (unsigned i = 0; c == 7 && i < 8; i++) draw(e, alphaOnly, (struct U){ { -1, -1, 1, 1 }, { 1, 0, 1, i / 8.0f }, 0.3f - i / 32.0f, { 0 } });
 			/* the fifth: 14 meshes of 40000 vertices, as Maps' ground, and a few shapes over them */
 			for (unsigned i = 0; c == 4 && i < 14; i++) {
 				struct U u = { { (i % 4) * 0.5f - 1, (i / 4) * 0.5f - 1, 0.5f, 0.5f }, { 0.2f, i / 14.0f, 0.4f, 0.5f }, 0.1f, { 0 } };
@@ -435,12 +459,70 @@ static void t_drawcost(void)
 			const double ms = (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
 			if (n >= 20) best = MIN(best, ms), sum += ms;
 		}
+		if (private) {   /* the copy is timed too: what a picture drawn apart and copied to a surface would add */
+			double copy = 1e9;
+			for (unsigned n = 0; n < 8; n++) {
+				id<MTLCommandBuffer> cb = [queue commandBuffer];
+				id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+				[b copyFromTexture:t toTexture:shown];
+				[b endEncoding];
+				err = finish(cb) ?: err;
+				copy = MIN(copy, (cb.GPUEndTime - cb.GPUStartTime) * 1e3);
+			}
+			if (c == 0) fprintf(stderr, "copy to a shared texture: %.2f ms\n", copy);
+		}
 		uint64_t k = 14695981039346656037ull;
 		NSMutableData *px = [NSMutableData dataWithLength:w * h * 4];
-		[t getBytes:px.mutableBytes bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+		[shown getBytes:px.mutableBytes bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
 		const uint32_t *v = px.bytes;
 		for (unsigned i = 0; i < w * h; i++) k = (k ^ v[i]) * 1099511628211ull;
-		result([NSString stringWithFormat:@"draw-cost-%u%s", counts[c], c == 4 ? "-mesh" : c == 5 ? "-fetch" : c == 6 ? "-zclear" : ""].UTF8String, !err, @"%.2f ms GPU a frame at best, %.2f on average, picture %016llx, %@", best, sum / 20, k, err);
+		result([NSString stringWithFormat:@"draw-cost-%u%s", counts[c], c == 4 ? "-mesh" : c == 5 ? "-fetch" : c == 6 ? "-zclear" : c == 7 ? "-alpha" : ""].UTF8String, !err, @"%.2f ms GPU a frame at best, %.2f on average, picture %016llx, %@", best, sum / 20, k, err);
+	}
+}
+
+/* what a vertex and a triangle cost: a grid of 600 x 300 vertices, 358202 triangles, indexed as a mesh, without colour: kept out of the
+ * rasterizer, of no area, under a pixel, and with work, a buffer read or varyings a vertex */
+static void t_vtxcost(void)
+{
+	id<MTLTexture> t = sized(MTLPixelFormatBGRA8Unorm, 1125, 2436, 1, NO);
+	const unsigned W = 600, H = 300, n = (W - 1) * (H - 1) * 6;
+	id<MTLBuffer> ix = [dev newBufferWithLength:n * 4 options:0], at = [dev newBufferWithLength:W * H * 8 options:0];
+	uint32_t *p = ix.contents;
+	float *g = at.contents;
+
+	for (unsigned y = 0; y < H - 1; y++) for (unsigned x = 0; x < W - 1; x++) {
+		const uint32_t a = y * W + x;
+		const uint32_t q[6] = { a, a + 1, a + W, a + W, a + 1, a + W + 1 };
+		memcpy(p, q, sizeof q), p += 6;
+	}
+	for (unsigned i = 0; i < W * H; i++) g[2 * i] = i % W, g[2 * i + 1] = i / W;
+	const struct { const char *name; NSString *vs, *fs; BOOL off; float size; } cases[] = {
+		{ "vtx-off", @"vgrid", nil, YES, 1 }, { "vtx-off-work", @"vwork", nil, YES, 1 }, { "vtx-flat", @"vgrid", @"fone", NO, 0 }, { "vtx-small", @"vgrid", @"fone", NO, 1 },
+		{ "vtx-small-work", @"vwork", @"fone", NO, 1 }, { "vtx-small-read", @"vread", @"fone", NO, 1 }, { "vtx-small-wide", @"vwide", @"fwide", NO, 1 },
+		{ "vtx-large", @"vgrid", @"fone", NO, 3 },
+	};
+	for (unsigned c = 0; c < sizeof cases / sizeof *cases; c++) {
+		const BOOL off = cases[c].off;
+		id<MTLRenderPipelineState> s = pipeline(cases[c].vs, cases[c].fs, MTLPixelFormatInvalid, ^(MTLRenderPipelineDescriptor *d) {
+			d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+			d.rasterizationEnabled = !off;
+		});
+		double best = 1e9;
+		NSString *err = nil;
+		for (unsigned k = 0; k < 12 && s != nil && err == nil; k++) {
+			id<MTLCommandBuffer> cb = [queue commandBuffer];
+			id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass(t, nil)];
+			/* a cell SIZE pixels wide and high */
+			struct U u = { { -0.9f, -0.9f, cases[c].size * 2 / 1125, cases[c].size * 2 / 2436 }, { 0.5f, 0.25f, 0.5f, 0.25f }, 0.5f, { 0 } };
+			[e setRenderPipelineState:s];
+			[e setVertexBytes:&u length:sizeof u atIndex:0];
+			[e setVertexBuffer:at offset:0 atIndex:1];
+			for (unsigned i = 0; i < 4; i++) [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:n indexType:MTLIndexTypeUInt32 indexBuffer:ix indexBufferOffset:0];
+			[e endEncoding];
+			err = finish(cb);
+			best = MIN(best, (cb.GPUEndTime - cb.GPUStartTime) * 1e3);
+		}
+		result(cases[c].name, s != nil && !err, @"%.2f ms for 4 meshes: %.1f ns a vertex, %.1f ns a triangle, %@", best, best * 1e6 / (4.0 * W * H), best * 1e6 / (4.0 * n / 3), err);
 	}
 }
 
@@ -1227,7 +1309,7 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		static const struct { const char *name; void (*run)(void); } tests[] = {
-			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "mstiles", t_mstiles }, { "mscost", t_mscost }, { "drawcost", t_drawcost }, { "zresolve", t_zresolve }, { "slices", t_slices },
+			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "mstiles", t_mstiles }, { "mscost", t_mscost }, { "drawcost", t_drawcost }, { "vtxcost", t_vtxcost }, { "zresolve", t_zresolve }, { "slices", t_slices },
 			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
 			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "levels", t_levels }, { "groups", t_groups }, { "morph", t_morph },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene }, { "omni", t_omni },
