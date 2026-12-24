@@ -175,7 +175,7 @@ hm_float_order(const void *a, const void *b)
 
 /* a completed command buffer of a trial, eight each way. What is drawn changes while it lasts (an app that is opening), so each
  * compressed pass is held against the plain one beside it, first and second by turns, and the median of the eight ratios decides.
- * Asked again after 120 passes, then twice as long each time the answer is the same */
+ * Asked again after 120 passes, and twice as long after each time the answer is the same */
 - (void)hakiosPassOf:(uint64_t)key standin:(BOOL)standin took:(double)ms
 {
 	@synchronized (self) {
@@ -196,13 +196,17 @@ hm_float_order(const void *a, const void *b)
 			plain += k->ms[0][i] / 8, other += k->ms[1][i] / 8;
 		}
 		qsort(ratio, 8, sizeof(float), hm_float_order);
-		const BOOL better = (ratio[3] + ratio[4]) / 2 < 0.97f;
+		BOOL better = (ratio[3] + ratio[4]) / 2 < 0.97f;
+
+		if (k->decided && better != k->standin && (better ? ratio[5] >= 1 : ratio[2] <= 1)) {
+			better = k->standin;   /* (six of the eight must say so to change it: where the two are close it would go to and fro) */
+		}
 
 		if (!k->decided || better != k->standin) {
 			hm_print("HM_UBWC_STANDIN: passes of %u draws into a %ux%u surface of format %u take %.1f ms, %.1f compressed and copied (%.2f of it): %s\n", k->draws,
 				 (unsigned)(key & 0xfffff), (unsigned)(key >> 20 & 0xfffff), (unsigned)(key >> 40 & 0xfffff), plain, other,
 				 (ratio[3] + ratio[4]) / 2, better ? "compressed" : "into it");
-			k->every = 120;
+			k->every = k->decided ? k->every : 120;
 		} else {
 			k->every = MIN(k->every * 2, 4800);
 		}
