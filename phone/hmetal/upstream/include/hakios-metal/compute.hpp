@@ -157,10 +157,10 @@ struct Options {
 };
 
 // (GPU-46) How many of the program's threadgroups to put into one hardware group (F), so that GROUPS groups of LOCAL
-// threads take the fewest waves: a group never shares a wave with another. At most WAVE threads (64 or 128) in a group, factors
+// threads take the fewest waves: a group never shares a wave with another. At most a wave of threads in a group, factors
 // along an axis only where LOCAL is a power of two there (the kernel splits its ids by a shift). False when nothing is
 // won: no fewer groups, or so few of them that a second compile of the kernel is not worth it.
-bool packFactors(const uint32_t groups[3], const uint32_t local[3], uint32_t sharedBytes, uint32_t wave, uint32_t f[3]);
+bool packFactors(const uint32_t groups[3], const uint32_t local[3], uint32_t sharedBytes, uint32_t f[3]);
 // ... each with its own threadgroup memory, SHAREDBYTES of it, this far from the one before
 constexpr uint32_t packedSharedStride(uint32_t sharedBytes) { return (sharedBytes + 15) & ~15u; }
 
