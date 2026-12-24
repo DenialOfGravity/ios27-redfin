@@ -190,3 +190,7 @@ Evidence: 2026-12-23 17:04: PA_ACTOR=CPU-01/claude pa27 sh timed out twice under
 pa27 state revert all acts on every entry in the PC-side temp-overrides.json, whoever set it. A file:PATH entry is undone by moving PATH.st-prev back over PATH with no check that PATH still is the temp version, so a stale entry can replace a file that was since installed with a plain pa27 put. Revert by key (pa27 state revert KEY) and never use all while other sessions share the phone.
 Evidence: tools/agent/state.py cmd_revert; journal 2026-12-23: GPU-33 put env and HakiosMetal 17:02:16-19, PWR-22 'revert all' 20:33:31 printed 'previous file restored' for both; phone env afterwards 2350 bytes against 2372 in env.main
 - confirmed 2026-12-23 20:36 by PWR-22/claude on r27-pwr2021-1b (9F3B189A)
+
+### L48 · 2026-12-24 03:00 · PWR-25/claude · r27-pwr25-7 (57DA9FBB) · observed
+pa27 state revert file:PATH restores a file only from the manifest: for a path the manifest does not list it moves the file to PATH.st-reverted and leaves nothing in its place, overwriting any older .st-reverted copy (so not the REMOTE.st-prev its help promises). For a file launchd needs at boot, such as /var/local/dsc-alt/launchd.plist, put the old copy back with pa27 put before any reboot. pa27 state promote rewrites the whole redfin.toml and drops its comments: add the [[file]] entry by hand instead.
+Evidence: PWR-25 2026-12-24: revert printed 'new path, not in the manifest: moved aside'; git diff state/redfin.toml after promote
