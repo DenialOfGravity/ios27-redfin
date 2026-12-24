@@ -257,6 +257,7 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
     // texture's; a sampled texture is read through the texture table, an image stored (and loaded) through an IBO slot
     auto boundTexture = [&](uint32_t i, const Texture** out) -> bool {
         const KernelTexture& t = k.textures[i];
+        if (t.levelOf != 0) i = t.levelOf - 1u;   // (GPU-43) one of that texture's mip levels
         if (i >= bindings.textures.size() || bindings.textures[i] == nullptr) {
             return refuse(why, std::string(k.name) + ": no texture bound at index " + n(i));
         }
@@ -326,7 +327,8 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
                 if (!boundTexture(i, &tex)) {
                     return false;
                 }
-                d = tex->storageDescriptor();
+                const KernelTexture& t = k.textures[i];
+                d = t.levelOf == 0 ? tex->storageDescriptor() : t.level < tex->levels() ? tex->storageDescriptor(t.level) : bufferIbo(table + kTableHoleAt, 1);
             } else {
                 d = bufferIbo(table + kTableHoleAt, 1);
             }
@@ -885,6 +887,7 @@ bool CommandBuffer::dispatchAny(const Kernel& k, const uint32_t* groups, const B
         const Texture* t = b->textures[i];
         if (t == nullptr) continue;
         bool writes = i < kMaxTextureSlots && k.textures[i].kind == kTexImage && k.textures[i].write;
+        for (const KernelTexture& l : k.textures) writes |= l.levelOf == i + 1 && l.write != 0;   // through a slot of one of its levels
         use(*t->buffer(), writes);
         keep(t->buffer());
     }

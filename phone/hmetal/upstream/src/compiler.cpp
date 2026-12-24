@@ -253,7 +253,41 @@ uint8_t elementOf(nir_alu_type t) {
 // nir_tex_instr_need_sampler); an image intrinsic addresses src[0], a constant the front end wrote from the binding
 // (air_intrinsics.c:2306-2347), through IBO slot numSsbos + index (ir3_image.c:50-52). The front end emits no deref,
 // no handle and no texture_offset, so a non-constant index is refused by name rather than guessed at.
-bool walkTextures(nir_shader* nir, Kernel& k, uint32_t* highestSampler, std::string* why) {
+// (GPU-43) The texture (its index + 1) whose level slots an image index chosen at run time runs over, 0 when that cannot
+// be told. The front end writes level < COUNT ? BASE + level : BASE + COUNT (air_intrinsics.c: image_index_at_level); the
+// passes since may have moved the sum about, so what is looked for is the one constant that names a texture's slots.
+uint32_t levelImageOf(nir_src src, const air_shader_info& info) {
+    uint32_t only = 0, groups = 0, found = 0;
+    for (unsigned i = 0; i < info.num_resources; i++) {
+        const air_resource& r = info.resources[i];
+        if (r.kind == AIR_RESOURCE_IMAGE && r.level_of_plus1 != 0 && r.level == ~0u) only = r.level_of_plus1, groups++;
+    }
+    if (groups <= 1) return only;
+    std::vector<std::pair<nir_def*, unsigned>> todo{{src.ssa, 0u}};
+    while (!todo.empty()) {
+        const auto [def, depth] = todo.back();
+        todo.pop_back();
+        if (def->parent_instr->type != nir_instr_type_alu || depth > 6) continue;
+        nir_alu_instr* alu = nir_instr_as_alu(def->parent_instr);
+        for (unsigned s = 0; s < nir_op_infos[alu->op].num_inputs; s++) {
+            if (!nir_src_is_const(alu->src[s].src)) {
+                todo.emplace_back(alu->src[s].src.ssa, depth + 1);
+                continue;
+            }
+            const uint64_t v = nir_src_comp_as_uint(alu->src[s].src, alu->src[s].swizzle[0]);
+            for (unsigned i = 0; i < info.num_resources; i++) {
+                const air_resource& r = info.resources[i];
+                if (r.kind != AIR_RESOURCE_IMAGE || r.level_of_plus1 == 0 || r.level != ~0u || r.index != v) continue;
+                if (found != 0 && found != r.level_of_plus1) return 0;
+                found = r.level_of_plus1;
+            }
+        }
+    }
+    return found;
+}
+
+// LEVELS: the front end's resources, for a kernel whose image slots may be mip levels; null where they are not served
+bool walkTextures(nir_shader* nir, Kernel& k, uint32_t* highestSampler, std::string* why, const air_shader_info* levels = nullptr) {
     const std::string name = nir->info.name ? nir->info.name : "the kernel";
     *highestSampler = 0;
     bool anySampler = false;
@@ -311,33 +345,50 @@ bool walkTextures(nir_shader* nir, Kernel& k, uint32_t* highestSampler, std::str
                         return refuse(why, name + " uses an image atomic: not served yet");
                     }
                     if (!load && !store && !size) continue;
-                    if (!nir_src_is_const(in->src[0])) {
+                    uint32_t levelOf = 0;
+                    if (!nir_src_is_const(in->src[0]) && (levels == nullptr || (levelOf = levelImageOf(in->src[0], *levels)) == 0)) {
                         return refuse(why, name + " stores or loads through an image chosen at run time: only Metal's own [[texture(n)]] indices are served");
                     }
-                    uint32_t index = uint32_t(nir_src_as_uint(in->src[0]));
-                    KernelTexture* t = nullptr;
-                    if (!slot(index, "image", &t)) return false;
-                    const char* dimName = nullptr;
-                    uint8_t dim = 0;
-                    if (!textureDim(nir_intrinsic_image_dim(in), &dim, &dimName)) {
-                        return refuse(why, name + ": image " + std::to_string(index) + " is " + dimName + ": not served yet");
+                    auto image = [&](uint32_t index) -> bool {
+                        KernelTexture* t = nullptr;
+                        if (!slot(index, "image", &t)) return false;
+                        const char* dimName = nullptr;
+                        uint8_t dim = 0;
+                        if (!textureDim(nir_intrinsic_image_dim(in), &dim, &dimName)) {
+                            return refuse(why, name + ": image " + std::to_string(index) + " is " + dimName + ": not served yet");
+                        }
+                        if (t->kind == kTexSampled) {
+                            return refuse(why, name + " both samples and stores through texture " + std::to_string(index));
+                        }
+                        t->kind = kTexImage;
+                        t->dim = dim;
+                        t->isArray = nir_intrinsic_image_array(in) ? 1 : 0;
+                        // the width is the value's own (the front end's src_type/dest_type carry the class without a size:
+                        // "src_type=uint" in the listings); a half image stores a 16-bit value
+                        if (store) {
+                            t->element = elementOf(nir_intrinsic_src_type(in));
+                            t->bits = uint8_t(nir_src_bit_size(in->src[3]));
+                            t->write = 1;
+                        } else if (load) {
+                            t->element = elementOf(nir_intrinsic_dest_type(in));
+                            t->bits = uint8_t(in->def.bit_size);
+                            t->read = 1;
+                        }
+                        for (unsigned i = 0; levels != nullptr && i < levels->num_resources; i++) {
+                            const air_resource& r = levels->resources[i];
+                            if (r.kind != AIR_RESOURCE_IMAGE || r.level_of_plus1 == 0 || r.index != index) continue;
+                            t->levelOf = uint8_t(r.level_of_plus1);
+                            t->level = r.level == ~0u ? kLevelHole : uint8_t(r.level);
+                        }
+                        return true;
+                    };
+                    if (levelOf == 0) {
+                        if (!image(uint32_t(nir_src_as_uint(in->src[0])))) return false;
+                        continue;
                     }
-                    if (t->kind == kTexSampled) {
-                        return refuse(why, name + " both samples and stores through texture " + std::to_string(index));
-                    }
-                    t->kind = kTexImage;
-                    t->dim = dim;
-                    t->isArray = nir_intrinsic_image_array(in) ? 1 : 0;
-                    // the width is the value's own (the front end's src_type/dest_type carry the class without a size:
-                    // "src_type=uint" in the listings); a half image stores a 16-bit value
-                    if (store) {
-                        t->element = elementOf(nir_intrinsic_src_type(in));
-                        t->bits = uint8_t(nir_src_bit_size(in->src[3]));
-                        t->write = 1;
-                    } else if (load) {
-                        t->element = elementOf(nir_intrinsic_dest_type(in));
-                        t->bits = uint8_t(in->def.bit_size);
-                        t->read = 1;
+                    for (unsigned i = 0; i < levels->num_resources; i++) {   // any of the texture's levels
+                        const air_resource& r = levels->resources[i];
+                        if (r.kind == AIR_RESOURCE_IMAGE && r.level_of_plus1 == levelOf && !image(r.index)) return false;
                     }
                 }
             }
@@ -2867,7 +2918,7 @@ std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size,
     auto out = std::make_unique<CompiledKernel>();
     uint32_t highestSampler = 0;
     compactTextures(t);
-    if (!walkTextures(t.nir, out->kernel, &highestSampler, why)) return nullptr;
+    if (!walkTextures(t.nir, out->kernel, &highestSampler, why, &t.info)) return nullptr;
     if (!nullTextures(t, out->kernel, false, why)) return nullptr;
     if (!inlineSamplersOf(t, &out->inlineSamplers, why)) return nullptr;
     if (!compileVariant(t, PassOrder::kCompute, why, nonUniform)) return nullptr;

@@ -423,6 +423,8 @@ public:
     // DEPTH 1, ARRAY_PITCH the layer's bytes, the format's swap and swizzle (fd6_view.c:232-250)
     // (with mip levels: all of them, MIPLVLS levels - 1 and the layer the whole of them, fd6_view.c:232-250)
     a6xx::TexConst sampledDescriptor() const;
+    // (GPU-43) what a stib writes mip level LEVEL of a 2D texture through: that level as a 2D image of its own
+    a6xx::TexConst storageDescriptor(uint32_t level) const;
     // ...of mip level L alone: what a framebuffer fetch reads of an attachment drawn at that level
     a6xx::TexConst levelDescriptor(uint32_t level) const;
     // (redfin hmv3) a UBWC texture's fields into D (TILE6_3, WZYX, TILE_ALL, FLAG and the flag buffer): sampledDescriptor's and levelDescriptor's

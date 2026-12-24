@@ -85,7 +85,12 @@ struct KernelTexture {
     uint8_t fbTarget;  // a slot a framebuffer fetch reads ([[color(n)]] as an argument): n + 1, and the draw binds colour
                        // attachment n there at the level it draws; 0 for any other slot (compiler.cpp: lowerFbRead)
     uint8_t lutBuffer = 0; // (DSP-14) read-only 131072-byte 16-bit LUT [[buffer(n)]] lowered to 256x256 R16Uint TP texture: n + 1
+    // (GPU-43) an image slot that is a mip level of another texture, for a kernel that picks the level at run time
+    // (nir_air.h, level_of_plus1): the texture's index + 1, and the level (kLevelHole: the slot past the last)
+    uint8_t levelOf = 0;
+    uint8_t level = 0;
 };
+constexpr uint8_t kLevelHole = 0xff;
 
 struct Kernel {
     // The shader binary: instructions, their padding to instrlen, and the NIR

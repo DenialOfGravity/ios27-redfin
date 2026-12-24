@@ -40,6 +40,10 @@ static NSString *const kSource = @""
 "fragment float4 stencilt(float4 p [[position]], texture2d<uint> t [[texture(0)]]) { return float4(t.read(uint2(p.xy)).r * 10 / 255.0); }\n"
 "struct SI { float3 p [[attribute(0)]]; float4 c [[attribute(1)]]; };\n"
 "kernel void deform(SI v [[stage_in]], uint i [[thread_position_in_grid]], device float4 *o [[buffer(0)]]) { o[2 * i] = float4(v.p, 1); o[2 * i + 1] = v.c; }\n"
+"kernel void filllevel(texture2d<float, access::write> o [[texture(0)]], constant uint &l [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
+"  if (p.x < o.get_width(l) && p.y < o.get_height(l)) o.write(float4(l + 1, p.x, p.y, 1), p, l); }\n"
+"kernel void downlevel(texture2d<float, access::read_write> t [[texture(0)]], constant uint &l [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {\n"
+"  t.write(t.read(p * 2, l - 1) + float4(100, 0, 0, 0), p, l); }\n"
 "kernel void cubedepth(depthcube<float> d [[texture(0)]], device float *o [[buffer(0)]]) {\n"
 "  constexpr sampler s(coord::normalized, filter::nearest);\n"
 "  const float3 dir[6] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };\n"
@@ -578,6 +582,46 @@ static void t_layers(void)
 
 /* a kernel's [[stage_in]]: a float3 and a normalized uchar4 out of one buffer, 16 bytes a vertex from byte 16 on; in order, then by an
  * index buffer that turns the order round */
+/* An image written at a mip level chosen at run time (bloom, mipmap generation), read back a level at a time. */
+static void t_levels(void)
+{
+	enum { W = 64, H = 32, LEVELS = 7 };
+	id<MTLTexture> t = texture(MTLPixelFormatRGBA32Float, W, H, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, ^(MTLTextureDescriptor *d) { d.mipmapLevelCount = LEVELS; });
+	NSError *ne = nil;
+	id<MTLComputePipelineState> fill = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"filllevel"] error:&ne];
+	id<MTLComputePipelineState> down = fill ? [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"downlevel"] error:&ne] : nil;
+
+	for (int pass = 0; pass < 2; pass++) {
+		const char *name = pass ? "levels-down" : "levels-fill";
+		if ((pass ? down : fill) == nil) { result(name, NO, @"no pipeline: %@", ne.localizedDescription); return; }
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		[e setComputePipelineState:pass ? down : fill];
+		[e setTexture:t atIndex:0];
+		/* fill: every level, and two past the last, which must change nothing; down: each from the one above it */
+		for (uint32_t l = pass; l < (pass ? 4 : LEVELS + 2); l++) {
+			[e setBytes:&l length:4 atIndex:0];
+			[e dispatchThreadgroups:MTLSizeMake(MAX(W >> l, 1), MAX(H >> l, 1), 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+		}
+		[e endEncoding];
+		NSString *err = finish(cb), *first = @"";
+		unsigned right = 0, all = 0;
+		for (unsigned l = 0; l < LEVELS; l++) {
+			const unsigned w = MAX(W >> l, 1), h = MAX(H >> l, 1), up = pass && l < 4 ? l : 0;   /* down: level l holds level 0's texel at (x, y) << l */
+			float *v = calloc((size_t)w * h, 16);
+			[t getBytes:v bytesPerRow:w * 16 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:l];
+			for (unsigned i = 0; i < w * h; i++, all++) {
+				const float want[3] = { up ? 1 + 100 * up : l + 1, (i % w) << up, (i / w) << up };
+				const BOOL ok = v[4 * i] == want[0] && v[4 * i + 1] == want[1] && v[4 * i + 2] == want[2];
+				right += ok;
+				if (!ok && first.length == 0) first = [NSString stringWithFormat:@", first wrong level %u (%u,%u): %g %g %g for %g %g %g", l, i % w, i / w, v[4 * i], v[4 * i + 1], v[4 * i + 2], want[0], want[1], want[2]];
+			}
+			free(v);
+		}
+		result(name, !err && right == all, @"%u of %u texels right in %d levels%@, %@", right, all, LEVELS, first, err);
+	}
+}
+
 static void t_stagein(void)
 {
 	enum { N = 256 };
@@ -928,7 +972,7 @@ int main(int argc, char **argv)
 		static const struct { const char *name; void (*run)(void); } tests[] = {
 			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "zresolve", t_zresolve }, { "slices", t_slices },
 			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
-			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "morph", t_morph },
+			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "levels", t_levels }, { "morph", t_morph },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene }, { "omni", t_omni },
 		};
 		setenv("HAKIOS_METAL_ALL", "1", 1);   /* the plug-in shows itself to the processes it lists alone */

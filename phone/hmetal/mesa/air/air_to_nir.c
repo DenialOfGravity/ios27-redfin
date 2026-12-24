@@ -3744,11 +3744,11 @@ air_image_level_slots(struct air_ctx *c, unsigned binding, bool read, bool write
       return air_error(c, "intrinsic: an image at texture %u reached at a run-time mip level", binding);
    if (!c->level_base_plus1[binding]) {
       unsigned s = next_binding_index(c, AIR_RESOURCE_IMAGE);
-      if (s + 2 > AIR_MAX_TEXTURES)
+      if (s + 2 > AIR_LEVEL_SLOTS_END)
          return air_error(c, "intrinsic: image %u at a run-time mip level: no room past texture %u for "
                              "a slot a level in the %u the table holds", binding, s - 1,
-                          AIR_MAX_TEXTURES);
-      unsigned n = MIN2(AIR_MAX_TEXTURES - 1 - s, 15u);
+                          AIR_LEVEL_SLOTS_END);
+      unsigned n = MIN2(AIR_LEVEL_SLOTS_END - 1 - s, 15u);
       for (unsigned j = 0; j <= n; j++) {
          struct air_resource *r = add_resource(c, AIR_RESOURCE_IMAGE, s + j, 0, read, write, ~0u, NULL);
          if (!r)
