@@ -3,10 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
+## doing (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
+| [KRN-15](KRN-15.md) | Boots that hang or reset at about 50 s: TrustZone calls from the audio, modem, GPU and fingerprint drivers collide | KRN-15/claude | tier 1 of 4 | 5/5 (about one boot in ten hangs cores or dies, so test boots need repeats and good images look broken) / 3/5 | heavy: repeated RAM boots | no (a boot that dies may need Power + Vol-) | nothing |
 | [GPU-43](GPU-43.md) | Apple's image-recognition networks (Vision/Espresso) give wrong results on the GPU, and a second request faults it | GPU-43/claude | tier 3 of 4 | 3/5 (photo search, subject lift and other on-device image recognition give right answers on the GPU; no GPU reset from a second request) / 4/5 | light: a test tool and a temporary driver, no reboot expected | no | nothing |
 
 ## paused (1)
