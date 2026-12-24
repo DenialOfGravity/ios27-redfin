@@ -14,7 +14,7 @@ q() { PA_FULL=1 pa27 sh "$1" 2>/dev/null | tr -d '\r'; }
 in_fb() { pa27 status 2>/dev/null | tr -d '\r' | sed -n '/^fastboot devices/,/^adb devices/p' | grep -qw 'fastboot$'; }	# fb-info waits 70 s when there is none
 for ((i = 1; i <= n; i++)); do
 	t0=$(date +%s); cls="" why="" tz="" uuid=""
-	[ -n "${LEASE:-}" ] && { pa27 lease renew "$LEASE" >/dev/null 2>&1 || pa27 lease acquire "$LEASE" --class exclusive --ttl 600 || exit 1; }
+	[ -n "${LEASE:-}" ] && { pa27 lease renew "$LEASE" --ttl 600 >/dev/null 2>&1 || pa27 lease acquire "$LEASE" --class exclusive --ttl 600 || exit 1; }
 	in_fb || pa27 to-fastboot >/dev/null 2>&1
 	for ((k = 0; k < 45; k++)); do in_fb && break; sleep 2; done
 	bo=$(pa27 boot "$img" 2>&1) || { echo "boot $i: not sent: $(tail -2 <<<"$bo")"; exit 1; }
