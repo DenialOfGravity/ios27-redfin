@@ -13,7 +13,7 @@
 | Related | USR-12 (found it, part E); iOS 16 GPU-24 (same symptom, fixed there) |
 | Learnings | `hmetal` L66 L67, `ios16/gpu` L22 L23 L25 |
 | Visual check | yes, only the final look check |
-| Kernel changes | none expected: HakiosMetal (`phone/hmetal`) |
+| Kernel changes | `SweetAccelerator.cpp`, `SweetSurface.cpp`: a refilled IOSurface is mapped back into the GPU |
 
 ## Problem
 
@@ -68,9 +68,10 @@ Any number of requests in one process run without a GPU fault; then the services
 - `HM_BO_TRACE=1 VISIONTEST_BUNDLE=DIR visiontest 2` names every buffer mapped, closed (BUSY: closed while the GPU still had
   work with it) and submitted: match the klog's `far` against it.
 - Read and found sound: the kernel's GPU page tables (2 MB blocks, contiguous groups, per-address invalidates).
-- Suspected, then unlikely: a surface emptied while volatile (`sweet_mtl_evict_surface`) is unmapped from the GPU and never
-  mapped again when it turns non-volatile, though the process keeps its texture. Espresso itself never sets a surface
-  purgeable. Still a gap to close if anything else reuses one.
+- The fault's cause (trace + `kern.sweet_surf_stats`): Core Image empties its scratch IOSurface after a render
+  (`IOSurfaceSetPurgeable` empty, 2560 KB) and makes it non-volatile before the next. Our kernel (GPU-23) unmapped it from
+  the GPU at the emptying and gave it new pages at the refill for the CPU only; the process kept its texture, and the
+  next render (`ci_affine_srgb_noop_swizzle_rgb1`) wrote into the hole. `HM_HEAP*` and the like could not matter.
 
 ## Result log
 - 2026-12-24 14:06 GPU-43/claude [r27-dsp22-3 (E15C548E)]: Learnings read: hmetal L58 L66 L67, ios16/gpu L22 L23 L25. Reproduced: visiontest Classify gives recreation 0.0680 on the GPU against outdoor 0.4886 on the CPU. New tools: phone/tools/mpstest.m (single MPS kernels against CPU arithmetic: 32 float32/float16 convolutions, 8 with 8-bit weights by range and by lookup table, max pooling, mean, softmax, 7 neurons all right: verified (driver)) and esptest.m (a whole Espresso network, CPU engine against GPU engine, layer by layer). So plain convolution, weight width and MPS's 8-bit weights are not the cause. Classify's network is VisionCore sn3_4heads_combined_299 (table-quantised Inception). All 185 Espresso kernels tried compile. Defect found and fixed on the branch, unchecked on the phone: compute kernels naming textures past index 15 (MPSCNNMath_Arithmetic, 20) were refused and MPS aborts; host tests 490 of 490. Branch is stacked on task/GPU-44. / next: esptest on sn3 when DSP-22 releases the phone, then the wrong kernel, then the second-request fault

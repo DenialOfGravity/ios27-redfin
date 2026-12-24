@@ -104,7 +104,9 @@ struct SweetV2BO {
 	IOAddressRange *sg_ranges;      /* GPU-16: non-NULL when allocated via SG (sg_count chunks) */
 	uint32_t sg_count;              /* GPU-16: 0 = contiguous pool_pa, >0 = sg_ranges[sg_count] */
 	bool imported;                  /* the client's own pages (no CPU-map token) */
-	bool evicted;                   /* GPU-23: imported volatile IOSurface emptied while handle live */
+	bool evicted;                   /* GPU-23: imported volatile IOSurface emptied while handle live; iova, bytes and
+	                                 * evictToken stay (GPU-43: sweet_mtl_reback_surface maps the new pages there) */
+	uint64_t evictToken;            /* which emptying took the pages (surface ids are reused) */
 	bool surfChecked;               /* 1258: looked up among the IOSurfaces (kern.sweet_surf_inuse != 0) */
 	uint32_t surfId;                /* 1258: the IOSurface whose byte 0 the import starts at (0: none) ... */
 	uint64_t surfPA;                /* ... and that byte's physical address (ids are reused: checked at each hold) */
@@ -225,12 +227,14 @@ class SweetAcceleratorUserClient : public IOUserClient {
 	bool v2PoolAllowed(uint64_t len);
 	friend void sweet_mtl_clients_log(void);
 	friend uint64_t sweet_mtl_reuse_drain_all(void);
-	friend uint32_t sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa);
+	friend uint32_t sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa, uint64_t token);
+	friend uint32_t sweet_mtl_reback_surface(uint32_t surf_id, IOMemoryDescriptor *mem, uint64_t surf_pa, uint64_t token);
 
 	IOReturn v2Method(uint32_t method, const void *in, uint32_t inSize, void *out, uint32_t *outSize);
 	SweetV2BO *v2Find(uint64_t handle);
 	IOReturn v2NewSlot(IOMemoryDescriptor *md, uint64_t bytes, bool imported, uint64_t *handle);
 	void v2Release(SweetV2BO *bo);
+	IOReturn v2MapPages(SweetV2BO *bo, uint64_t iova);      /* GPU-43: was inline in BoMap */
 	bool v2BoSurface(SweetV2BO *bo);         /* 1258 */
 	uint32_t v2CollectSurfaces(const NativeAdrenoAbiSubmitBo *list, uint32_t count, bool listed, uint32_t *ids,
 	    uint64_t *pas, uint8_t *writes);     /* 1258 */
@@ -357,7 +361,7 @@ sweet_mtl_reuse_drain_all(void)
 
 /* GPU-23: unmap and unwire any GPU BO imports backed by an IOSurface whose volatile backing is being emptied. */
 uint32_t
-sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa)
+sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa, uint64_t token)
 {
 	if (surf_id == 0 || sweet_mtl_reg_lock == NULL) {
 		return 0;
@@ -386,8 +390,12 @@ sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa)
 			}
 			if ((bo->surfId == surf_id && (surf_pa == 0 || bo->surfPA == surf_pa)) ||
 			    (surf_pa != 0 && bo->surfPA == surf_pa)) {
+				const uint64_t iova = bo->iova, bytes = bo->bytes;
 				c->v2Release(bo);
 				bo->evicted = true;
+				bo->iova = iova;
+				bo->bytes = bytes;
+				bo->evictToken = token;
 				evicted++;
 			}
 		}
@@ -395,6 +403,59 @@ sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa)
 	}
 	IOLockUnlock(sweet_mtl_reg_lock);
 	return evicted;
+}
+
+/*
+ * GPU-43: an emptied IOSurface has new pages (non-volatile again): the imports sweet_mtl_evict_surface took get them at
+ * the GPU addresses they had. The client never closed those buffers and still names them: Core Image empties its scratch
+ * surface after a render and refills it for the next, and that render faulted on the hole. The caller has written mem's
+ * zeroes out of the CPU caches (the client may believe its lines clean).
+ */
+uint32_t
+sweet_mtl_reback_surface(uint32_t surf_id, IOMemoryDescriptor *mem, uint64_t surf_pa, uint64_t token)
+{
+	if (surf_id == 0 || mem == NULL || sweet_mtl_reg_lock == NULL) {
+		return 0;
+	}
+	uint32_t mapped = 0;
+	IOLockLock(sweet_mtl_reg_lock);
+	for (unsigned i = 0; i < SWEET_MTL_REG_MAX; i++) {
+		SweetAcceleratorUserClient *c = sweet_mtl_reg[i];
+		if (c == NULL || c->fLock == NULL) {
+			continue;
+		}
+		IOLockLock(c->fLock);
+		for (uint32_t j = 0; j < c->fBOCap; j++) {
+			SweetV2BO *bo = &c->fBO[j];
+			if (!bo->evicted || bo->evictToken != token || bo->bytes > mem->getLength() ||
+			    mem->prepare() != kIOReturnSuccess) {
+				continue;
+			}
+			const uint64_t iova = bo->iova;
+			mem->retain();
+			bo->md = mem;
+			bo->iova = 0;
+			if (iova != 0 && c->v2MapPages(bo, iova) != kIOReturnSuccess) {
+				bo->md = NULL;
+				bo->iova = iova;
+				mem->complete();
+				mem->release();
+				IOLog("SWEET MTL: v2 %s: refilled surface %u not mapped again at 0x%llx\n", c->fName, surf_id, iova);
+				continue;
+			}
+			bo->evicted = false;
+			bo->imported = true;
+			bo->surfId = surf_id;
+			bo->surfPA = surf_pa;
+			bo->surfChecked = true;
+			c->fImports++;
+			c->fImportBytes += bo->bytes;
+			mapped++;
+		}
+		IOLockUnlock(c->fLock);
+	}
+	IOLockUnlock(sweet_mtl_reg_lock);
+	return mapped;
 }
 
 bool
@@ -769,6 +830,38 @@ SweetAcceleratorUserClient::v2Release(SweetV2BO *bo)
 	bzero(bo, sizeof(*bo));
 }
 
+/* With fLock held: BO's pages at IOVA, in 4K steps (16K VM pages, any 4K-aligned import), mapped in pieces; all or none */
+IOReturn
+SweetAcceleratorUserClient::v2MapPages(SweetV2BO *bo, uint64_t iova)
+{
+	IOReturn r = kIOReturnSuccess;
+	for (uint64_t off = 0; r == kIOReturnSuccess && off < bo->bytes;) {
+		uint32_t n = 0;
+		uint64_t start = off;
+		/* GPU-26: walk each contiguous physical segment once instead of 1 virtual call per 4K page */
+		while (n < SWEET_V2_PAGEBUF && off < bo->bytes) {
+			IOByteCount seg = 0;
+			addr64_t pa = bo->md->getPhysicalSegment(off, &seg, kIOMemoryMapperNone);
+			if (pa == 0 || (pa & 4095) || seg < 4096) {
+				r = kIOReturnVMError;
+				break;
+			}
+			for (; seg >= 4096 && n < SWEET_V2_PAGEBUF && off < bo->bytes; n++, off += 4096, pa += 4096, seg -= 4096) {
+				fPageBuf[n] = pa;
+			}
+		}
+		if (r == kIOReturnSuccess && sweet_gpu_map_at(iova + start, fPageBuf, n)) {
+			r = kIOReturnNoResources;
+		}
+	}
+	if (r == kIOReturnSuccess) {
+		bo->iova = iova;
+	} else {
+		sweet_gpu_unmap_at(iova, bo->bytes);
+	}
+	return r;
+}
+
 /* 1258: the IOSurface an imported, GPU-mapped BO is (matched once per import by its first byte's address) */
 bool
 SweetAcceleratorUserClient::v2BoSurface(SweetV2BO *bo)
@@ -1108,28 +1201,10 @@ SweetAcceleratorUserClient::v2Method(uint32_t method, const void *in, uint32_t i
 		} else if (rq->iova < fWinBase || rq->iova + bo->bytes > fWinBase + fWinSize || rq->iova + bo->bytes < rq->iova) {
 			r = kIOReturnBadArgument;
 		}
-		/* the pages in 4K steps (16K VM pages, any 4K-aligned import), mapped in pieces */
-		for (uint64_t off = 0; r == kIOReturnSuccess && off < bo->bytes;) {
-			uint32_t n = 0;
-			uint64_t start = off;
-			/* GPU-26: walk each contiguous physical segment once instead of 1 virtual call per 4K page */
-			while (n < SWEET_V2_PAGEBUF && off < bo->bytes) {
-				IOByteCount seg = 0;
-				addr64_t pa = bo->md->getPhysicalSegment(off, &seg, kIOMemoryMapperNone);
-				if (pa == 0 || (pa & 4095) || seg < 4096) {
-					r = kIOReturnVMError;
-					break;
-				}
-				for (; seg >= 4096 && n < SWEET_V2_PAGEBUF && off < bo->bytes; n++, off += 4096, pa += 4096, seg -= 4096) {
-					fPageBuf[n] = pa;
-				}
-			}
-			if (r == kIOReturnSuccess && sweet_gpu_map_at(rq->iova + start, fPageBuf, n)) {
-				r = kIOReturnNoResources;
-			}
+		if (r == kIOReturnSuccess) {
+			r = v2MapPages(bo, rq->iova);
 		}
 		if (r == kIOReturnSuccess) {
-			bo->iova = rq->iova;
 			rp->iova = rq->iova;
 			if (outCap >= sizeof(NativeAdrenoAbiBoMapReply2)) {
 				/* 1314: an import that is an IOSurface: the kernel owns its cache maintenance in flagged submissions */
@@ -1142,8 +1217,6 @@ SweetAcceleratorUserClient::v2Method(uint32_t method, const void *in, uint32_t i
 				}
 				*outSize = sizeof(NativeAdrenoAbiBoMapReply2);
 			}
-		} else if (bo != NULL && bo->iova == 0 && r != kIOReturnBadArgument && r != kIOReturnBusy) {
-			sweet_gpu_unmap_at(rq->iova, bo->bytes);
 		}
 		IOLockUnlock(fLock);
 		if (r != kIOReturnSuccess) {
@@ -1160,7 +1233,7 @@ SweetAcceleratorUserClient::v2Method(uint32_t method, const void *in, uint32_t i
 		if (bo != NULL) {
 			v2Release(bo);
 		} else if (rq->handle >= 1 && rq->handle <= fBOCap && fBO[rq->handle - 1].evicted) {
-			fBO[rq->handle - 1].evicted = false;
+			bzero(&fBO[rq->handle - 1], sizeof(SweetV2BO));
 			wasEvicted = true;
 		}
 		IOLockUnlock(fLock);
