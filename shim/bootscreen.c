@@ -53,6 +53,7 @@ void bs_start(void)
 {
 	con_clear(BG);
 	fish(0);
+	centred("ios27-redfin", TEXT_Y, TEXT_S, WHITE);
 	on = 1;
 }
 
