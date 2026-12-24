@@ -650,7 +650,7 @@ static const struct dsc27_site dsc27_d421_sites[DSC27_NSITES] = {
  * then wait for ever for an authentication service and show no battery health. In those two processes the answer is no:
  * they take iOS's own path for devices without it (health from the pack service, nothing said about a genuine battery).
  */
-int sweet_batt_noauth = 1;
+TUNABLE_WRITEABLE(int, sweet_batt_noauth, "sweetbattnoauth", 0);
 SYSCTL_INT(_kern, OID_AUTO, sweet_batt_noauth, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_batt_noauth, 0,
     "PWR-25: powerd and Settings are told that the device has no battery authentication (read at their start)");
 static const uint32_t mg27_battauth_d421[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd, 0x910343fd, 0xf0181568, 0xf9464108 };
