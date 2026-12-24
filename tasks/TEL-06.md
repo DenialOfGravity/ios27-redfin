@@ -77,9 +77,12 @@ for `/readonly/vendor/mbn/` ends in "file not found". That the missing IMS servi
 
 - PDC "get selected config" answers 0x10 (not provisioned) for the hardware and the carrier type, so not even `SW_DEFAULT`
   is active.
-- It stores 4 hardware and 25 carrier configurations. The two it moved out to `/var/local/fw/rw/mcfg_sw*` are zlib-compressed
+- It stores 4 hardware and all 117 carrier configurations (corrected 2026-12-25: PDC 0x24 lists at most 25 and says so in TLV
+  0x12; asked one by one by SHA-1, all 117 are there). The two it moved out to `/var/local/fw/rw/mcfg_sw*` are zlib-compressed
   and byte-identical to files in the Pixel's `vendor.img`: left over from Android, same file set.
-- The file for the owner's SIM (matched by network code) is in `vendor.img` and not among the 25.
+- That includes the file for the owner's SIM (matched by network code).
+- Automatic selection is on: "get feature" (PDC 0x2D) gives selection mode 3 for both slots, the value Android's
+  `pdc_enable_auto_selection()` sets. Yet nothing is selected, asked by subscription and by slot, with the SIM's PIN accepted.
 - The default file leaves every IMS service off (`qp_ims_service_enablement_config` all zero); the SIM's file sets it, along
   with its registration settings, SIP agent, APN profiles and Wi-Fi tunnel (`iwlan_s2b_config.xml`).
 
@@ -87,7 +90,7 @@ So yes, the right VoLTE information exists and the modem has a way to take it. *
 inferred): it reads `mbn_sw.dig`; if that differs from the digest it stored, it reads `mbn_sw.txt`, loads each file
 listed, checks its hash, deletes the stored ones no longer listed, then selects by SIM number prefix or network code
 from each file's trailer. All of that is the modem's own work; Android's radio daemon also has code to load and select over
-PDC, so the modem may not select by itself (NV `mcfg_autoselect_by_uim`, value unknown).
+PDC.
 
 **Still open in step 3:** a CommCenter log that runs on until LTE registration is complete.
 
@@ -120,7 +123,19 @@ Recommendation: A.
 4. Calls, SMS and mobile data still work; then a call on LTE: does it stay on LTE?
 5. Not selected although loaded: selecting it takes a PDC write (0x23, 0x27) from the kernel. Ask the owner separately.
 
-**Undo:** remove the folder, put the four images and `/var/local/fw/rw` back while the modem is not running, restart.
+**Done 2026-12-25 on r27-tel06-1 (uuid 3A17F96E, RAM), owner: "yes you may load those files".** Steps 1 to 3: `mcfg_sw/` (119 files,
+checksums equal) is in `/var/local/fw/mbn`. The modem read `mbn_sw.dig` at two starts and stopped: the digest is the one it already
+stored, so it loaded nothing and selected nothing. SIM and mobile data still work (pdp_ip0 up); calls and SMS not tried.
+
+**Next, each needs the owner's yes:**
+
+- (a) Give `mbn_sw.dig` another value, so the modem loads the set again and, by its strings, reselects at the end (inferred).
+  `pa27 put` refuses paths under `/var/local/fw` as firmware; do not go round that through `pa27 sh` without the owner's yes.
+- (b) If (a) selects nothing: select and activate the SIM's file with PDC 0x23 and 0x27, as Android's library can. A direct write of
+  modem settings; the block for iOS in `sweet_qmux.c` stays.
+
+**Undo:** remove the folder, put the four images and `/var/local/fw/rw` back as new files moved over the
+old ones (the running modem keeps writing to the old files), restart at once. Backup: `private/tel06-rmtfs-before` in `$PF27`.
 
 ## Done when
 

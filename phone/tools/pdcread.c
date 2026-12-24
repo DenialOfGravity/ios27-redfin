@@ -1,12 +1,17 @@
 /*
  * pdcread: ask the modem which carrier configuration (MCFG / "MBN") it has selected and which ones it stores.
  *
- * Read only by construction: qmi_send() sends the three PDC queries in allowed[] and nothing else. Setting, loading,
- * deleting and (de)activating a configuration (0x23, 0x25, 0x26, 0x27, 0x2b) write the modem's storage and have no code
+ * Read only by construction: qmi_send() sends the four PDC queries in allowed[] and nothing else. Setting, loading,
+ * deleting and (de)activating a configuration (0x23, 0x25, 0x26, 0x27, 0x2b) and "set feature" (0x2e) write the modem's storage and have no code
  * here on purpose; sweet_qmux.c keeps all of PDC away from iOS for the same reason.
  *
  * Talks QRTR through /dev/sweet-mqrtr-aux (needs kern.sweet_mqrtr_aux & 1; one opener at a time). Message layout:
- * libqmi data/qmi-service-pdc.json. The answer to each query comes as an indication with the same message number.
+ * libqmi data/qmi-service-pdc.json; 0x2d (TLV 0x01 = slot) from the tables in the Pixel's libqmiservices.so. Of its answer
+ * TLV 0x11 is the selection mode: Android's pdc_enable_auto_selection() sets it to 3, and TLV 0x13 to 1, to let the modem
+ * choose a carrier file by SIM; 0 = off. The answer to each query comes as an indication with the same message number.
+ *
+ * A configuration's ID is the SHA-1 of its mcfg_sw.mbn file. The list stops at 25 (TLV 0x12 = 1: there are more), so to
+ * learn whether the modem has a given file, ask by ID: pdcread SHA1 [SHA1...].
  *
  * Output names the carrier: do not commit it.
  */
@@ -27,8 +32,8 @@
 #define QRTR_NEW_SERVER 4u
 #define QRTR_RESUME_TX  7u
 
-enum { GET_SELECTED = 0x22, LIST_CONFIGS = 0x24, GET_INFO = 0x28 };
-static const uint16_t allowed[] = { GET_SELECTED, LIST_CONFIGS, GET_INFO };
+enum { GET_SELECTED = 0x22, LIST_CONFIGS = 0x24, GET_INFO = 0x28, GET_FEATURE = 0x2d };
+static const uint16_t allowed[] = { GET_SELECTED, LIST_CONFIGS, GET_INFO, GET_FEATURE };
 
 struct hdr { uint32_t ver, type, src_node, src_port, confirm_rx, size, dst_node, dst_port; };
 
@@ -194,6 +199,33 @@ query(uint16_t msg, const uint8_t *tl, uint16_t tn, uint8_t *out, size_t cap)
 	return -1;
 }
 
+/* a further indication of the same number: its TLVs, or <= 0 */
+static int
+next_ind(uint16_t msg, uint8_t *out, size_t cap)
+{
+	static uint8_t b[65536];
+	struct hdr h;
+	double until = now() + 2;
+	int n;
+	while ((n = rx(&h, b, sizeof(b), until)) > 0) {
+		n--;
+		if (h.type == QRTR_DATA && h.confirm_rx) {
+			resume();
+		}
+		if (h.type != QRTR_DATA || h.src_node != pdc_node || h.src_port != pdc_port || n < 7 || b[0] != 4 ||
+		    (b[3] | b[4] << 8) != msg) {
+			continue;
+		}
+		uint32_t ml = (uint32_t)(b[5] | b[6] << 8);
+		if (ml > (uint32_t)n - 7 || ml > cap) {
+			return -1;
+		}
+		memcpy(out, b + 7, ml);
+		return (int)ml;
+	}
+	return 0;
+}
+
 static void
 info(uint32_t type, const uint8_t *id, uint8_t il, const char *what)
 {
@@ -251,25 +283,61 @@ main(int argc, char **argv)
 		return 1;
 	}
 	resume();                       /* an earlier run may have left the port blocked */
-	for (uint32_t type = 0; type < 2; type++) {
-		const uint8_t q[14] = { 0x01, 4, 0, (uint8_t)type, 0, 0, 0, 0x10, 4, 0, 1, 0, 0, 0 };
-		printf("== %s configuration\n", type ? "carrier (sw)" : "hardware (hw)");
-		if ((n = query(GET_SELECTED, q, sizeof(q), o, sizeof(o))) < 0) {
+	if (argc > 1 && argv[1][0] != '-') {    /* pdcread SHA1...: does the modem have these carrier files? */
+		for (int i = 1; i < argc; i++) {
+			uint8_t id[20];
+			unsigned v, k = 0;
+			while (k < sizeof(id) && sscanf(argv[i] + 2 * k, "%2x", &v) == 1) {
+				id[k++] = (uint8_t)v;
+			}
+			if (k == sizeof(id)) {
+				info(1, id, sizeof(id), "asked");
+			}
+		}
+		close(fd);
+		return 0;
+	}
+	/* type; then as asked: no slot named, by subscription (TLV 0x11), by slot (TLV 0x12) */
+	for (int c = 0; c < 10; c++) {
+		uint8_t type = (uint8_t)(c / 5), how = (uint8_t)(c % 5);
+		uint8_t q[21] = { 0x01, 4, 0, type, 0, 0, 0, 0x10, 4, 0, 1, 0, 0, 0,
+			(uint8_t)(how > 2 ? 0x12 : 0x11), 4, 0, (uint8_t)(how ? (how - 1) & 1 : 0), 0, 0, 0 };
+		printf("== %s, %s\n", type ? "carrier (sw)" : "hardware (hw)", how == 0 ? "no slot named" :
+		    how == 1 ? "subscription 0" : how == 2 ? "subscription 1" : how == 3 ? "slot 0" : "slot 1");
+		if ((n = query(GET_SELECTED, q, how ? 21 : 14, o, sizeof(o))) < 0) {
 			continue;
 		}
+		static uint8_t sel[4096];
+		if (n > (int)sizeof(sel)) {
+			continue;
+		}
+		memcpy(sel, o, (size_t)n);
 		for (uint8_t t = 0x11; t <= 0x12; t++) {
 			uint32_t l;
-			const uint8_t *p = tlv(o, (uint32_t)n, t, &l);
+			const uint8_t *p = tlv(sel, (uint32_t)n, t, &l);
 			const char *what = t == 0x11 ? "active" : "pending";
-			static uint8_t id[256];
 			if (!p || l < 1 || p[0] == 0 || p[0] > l - 1) {
 				printf("%-9s none\n", what);
 				continue;
 			}
-			uint8_t il = p[0];
-			memcpy(id, p + 1, il);
-			info(type, id, il, what);
+			info(type, p + 1, p[0], what);
 		}
+	}
+	for (uint32_t slot = 0; slot < 2; slot++) {
+		const uint8_t q[14] = { 0x01, 4, 0, (uint8_t)slot, 0, 0, 0, 0x10, 4, 0, 1, 0, 0, 0 };
+		printf("== features, slot %u:", slot);
+		n = query(GET_FEATURE, q, sizeof(q), o, sizeof(o));
+		for (uint32_t at = 0; n > 0 && at + 3 <= (uint32_t)n;) {
+			uint32_t tl = (uint32_t)(o[at + 1] | o[at + 2] << 8), v = 0;
+			for (uint32_t i = 0; i < tl && i < 4 && at + 3 + i < (uint32_t)n; i++) {
+				v |= (uint32_t)o[at + 3 + i] << (8 * i);
+			}
+			if (o[at] > 0x10) {
+				printf(" 0x%02x=%u", o[at], v);
+			}
+			at += 3 + tl;
+		}
+		printf("\n");
 	}
 	for (uint32_t type = 0; type < 2; type++) {
 		const uint8_t q[14] = { 0x10, 4, 0, 1, 0, 0, 0, 0x11, 4, 0, (uint8_t)type, 0, 0, 0 };
@@ -278,15 +346,33 @@ main(int argc, char **argv)
 		if ((n = query(LIST_CONFIGS, q, sizeof(q), o, sizeof(o))) < 0) {
 			continue;
 		}
-		const uint8_t *p = tlv(o, (uint32_t)n, 0x11, &l);
-		unsigned cnt = p && l ? p[0] : 0;
-		if (p) {
-			memcpy(list, p, l);
+		/* collect until the modem is quiet; it sends at most 25 */
+		const uint8_t *p;
+		unsigned got = 0, parts = 0;
+		uint32_t used = 0;
+		for (;;) {
+			p = tlv(o, (uint32_t)n, 0x11, &l);
+			if (p && l > 1 && used + l - 1 <= sizeof(list)) {
+				memcpy(list + used, p + 1, l - 1);
+				used += l - 1;
+				got += p[0];
+			}
+			parts++;
+			for (uint32_t at = 0; at + 3 <= (uint32_t)n; at += 3u + (uint32_t)(o[at + 1] | o[at + 2] << 8)) {
+				uint32_t tl = (uint32_t)(o[at + 1] | o[at + 2] << 8);
+				if (o[at] != 0x11 && o[at] != 0x10 && o[at] != 0x01 && tl >= 1 && at + 3 + tl <= (uint32_t)n) {
+					printf("  0x24: TLV 0x%02x, %u bytes, starts 0x%02x%s\n", o[at], tl, o[at + 3],
+					    o[at] == 0x12 && o[at + 3] ? " (the list is cut short)" : "");
+				}
+			}
+			if ((n = next_ind(LIST_CONFIGS, o, sizeof(o))) <= 0) {
+				break;
+			}
 		}
-		printf("== %u stored %s configurations\n", cnt, type ? "carrier (sw)" : "hardware (hw)");
-		for (uint32_t i = 0, at = 1; all && i < cnt && at + 5 <= l; i++) {
+		printf("== %u stored %s configurations, in %u part(s)\n", got, type ? "carrier (sw)" : "hardware (hw)", parts);
+		for (uint32_t at = 0; all && at + 5 <= used;) {
 			uint8_t il = list[at + 4];
-			if (at + 5 + il > l) {
+			if (at + 5 + il > used) {
 				break;
 			}
 			info(le32(list + at), list + at + 5, il, "stored");
