@@ -35,6 +35,9 @@ extern "C" {
 int sweet_pc_mode(void);
 int sweet_pc_is_set(void);
 void sweet_pc_aks_state(uint32_t *ss, uint32_t *sls, uint32_t *sfa, uint32_t *sb);
+uint32_t sweet_pc_generation(void);
+int sweet_pc_bio_pending(void);
+int sweet_pc_bio_confirm(int *was_pending);
 int sweet_pc_check_user(uint64_t uaddr, uint32_t len, int unlock);
 int sweet_pc_check_kbuf(const uint8_t *pw, uint32_t len, int unlock);
 int sweet_pc_change_user(uint64_t old_ua, uint32_t old_len, uint64_t new_ua, uint32_t new_len);
@@ -62,6 +65,7 @@ enum {
 	kAKSLockBag          = 13,
 	kAKSGetSystem        = 14,
 	kAKSGetDeviceState   = 17,
+	kAKSGetConfiguration = 31,      /* aks_get_configuration (MKBGetDeviceConfigurations): [handle] -> DER SET */
 	kAKSGetExtDeviceState = 35,     /* aks_get_extended_device_state */
 	kAKSOperation        = 43,      /* iOS 27 _aks_operation (0x2b): [handle] + DER dict up to 0x8000 B */
 	kAKSAssertHold       = 26,      /* 0x1a: [type, timeout, (int32_t)handle], 3 in / 0 out */
@@ -357,10 +361,18 @@ pc_ret(int e)
 }
 
 static IOReturn
-pc_device_state(IOExternalMethodArguments *args)
+pc_device_state(IOExternalMethodArguments *args, bool ext)
 {
 	uint32_t ss, sls, sfa, sb;
 	sweet_pc_aks_state(&ss, &sls, &sfa, &sb);
+	/*
+	 * 7 = InBioUnlock: unlocked by Touch ID, not yet confirmed (sweet_passcode.c, 1214). SpringBoardFoundation 27.3
+	 * -[SBFUserAuthenticationController _isInBioUnlockState] tests for it; without it a match on the passcode pad
+	 * unlocks the keybag and the pad stays up. Only the extended state (selector 35) says so.
+	 */
+	if (ext && sls == 0 && sweet_pc_bio_pending()) {
+		sls = 7;
+	}
 	const struct {
 		const char *key;
 		uint32_t value;
@@ -373,6 +385,23 @@ pc_device_state(IOExternalMethodArguments *args)
 	for (unsigned int i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
 		n += pc_der_pair(buf + n, fields[i].key, fields[i].value);
 	}
+	buf[0] = 0x31;
+	buf[1] = (uint8_t)(n - 2);
+	return sweet_aks_struct_out(args, buf, n);
+}
+
+/*
+ * aks_get_configuration (iOS 27.3 AppleKeyStore.framework 0x247e155a0) skips keys that are absent. Answered: cpg =
+ * passcode generation, cf = configuration flags (none). Not answered, as nothing here enforces them: grace period,
+ * maximum unlock attempts, escrow and recovery values.
+ */
+static IOReturn
+pc_configuration(IOExternalMethodArguments *args)
+{
+	uint8_t buf[48];
+	uint32_t n = 2;
+	n += pc_der_pair(buf + n, "cf", 0);
+	n += pc_der_pair(buf + n, "cpg", sweet_pc_generation());
 	buf[0] = 0x31;
 	buf[1] = (uint8_t)(n - 2);
 	return sweet_aks_struct_out(args, buf, n);
@@ -444,7 +473,15 @@ sweet_aks_pc(uint32_t selector, IOExternalMethodArguments *args, IOReturn *ret, 
 	case kAKSGetInternalState:
 		*logall = false;
 		args->scalarOutputCount = 0;
-		*ret = pc_device_state(args);
+		*ret = pc_device_state(args, selector == kAKSGetExtDeviceState);
+		return true;
+	case kAKSGetConfiguration:
+		*logall = false;
+		if (ns < 1 || (in[0] != SWEET_AKS_SYSTEM_HANDLE && (int32_t)in[0] >= 0)) {
+			return false;   /* another bag: refused as before */
+		}
+		args->scalarOutputCount = 0;
+		*ret = pc_configuration(args);
 		return true;
 	case kAKSLockDevice:
 	case kAKSLockDeviceNow:
@@ -454,6 +491,14 @@ sweet_aks_pc(uint32_t selector, IOExternalMethodArguments *args, IOReturn *ret, 
 		return true;
 	case kAKSUnlockDevice:
 		args->scalarOutputCount = 0;
+		if (ns >= 3 && in[2] == 0) {
+			/* no passcode: SpringBoard's _performNilPasscodeCheck confirms a Touch ID unlock */
+			int pending = 0, e = sweet_pc_bio_confirm(&pending);
+			if (e != ENOTSUP) {
+				*ret = pc_ret(e);
+				return true;
+			}
+		}
 		*ret = (ns >= 3 && in[2] <= UINT32_MAX) ? pc_ret(sweet_pc_check_user(in[1], (uint32_t)in[2], 1)) : kIOReturnBadArgument;
 		return true;
 	case kAKSUnlockBag:

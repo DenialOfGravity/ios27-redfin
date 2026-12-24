@@ -3399,6 +3399,16 @@ bool gmemClearWords(const FormatInfo& f, const double rgba[4], uint32_t out[4]) 
         out[1] = halfOf(float(rgba[2])) | halfOf(float(rgba[3])) << 16;
         return true;
     }
+    // (redfin SYS-05: RenderBox's coverage and its like, as turnip's pack_blit_event_clear_value packs them)
+    if ((f.fmt6 == FMT6_32_32_FLOAT && f.bytesPerPixel == 8) || (f.fmt6 == FMT6_32_FLOAT && f.bytesPerPixel == 4 && !f.depth)) {
+        out[0] = fui(float(rgba[0]));
+        if (f.bytesPerPixel == 8) out[1] = fui(float(rgba[1]));
+        return true;
+    }
+    if (f.fmt6 == FMT6_16_16_FLOAT && f.bytesPerPixel == 4) {
+        out[0] = halfOf(float(rgba[0])) | halfOf(float(rgba[1])) << 16;
+        return true;
+    }
     if (f.element == kElemUint || f.element == kElemInt) {
         const uint32_t channels = channelsOf(f);
         uint32_t u[4] = {};

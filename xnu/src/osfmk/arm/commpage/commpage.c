@@ -232,6 +232,13 @@ commpage_populate(void)
 #endif
 
 	commpage_set_erm_active(extended_research_mode_state());
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/*
+	 * The current user is mobile. On an iPhone usermanagerd writes this when it loads the user's own data volume; we
+	 * have none, so it never does, and UserManagement's current user was -1 (the passcode keypad type got lost).
+	 */
+	commpage_update_multiuser_config(501);
+#endif
 }
 
 #define COMMPAGE_TEXT_SEGMENT "__TEXT_EXEC"

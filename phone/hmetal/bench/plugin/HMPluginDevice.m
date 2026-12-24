@@ -2132,6 +2132,9 @@ static id
 hm_refuse_texture(NSString *why)
 {
 	hm_print("refused: a texture: %s\n", [why UTF8String]);
+	/* (SYS-05) who asked, for the first two: a refusal names the size alone, and the app is not the framework */
+	static int told;
+	if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 2) hm_print_callers("refused texture asked for by:");
 	return nil;
 }
 

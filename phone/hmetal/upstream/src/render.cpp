@@ -66,6 +66,37 @@ void appendStream(pm4::Stream& to, const pm4::Stream& from) {
 // time for a draw (12.4 us measured, probe "pass cost") goes on reading them. Written whatever it holds: a register
 // that is a command (HLSQ_INVALIDATE_CMD). Forgotten: everything, at a packet that may change registers behind the
 // stream's back -- anything but the waits, loads, draws, events and markers a draw is made of.
+// (redfin SYS-05) HM_GMEM_RANGE=A,B: of the passes tiles can have, in the order they open, only those from A up to B (not
+// itself) may take them: finds by halving the one a damaged picture comes from. HM_GMEM_RANGE_LOG=1 names each.
+static bool gmemInRange(const RenderPass& pass) {
+    struct Range { unsigned a = 0, b = ~0u; bool on = false, log = false; };
+    static const Range r = [] {
+        Range v;
+        const char* e = getenv("HM_GMEM_RANGE");
+        v.on = e != nullptr && std::sscanf(e, "%u,%u", &v.a, &v.b) == 2;
+        const char* l = getenv("HM_GMEM_RANGE_LOG");
+        v.log = l != nullptr && atoi(l) != 0;
+        return v;
+    }();
+    if (!r.on) return true;
+    static std::atomic<unsigned> next{0};
+    const unsigned k = next.fetch_add(1, std::memory_order_relaxed);
+    const bool in = k >= r.a && k < r.b;
+    if (in && r.log) {
+        std::string s = "gmem range: pass " + std::to_string(k);
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const render::Attachment t = render::attachmentOf(pass, i);
+            if (t.texture == nullptr) continue;
+            s += " | a" + std::to_string(i) + " " + std::string(t.texture->info().name) + " " + std::to_string(t.texture->width()) + "x" + std::to_string(t.texture->height()) +
+                 (t.texture->memoryless() ? " memoryless" : "") + (t.texture->compressed() ? " ubwc" : "") + " L" + std::to_string(unsigned(t.load)) + " S" + std::to_string(unsigned(t.store));
+        }
+        if (pass.depth != nullptr) s += " | depth" + std::string(pass.depth->memoryless() ? " memoryless" : "") + " L" + std::to_string(unsigned(pass.depthLoad)) + " S" + std::to_string(unsigned(pass.depthStore));
+        if (pass.stencil != nullptr) s += " | stencil L" + std::to_string(unsigned(pass.stencilLoad)) + " S" + std::to_string(unsigned(pass.stencilStore));
+        render::notify(s);
+    }
+    return in;
+}
+
 static bool scratchOn() {
     static const bool v = [] {
         const char* e = getenv("HM_SCRATCH");
@@ -1888,6 +1919,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             }
         }
         gmem = !forceMlSysmem && render::gmemPlan(pass, &plan, &gmemWhy_, ~0u, skip) && tileable;
+        if (gmem && !gmemInRange(pass)) {
+            gmem = false;
+            gmemWhy_ = "outside HM_GMEM_RANGE";
+        }
         if (!tileable) gmemWhy_ = gmemWhy;
         // (upstream c9fee7b0e) narrow GMEM to likely-touched attachments before checking gmemMaxTiles_
         if (gmem && !(gmemOff_ & (kGmemEveryAttachment | kGmemNoLikely))) {
@@ -2002,7 +2037,23 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             for (const ColorAttachment& a : pass.more) other(a.texture, false);
             other(pass.depth, true);
             other(pass.stencil, true);
-            if (gmem || dual) full = full || !dirty_.empty();
+            // (redfin SYS-05) A Clear fills its attachment's memory with the 2D engine, which writes past the depth CCU: depth
+            // an earlier pass left dirty there went to memory after the fill (depthClearStream's own flush) and undid it, so
+            // that draws failed the depth test against another picture's depth (RenderBox clears an atlas's cells with
+            // depth-tested draws: the last icon's lines stayed in the next one's). The colour CCU keeps the 2D engine's lines
+            // apart from the draws' by format: the same for a colour Clear.
+            auto cleared = [&](const Texture* t, bool depth) {
+                if (!memoryOf(t, &lo, &hi)) return;
+                for (const Range& r : dirty_) full = full || (r.depth == depth && lo < r.hi && r.lo < hi);
+            };
+            if (pass.load == LoadAction::kClear) cleared(pass.color0, false);
+            for (const ColorAttachment& a : pass.more) {
+                if (a.load == LoadAction::kClear) cleared(a.texture, false);
+            }
+            if (pass.depthLoad == LoadAction::kClear) cleared(pass.depth, true);
+            if (pass.stencilLoad == LoadAction::kClear) cleared(pass.stencil, true);
+            // (redfin SYS-05) and a pass that begins with the batch start invalidates both CCUs, whatever they still hold
+            if (gmem || dual || (!carried && options.batchStart)) full = full || !dirty_.empty();
         }
         if (full) {
             if (!barrier(true)) return false;
@@ -4528,7 +4579,10 @@ void CommandBuffer::closePass(bool lazy) {
             const LoadAction la = i == 0 ? open_->pass.load : open_->pass.more[i - 1].load;
             const StoreAction sa = i == 0 ? open_->pass.store : open_->pass.more[i - 1].store;
             if ((memless >> i) & 1) {
-                const bool undefined = la != LoadAction::kLoad ||
+                // (redfin SYS-05) a Clear the tiles could not do (gmemClearWords knows no words for the format: RG32Float, which
+                // RenderBox keeps a path's coverage in) was done in memory by the pass's head, and is loaded from there: taken
+                // for undefined, the tiles began with what the last pass left in them
+                const bool undefined = la == LoadAction::kDontCare || ((open_->clearsElided >> i) & 1) != 0 ||
                                        std::find(memlessUndefined_.begin(), memlessUndefined_.end(), t) != memlessUndefined_.end();
                 if (!cleared && !undefined) load |= 1u << i;
                 if (!open_->encoderEnded && (cleared || ((open_->written >> i) & 1))) store |= 1u << i;

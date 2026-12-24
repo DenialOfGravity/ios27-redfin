@@ -25,6 +25,8 @@
 #   sweetctl + SweetControl.app (phone/sweetctl): setuid root helper (pa fallback, pa perf --restart, to-fastboot)
 #   toybox-full  toybox 0.8.11 macos_defconfig + the applets the pinned bootstrap toybox lacks (xargs, killall, ...)
 #   mic_test (ios-redfin phone/audio)  record the default input, peak/RMS per second (SYS-03 mic check)
+#   scap OUT.bgra              what the screen shows, with UBWC scanout on and nothing restarted (1125x2436 BGRA)
+#   icostress ROUNDS [OUTDIR]  app icons drawn in-process over and over and compared: finds drawing damage (SYS-05)
 #   avplay / vtdecode (ios-redfin phone/video)  AVPlayer / VideoToolbox decode probes (SYS-03 video check)
 # Left out of the iOS 16 list: expt/exq/runmigrator/imgtest (one-off probes), pdptest (xnu-1075 pdp_ip) and simpin
 # (talks to the iOS 16 wland daemon; cellular is SYS-02) kept as source, the venus/qsee/fpc component builds (camera/video/Touch ID wire-ups have their own steps).
@@ -54,6 +56,8 @@ build lsreg lsreg.m -fobjc-arc -framework Foundation -framework MobileCoreServic
 build netsvc netsvc.m -fobjc-arc -framework Foundation -framework SystemConfiguration
 build uiprobe uiprobe.m -fobjc-arc -framework Foundation -framework CoreGraphics
 build surfinuse surfinuse.c -framework IOSurface -framework CoreFoundation
+build icostress icostress.m -fobjc-arc -framework Foundation -framework CoreGraphics
+build scap scap.m -framework Foundation -framework IOSurface -framework QuartzCore
 build imgdump imgdump.c -lobjc
 build mic_test mic_test.m -fobjc-arc -framework Foundation -framework AVFoundation -framework AudioToolbox -framework CoreFoundation
 build avplay avplay.m -fobjc-arc -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore
