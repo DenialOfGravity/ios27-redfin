@@ -94,3 +94,7 @@ Evidence: phone/tools/pdcread.c on r27-tel06-1, two boots 2026-12-25; layouts fr
 ### L23 · 2026-12-25 00:51 · TEL-06/claude · r27-tel06-1 (3A17F96E) · observed
 The Pixel 5 modem reloads its carrier files (MCFG) only when mbn_sw.dig differs from the digest it stored: any other 32 bytes make it read mbn_sw.txt and the listed files at its next start, and with automatic selection on (PDC 0x2D mode 3) it then activates the file matching the SIM by itself, without PDC 0x23/0x27. The choice is kept in the rmtfs storage, so it holds across restarts and under other kernels. IMSS (0x12) and IMSA (0x21) appear on QRTR only once a carrier file is active.
 Evidence: r27-tel06-1 (3A17F96E): klog mbn reads, pdcread before/after and after a second restart, kern.sweet_bb_state; tasks/TEL-06.md
+
+### L24 · 2026-12-25 00:51 · TEL-06/claude · r27-tel06-1 (3A17F96E) · observed
+IMSA (0x21) and IMSS (0x12) on the Pixel 5 modem refuse every query with error 0x46 until the client binds to a SIM: IMSA 0x33 with TLV 0x10, IMSS 0x98 with TLV 0x01 (u32 0 = first SIM). Then IMSA 0x20 TLV 0x12 is the registration (0 not registered, 1 registering, 2 registered, 3 limited) and IMSS 0x90 which services are switched on (0x11 voice, 0x15 Wi-Fi calling, 0x19 registration, 0x1b SMS). Switched on does not mean registered.
+Evidence: phone/tools/pdcread.c -r on r27-tel06-1; message layouts from libqmi and the Pixel's libqmiservices.so
