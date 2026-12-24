@@ -10,7 +10,7 @@ set -uo pipefail
 img=${1:?image}; n=${2:?count}; until_s=${3:-75}
 out=$P/logs/boot-count.tsv; good=0 a=0 b=0 lost=0
 q() { PA_FULL=1 pa27 sh "$1" 2>/dev/null | tr -d '\r'; }
-in_fb() { pa27 status 2>/dev/null | sed -n '/^fastboot devices/,/^adb devices/p' | grep -qw 'fastboot$'; }	# fb-info waits 70 s when there is none
+in_fb() { pa27 status 2>/dev/null | tr -d '\r' | sed -n '/^fastboot devices/,/^adb devices/p' | grep -qw 'fastboot$'; }	# fb-info waits 70 s when there is none
 for ((i = 1; i <= n; i++)); do
 	t0=$(date +%s); cls="" why="" tz="" uuid=""
 	in_fb || pa27 to-fastboot >/dev/null 2>&1
