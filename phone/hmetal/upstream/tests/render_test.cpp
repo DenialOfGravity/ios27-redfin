@@ -9393,12 +9393,37 @@ TEST(cull_never_takes_a_cover_it_cannot_prove_opaque_and_whole) {
     float mz[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 2, 1};   // (z 2: outside the clip volume)
     memcpy(far.buffers[1].buffer->contents(), mz, 64);
     none(CullRig::lph(), far, wholeDraw(6), "a cover outside the clip volume");
-    // a pass with a depth attachment: never culled
+    // (GPU-46) a pass with a depth attachment: a draw that leaves the depth as it is goes under a cover no depth test can hide;
+    // it stays when it writes depth, or when the cover is tested, writes depth or has a stencil test
     auto z = target(c.r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kDepth32Float);
     RenderPass withDepth = c.pass;
     withDepth.depth = z.get();
     const Program cover = CullRig::lph();
-    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withDepth}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withDepth}}), 2u);
+    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withDepth}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withDepth}}), 1u);
+    CHECK_EQ(c.delta(0), 1u);
+    Draw writes = wholeDraw(3), tested = wholeDraw(6), stenciled = wholeDraw(6), reads = wholeDraw(3);
+    writes.depth.write = true;
+    CHECK_EQ(c.run({{&flat, {}, writes, &withDepth}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withDepth}}), 2u);
+    CHECK_EQ(c.delta(0), 0u);
+    tested.depth.compare = 1;
+    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withDepth}, {&cover, c.rect(-1, -1, 1, 1), tested, &withDepth}}), 2u);
+    CHECK_EQ(c.delta(0), 0u);
+    tested.depth.compare = 7, tested.depth.write = true;
+    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withDepth}, {&cover, c.rect(-1, -1, 1, 1), tested, &withDepth}}), 2u);
+    CHECK_EQ(c.delta(0), 0u);
+    auto zs = target(c.r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kDepth32FloatStencil8);
+    RenderPass withStencil = c.pass;
+    withStencil.depth = withStencil.stencil = zs.get();
+    stenciled.stencil.enabled = true;
+    stenciled.stencil.front.compare = stenciled.stencil.back.compare = 3;
+    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withStencil}, {&cover, c.rect(-1, -1, 1, 1), stenciled, &withStencil}}), 2u);
+    CHECK_EQ(c.delta(0), 0u);
+    // a victim that only tests the stencil goes, one that replaces it stays
+    reads.stencil = stenciled.stencil;
+    CHECK_EQ(c.run({{&flat, {}, reads, &withStencil}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withStencil}}), 1u);
+    CHECK_EQ(c.delta(0), 1u);
+    reads.stencil.front.pass = 2;
+    CHECK_EQ(c.run({{&flat, {}, reads, &withStencil}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withStencil}}), 2u);
     CHECK_EQ(c.delta(0), 0u);
 }
 
