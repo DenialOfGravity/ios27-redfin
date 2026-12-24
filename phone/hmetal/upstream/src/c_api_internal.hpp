@@ -153,7 +153,7 @@ struct hakios_metal_library {
     MetalLibrary lib;
 };
 struct KernelYcVariant {
-    bool nonUniform = false;
+    uint8_t nonUniform = hakios::metal::kKernelPlain;
     YcbcrLowering yc;
     std::shared_ptr<CompiledKernel> kernel;
 };
@@ -163,6 +163,8 @@ struct hakios_metal_kernel {
     FunctionConstants constants;
     std::mutex nuLock;
     std::shared_ptr<CompiledKernel> nonUniform;   // compiled lazily on first non-multiple dispatchThreads
+    std::shared_ptr<CompiledKernel> packed;       // (GPU-46) ... on the first dispatch whose small groups are worth packing
+    bool packRefused = false;                     // ... which the kernel's own code does not allow
     std::vector<KernelYcVariant> ycVariants;      // (GPU-26) compiled lazily on first native YCbCr/P010 dispatch
 };
 struct hakios_metal_queue {

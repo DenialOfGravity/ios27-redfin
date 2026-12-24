@@ -63,7 +63,18 @@ static NSString *const kSource = @""
 "fragment float4 store(V v [[stage_in]], device float4 *o [[buffer(1)]]) { o[uint(v.p.x) + 64 * uint(v.p.y)] = float4(v.p.xy, 1, 1) / 64; return v.c; }\n"
 "fragment float4 load(V v [[stage_in]], const device float4 *o [[buffer(1)]]) { return o[uint(v.p.x) + 64 * uint(v.p.y)]; }\n"
 "vertex void vstore(uint i [[vertex_id]], device uint *o [[buffer(1)]]) { o[i] = i * 3 + 7; }\n"
-"kernel void args(device uint *a [[buffer(0)]]) { a[0] = 4; a[1] = 1; a[2] = 0; a[3] = 0; }\n";
+"kernel void args(device uint *a [[buffer(0)]]) { a[0] = 4; a[1] = 1; a[2] = 0; a[3] = 0; }\n"
+"struct Who { uint3 g, group, local, size, groups, grid; uint index; };\n"
+"kernel void who(device Who *o [[buffer(0)]], device atomic_uint *n [[buffer(1)]], uint3 g [[thread_position_in_grid]], uint3 group [[threadgroup_position_in_grid]],\n"
+"  uint3 local [[thread_position_in_threadgroup]], uint3 size [[threads_per_threadgroup]], uint3 groups [[threadgroups_per_grid]], uint3 grid [[threads_per_grid]],\n"
+"  uint index [[thread_index_in_threadgroup]]) {\n"
+"  uint i = g.x + grid.x * (g.y + grid.y * g.z); atomic_fetch_add_explicit(&n[i], 1, memory_order_relaxed);\n"
+"  o[i].g = g; o[i].group = group; o[i].local = local; o[i].size = size; o[i].groups = groups; o[i].grid = grid; o[i].index = index; }\n"
+"kernel void share(device uint2 *o [[buffer(0)]], threadgroup uint *a [[threadgroup(0)]], uint3 g [[thread_position_in_grid]], uint3 size [[threads_per_threadgroup]],\n"
+"  uint3 grid [[threads_per_grid]], uint index [[thread_index_in_threadgroup]]) {\n"
+"  threadgroup uint b[64]; uint i = g.x + grid.x * (g.y + grid.y * g.z), n = size.x * size.y * size.z; uint2 s = 0;\n"
+"  a[index] = i + 1; b[n - 1 - index] = 3 * i; threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+"  for (uint k = 0; k < n; k++) { s.x += a[k]; s.y += b[k]; } o[i] = s; }\n";
 
 static void result(const char *name, BOOL ok, NSString *fmt, ...) NS_FORMAT_FUNCTION(3, 4);
 static void result(const char *name, BOOL ok, NSString *fmt, ...)
@@ -676,6 +687,68 @@ static void t_stagein(void)
 	result("stage-in", !err && good[0] == N && good[1] == N, @"%u and %u (indexed) of %d vertices right, %@", good[0], good[1], N, err);
 }
 
+/* small threadgroups, which the driver runs several to a wave (HM_CS_PACK): every thread runs once with the ids Metal
+ * promises it, and sees its own group's threadgroup memory alone, whatever the shape */
+static void t_groups(void)
+{
+	typedef struct { simd_uint3 g, group, local, size, groups, grid; uint32_t index; } Who;
+	static const unsigned shapes[][6] = {	/* groups, threads of each */
+		{ 90, 90, 2, 1, 1, 4 }, { 12, 12, 15, 1, 1, 2 }, { 12, 12, 8, 4, 4, 2 }, { 23, 6, 4, 1, 4, 4 }, { 90, 45, 1, 1, 1, 5 }, { 23, 4, 3, 1, 2, 14 },
+		{ 1, 1, 45, 4, 4, 2 }, { 7, 11, 5, 3, 1, 2 }, { 500, 1, 1, 1, 1, 1 }, { 1, 300, 1, 2, 3, 1 }, { 33, 9, 1, 8, 8, 1 }, { 67, 1, 1, 16, 1, 1 },
+	};
+	const unsigned count = sizeof(shapes) / sizeof(shapes[0]);
+	unsigned good = 0, ran_ = 0;
+	NSMutableString *bad = [NSMutableString string];
+	id<MTLComputePipelineState> who = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"who"] error:nil],
+				    share = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"share"] error:nil];
+
+	for (unsigned i = 0; who && share && i < 3 * count; i++) {
+		const unsigned *s = shapes[i % count], mode = i / count;	/* 0: ids, 1: ids over an uneven grid, 2: shared memory */
+		unsigned grid[3], wrong = 0;
+		NSString *err;
+
+		for (int a = 0; a < 3; a++) grid[a] = s[a] * s[3 + a] - (mode == 1 && s[3 + a] > 1 ? 1 : 0);
+		const size_t n = (size_t)grid[0] * grid[1] * grid[2];
+		id<MTLBuffer> o = [dev newBufferWithLength:n * sizeof(Who) options:0], c = [dev newBufferWithLength:n * 4 options:0];
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		memset(o.contents, 0xa5, o.length);
+		memset(c.contents, 0, c.length);
+		[e setComputePipelineState:mode == 2 ? share : who];
+		[e setBuffer:o offset:0 atIndex:0];
+		[e setBuffer:c offset:0 atIndex:1];
+		if (mode == 2) [e setThreadgroupMemoryLength:(s[3] * s[4] * s[5] * 4 + 15) & ~15u atIndex:0];
+		if (mode == 1) [e dispatchThreads:MTLSizeMake(grid[0], grid[1], grid[2]) threadsPerThreadgroup:MTLSizeMake(s[3], s[4], s[5])];
+		else [e dispatchThreadgroups:MTLSizeMake(s[0], s[1], s[2]) threadsPerThreadgroup:MTLSizeMake(s[3], s[4], s[5])];
+		[e endEncoding];
+		err = finish(cb);
+		for (size_t t = 0; t < n; t++) {
+			const unsigned g[3] = { (unsigned)(t % grid[0]), (unsigned)(t / grid[0] % grid[1]), (unsigned)(t / grid[0] / grid[1]) };
+			if (mode == 2) {
+				uint32_t a = 0, b = 0;
+				for (unsigned z = 0; z < s[5]; z++) for (unsigned y = 0; y < s[4]; y++) for (unsigned x = 0; x < s[3]; x++) {
+					const unsigned k = g[0] / s[3] * s[3] + x + grid[0] * (g[1] / s[4] * s[4] + y + grid[1] * (g[2] / s[5] * s[5] + z));
+					a += k + 1;
+					b += 3 * k;
+				}
+				wrong += ((uint32_t *)o.contents)[2 * t] != a || ((uint32_t *)o.contents)[2 * t + 1] != b;
+				continue;
+			}
+			const Who *w = (const Who *)o.contents + t;
+			BOOL ok = ((uint32_t *)c.contents)[t] == 1;
+			for (int a = 0; a < 3; a++)
+				ok = ok && w->g[a] == g[a] && w->group[a] == g[a] / s[3 + a] && w->local[a] == g[a] % s[3 + a] && w->groups[a] == s[a] && w->grid[a] == grid[a] &&
+				     (mode == 1 || w->size[a] == s[3 + a]);
+			ok = ok && (mode == 1 || w->index == w->local[0] + s[3] * (w->local[1] + s[4] * w->local[2]));
+			wrong += !ok;
+		}
+		ran_++;
+		good += !err && !wrong;
+		if (err || wrong) [bad appendFormat:@" [%u %ux%ux%u of %ux%ux%u: %u of %zu wrong %@]", mode, s[0], s[1], s[2], s[3], s[4], s[5], wrong, n, err];
+	}
+	result("groups", ran_ == 3 * count && good == ran_, @"%u of %u dispatches right%@", good, 3 * count, bad);
+}
+
 /* SceneKit's deformers run as kernels: a square whose morph target is itself moved to the right must be drawn there */
 static void t_morph(void)
 {
@@ -972,7 +1045,7 @@ int main(int argc, char **argv)
 		static const struct { const char *name; void (*run)(void); } tests[] = {
 			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "zresolve", t_zresolve }, { "slices", t_slices },
 			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
-			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "levels", t_levels }, { "morph", t_morph },
+			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "levels", t_levels }, { "groups", t_groups }, { "morph", t_morph },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene }, { "omni", t_omni },
 		};
 		setenv("HAKIOS_METAL_ALL", "1", 1);   /* the plug-in shows itself to the processes it lists alone */

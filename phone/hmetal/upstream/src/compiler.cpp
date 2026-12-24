@@ -67,7 +67,7 @@ bool compileManifestEntry(const void*, size_t, std::string* why, const FunctionC
     return false;
 }
 
-std::unique_ptr<CompiledKernel> compileAir(const void*, size_t, std::string* why, const FunctionConstants&, bool, const YcbcrLowering*) {
+std::unique_ptr<CompiledKernel> compileAir(const void*, size_t, std::string* why, const FunctionConstants&, uint8_t, const YcbcrLowering*) {
     *why = "no compiler in this build: it is linked in with MESA_BUILD= (tools/compiler.mk), and was not";
     return nullptr;
 }
@@ -1906,6 +1906,112 @@ void lowerNonUniformGrid(nir_shader* nir) {
     nir_metadata_preserve(impl, nir_metadata_none);
 }
 
+// (GPU-46) Packed groups. A work group never shares a wave with another one, so a kernel dispatched in groups of 4
+// threads runs its waves with 60 of 64 lanes empty (MetalPerformanceShaders' convolutions choose 1x1x4: Vision's image
+// classifier spent 300 ms in one such dispatch). A kernel that uses no SIMD or quad group function cannot tell how its
+// groups are spread over waves, so compute.cpp dispatches hardware groups of F.x * F.y * F.z of the program's, never more
+// threads than one wave, and here each thread gets back the ids Metal promises it:
+//   threadgroup_position = hardware group * F + (hardware local id >> S),   thread_position_in_threadgroup = low S bits
+// (S = log2 of the program's threadgroup along an axis, 15 where F is 1: then any size will do). F - 1 in 6 bits and S in
+// 4, per axis, come in ir3_driver_params_cs.subgroup_id_shift (params[11]), which only a kernel that uses its SIMD group
+// reads. The hardware groups may reach past the grid: lowerNonUniformGrid's guard skips those lanes.
+// Threadgroup memory: each of the program's groups has its own STRIDE bytes of the hardware group's (params[3], work_dim's
+// place, which no AIR kernel reads). Barriers: the lanes of a wave run in step and meet again where a group's threads all
+// have to be, so what is left of one is the order of the memory accesses around it.
+bool packable(nir_shader* nir) {
+    if (usesSubgroup(nir)) return false;
+    nir_foreach_function_impl(impl, nir) {
+        nir_foreach_block(block, impl) {
+            nir_foreach_instr(instr, block) {
+                if (instr->type == nir_instr_type_tex) {
+                    // (without a derivative group, as every AIR kernel so far, a sample with no level reads level 0)
+                    if (nir_shader_supports_implicit_lod(nir) && nir_tex_instr_has_implicit_derivative(nir_instr_as_tex(instr))) return false;
+                    continue;
+                }
+                if (instr->type == nir_instr_type_deref) {
+                    if (nir_deref_mode_may_be(nir_instr_as_deref(instr), nir_var_mem_shared)) return false;   // (not by offset yet)
+                    continue;
+                }
+                if (instr->type != nir_instr_type_intrinsic) continue;
+                nir_intrinsic_instr* intr = nir_instr_as_intrinsic(instr);
+                switch (intr->intrinsic) {
+                case nir_intrinsic_ddx:
+                case nir_intrinsic_ddy:
+                case nir_intrinsic_ddx_fine:
+                case nir_intrinsic_ddy_fine:
+                case nir_intrinsic_ddx_coarse:
+                case nir_intrinsic_ddy_coarse:
+                // ids nir_lower_compute_system_values should have turned into the two below
+                case nir_intrinsic_load_local_invocation_index:
+                case nir_intrinsic_load_global_invocation_id:
+                case nir_intrinsic_load_global_invocation_index:
+                case nir_intrinsic_load_workgroup_index:
+                case nir_intrinsic_load_work_dim:
+                    return false;
+                default:
+                    if (strncmp(nir_intrinsic_infos[intr->intrinsic].name, "quad_", 5) == 0) return false;
+                    break;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+void lowerPackedGroups(nir_shader* nir) {
+    nir_function_impl* impl = nir_shader_get_entrypoint(nir);
+    nir_foreach_block(block, impl) {
+        nir_foreach_instr_safe(instr, block) {
+            if (instr->type != nir_instr_type_intrinsic || nir_instr_as_intrinsic(instr)->intrinsic != nir_intrinsic_barrier) continue;
+            nir_intrinsic_instr* intr = nir_instr_as_intrinsic(instr);
+            nir_intrinsic_set_execution_scope(intr, SCOPE_NONE);
+            if (nir_intrinsic_memory_scope(intr) == SCOPE_NONE) nir_instr_remove(instr);
+        }
+    }
+    lowerNonUniformGrid(nir);   // (no barrier left: the whole body goes behind the guard)
+    nir_builder b = nir_builder_at(nir_before_impl(impl));
+    nir_def* wg = nir_load_workgroup_id(&b);
+    nir_def* id = nir_load_local_invocation_id(&b);
+    nir_def* packed = nir_load_subgroup_id_shift_ir3(&b);
+    nir_def *factor[3], *shift[3];
+    for (unsigned i = 0; i < 3; i++) {
+        factor[i] = nir_iadd_imm(&b, nir_iand_imm(&b, nir_ushr_imm(&b, packed, 6 * i), 63), 1);
+        shift[i] = nir_iand_imm(&b, nir_ushr_imm(&b, packed, 18 + 4 * i), 15);
+    }
+    nir_def* s = nir_vec(&b, shift, 3);
+    nir_def* sub = nir_ushr(&b, id, s);   // which of the hardware group's program groups
+    nir_def* group = nir_iadd(&b, nir_imul(&b, wg, nir_vec(&b, factor, 3)), sub);
+    nir_def* local = nir_iand(&b, id, nir_iadd_imm(&b, nir_ishl(&b, nir_imm_ivec3(&b, 1, 1, 1), s), -1));
+    nir_def* nth = nir_iadd(&b, nir_channel(&b, sub, 0),
+                            nir_imul(&b, factor[0], nir_iadd(&b, nir_channel(&b, sub, 1), nir_imul(&b, factor[1], nir_channel(&b, sub, 2)))));
+    nir_def* sharedAt = nir_imul(&b, nth, nir_load_work_dim(&b));   // (dead where the kernel has no threadgroup memory)
+    nir_foreach_block(block, impl) {
+        nir_foreach_instr_safe(instr, block) {
+            if (instr->type != nir_instr_type_intrinsic || instr == wg->parent_instr || instr == id->parent_instr) continue;
+            nir_intrinsic_instr* intr = nir_instr_as_intrinsic(instr);
+            int offset = -1;
+            switch (intr->intrinsic) {
+            case nir_intrinsic_load_shared:
+            case nir_intrinsic_shared_atomic:
+            case nir_intrinsic_shared_atomic_swap: offset = 0; break;
+            case nir_intrinsic_store_shared: offset = 1; break;
+            default: break;
+            }
+            if (offset >= 0) {
+                b.cursor = nir_before_instr(instr);
+                nir_src_rewrite(&intr->src[offset], nir_iadd(&b, intr->src[offset].ssa, nir_u2uN(&b, sharedAt, nir_src_bit_size(intr->src[offset]))));
+                continue;
+            }
+            nir_def* to = intr->intrinsic == nir_intrinsic_load_workgroup_id ? group : intr->intrinsic == nir_intrinsic_load_local_invocation_id ? local : nullptr;
+            if (to == nullptr) continue;
+            b.cursor = nir_before_instr(instr);
+            nir_def_rewrite_uses(&intr->def, nir_u2uN(&b, to, intr->def.bit_size));
+            nir_instr_remove(instr);
+        }
+    }
+    nir_metadata_preserve(impl, nir_metadata_none);
+}
+
 // (GPU-18) Adreno A620's bindful ST6_UBO hardware table holds kMaxHwUbos (20) descriptors (0..19; ldc >= 20 silently
 // clamps to slot 19 on A620). When a shader references sparse UBO indices >= 20 (e.g. Metal [[buffer(25..30)]] or
 // argument-buffer members allocated above direct buffers by allocate_argbuf_indices), compact the distinct live UBO
@@ -2078,7 +2184,7 @@ bool rotateDerivatives(nir_builder* b, nir_intrinsic_instr* intr, void* data) {
     return true;
 }
 
-bool compileVariant(Translation& t, PassOrder order, std::string* why, bool nonUniform = false, uint8_t rotation = 0, bool allowFbReadSink = false) {
+bool compileVariant(Translation& t, PassOrder order, std::string* why, uint8_t nonUniform = kKernelPlain, uint8_t rotation = 0, bool allowFbReadSink = false) {
     ir3_compiler* compiler = theCompiler();
     nir_shader* nir = t.nir;
     PhaseClock clock;
@@ -2092,7 +2198,12 @@ bool compileVariant(Translation& t, PassOrder order, std::string* why, bool nonU
         nir_lower_compute_system_values_options csOpts{};
         csOpts.has_base_workgroup_id = false;
         nir_lower_compute_system_values(nir, &csOpts);
-        lowerNonUniformGrid(nir);
+        if (nonUniform == kKernelPacked) {
+            if (!packable(nir)) return refuse(why, std::string(t.name()) + " can tell how its threadgroups run: they are not packed");
+            lowerPackedGroups(nir);
+        } else {
+            lowerNonUniformGrid(nir);
+        }
     } else {
         nir_lower_compute_system_values(nir, nullptr);   // a no-op outside compute, run for every stage as ir3_cmdline.c runs it
     }
@@ -2900,7 +3011,7 @@ void compactTextures(Translation& t) {
 }
 
 // (redfin hm-int3) one compile of a kernel, no cache; the caller holds the compiler (compileAirFresh's CompileTurn)
-std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, bool nonUniform = false, const YcbcrLowering* ycbcr = nullptr) {
+std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint8_t nonUniform = kKernelPlain, const YcbcrLowering* ycbcr = nullptr) {
     if (theCompiler() == nullptr) {
         refuse(why, noCompilerText());
         return nullptr;
@@ -3615,7 +3726,7 @@ std::unique_ptr<CompiledKernel> kernelMemoFind(const std::string& key) {
     return kernelCacheParse(*blob);
 }
 // a compile, no cache, counted as compileStageFresh counts one
-std::unique_ptr<CompiledKernel> compileAirFresh(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, bool nonUniform = false, const YcbcrLowering* ycbcr = nullptr) {
+std::unique_ptr<CompiledKernel> compileAirFresh(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint8_t nonUniform = kKernelPlain, const YcbcrLowering* ycbcr = nullptr) {
     const uint64_t began = nowNs(), cpu0 = threadCpuNs();
     std::unique_ptr<CompiledKernel> k = compileAirOnce(bitcode, size, why, constants, nonUniform, ycbcr);
     tStats.compileNs += nowNs() - began;
@@ -3625,7 +3736,7 @@ std::unique_ptr<CompiledKernel> compileAirFresh(const void* bitcode, size_t size
 }
 // HM_CACHE_VERIFY for a kernel read from the memo, the cache or a seed (verifyLater's counters and words)
 void verifyKernelLater(const std::string& name, const std::string& where, const CompiledKernel& cached, const void* bitcode, size_t size,
-                       const FunctionConstants& constants, bool nonUniform = false, const YcbcrLowering* ycbcr = nullptr) {
+                       const FunctionConstants& constants, uint8_t nonUniform = kKernelPlain, const YcbcrLowering* ycbcr = nullptr) {
     const unsigned every = verifyEvery();
     if (every == 0 || gVerifyHits.fetch_add(1) % every != 0) return;
     auto bc = std::make_shared<std::string>(static_cast<const char*>(bitcode), size);
@@ -3659,9 +3770,10 @@ void verifyKernelLater(const std::string& name, const std::string& where, const 
 }  // namespace
 
 constexpr uint32_t kKernelNonUniformCacheTag = kKernelCacheTag - 1u;
+constexpr uint32_t kKernelPackedCacheTag = kKernelCacheTag - 2u;   // (GPU-46)
 
-std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, bool nonUniform = false, const YcbcrLowering* ycbcr = nullptr) {   // (ws-hm-perf: compileAir below)
-    const uint32_t cacheTag = nonUniform ? kKernelNonUniformCacheTag : kKernelCacheTag;
+std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint8_t nonUniform = kKernelPlain, const YcbcrLowering* ycbcr = nullptr) {   // (ws-hm-perf: compileAir below)
+    const uint32_t cacheTag = nonUniform == kKernelPacked ? kKernelPackedCacheTag : nonUniform == kKernelNonUniform ? kKernelNonUniformCacheTag : kKernelCacheTag;
     const std::string name = stageCacheName(bitcode, size, constants, cacheTag, nullptr, 0, ycbcr);
     std::string memoKey = name;
     if (memoKey.empty() && memoOn()) {
@@ -3755,6 +3867,7 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
 bool compileManifestEntry(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint32_t iboBase,
                           const KnownBuffer* known) {
     if (iboBase == kKernelCacheTag) return compileAir(bitcode, size, why, constants, false) != nullptr;
+    if (iboBase == kKernelPackedCacheTag) return compileAir(bitcode, size, why, constants, kKernelPacked) != nullptr;
     if (iboBase == kKernelNonUniformCacheTag) return compileAir(bitcode, size, why, constants, true) != nullptr;
     return compileStage(bitcode, size, why, constants, iboBase, known) != nullptr;
 }
@@ -4391,7 +4504,7 @@ std::unique_ptr<CompiledStage> compileStage(const void* bitcode, size_t size, st
     return s;
 }
 
-std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, bool nonUniform, const YcbcrLowering* ycbcr) {
+std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, uint8_t nonUniform, const YcbcrLowering* ycbcr) {
     if (!perf::on(perf::kShaders)) return compileAirImpl(bitcode, size, why, constants, nonUniform, ycbcr);
     const int64_t t0 = hakios::trace::nowNs();
     std::unique_ptr<CompiledKernel> k = compileAirImpl(bitcode, size, why, constants, nonUniform, ycbcr);
