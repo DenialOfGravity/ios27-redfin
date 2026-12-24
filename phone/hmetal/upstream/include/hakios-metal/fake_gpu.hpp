@@ -125,6 +125,7 @@ public:
         uint32_t prefetchCount = 0, prefetchCmd[4] = {};  // SP_FS_PREFETCH_CNTL.COUNT, SP_FS_PREFETCH_CMD[i]
         uint32_t depthCntl = 0;                           // RB_DEPTH_CNTL
         uint32_t clCntl = 0, polygonMode = 0;             // GRAS_CL_CNTL, PC_POLYGON_MODE
+        uint32_t vsClipCntl = 0, vsClCntl = 0;   // (GPU-44) VPC_VS_CLIP_CNTL, GRAS_VS_CL_CNTL: the clip distances
         uint32_t vsUbos = 0, fsUbos = 0;                  // the UBO descriptors each stage loaded
         uint32_t gfxIbos = 0;                             // SP_IBO_COUNT: the 3D IBO table's size
         uint64_t depthBase = 0;                           // RB_DEPTH_BUFFER_BASE when a depth buffer is bound

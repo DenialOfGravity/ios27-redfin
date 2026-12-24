@@ -1810,8 +1810,11 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         return false;
     }
 
-    if (vs.clipMask != 0 || vs.cullMask != 0) {
-        return refuse(why, std::string(stageName(vs)) + " writes clip or cull distances: not served");
+    if (vs.cullMask != 0) {
+        return refuse(why, std::string(stageName(vs)) + " writes cull distances: not served");
+    }
+    if (program.noPosition && !program.rasterDiscard) {
+        return refuse(why, std::string(stageName(vs)) + " writes no position: nothing to rasterize");
     }
     if (vs.writesLayer || vs.writesViewport) {
         return refuse(why, std::string(stageName(vs)) + " writes a layer or viewport index: not served");
@@ -2091,6 +2094,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         linkOf = &linkHere;
     }
     const Linkage& link = *linkOf;
+    // (GPU-44) the clip distances the link found registers for
+    const uint32_t clipMask = (link.clip0Loc != kLocNone ? vs.clipMask & 0x0fu : 0u) | (link.clip1Loc != kLocNone ? vs.clipMask & 0xf0u : 0u);
     if (link.cnt == 0 || link.cnt > kMaxStageOutputs || link.positionLoc == kLocNone || link.maxLoc == 0) {
         return refuse(why, "the link of " + std::string(stageName(vs)) + " and " + stageName(fs) + " has no position entry");
     }
@@ -2648,10 +2653,10 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             reg(vpcStream, regSpVsVpcDstReg(i), spVsVpcDstReg(loc[0], loc[1], loc[2], loc[3]));
         }
         reg(vpcStream, REG_A6XX_VPC_VS_PACK, vpcVsPack(link.maxLoc, link.positionLoc, link.psizeLoc));
-        reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(0));
-        reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(0));
-        reg(vpcStream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(0, 0));
-        reg(vpcStream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone));
+        reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
+        reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
+        reg(vpcStream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(clipMask, 0));
+        reg(vpcStream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone, false, false, false, clipMask));
         reg(vpcStream, REG_A6XX_SP_VS_PRIMITIVE_CNTL, spVsPrimitiveCntl(link.cnt));
         reg(vpcStream, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl());
         reg(vpcStream, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl());
@@ -2767,10 +2772,10 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             reg(stream, regSpVsVpcDstReg(i), spVsVpcDstReg(loc[0], loc[1], loc[2], loc[3]));
         }
         reg(stream, REG_A6XX_VPC_VS_PACK, vpcVsPack(link.maxLoc, link.positionLoc, link.psizeLoc));
-        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(0));
-        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(0));
-        reg(stream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(0, 0));
-        reg(stream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone));
+        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
+        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
+        reg(stream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(clipMask, 0));
+        reg(stream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone, false, false, false, clipMask));
         reg(stream, REG_A6XX_SP_VS_PRIMITIVE_CNTL, spVsPrimitiveCntl(link.cnt));
         reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl());
         reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl());

@@ -3843,7 +3843,7 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
         refuse(why, "linkProgram needs a vertex and a fragment stage; one is missing");
         return nullptr;
     }
-    const Stage& V = vs->stage;
+    Stage V = vs->stage;
     Stage F = fs->stage;
     if (V.kind != kStageVertex) {
         refuse(why, vs->name + " is not a vertex stage");
@@ -3944,6 +3944,12 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
     }
     // --- the link, ours, then held to Mesa's own ir3_link_shaders over the same two tables ---
     auto out = std::make_unique<CompiledProgram>();
+    // (GPU-44) a vertex stage run for what it stores (rasterizationEnabled NO, no fragment function): any register will do for
+    // the position the VPC is given, since nothing is rasterized; a draw that would rasterize is refused (render_encode.cpp)
+    if (V.positionRegid == a6xx::kRegidNone && fs->name == "null_fs") {
+        V.positionRegid = 0;
+        out->program.noPosition = true;
+    }
     if (!render::link(V, F, &out->program.link, why)) return nullptr;
     {
         // ir3_link_shaders (ir3_shader.h:1311-1361) reads inputs[], inputs_count, outputs[], outputs_count and total_in,
@@ -3986,6 +3992,13 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
         // and the point size after it, which turnip adds itself (tu6_emit_vpc, tu_pipeline.cc:944-947), not ir3_link_shaders
         if (V.pointSizeRegid != a6xx::kRegidNone) {
             ir3_link_add(&ml, VARYING_SLOT_PSIZ, uint8_t(V.pointSizeRegid), 0x1, uint8_t(ml.max_loc));
+        }
+        for (uint32_t half = 0; half < 2; half++) {   // and the clip distances (tu_pipeline.cc:953-962)
+            static_assert(VARYING_SLOT_CLIP_DIST0 == 17 && VARYING_SLOT_CLIP_DIST1 == 18, "link.cpp's kVaryingSlotClipDist0");
+            for (uint32_t i = 0; i < V.numOutputs; i++) {
+                if (V.outputs[i].slot != VARYING_SLOT_CLIP_DIST0 + half || ((V.clipMask >> (4 * half)) & 0xf) == 0) continue;
+                ir3_link_add(&ml, V.outputs[i].slot, V.outputs[i].regid, uint8_t((V.clipMask >> (4 * half)) & 0xf), uint8_t(ml.max_loc));
+            }
         }
         const Linkage& l = out->program.link;
         std::string differs;

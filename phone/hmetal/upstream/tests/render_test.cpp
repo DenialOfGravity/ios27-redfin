@@ -457,8 +457,11 @@ TEST(render_refuses_what_the_first_draw_does_not_serve_by_name) {
             if (at != size_t(-1)) CHECK_EQ(e.stream.words()[at + 1] & 0x3fu, uint32_t(DI_PT_POINTLIST));
         }
         p = handProgram();
-        p.vs.clipMask = 1;
-        refused(r, p, pass, d, "hand_vs writes clip or cull distances: not served");
+        p.vs.cullMask = 1;
+        refused(r, p, pass, d, "hand_vs writes cull distances: not served");
+        p = handProgram();   // (GPU-44) the vertex stage run for what it stores: only when nothing is rasterized
+        p.noPosition = true;
+        refused(r, p, pass, d, "hand_vs writes no position: nothing to rasterize");
         p = handProgram();
         p.vs.writesLayer = 1;
         refused(r, p, pass, d, "hand_vs writes a layer or viewport index: not served");
@@ -8084,6 +8087,34 @@ TEST(a_clear_of_what_a_lazy_pass_left_dirty_gets_the_flush_first) {
 
 // (GPU-44) the rasterizer state 3D engines set: wireframe, depth clamp, a wider line, alpha to coverage and to one, no
 // rasterization, a negative base vertex; and when the depth test runs for a fragment stage that writes memory
+TEST(the_clip_distances_are_linked_after_the_position_and_reach_the_clipper) {
+    // (GPU-44) [[clip_distance]] [6]: 0 to 3 in one output, 4 and 5 in another; no fragment stage reads them
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    const Draw d = wholeDraw(3, t->width(), t->height());
+    Program p = flatProgram();
+    p.vs.outputs[p.vs.numOutputs++] = StageOutput{17, 20, 0, 0};
+    p.vs.outputs[p.vs.numOutputs++] = StageOutput{18, 24, 0, 0};
+    p.vs.clipMask = 0x3f;
+    std::string why;
+    Linkage l{};
+    CHECK(render::link(p.vs, p.fs, &l, &why));
+    CHECK_EQ(uint32_t(l.clip0Loc), uint32_t(l.positionLoc + 4));
+    CHECK_EQ(uint32_t(l.clip1Loc), uint32_t(l.clip0Loc + 4));
+    CHECK_EQ(uint32_t(l.maxLoc), uint32_t(l.clip1Loc + 2));
+    CHECK_EQ(uint32_t(l.var[l.cnt - 1].compmask), 0x3u);
+    CHECK_EQ(uint32_t(l.var[l.cnt - 2].compmask), 0xfu);
+    const Encoded e(r, p, pass, d);
+    CHECK(e.ok);
+    CHECK_EQ(e.reg(REG_A6XX_VPC_VS_CLIP_CNTL), vpcVsClipCntl(0x3f, l.clip0Loc, l.clip1Loc));
+    CHECK_EQ(e.reg(REG_A6XX_VPC_VS_CLIP_CNTL_V2), vpcVsClipCntl(0x3f, l.clip0Loc, l.clip1Loc));
+    CHECK_EQ(e.reg(REG_A6XX_GRAS_VS_CL_CNTL), grasVsClCntl(0x3f, 0));
+    CHECK_EQ(e.reg(REG_A6XX_PC_VS_OUT_CNTL), pcVsOutCntl(l.maxLoc, false, false, false, false, 0x3f));
+}
+
 TEST(the_rasterizer_and_multisample_state_reach_their_registers) {
     using namespace a6xx;
     Rig r;

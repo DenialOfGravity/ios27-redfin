@@ -237,7 +237,7 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
         p.refused = "reads other memory";
         return;
     }
-    if (d.indirect != nullptr || d.visibilityMode != 0 || program.samples != 1 || pass.color0 == nullptr || program.rasterDiscard || d.fillMode != 0 ||
+    if (d.indirect != nullptr || d.visibilityMode != 0 || program.samples != 1 || pass.color0 == nullptr || program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 ||
         d.depthClamp || d.lineWidth != 1 || d.baseVertex < 0) {
         p.refused = "an indirect or counting draw";
         return;

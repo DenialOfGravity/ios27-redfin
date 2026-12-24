@@ -2136,6 +2136,7 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
         d.depthCntl = depthCntl;
     }
     d.clCntl = reg(REG_A6XX_GRAS_CL_CNTL);
+    d.vsClipCntl = reg(REG_A6XX_VPC_VS_CLIP_CNTL), d.vsClCntl = reg(REG_A6XX_GRAS_VS_CL_CNTL);
     d.polygonMode = reg(REG_A6XX_PC_POLYGON_MODE);
     // the scissors inside the window
     auto scissor = [&](uint32_t tlReg, uint32_t* out) {

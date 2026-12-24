@@ -76,6 +76,9 @@ HM_REFUSES_OUT_LOUD
 		}
 	}
 	_device = [device retain];
+	/* what IOGPUMetalCommandQueue starts a queue with; RenderBox reads -getGPUPriority as the one to go back to (GPU-44) */
+	_gpuPriority = 1;
+	_backgroundGPUPriority = 3;
 	HM_ONCE("a command queue takes %lu command buffers at a time (maxCommandBufferCount); each one waits on the queue's "
 		"semaphore in -[_MTLCommandBuffer initWithQueue:...], and this plug-in gives the slot back when the buffer "
 		"completes%s\n", (unsigned long)[self maxCommandBufferCount],

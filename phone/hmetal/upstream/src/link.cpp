@@ -31,6 +31,7 @@ namespace {
 // varyings start at 32, VARn = 32 + n; the slots between are GL's fixed-function ones, which the front end never emits
 constexpr uint8_t kVaryingSlotPos = 0;
 constexpr uint8_t kVaryingSlotVar0 = 32;
+constexpr uint8_t kVaryingSlotClipDist0 = 17;   // VARYING_SLOT_CLIP_DIST0 (and 18, CLIP_DIST1): [[clip_distance]] 0 to 3 and 4 to 7
 constexpr uint8_t kVaryingSlotPsiz = 12;   // gl_varying_slot's VARYING_SLOT_PSIZ: a VS's [[point_size]]
 constexpr uint8_t kVaryingSlotPntc = 25;   // [[point_coord]] (compiler.cpp lowers it to this input), filled by the VPC
 constexpr uint32_t kMaxLocations = 128;    // (upstream 984e334ee) VPC_VAR_DISABLE 4x32 / INTERP_MODE 8x16
@@ -171,6 +172,20 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
         l.psizeLoc = l.maxLoc;
         if (!linkAdd(l, kVaryingSlotPsiz, uint8_t(vs.pointSizeRegid), 0x1, uint8_t(l.maxLoc))) {
             return refuse(why, "the link holds " + std::to_string(kMaxStageOutputs) + " entries and has no room left for the point size");
+        }
+        for (uint32_t i = 0; i < 4; i++) l.varmask[i] = varyingsOnly[i];
+    }
+    // --- (GPU-44) the clip distances after that, as turnip links those no fragment stage reads (tu_pipeline.cc:949-962): as many
+    // of each four as the VS declares (VPC_VS_CLIP_CNTL and GRAS_VS_CL_CNTL carry the same mask)
+    for (uint32_t half = 0; half < 2; half++) {
+        const uint8_t slot = uint8_t(kVaryingSlotClipDist0 + half);
+        const uint8_t mask = uint8_t((vs.clipMask >> (4 * half)) & 0xf);
+        const int k = findOutput(vs, slot);
+        if (mask == 0 || k < 0) continue;
+        if (l.maxLoc + lastBit(mask) > kMaxLocations) return refuse(why, "the VPC has no room left for the clip distances");
+        (half == 0 ? l.clip0Loc : l.clip1Loc) = l.maxLoc;
+        if (!linkAdd(l, slot, vs.outputs[k].regid, mask, uint8_t(l.maxLoc))) {
+            return refuse(why, "the link holds " + std::to_string(kMaxStageOutputs) + " entries and has no room left for the clip distances");
         }
         for (uint32_t i = 0; i < 4; i++) l.varmask[i] = varyingsOnly[i];
     }

@@ -844,7 +844,7 @@ bool deadFillOn() { return cachedEnv(gEnvDeadFill, parseDeadFill) != 0; }
 uint32_t deadFillRole(const Program& program, const RenderPass& pass, const Draw& d) {
     if (pass.color0 == nullptr || pass.depth != nullptr || pass.stencil != nullptr || pass.color0->samples() != 1 || program.samples > 1) return 0;
     if (d.visibilityMode != 0 || d.indirect != nullptr || d.instanceCount != 1) return 0;
-    if (program.rasterDiscard || d.fillMode != 0 || d.depthClamp || d.lineWidth != 1) return 0;   // (GPU-44)
+    if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp || d.lineWidth != 1) return 0;   // (GPU-44)
     if (render::drawnAttachments(program, pass) != 1u) return 0;
     if ((program.vs.k.numSsbos != 0 && (program.ssboWrites & 1)) || (program.fs.k.numSsbos != 0 && (program.ssboWrites & 2))) return 0;
     for (const Stage* s : {&program.vs, &program.fs}) {
@@ -1291,7 +1291,7 @@ bool sideEffects(const Program& program, const Draw& d) {
             if (s->k.textures[i].kind == kTexImage) return true;
         }
     }
-    if (program.rasterDiscard || d.fillMode != 0 || d.depthClamp) return true;   // (GPU-44: covers other pixels than its triangles', or none)
+    if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp) return true;   // (GPU-44: covers other pixels than its triangles', or none)
     return d.visibilityMode != 0 || d.stencil.enabled || d.depth.write || d.indirect != nullptr;
 }
 

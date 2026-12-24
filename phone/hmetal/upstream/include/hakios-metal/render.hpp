@@ -146,6 +146,7 @@ struct Linkage {
     uint32_t psReplMode[8];   // VPC_VARYING_PS_REPL_MODE[i]: zeros (no point sprites); written as fd6 writes them, all eight
     uint32_t mrtComponents;   // SP_FS_RENDER_COMPONENTS / RB_RENDER_COMPONENTS: 0xf per colour output written
     uint32_t psizeLoc = 0xff; // VPC_VS_PACK.PSIZELOC: the VS's [[point_size]], linked after the position (0xff: none written)
+    uint32_t clip0Loc = 0xff, clip1Loc = 0xff;   // (GPU-44) VPC_VS_CLIP_CNTL's: clip distances 0 to 3 and 4 to 7, after the point size
 };
 
 // --- the vertex descriptor (MTLVertexDescriptor), in Metal's own numbers -------------------------------------------------
@@ -311,6 +312,9 @@ struct Program {
     // samples a pixel; one sample has no coverage to make), and rasterizationEnabled NO: the vertices are run for what
     // they write to memory and nothing is drawn
     bool alphaToCoverage = false, alphaToOne = false, rasterDiscard = false;
+    // the vertex stage writes no position (a `vertex void` that stores into buffers): its position entry names r0.x, and only a
+    // pipeline that rasterizes nothing may draw with it
+    bool noPosition = false;
     // whether each stage stores to or does atomics on its device buffers (bit 0 the VS, bit 1 the FS), as the compiler
     // found in the NIR: a stage that only reads them may be replayed tile by tile (gmemDrawOk). A program not made by
     // linkProgram says all: unknown is taken as writing.

@@ -1819,6 +1819,10 @@ llvm_op(struct air_ctx *c, const struct air_inst *in, const char *name)
    static const struct { const char *prefix; nir_op op; } minmax[] = {
       { "llvm.umax.", nir_op_umax }, { "llvm.umin.", nir_op_umin },
       { "llvm.smax.", nir_op_imax }, { "llvm.smin.", nir_op_imin },
+      /* (GPU-44) VectorKit's venue walls, MetalFX's history warp, CoreRE's particle counters */
+      { "llvm.maxnum.", nir_op_fmax }, { "llvm.minnum.", nir_op_fmin },
+      { "llvm.usub.sat.", nir_op_usub_sat }, { "llvm.uadd.sat.", nir_op_uadd_sat },
+      { "llvm.ssub.sat.", nir_op_isub_sat }, { "llvm.sadd.sat.", nir_op_iadd_sat },
    };
    for (unsigned i = 0; i < sizeof(minmax) / sizeof(minmax[0]); i++) {
       if (!strncmp(name, minmax[i].prefix, strlen(minmax[i].prefix))) {
