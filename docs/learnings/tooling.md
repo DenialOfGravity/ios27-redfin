@@ -240,3 +240,7 @@ Evidence: 2026-12-24 17:23: test_agt10.py's first run deleted logs/journal.jsonl
 ### L59 · 2026-12-24 20:01 · FS-07/claude · r27-fs07-1 (6580E14A) · observed
 The iOS 16 root on redfin's userdata (sda19, HFSX, 64 GiB) can be read file by file from TWRP with pa27 twrp-hfs list|get: the reader loads the 343 MB catalog into RAM and maps extents itself, so no HFS+ kernel driver or mount is needed (WSL's kernel has none) and a listing takes 4 s. The volume is not cleanly unmounted and the journal is not replayed, so check what you copy: signed Mach-Os can be compared page by page with their CodeDirectory hashes.
 Evidence: 2026-12-24 TWRP: 82221 entries listed, 48 MB copied; all pages of 13 signed Mach-Os match their CodeDirectory
+
+### L60 · 2026-12-24 20:22 · FS-07/claude · r27-fs07-1 (6580E14A) · observed
+To read what iOS did in the past few minutes use the stored log on the phone: /var/local/bin/oslogshow FROM_EPOCH TO_EPOCH -l PROC PROC... (several processes, info level with -l). pa27 oslog takes one process name, records live only and passes the name unquoted to the phone shell, so 'a|b' runs a pipeline there.
+Evidence: 2026-12-24: 240 s of 11 account daemons, 20058 lines, read back in one call; pa27 oslog 'akd|accountsd|..' gave 'sh: securityd: not found'
