@@ -505,7 +505,8 @@ sweet_abp_init(void)
  *
  * iPhone12,3 (D421AP) ships Intel ICE19 (ARI) in libTelephonyUtilDynamic's hardcoded model table,
  * while keeping full Qualcomm QMI support in libBasebandManager.dylib, libBasebandCommandDriversQMI.dylib,
- * and libCommCenterMCommandDrivers.dylib. For CommCenter, CommCenterMobileHelper, and locationd:
+ * and libCommCenterMCommandDrivers.dylib. For CommCenter, CommCenterMobileHelper, abm-helper
+ * (PWR-25: without it, it waits for an Intel modem server for ever and CommCenter's trace property requests hang), and locationd:
  *   1. _TelephonyRadiosGetRadio       (0x1a7e84964) -> mov w0, #5; ret     (Mav17)
  *   2. _TelephonyRadiosGetRadioVendor (0x1a7e849ac) -> mov w0, #1; ret     (Qualcomm / Maverick)
  * Leave _TelephonyRadiosGetProduct unpatched (native D421AP): patching it to D22AP (0x40) makes iOS 27.3
@@ -826,7 +827,8 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 	}
 	bool is_cc = (strcmp(name, "CommCenter") == 0);
 	bool is_locd = (strcmp(name, "locationd") == 0);
-	bool is_telephony = is_cc || (strcmp(name, "CommCenterMobileHelper") == 0) || is_locd;
+	bool is_telephony = is_cc || (strcmp(name, "CommCenterMobileHelper") == 0) || is_locd ||
+	    (strcmp(name, "abm-helper") == 0);
 	if (!is_telephony) {
 		return;
 	}
