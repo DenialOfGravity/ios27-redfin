@@ -3,6 +3,7 @@
  * HM_* variables can be compared: a network that ran on the GPU rightly gives the same numbers every time.
  *   visiontest [ROUNDS] [IMAGE]
  *   VISIONTEST_ONLY=Classify, VISIONTEST_NAME=x (not a listed name: no GPU, the CPU's answer)
+ *   VISIONTEST_BUNDLE=DIR             this driver, not the installed one
  *   HM_HEAP_ALIAS=0 visiontest 2    every heap texture its own allocation
  * One line a request and round: name, ms, FNV hash and a readable part of the result, the most the GPU pool fell (MB).
  */
@@ -57,6 +58,8 @@ int main(int argc, char **argv)
 	int rounds = argc > 1 ? atoi(argv[1]) : 1;
 	setprogname(getenv("VISIONTEST_NAME") ?: "Calculator");   /* a name HakiosMetal shows the device to (HM_SHOWN) */
 	@autoreleasepool {
+		/* this driver, not the installed one: Metal asks the runtime for the class by name, the first image with it answers */
+		if (getenv("VISIONTEST_BUNDLE") && ![[NSBundle bundleWithPath:@(getenv("VISIONTEST_BUNDLE"))] load]) return fprintf(stderr, "no bundle\n"), 1;
 		CGImageRef im = NULL;
 		if (argc > 2) {
 			CGImageSourceRef s = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:@(argv[2])], NULL);

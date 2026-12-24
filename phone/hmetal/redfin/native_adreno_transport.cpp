@@ -718,7 +718,12 @@ private:
         }
         // (redfin hmv6) what it was, for a submission that names it after this (ENOENT): the last 256 closed
         closed_[handle] = Closed{bo.surfaceId, bo.bytes, bo.iova, bo.imported, nowNs()};
-        if (boTrace()) fprintf(stderr, "hm-bo - %u %#llx %#llx last fence %#x\n", handle, (unsigned long long)bo.iova, (unsigned long long)bo.bytes, bo.lastFence);
+        if (boTrace()) {   // BUSY: the kernel unmaps at the free below, whatever the GPU still does with it
+            NativeAdrenoAbiWaitFence w{bo.lastFence, 0};
+            const bool busy = bo.lastFence != 0 && method(NativeAdrenoMethodWaitFence, &w, sizeof(w), nullptr, 0) != kIOReturnSuccess;
+            fprintf(stderr, "hm-bo - %u %#llx %#llx last fence %#x%s\n", handle, (unsigned long long)bo.iova, (unsigned long long)bo.bytes,
+                    bo.lastFence, busy ? " BUSY" : "");
+        }
         if (closed_.size() > 256) closed_.erase(closed_.begin());
         if (bo.cpu != nullptr) unmapLocked(bo);
         NativeAdrenoAbiBoFree f{bo.handle};

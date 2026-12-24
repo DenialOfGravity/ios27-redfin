@@ -4,7 +4,7 @@
  *   esptest NET.espresso.net              the network's own outputs only (as an app runs it)
  *   esptest NET all                       every layer declared as an output (that stops Espresso from joining layers)
  *   esptest NET name[,name...]            these layers too
- * ESPT_ROUNDS=N: build and run the GPU side N times. ESPT_BUNDLE=DIR: this driver, not the installed one.
+ * ESPT_ROUNDS=N: build and run the GPU side N times.
  * ESPT_SAME=1: GPU engine only, first run against later ones. Prints the first ESPT_LINES (25) layers that differ.
  */
 #import <Foundation/Foundation.h>
