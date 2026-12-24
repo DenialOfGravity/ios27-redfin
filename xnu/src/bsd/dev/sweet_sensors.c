@@ -37,6 +37,7 @@ extern volatile int sweet_display_off;
 void sweet_sensors_init(void);
 void sweet_sensors_wake(void);
 void sweet_sensors_adsp_notify(void);
+void sweet_sensors_display(uint32_t status, uint32_t level, uint32_t hz);
 bool sweet_sensors_qrtr_deliver(uint32_t from_node, uint32_t from_port, uint32_t to_port,
     const uint8_t *data, uint32_t length);
 
@@ -48,7 +49,8 @@ bool sweet_sensors_qrtr_deliver(uint32_t from_node, uint32_t from_port, uint32_t
 #define SNS_IDX_COMPASS         4u
 #define SNS_IDX_MAG_CAL         6u
 #define SNS_IDX_GYRO_CAL        7u
-#define SNS_NTOTAL              8u
+#define SNS_IDX_DISPLAY         8u      /* DSP-22: display info to the ALS driver, on its own port */
+#define SNS_NTOTAL              9u
 #define SNS_RX_MAX_BYTES        (128u << 10)
 #define TICKS_PER_S             19200000ULL
 
@@ -73,6 +75,7 @@ bool sweet_sensors_qrtr_deliver(uint32_t from_node, uint32_t from_port, uint32_t
 #define SNS_MSG_SUID_EVENT      768u
 #define SNS_MSG_PHYS_CFG_EVENT  768u
 #define SNS_MSG_CAL_EVENT       1022u
+#define SNS_MSG_DISPLAY_INFO    999u    /* sns_display_info.proto: request and its acknowledging event */
 
 #define SNS_PROC_APSS           1u
 #define SNS_DELIVERY_WAKEUP     0u
@@ -108,6 +111,7 @@ static const struct sns_kind sns_kinds[SNS_NTOTAL] = {
 	{ "pressure",      "pressure", 31u, SWEET_SENSOR_PRESSURE, false, 5000  },
 	{ "mag_cal",       "mag_cal",  0u,  -1,                    true,  0     },
 	{ "gyro_cal",      "gyro_cal", 0u,  -1,                    true,  0     },
+	{ "ambient_light", "dispinfo", 0u,  -1,                    true,  0     },
 };
 
 struct sns_rx_item {
@@ -171,6 +175,15 @@ static struct {
 	uint64_t total_posted, orient_posted, errors;
 	uint64_t qrtr_rx, events_rx, flush_events;
 	uint32_t resets, batch_fallbacks;
+	/* DSP-22: what the panel does now (sweet_sensors_display), what the ALS driver was told last */
+	uint32_t disp_status, disp_level, disp_hz;
+	uint32_t sent_status, sent_level, sent_hz, sent_on;
+	bool disp_known, disp_sent;
+	int64_t als_m[32][4], als_sum[4];       /* the last ALS samples, milli-units */
+	uint32_t als_n, als_pos, als_nv;
+	uint64_t als_ts;
+	volatile int disp_ack;
+	uint32_t disp_sends, disp_acks;
 } ss;
 
 static uint64_t
@@ -318,6 +331,55 @@ sysctl_sensors_demand SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_sensors_demand, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sensors_demand, "I", "PWR-02: 1 = gate unconfigured streaming sensors & batch ALS to ReportInterval (default 1), 0 = legacy");
+
+/*
+ * DSP-22: the TCS3701 light sensor sits under the OLED. The ADSP driver keeps the panel's own light out of its
+ * samples by integrating only while the panel is dark (registry tcs3701_0_platform.als.params: itime_table_brightness,
+ * itime_table_time_60/_90, te2_table), for which it must know the panel's state, level and refresh rate. Android's
+ * sensors.ssc.so (display_info_service) sends them as message 999 to the ambient_light SUID, whenever the state or
+ * the brightness range changes, each time over a new connection. Not told, it integrates 10 ms (itime_screen_off)
+ * over a lit panel: white screens read as a brighter room.
+ * Bit 0: send display info (off: the driver is told the panel is off, as good as never told). Bit 1: TE2 pulse
+ * (SweetFramebuffer.cpp, at the next refresh-rate change or panel sleep-out).
+ */
+int sweet_als_sync = 3;
+
+/* Diagnostics: 1 = every raw light sample on the klog ("SWEET ALSR: ms.us clear"): with the TE2 window moved into the
+ * lit part of the frame (p te2 RISE FALL) the sensor is a 90 Hz photometer of the panel itself. */
+static int sweet_als_raw = 0;
+SYSCTL_INT(_kern, OID_AUTO, sweet_als_raw, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_als_raw, 0,
+    "DSP-22: 1 = log every raw ALS sample (panel photometer, with p te2)");
+
+static int
+sysctl_als_sync SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int v = sweet_als_sync, changed = 0;
+	int e = sysctl_io_number(req, v, sizeof(v), &v, &changed);
+	if (e == 0 && changed) {
+		if (proc_suser(req->p) != 0) {
+			return EPERM;
+		}
+		sweet_als_sync = v & 3;
+		sweet_sensors_wake();
+	}
+	return e;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_als_sync, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_als_sync, "I", "DSP-22: 1 = tell the under-display ALS the panel state/level/Hz, 2 = panel TE2 pulse for its integration window (default 3)");
+
+static int
+sysctl_als_sync_state SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char buf[160];
+	snprintf(buf, sizeof(buf), "panel status %u level %u hz %u | told %u %u %u | sends %u acks %u",
+	    ss.disp_status, ss.disp_level, ss.disp_hz, ss.sent_status, ss.sent_level, ss.sent_hz,
+	    ss.disp_sends, ss.disp_acks);
+	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_als_sync_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_als_sync_state, "A", "DSP-22: display info for the ALS: current, last sent, counters");
 
 static int
 sysctl_sns_stats SYSCTL_HANDLER_ARGS
@@ -1000,6 +1062,39 @@ sns_emit_devmotion(uint64_t ts)
 	}
 }
 
+/*
+ * DSP-22: told the panel state, the ALS driver delivers one short (1 ms at 90 Hz) exposure per frame, each some +-20 %
+ * noisy. Average the last 32 (0.36 s) and post every 8th; the first after a pause or a change of format at once.
+ */
+static bool
+sns_als_average(uint64_t ts, uint32_t *v, int nv)
+{
+	if (ss.als_n == 0 || ts < ss.als_ts || ts - ss.als_ts > TICKS_PER_S * 3ULL / 10ULL || ss.als_nv != (uint32_t)nv) {
+		ss.als_n = ss.als_pos = 0;
+		ss.als_nv = (uint32_t)nv;
+		memset(ss.als_sum, 0, sizeof(ss.als_sum));
+	}
+	ss.als_ts = ts;
+	bool full = ss.als_n >= 32u, first = ss.als_n == 0;
+	for (int i = 0; i < nv && i < 4; i++) {
+		int64_t m = sweet_f32_to_milli(v[i]);
+		if (full) {
+			ss.als_sum[i] -= ss.als_m[ss.als_pos][i];
+		}
+		ss.als_m[ss.als_pos][i] = m;
+		ss.als_sum[i] += m;
+	}
+	ss.als_pos = (ss.als_pos + 1u) % 32u;
+	ss.als_n += full ? 0 : 1u;
+	if (!first && (ss.als_pos % 8u) != 0) {
+		return false;
+	}
+	for (int i = 0; i < nv && i < 4; i++) {
+		v[i] = sweet_milli_to_f32(ss.als_sum[i] / (int64_t)ss.als_n);
+	}
+	return true;
+}
+
 /* ---- event & sample handlers ---- */
 
 static void
@@ -1178,11 +1273,18 @@ sns_post_sample(struct sns_stream *s, uint32_t msg_id, uint64_t ts, const uint8_
 		}
 	}
 
-	(void)nv;
 	s->samples++;
 	s->last_data_ms = ss_now_ms();
 	/* Raw 19.2 MHz QTimer ticks (continuous domain); 0 lets SweetHID stamp mach_absolute_time. */
 	uint64_t orient_ts = ts ? ts : mach_continuous_time();
+	if (sweet_als_raw && s->k->motion_index == SWEET_SENSOR_ALS) {
+		long long t = (long long)(orient_ts * 10ULL / 192ULL), a = (long long)sweet_f32_to_milli(v[0]);
+		printf("SWEET ALSR: %lld.%06lld %lld %lld %lld %lld\n", t / 1000000LL, t % 1000000LL, a,
+		    (long long)sweet_f32_to_milli(v[1]), (long long)sweet_f32_to_milli(v[2]), (long long)sweet_f32_to_milli(v[3]));
+	}
+	if (s->k->motion_index == SWEET_SENSOR_ALS && !sns_als_average(orient_ts, v, nv)) {
+		return;
+	}
 
 	if (!(s->orient_only && msg_id != 10u)) {
 		struct sweet_motion_sample m;
@@ -1326,6 +1428,11 @@ sns_ev_cb(struct sns_stream *s, const struct sns_suid *suid, uint32_t msg_id,
 		return;
 	}
 	if (msg_id == SNS_MSG_PHYS_CFG_EVENT) {
+		return;
+	}
+	if (msg_id == SNS_MSG_DISPLAY_INFO) {
+		ss.disp_ack = 1;
+		ss.disp_acks++;
 		return;
 	}
 	if (msg_id == SNS_MSG_CAL_EVENT && s->k->motion_index < 0) {
@@ -1612,6 +1719,72 @@ ss_setup_sensor(struct sns_stream *s, unsigned idx, uint32_t node, uint32_t port
 	return 0;
 }
 
+/* DSP-22: itime_table_brightness, the ranges Android's als_table notifies on */
+static uint32_t
+ss_disp_range(uint32_t level)
+{
+	return level <= 115u ? 0 : level <= 140u ? 1 : level <= 167u ? 2 : 3;
+}
+
+/* DSP-22: worker thread: tell the ALS driver when the panel's state, brightness range or rate changed */
+static void
+ss_send_display(void)
+{
+	struct sns_stream *s = &ss.st[SNS_IDX_DISPLAY];
+	uint32_t on = (uint32_t)sweet_als_sync & 1u;
+	lck_mtx_lock(&ss_mtx);
+	bool known = ss.disp_known;
+	uint32_t status = ss.disp_status, level = ss.disp_level, hz = ss.disp_hz;
+	lck_mtx_unlock(&ss_mtx);
+	if (!s->node || !known || (!on && !ss.disp_sent)) {
+		return;
+	}
+	if (ss.disp_sent && ss.sent_on == on && (!on || (ss.sent_status == status && ss.sent_hz == hz &&
+	    ss_disp_range(ss.sent_level) == ss_disp_range(level)))) {
+		return;
+	}
+	if (!on) {
+		status = 0;
+	}
+	uint8_t pl[24];
+	struct pb_buf w;
+	struct sns_batch_cfg cfg;
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.delivery = SNS_DELIVERY_NO_WAKEUP;
+	pb_init(&w, pl, sizeof(pl));
+	pb_varint(&w, 1, status);
+	pb_varint(&w, 2, level);
+	pb_varint(&w, 3, hz);
+	if (w.err) {
+		return;
+	}
+	int rc = -1;
+	ss.disp_sends++;
+	rc = ss_request_ex(s, SNS_MSG_DISPLAY_INFO, pl, w.n, &cfg);
+	if (rc == 0) {
+		/* Android waits 30 ms for an event 999; redfin's DSP takes the message without sending one */
+		bool dummy = false;
+		for (int k = 0; k < 6 && !ss.disp_ack; k++) {
+			(void)ss_drain(-1, 0, &dummy);
+			if (!ss.disp_ack) {
+				ss_sleep_ms(5);
+			}
+		}
+	}
+	static uint32_t logs;
+	if (logs++ < 12 || rc != 0) {
+		SNS_SAY("als display info: status %u level %u %u Hz: %s%s\n", status, level, hz,
+		    rc == 0 ? "taken" : "REFUSED", ss.disp_ack ? ", acknowledged" : "");
+	}
+	ss.disp_ack = 0;
+	redwood_qrtr_del_client(s->kport);      /* as Android: one connection per message */
+	ss.sent_status = status;
+	ss.sent_level = level;
+	ss.sent_hz = hz;
+	ss.sent_on = on;
+	ss.disp_sent = true;
+}
+
 static int
 ss_start_sensor(struct sns_stream *s, int64_t hz_mhz, const struct sns_batch_cfg *bcfg)
 {
@@ -1859,6 +2032,7 @@ ss_close_all(void)
 		}
 	}
 	ss_ready_cnt = 0;
+	ss.disp_sent = false;
 	ss_rx_flush();
 }
 
@@ -1906,6 +2080,7 @@ ss_thread(__unused void *param, __unused wait_result_t wr)
 			continue;
 		}
 
+		ss_send_display();
 		if (ss_apply_demand() != 0) {
 			ss.resets++;
 			ss_close_all();
@@ -1953,6 +2128,9 @@ ss_thread(__unused void *param, __unused wait_result_t wr)
 				next_probe = ss_now_ms() + 2000ULL;
 			}
 
+			if (dirty) {
+				ss_send_display();
+			}
 			if (dirty && ss_apply_demand() != 0) {
 				ss.resets++;
 				ss_close_all();
@@ -2024,6 +2202,24 @@ sweet_sensors_wake(void)
 	lck_mtx_unlock(&ss_mtx);
 }
 
+/* DSP-22: SweetFramebuffer: the panel's state (0 off, 1 on), DCS 0x51 level and refresh rate */
+void
+sweet_sensors_display(uint32_t status, uint32_t level, uint32_t hz)
+{
+	lck_mtx_lock(&ss_mtx);
+	bool same = ss.disp_known && ss.disp_status == status && ss.disp_hz == hz &&
+	    ss_disp_range(ss.disp_level) == ss_disp_range(level);
+	ss.disp_known = true;
+	ss.disp_status = status;
+	ss.disp_level = level;
+	ss.disp_hz = hz;
+	if (!same && ss_enabled) {
+		ss.demand_dirty = true;
+		wakeup(&ss.chan);
+	}
+	lck_mtx_unlock(&ss_mtx);
+}
+
 void
 sweet_sensors_adsp_notify(void)
 {
@@ -2042,6 +2238,7 @@ void
 sweet_sensors_init(void)
 {
 	uint32_t on = 1;
+	PE_parse_boot_argn("sweetalssync", &sweet_als_sync, sizeof(sweet_als_sync));
 	PE_parse_boot_argn("sweetsns", &on, sizeof(on));
 	if (!on || !sweet_motion_mask()) {
 		ss_enabled = 0;
