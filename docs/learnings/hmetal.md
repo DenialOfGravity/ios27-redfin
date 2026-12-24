@@ -255,3 +255,7 @@ Evidence: icostress mobilesafari-84 848 px off, 0 with HM_MEMLESS=0 or the fix; 
 ### L63 · 2026-12-24 00:45 · SYS-05/claude · r27-next-4 (125081D5) · observed
 HM_PASS_FLUSH is switched off by the value always, not 0 (envSwitch's off value); HM_PASS_STATIC and HM_PASS_MERGE take 0. icostress's count of pictures that differ from the most common one misses a fault that is the same every round: compare HM_GMEM=0 with HM_GMEM_OFF=8 and look at the pictures. HM_GMEM_RANGE=A,B with HM_GMEM_RANGE_LOG=1 halves down to the one pass a damaged picture comes from.
 Evidence: upstream/src/render.cpp envSwitch uses; HM_GMEM=0 scored 0 damaged while reminders-84 was wrong every time
+
+### L64 · 2026-12-24 01:07 · SYS-05/claude · r27-next-4 (125081D5) · observed
+The home screen Clock's dial is not in the icon cache but is drawn by iconservicesagent, not SpringBoard: SpringBoardHome (SBHClockBackgroundIconDataSource) asks IconServices for the type icon com.apple.application-icon.clock.base at each SpringBoard start and lays the hands over it. iconservicesagent is not restarted with backboardd/SpringBoard, so after installing a new HakiosMetal it keeps drawing with the old one until it is killed (kill -9 by pid: SIGTERM leaves it running and 'sweetctl kill iconservicesagent' finds no process).
+Evidence: strings of 24C69 SpringBoardHome; agent CPU time +160 ms per SpringBoard start; pid from 23:45 with a driver installed 00:40 gave a striped dial at 00:47; icostress base: 0 damaged of 156 with the fixed driver
