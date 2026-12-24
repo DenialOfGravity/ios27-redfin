@@ -368,6 +368,7 @@ Evidence: GPU-46 005682d hakiosPassOf:standin:took:; Maps opening: averages 12.3
 ### L90 · 2026-12-24 23:45 · GPU-46/claude · r27-fs07-1 (6580E14A) · observed
 A Metal threadgroup never shares a shader wave with another on the Adreno 620, so what a dispatch costs depends on its group size: MPS (Vision's convolutions, iOS 27.3) dispatches groups of 1x1x4 threads, which leaves 60 of a wave's 64 lanes empty. Running several such groups in one wave (HM_CS_PACK, on by default) is the fix; it needs shaders without barriers across, or memory shared in, a group.
 Evidence: GPU-46 238fa58 and tasks/GPU-46.md 2026-12-24 17:47; visiontest
+- CONTRADICTED 2026-12-24 23:45 by GPU-46/claude on r27-fs07-1 (6580E14A): Only the last clause (what packing needs) is wrong: threadgroup memory IS allowed, each packed group gets its own copy. What packing needs is that the hardware group stays one wave (64 threads), a direct dispatch, no barrier left in the compiled kernel, and a kernel that cannot tell how its groups run (compute.cpp ~199, compiler.cpp packable()).
 
 ### L91 · 2026-12-24 23:45 · GPU-46/claude · r27-fs07-1 (6580E14A) · inferred
 WebKit's GPU process (iOS 27.3) starts a WebGL canvas with antialiasing by calling replaceRegion row by row (300x150: 150 calls) on a multisample texture; HakiosMetal refuses each one, as the samples are not the CPU's to write. That is a texture being initialised, not a picture being uploaded, so the lines alone do not mean a broken page.
