@@ -385,6 +385,9 @@ constexpr uint32_t vpcVsClipCntl(uint32_t clipMask, uint32_t dist03Loc = kLocNon
 constexpr uint32_t vpcVsLayerCntl(uint32_t layerLoc = kLocNone, uint32_t viewLoc = kLocNone, uint32_t shadingRateLoc = kLocNone) {
     return A6XX_VPC_VS_LAYER_CNTL_LAYERLOC(layerLoc) | A6XX_VPC_VS_LAYER_CNTL_VIEWLOC(viewLoc) | A6XX_VPC_VS_LAYER_CNTL_SHADINGRATELOC(shadingRateLoc);
 }
+constexpr uint32_t grasVsLayerCntl(bool layer, bool view) {   // (GPU-44)
+    return (layer ? A6XX_GRAS_VS_LAYER_CNTL_WRITES_LAYER : 0u) | (view ? A6XX_GRAS_VS_LAYER_CNTL_WRITES_VIEW : 0u);
+}
 constexpr uint32_t grasVsClCntl(uint32_t clipMask, uint32_t cullMask) {
     return A6XX_GRAS_VS_CL_CNTL_CLIP_MASK(clipMask) | A6XX_GRAS_VS_CL_CNTL_CULL_MASK(cullMask);
 }

@@ -36,6 +36,7 @@
 #include "util/ralloc.h"
 #include "hakios-metal/a6xx.hpp"
 #include "hakios-metal/render.hpp"
+#include "hakios-metal/hakios_metal.h"   // HAKIOS_METAL_STAGE_IN_*
 #include "hakios-metal/trace.hpp"   // (redfin hm-trace)
 #include "hakios-metal/perf.hpp"    // (ws-hm-perf)
 #endif
@@ -824,6 +825,30 @@ FrontEndMemo* feMemoFind(uint64_t hash, size_t size, const FeConstKey& constants
     return nullptr;
 }
 
+// (GPU-44) the stageInputDescriptor among a pipeline's constants (hakios_metal.h: HAKIOS_METAL_STAGE_IN_*); false when there is none
+bool stageInOf(const FunctionConstants& supplied, air_stage_in* si) {
+    *si = air_stage_in{};
+    bool any = false;
+    for (const FunctionConstant& f : supplied) {
+        const uint32_t n = f.index & 0xffffu;
+        switch (f.index & 0xffff0000u) {
+        case HAKIOS_METAL_STAGE_IN_ATTRIBUTE:
+            if (si->num_attributes < 31) si->attributes[si->num_attributes++] = air_stage_in_attribute{n, unsigned(f.bits), unsigned(f.more[0]), unsigned(f.more[1])};
+            break;
+        case HAKIOS_METAL_STAGE_IN_LAYOUT:
+            if (si->num_layouts < 31) si->layouts[si->num_layouts++] = air_stage_in_layout{n, unsigned(f.bits), unsigned(f.more[0]), unsigned(f.more[1])};
+            break;
+        case HAKIOS_METAL_STAGE_IN_INDEX:
+            si->index_type = unsigned(f.bits);
+            si->index_buffer_index = unsigned(f.more[0]);
+            break;
+        default: continue;
+        }
+        any = true;
+    }
+    return any;
+}
+
 bool translate(const void* bitcode, size_t size, Translation& t, std::string* why, const FunctionConstants& supplied, const KnownBuffer* known = nullptr,
                bool memoWanted = false, FrontEndMemo** memoOut = nullptr) {
     t.mem = ralloc_context(nullptr);
@@ -842,6 +867,8 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
     options.constants = constants;
     options.num_constants = numConstants;
     options.keep_false_outputs = !fcOutputFoldOn();   // (redfin hm-int4) HM_FC_OUTPUT_FOLD=0
+    air_stage_in stageIn;
+    options.stage_in = stageInOf(supplied, &stageIn) ? &stageIn : nullptr;
     std::vector<air_stitch_function> linked;
     for (const LinkedFunction& l : tLinked)
         linked.push_back(air_stitch_function{l.name.c_str(), l.bitcode.data(), l.bitcode.size()});
@@ -4079,6 +4106,17 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
         // and the point size after it, which turnip adds itself (tu6_emit_vpc, tu_pipeline.cc:944-947), not ir3_link_shaders
         if (V.pointSizeRegid != a6xx::kRegidNone) {
             ir3_link_add(&ml, VARYING_SLOT_PSIZ, uint8_t(V.pointSizeRegid), 0x1, uint8_t(ml.max_loc));
+        }
+        // the layer and the viewport index the VS writes and no fragment input took above (tu_pipeline.cc:925-936)
+        for (const auto& [slot, writes] : {std::pair<uint8_t, uint8_t>{VARYING_SLOT_LAYER, V.writesLayer}, {VARYING_SLOT_VIEWPORT, V.writesViewport}}) {
+            static_assert(VARYING_SLOT_LAYER == 22 && VARYING_SLOT_VIEWPORT == 23, "link.cpp's kVaryingSlotLayer and kVaryingSlotViewport");
+            bool linked = !writes;
+            for (uint32_t i = 0; i < ml.cnt; i++) linked |= ml.var[i].slot == slot;
+            for (uint32_t i = 0; !linked && i < V.numOutputs; i++) {
+                if (V.outputs[i].slot != slot) continue;
+                ir3_link_add(&ml, slot, V.outputs[i].regid, 0x1, uint8_t(ml.max_loc));
+                linked = true;
+            }
         }
         for (uint32_t half = 0; half < 2; half++) {   // and the clip distances (tu_pipeline.cc:953-962)
             static_assert(VARYING_SLOT_CLIP_DIST0 == 17 && VARYING_SLOT_CLIP_DIST1 == 18, "link.cpp's kVaryingSlotClipDist0");

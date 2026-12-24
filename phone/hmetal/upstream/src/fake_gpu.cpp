@@ -2067,7 +2067,7 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
         const uint32_t depthFormat = fieldOf(reg(REG_A6XX_RB_DEPTH_BUFFER_INFO), A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT__MASK, A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT__SHIFT);
         const uint32_t depthCntl = reg(REG_A6XX_RB_DEPTH_CNTL);
         const bool test = (depthCntl & A6XX_RB_DEPTH_CNTL_Z_TEST_ENABLE) != 0, write = (depthCntl & A6XX_RB_DEPTH_CNTL_Z_WRITE_ENABLE) != 0;
-        // stencil: a test only with a separate S8 buffer (RB_STENCIL_INFO SEPARATE_STENCIL, beside a depth buffer), laid out
+        // stencil: a test only with a separate S8 buffer (RB_STENCIL_INFO SEPARATE_STENCIL, with a depth buffer or without), laid out
         // as texture.cpp lays the plane out (4096-aligned, the pitch a multiple of 128 bytes holding the width, the
         // window's rows counted to 32 inside a buffer), the enable the same in RB_STENCIL_CONTROL and GRAS_SU_STENCIL_CNTL;
         // what is written goes into the depth CCU as depth does
@@ -2077,8 +2077,8 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
             fault(text("RB_STENCIL_CONTROL %#llx and GRAS_SU_STENCIL_CNTL %#llx: the stencil enable must agree", stencilControl, reg(REG_A6XX_GRAS_SU_STENCIL_CNTL)));
             return false;
         }
-        if (stencilControl != 0 && ((stencilInfo & A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL) == 0 || depthFormat == DEPTH6_NONE)) {
-            fault("stencil state with no separate stencil buffer beside a depth buffer: what this GPU model runs is the S8 plane of a Depth32Float_Stencil8 texture");
+        if (stencilControl != 0 && (stencilInfo & A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL) == 0) {
+            fault("stencil state with no separate stencil buffer: what this GPU model runs is an S8 plane, beside a depth buffer or alone");
             return false;
         }
         if ((stencilInfo & A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL) != 0) {
@@ -2092,7 +2092,14 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
             }
             if (stencilTest && !inTile_) drawsWithoutDepthFlush_++;
         }
-        if (depthFormat == DEPTH6_NONE) {
+        // (GPU-44) stencil alone: the depth format is there, over the stencil's memory (tu6_emit_zs); with none the test does not run
+        const bool stencilAlone = (stencilInfo & A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL) != 0 && depthFormat != DEPTH6_NONE &&
+                                  reg64(REG_A6XX_RB_DEPTH_BUFFER_INFO + 3) == reg64(REG_A6XX_RB_STENCIL_INFO + 3);
+        if (stencilTest && depthFormat == DEPTH6_NONE) {
+            fault("a stencil test with RB_DEPTH_BUFFER_INFO DEPTH6_NONE: the RB runs none");
+            return false;
+        }
+        if (depthFormat == DEPTH6_NONE || stencilAlone) {
             if (test || write) {
                 fault("a depth test or write with no depth buffer (RB_DEPTH_BUFFER_INFO DEPTH6_NONE)");
                 return false;

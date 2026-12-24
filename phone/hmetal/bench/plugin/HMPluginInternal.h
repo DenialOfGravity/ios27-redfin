@@ -189,6 +189,10 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (BOOL)supportsTextureSwizzle;
 - (BOOL)supportsTextureCubeArray;
 - (BOOL)supportsMSAADepthResolve;
+- (BOOL)supportsMSAAStencilResolve;
+- (BOOL)supportsLayeredRendering;
+- (BOOL)supportsViewportAndScissorArray;
+- (NSUInteger)maxViewportCount;
 @end
 
 @interface HakiosMetalDevice : _MTLDevice {
@@ -670,11 +674,17 @@ hm_dump_cfg_on(void)
 	HakiosMetalTexture *_depthResolveFrom, *_depthResolveTo;   /* (GPU-44) the depth attachment's the same way, nil for none */
 	unsigned _depthResolveLevel, _depthResolveSlice;
 	BOOL _depthResolving;
+	HakiosMetalTexture *_stencilResolveFrom, *_stencilResolveTo;   /* (GPU-44) and the stencil attachment's */
+	BOOL _stencilResolving;
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
 	struct hakios_metal_render_pass _pass;      /* its hakios texture, load and store actions, clear colour */
 	HakiosMetalRenderPipelineState *_pipeline;
 	struct hakios_metal_viewport _viewport;
 	struct hakios_metal_scissor _scissor;
+	/* (GPU-44) -setViewports:count: and -setScissorRects:count: with more than one; [0] is _viewport's and _scissor's */
+	struct hakios_metal_viewport _viewports[16];
+	struct hakios_metal_scissor _scissors[16];
+	unsigned _viewportCount, _scissorCount;     /* 0: one or none */
 	BOOL _hasViewport, _hasScissor;             /* unset: hakios-metal takes the whole attachment (NULL) */
 	id _indirectArgs;                           /* the next draw is indirect: its words at _indirectOffset of this buffer */
 	NSUInteger _indirectOffset;

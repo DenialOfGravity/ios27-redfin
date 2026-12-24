@@ -202,7 +202,7 @@ void CommandBuffer::reuseUse(const Buffer& b, bool write) {
 // place (an extended-range companion)
 void CommandBuffer::reuseOpen(const RenderPass& pass, bool given) {
     open_->reuse = -1;
-    if (!given || !open_->cullOk || open_->dual || pass.color0 == nullptr || pass.rotation != 0 || pass.level != 0 || pass.slice != 0) return;
+    if (!given || !open_->cullOk || open_->dual || pass.color0 == nullptr || pass.rotation != 0 || pass.level != 0 || pass.slice != 0 || pass.layers() > 1) return;
     const Texture& t = *pass.color0;
     if (uint64_t(t.width()) * t.height() < kMinPixels || t.levels() != 1 || t.depth() != 1 || t.samples() != 1 || t.memoryless() ||
         t.info().twoPlane || t.info().xr != 0) {
@@ -237,7 +237,7 @@ void CommandBuffer::reuseDraw(const Program& program, const RenderPass& pass, co
         p.refused = "reads other memory";
         return;
     }
-    if (d.indirect != nullptr || d.visibilityMode != 0 || program.samples != 1 || pass.color0 == nullptr || program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 ||
+    if (d.indirect != nullptr || d.visibilityMode != 0 || program.samples != 1 || pass.color0 == nullptr || program.rasterDiscard || program.vs.clipMask != 0 || program.vs.writesViewport || d.fillMode != 0 ||
         d.depthClamp || d.lineWidth != 1 || d.baseVertex < 0) {
         p.refused = "an indirect or counting draw";
         return;

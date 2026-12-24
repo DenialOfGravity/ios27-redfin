@@ -844,7 +844,7 @@ bool deadFillOn() { return cachedEnv(gEnvDeadFill, parseDeadFill) != 0; }
 uint32_t deadFillRole(const Program& program, const RenderPass& pass, const Draw& d) {
     if (pass.color0 == nullptr || pass.depth != nullptr || pass.stencil != nullptr || pass.color0->samples() != 1 || program.samples > 1) return 0;
     if (d.visibilityMode != 0 || d.indirect != nullptr || d.instanceCount != 1) return 0;
-    if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp || d.lineWidth != 1) return 0;   // (GPU-44)
+    if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp || d.lineWidth != 1 || pass.layers() > 1 || program.vs.writesViewport) return 0;   // (GPU-44)
     if (render::drawnAttachments(program, pass) != 1u) return 0;
     if ((program.vs.k.numSsbos != 0 && (program.ssboWrites & 1)) || (program.fs.k.numSsbos != 0 && (program.ssboWrites & 2))) return 0;
     for (const Stage* s : {&program.vs, &program.fs}) {
@@ -1291,7 +1291,7 @@ bool sideEffects(const Program& program, const Draw& d) {
             if (s->k.textures[i].kind == kTexImage) return true;
         }
     }
-    if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp) return true;   // (GPU-44: covers other pixels than its triangles', or none)
+    if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp || program.vs.writesLayer || program.vs.writesViewport) return true;   // (GPU-44: covers other pixels than its triangles', or none)
     return d.visibilityMode != 0 || d.stencil.enabled || d.depth.write || d.indirect != nullptr;
 }
 
@@ -1325,7 +1325,7 @@ uint32_t opaqueWrites(const Program& program, const RenderPass& pass) {
 
 // a pass that may cull: sysmem decided by the caller, no depth or stencil, colour 0 of one sample
 bool cullPassOk(const RenderPass& pass) {
-    return pass.color0 != nullptr && pass.depth == nullptr && pass.stencil == nullptr && pass.color0->samples() == 1;
+    return pass.color0 != nullptr && pass.depth == nullptr && pass.stencil == nullptr && pass.color0->samples() == 1 && pass.layers() == 1;
 }
 
 }  // namespace
@@ -1782,7 +1782,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     auto canJoinPass = [&](const OpenPass* p) {
         const bool m = passMerge() && p != nullptr && !p->gmem && !p->dual;
         bool j = p != nullptr && p->pass.color0 == pass.color0 && p->pass.level == pass.level && p->pass.slice == pass.slice &&
-                 p->pass.rotation == pass.rotation &&
+                 p->pass.rotation == pass.rotation && p->pass.layers() == pass.layers() &&
                  p->pass.depth == pass.depth && p->pass.depthLevel == pass.depthLevel && p->pass.depthSlice == pass.depthSlice &&
                  p->pass.stencil == pass.stencil && !(pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear) &&
                  pass.load != LoadAction::kClear &&
@@ -2448,7 +2448,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     }
     if (!joins) {
         {
-            const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth;
+            const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth != nullptr ? pass.depth : pass.stencil;
             const size_t stamped = profiled_.size();
             stampStart(kPassDraw, first ? first->width() : 0, first ? first->height() : 0);
             tracePass_ = profiled_.size() > stamped ? uint32_t(profiled_.size() - 1) : 0xffffffffu;   // (redfin hm-trace)
@@ -2483,7 +2483,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
                 framecap::CallRecord rb;
                 rb.passIdx = open_->capPassIdx;
                 rb.kind = framecap::CallKind::kRenderBegin;
-                const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth;
+                const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth != nullptr ? pass.depth : pass.stencil;
                 rb.args[0] = first != nullptr ? first->width() : 0;
                 rb.args[1] = first != nullptr ? first->height() : 0;
                 rb.args[2] = pass.color0 != nullptr ? uint32_t(pass.color0->format()) : 0;
@@ -3144,7 +3144,7 @@ bool CommandBuffer::generateMipmaps(const Texture& t, const render::Options& opt
 
 // every attachment of a pass, used for writing and kept until completion
 void CommandBuffer::useAttachments(const RenderPass& pass) {
-    for (const Texture* t : {pass.color0, pass.depth}) {
+    for (const Texture* t : {pass.color0, pass.depth, pass.stencil}) {
         if (t == nullptr) continue;
         use(*t->buffer(), true);
         keep(t->buffer());
@@ -4663,7 +4663,7 @@ void CommandBuffer::closePass(bool lazy) {
             if (capPassSlot != 0xffffffffu) capStampAfter(capPassSlot);
             uint16_t lf = framecap::kLowerGmem;
             if (vsc != 0) lf |= framecap::kLowerBinned;
-            const Texture* first = open_->pass.color0 != nullptr ? open_->pass.color0 : open_->pass.depth;
+            const Texture* first = open_->pass.color0 != nullptr ? open_->pass.color0 : open_->pass.depth != nullptr ? open_->pass.depth : open_->pass.stencil;
             cap_->setPassLowering(open_->capPassIdx, lf, plan.tiles(), first != nullptr ? first->samples() : 1u, nullptr);
             if (capPassSlot != 0xffffffffu) {
                 framecap::CallRecord r;
@@ -4745,7 +4745,7 @@ void CommandBuffer::closePass(bool lazy) {
         dirtyOptions_ = open_->options;
         counts_.tailsSkipped++;
     } else {
-        bool depth = open_->pass.depth != nullptr;
+        bool depth = open_->pass.depth != nullptr || open_->pass.stencil != nullptr;
         for (const Range& r : dirty_) depth = depth || r.depth;
         pm4::Stream tail;
         render::encodeTail(tail, open_->table, open_->options, depth);
@@ -4877,7 +4877,7 @@ bool CommandBuffer::clear(const RenderPass& passGiven, const render::Options& op
     }
     counts_.clears++;
     {
-        const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth;
+        const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth != nullptr ? pass.depth : pass.stencil;
         stampStart(kPassClear, first ? first->width() : 0, first ? first->height() : 0);
     }
     const uint32_t capSlot = capEnsureAttached() ? capStampBefore(false) : 0xffffffffu;
@@ -4886,7 +4886,7 @@ bool CommandBuffer::clear(const RenderPass& passGiven, const render::Options& op
     stampEnd();
     useAttachments(pass);
     if (cap_ != nullptr) {
-        const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth;
+        const Texture* first = pass.color0 != nullptr ? pass.color0 : pass.depth != nullptr ? pass.depth : pass.stencil;
         framecap::CallRecord r;
         r.kind = framecap::CallKind::kClear;
         r.cpuStartNs = capTimer.t0;

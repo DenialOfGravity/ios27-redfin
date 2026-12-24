@@ -181,6 +181,7 @@ struct hakios_metal_cb {
     std::vector<CommandBuffer::DrawTime> drawTimes;   // hakios_metal_cb_draw_time's, read at its first call (I 0)
     std::vector<CommandBuffer::TraceDraw> traceDraws; // (redfin hm-trace) hakios_metal_cb_trace_draw's, read at I 0
     uint64_t indirectOffset = 0;
+    std::shared_ptr<hakios::metal::ViewportSet> viewports;   // (GPU-44) hakios_metal_cb_set_viewports's, for the next draw
     std::shared_ptr<Deferrer> deferrer;   // the queue's, when it records deferred
     std::shared_ptr<DeferTally> pending = std::make_shared<DeferTally>();   // its jobs (ws-hm-defer: shared with them)
     Bindings scratchVs, scratchFs;   // (ws-hm-plugcpu) HM_PLUG_FAST: the draws' tables, their arrays reused draw after draw
