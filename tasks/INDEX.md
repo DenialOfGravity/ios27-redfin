@@ -3,12 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (2)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-43](GPU-43.md) | Apple's image-recognition networks (Vision/Espresso) give wrong results on the GPU, and a second request faults it | GPU-43/claude | tier 3 of 4 | 3/5 (photo search, subject lift and other on-device image recognition give right answers on the GPU; no GPU reset from a second request) / 4/5 | light: a test tool and a temporary driver, no reboot expected | no | nothing |
-| [DSP-22](DSP-22.md) | Panel brightness jumps when bright apps open; Auto-Brightness dead on iOS 27.3 | DSP-22/claude | - | ?/5 / ?/5 | light | yes: hands-on look at brightness before the merge | nothing |
 
 ## paused (1)
 
@@ -16,10 +15,11 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
 
-## todo (6)
+## todo (7)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
+| [GPU-45](GPU-45.md) | The GPU pool's compositor reserve refuses small buffers with 56 to 131 MB still free (dropped widget and icon draws, still wallpaper) | unassigned | tier 2 of 4 | 3/5 (icons, widgets, Spotlight and the live wallpaper draw completely after a render-server restart and when memory is short) / 2/5 | light: one boot, one render-server restart | no | nothing |
 | [PWR-03](PWR-03.md) | Deeper Wi-Fi sleep: eliminate WCN3990 CE RX wake storms during AOSS system sleep | unassigned | tier 2 of 4 | 4/5 (cuts unplugged sleep wakeups from ~1.5/s WCN3990 CE RX bursts to multi-minute uninterrupted AOSS sleep, substantially improving unplugged standby battery life) / 3/5 | medium (unplugged AOSS sleep soak tests, WCN3990 WMI/WoWLAN/PS mode experiments, `kern.sweet_syssleep_stats` + `SWEET BATTERY` drain A/B via `pa27`) | optional (hands-on unplugged overnight/multi-hour standby soak to confirm real-world battery drain and push/network recovery on wake) | PWR-01 |
 | [PWR-24](PWR-24.md) | Wi-Fi wake-ups in system sleep: measure the firmware sleep filter and pick its default | unassigned | tier 2 of 4 | 4/5 (standby battery life on Wi-Fi) / 2/5 | light: about 15 min, screen off, nobody touching it | to leave the phone alone for the runs; later one unplugged overnight check | nothing (PWR-22 is merged) |
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
@@ -27,7 +27,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [DSP-20](DSP-20.md) | Enable and tune `CoreBrightness` True Tone (Harmony), Night Shift, and ALS curves on Pixel 5 | unassigned | tier 3 of 4 | 3/5 (adds True Tone / ambient white-point adaptation and verifies Night Shift on top of `DSP-19`'s working brightness slider & TCS3701 Auto-Brightness) / 2/5 | light (`pa27 cycle` opt-in `FORCE_HARMONY_SUPPORT`, `oslog`, UBWC-off `pa27 shot` / visual check) | yes (hands-on visual check of Night Shift warmth and True Tone color shift under warm/cool light) | DSP-19 (done) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (99)
+## done (100)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -116,6 +116,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [AGT-09](AGT-09.md) | Fix pa27 snap and ctx27 rough edges, deprecate unused ctx27 commands | unassigned | - | ?/5 / ?/5 | light (snap; `mon install`) | no | nothing |
 | [CPU-01](CPU-01.md) | CPU performance audit: where cycles, stalls and wakeups go; fix plan | unassigned | - | ?/5 / ?/5 | light | yes: which plan rows to do, and a boot of the ready kernel | nothing |
 | [DSP-21](DSP-21.md) | Align hardware button bezel animations with Pixel 5 right-edge buttons | DSP-21/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [DSP-22](DSP-22.md) | Panel brightness jumps when bright apps open; Auto-Brightness dead on iOS 27.3 | DSP-22/claude | - | ?/5 / ?/5 | light | yes: hands-on look at brightness before the merge | nothing |
 | [GPU-32](GPU-32.md) | Performance and Metal driver audit: unmeasured limits (memory bus, kernel_task, memory pressure, driver CPU), new tooling, fix plan | claude | - | ?/5 / ?/5 | heavy | yes: disk space (P0), merge decision | nothing |
 | [GPU-33](GPU-33.md) | Glass, icon and composite passes: same pixels, less GPU time | unassigned | - | ?/5 / ?/5 | none / light / heavy | hands-on test | nothing |
 | [GPU-42](GPU-42.md) | Fancy default wallpaper flashes in places at random | GPU-42/claude | - | ?/5 / ?/5 | heavy | yes: when and where it flashes, and the final look | nothing |
