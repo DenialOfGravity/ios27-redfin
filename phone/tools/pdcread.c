@@ -1,0 +1,298 @@
+/*
+ * pdcread: ask the modem which carrier configuration (MCFG / "MBN") it has selected and which ones it stores.
+ *
+ * Read only by construction: qmi_send() sends the three PDC queries in allowed[] and nothing else. Setting, loading,
+ * deleting and (de)activating a configuration (0x23, 0x25, 0x26, 0x27, 0x2b) write the modem's storage and have no code
+ * here on purpose; sweet_qmux.c keeps all of PDC away from iOS for the same reason.
+ *
+ * Talks QRTR through /dev/sweet-mqrtr-aux (needs kern.sweet_mqrtr_aux & 1; one opener at a time). Message layout:
+ * libqmi data/qmi-service-pdc.json. The answer to each query comes as an indication with the same message number.
+ *
+ * Output names the carrier: do not commit it.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/select.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#define DEV             "/dev/sweet-mqrtr-aux"
+#define SVC_PDC         0x24u
+#define SRC_PORT        0x4700u         /* SBB_AUX_PORT0 */
+#define NODE_APPS       1u
+#define QRTR_DATA       1u
+#define QRTR_NEW_SERVER 4u
+#define QRTR_RESUME_TX  7u
+
+enum { GET_SELECTED = 0x22, LIST_CONFIGS = 0x24, GET_INFO = 0x28 };
+static const uint16_t allowed[] = { GET_SELECTED, LIST_CONFIGS, GET_INFO };
+
+struct hdr { uint32_t ver, type, src_node, src_port, confirm_rx, size, dst_node, dst_port; };
+
+static int fd = -1;
+static uint32_t pdc_node, pdc_port;
+static uint16_t txn;
+
+static uint32_t
+le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static double
+now(void)
+{
+	struct timeval t;
+	gettimeofday(&t, NULL);
+	return (double)t.tv_sec + t.tv_usec / 1e6;
+}
+
+/*
+ * QRTR flow control: a sender stops after 10 unconfirmed packets to a port (it marks one with confirm_rx before that)
+ * until the receiver sends RESUME_TX. The block belongs to the port number and outlives this process.
+ */
+static void
+resume(void)
+{
+	struct { struct hdr h; uint32_t w[5]; } m = {
+		{ 1, QRTR_RESUME_TX, NODE_APPS, SRC_PORT, 0, 20, pdc_node, pdc_port },
+		{ QRTR_RESUME_TX, NODE_APPS, SRC_PORT, 0, 0 },
+	};
+	if (write(fd, &m, sizeof(m)) != (ssize_t)sizeof(m)) {
+		printf("  RESUME_TX failed: %s\n", strerror(errno));
+	}
+}
+
+/* one packet: > 0 payload length, 0 timeout, < 0 error */
+static int
+rx(struct hdr *h, uint8_t *b, size_t cap, double until)
+{
+	static uint8_t raw[sizeof(struct hdr) + 65536];
+	double left = until - now();
+	if (left <= 0) {
+		return 0;
+	}
+	struct timeval tv = { (time_t)left, (int)((left - (double)(time_t)left) * 1e6) };
+	fd_set r;
+	FD_ZERO(&r);
+	FD_SET(fd, &r);
+	int s = select(fd + 1, &r, NULL, NULL, &tv);
+	if (s <= 0) {
+		return s;
+	}
+	ssize_t n = read(fd, raw, sizeof(raw));
+	if (n < (ssize_t)sizeof(*h)) {
+		return -1;
+	}
+	memcpy(h, raw, sizeof(*h));
+	size_t l = (size_t)n - sizeof(*h);
+	if (l > h->size) {
+		l = h->size;
+	}
+	if (l > cap) {
+		l = cap;
+	}
+	memcpy(b, raw + sizeof(*h), l);
+	return (int)l + 1;              /* +1: an empty payload is not a timeout */
+}
+
+static const uint8_t *
+tlv(const uint8_t *p, uint32_t n, uint8_t t, uint32_t *l)
+{
+	for (uint32_t o = 0; o + 3 <= n;) {
+		uint32_t x = (uint32_t)p[o + 1] | (uint32_t)p[o + 2] << 8;
+		if (o + 3 + x > n) {
+			break;
+		}
+		if (p[o] == t) {
+			*l = x;
+			return p + o + 3;
+		}
+		o += 3 + x;
+	}
+	*l = 0;
+	return NULL;
+}
+
+static int
+qmi_send(uint16_t msg, const uint8_t *tl, uint16_t tn)
+{
+	int ok = 0;
+	for (unsigned i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
+		ok |= allowed[i] == msg;
+	}
+	if (!ok || tn > 256) {
+		errno = EPERM;
+		return -1;
+	}
+	uint8_t b[sizeof(struct hdr) + 7 + 256];
+	struct hdr h = { 1, QRTR_DATA, NODE_APPS, SRC_PORT, 0, 7u + tn, pdc_node, pdc_port };
+	memcpy(b, &h, sizeof(h));
+	uint8_t *q = b + sizeof(h);
+	txn++;
+	q[0] = 0;
+	q[1] = (uint8_t)txn; q[2] = (uint8_t)(txn >> 8);
+	q[3] = (uint8_t)msg; q[4] = (uint8_t)(msg >> 8);
+	q[5] = (uint8_t)tn;  q[6] = (uint8_t)(tn >> 8);
+	memcpy(q + 7, tl, tn);
+	size_t len = sizeof(h) + 7u + tn;
+	return write(fd, b, len) == (ssize_t)len ? 0 : -1;
+}
+
+/* send, check the response, return the TLVs of the indication (length, or < 0) */
+static int
+query(uint16_t msg, const uint8_t *tl, uint16_t tn, uint8_t *out, size_t cap)
+{
+	static uint8_t b[65536];
+	struct hdr h;
+	if (qmi_send(msg, tl, tn) != 0) {
+		printf("  0x%02x: send failed: %s\n", msg, strerror(errno));
+		return -1;
+	}
+	double until = now() + 4;
+	int n;
+	while ((n = rx(&h, b, sizeof(b), until)) > 0) {
+		n--;
+		if (h.type != QRTR_DATA || h.src_node != pdc_node || h.src_port != pdc_port || n < 7 ||
+		    (b[3] | b[4] << 8) != msg) {
+			if (h.type == QRTR_DATA && h.confirm_rx) {
+				resume();
+			}
+			continue;
+		}
+		if (h.confirm_rx) {
+			resume();
+		}
+		uint32_t ml = (uint32_t)(b[5] | b[6] << 8), l;
+		if (ml > (uint32_t)n - 7) {
+			return -1;
+		}
+		if (b[0] == 2) {
+			const uint8_t *r = tlv(b + 7, ml, 0x02, &l);
+			if (r && l >= 4 && (r[0] | r[1] << 8) != 0) {
+				printf("  0x%02x: refused, QMI error 0x%x\n", msg, r[2] | r[3] << 8);
+				return -1;
+			}
+		} else if (b[0] == 4) {
+			const uint8_t *r = tlv(b + 7, ml, 0x01, &l);
+			if (r && l >= 2 && (r[0] | r[1] << 8) != 0) {
+				printf("  0x%02x: result 0x%x%s\n", msg, r[0] | r[1] << 8,
+				    r[0] == 0x10 && r[1] == 0 ? " (not provisioned: none selected)" : "");
+				return -1;
+			}
+			if (ml > cap) {
+				return -1;
+			}
+			memcpy(out, b + 7, ml);
+			return (int)ml;
+		}
+	}
+	printf("  0x%02x: no answer\n", msg);
+	return -1;
+}
+
+static void
+info(uint32_t type, const uint8_t *id, uint8_t il, const char *what)
+{
+	static uint8_t o[4096];
+	uint8_t q[3 + 5 + 255 + 7];
+	uint16_t n = 0;
+	printf("%-9s %s id ", what, type ? "sw" : "hw");
+	for (int i = 0; i < il; i++) {
+		printf("%02x", id[i]);
+	}
+	printf("\n");
+	if (il > 200) {
+		return;
+	}
+	q[n++] = 0x01; q[n++] = (uint8_t)(5 + il); q[n++] = 0;
+	q[n++] = (uint8_t)type; q[n++] = 0; q[n++] = 0; q[n++] = 0; q[n++] = il;
+	memcpy(q + n, id, il);
+	n = (uint16_t)(n + il);
+	const uint8_t tok[7] = { 0x10, 4, 0, 1, 0, 0, 0 };
+	memcpy(q + n, tok, 7);
+	n += 7;
+	int m = query(GET_INFO, q, n, o, sizeof(o));
+	if (m < 0) {
+		return;
+	}
+	uint32_t l;
+	const uint8_t *p = tlv(o, (uint32_t)m, 0x12, &l);
+	printf("          \"%.*s\"", p ? (int)l : 0, p ? (const char *)p : "");
+	p = tlv(o, (uint32_t)m, 0x13, &l);
+	printf(" version 0x%08x", p && l >= 4 ? le32(p) : 0);
+	p = tlv(o, (uint32_t)m, 0x11, &l);
+	printf(" size %u\n", p && l >= 4 ? le32(p) : 0);
+}
+
+int
+main(int argc, char **argv)
+{
+	static uint8_t b[65536], o[65536];
+	struct hdr h;
+	int all = argc > 1 && strcmp(argv[1], "-l") == 0, n;
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	if ((fd = open(DEV, O_RDWR)) < 0) {
+		printf("%s: %s\n", DEV, strerror(errno));
+		return 1;
+	}
+	double until = now() + 2;
+	while (!pdc_port && (n = rx(&h, b, sizeof(b), until)) > 0) {
+		if (h.type == QRTR_NEW_SERVER && n > 20 && le32(b + 4) == SVC_PDC) {
+			pdc_node = le32(b + 12);
+			pdc_port = le32(b + 16);
+		}
+	}
+	if (!pdc_port) {
+		printf("the modem does not offer PDC (0x24)\n");
+		return 1;
+	}
+	resume();                       /* an earlier run may have left the port blocked */
+	for (uint32_t type = 0; type < 2; type++) {
+		const uint8_t q[14] = { 0x01, 4, 0, (uint8_t)type, 0, 0, 0, 0x10, 4, 0, 1, 0, 0, 0 };
+		printf("== %s configuration\n", type ? "carrier (sw)" : "hardware (hw)");
+		if ((n = query(GET_SELECTED, q, sizeof(q), o, sizeof(o))) < 0) {
+			continue;
+		}
+		for (uint8_t t = 0x11; t <= 0x12; t++) {
+			uint32_t l;
+			const uint8_t *p = tlv(o, (uint32_t)n, t, &l);
+			const char *what = t == 0x11 ? "active" : "pending";
+			static uint8_t id[256];
+			if (!p || l < 1 || p[0] == 0 || p[0] > l - 1) {
+				printf("%-9s none\n", what);
+				continue;
+			}
+			uint8_t il = p[0];
+			memcpy(id, p + 1, il);
+			info(type, id, il, what);
+		}
+	}
+	for (uint32_t type = 0; type < 2; type++) {
+		const uint8_t q[14] = { 0x10, 4, 0, 1, 0, 0, 0, 0x11, 4, 0, (uint8_t)type, 0, 0, 0 };
+		static uint8_t list[65536];
+		uint32_t l;
+		if ((n = query(LIST_CONFIGS, q, sizeof(q), o, sizeof(o))) < 0) {
+			continue;
+		}
+		const uint8_t *p = tlv(o, (uint32_t)n, 0x11, &l);
+		unsigned cnt = p && l ? p[0] : 0;
+		if (p) {
+			memcpy(list, p, l);
+		}
+		printf("== %u stored %s configurations\n", cnt, type ? "carrier (sw)" : "hardware (hw)");
+		for (uint32_t i = 0, at = 1; all && i < cnt && at + 5 <= l; i++) {
+			uint8_t il = list[at + 4];
+			if (at + 5 + il > l) {
+				break;
+			}
+			info(le32(list + at), list + at + 5, il, "stored");
+			at += 5u + il;
+		}
+	}
+	close(fd);
+	return 0;
+}
