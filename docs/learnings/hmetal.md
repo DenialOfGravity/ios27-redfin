@@ -340,3 +340,7 @@ Evidence: L66's: ~/redfin27-work/re/espresso/ANALYSIS.md; klog r27-usr12-1 'v2 S
 ### L83 · 2026-12-24 19:05 · GPU-46/claude · r27-usb02-1 (F2870873) · observed
 On a6xx a dense mesh is cheaper in memory than in tiles: the binning pass shades every vertex once more, and each tile it reaches walks its triangles again. Maps (iOS 27.3) draws a flat city map as about 750 draws of 698000 vertices; 14 DaVinci ground draws hold 576000 of them, the rest are fills and thin roads that tiles make cheap. So a pass can want both: tiles up to the mesh, memory after it (HM_GMEM_MESH).
 Evidence: frame capture of Maps, 24 Dec 2026 (framecap.py); hm3dtest drawcost-800-mesh: 44.4 ms in memory, 32.5 ms in tiles, 24.3 ms split, same picture hash; 85d7b87
+
+### L84 · 2026-12-24 19:05 · GPU-46/claude · r27-usb02-1 (F2870873) · observed
+The 2D engine filling a multisample S8 stencil plane needs a colour format as wide as all the samples of a pixel (FMT6_8_8_8_8_UINT for 4, FMT6_16_UINT for 2): as FMT6_8_UINT its tiles are 32 rows tall instead of 16, so a plane whose padded height is not a multiple of 32 is written past its end and the GPU hangs on an SMMU write fault at the first page after the buffer.
+Evidence: hm3dtest msaa cases 1080x1200, 301x203, 1080x2340 hung before bc89021, none after; host test gpu46_a_multisample_stencil_clear_stays_in_its_plane
