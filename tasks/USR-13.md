@@ -46,10 +46,21 @@ code, never commit them.
   matters for sign-in is not known.
 - iOS 27 processes do not load plain arm64 libraries: rebuild the shim, do not reuse the iOS 16 file (`macho` L1).
 
+## First failure found (2026-12-24, r27-fs07-1, nothing changed, nobody signed in)
+
+`akd` provisions anisette through `adid` by itself after each boot. The server answers both requests with 200, then
+`ADIProvisioningEnd` returns -43004. No sign-in can work before this does. Log: `$P/usr13/baseline-1224-2017.txt`.
+
+Ideas, cheapest first, none tested:
+1. `adid` asks MobileGestalt for `UniqueDeviceID` and a second key (`nFRqKto/RuQAV1P+0/qkBA`); `akd` sends the device ID to the
+   server. Do both processes get the same, well-formed value (chip ID and ECID come from our synthetic device tree)?
+2. What else differs from iOS 16, which used the same kind of synthetic device tree: list the ADI files on the iOS 16
+   partition to see whether it was provisioned there at all (names only, `pa27 twrp-hfs list`).
+3. The end response itself: does the server send an error inside a 200 because the request had no BAA certificate?
+
 ## Plan
 
-1. No changes: the owner tries to sign in with the stock daemons while we log `akd`, `accountsd`, `Preferences`. Note the
-   first step that fails. It may not be the one iOS 16 needed.
+1. Done, see above. The owner's attempt comes after provisioning works; `oslogshow` reads the log back afterwards.
 2. Fix only what fails, kernel first. Mescal belongs to the store: plain iCloud sign-in may not need it.
 3. If store signing is needed: rebuild `sapd` and a shim with only the signing hooks, load it into `accountsd`.
 4. Owner's test: sign in, still signed in after a restart, sign out.
