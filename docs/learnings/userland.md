@@ -222,3 +222,7 @@ Evidence: klog r27-usr12-1: CalendarWidgetExtension spawn 85.9, container 98.6, 
 ### L54 · 2026-12-24 20:01 · FS-07/claude · r27-fs07-1 (6580E14A) · observed
 biometrickitd on iOS 27.3 loads every /usr/lib/libBKDM<N>.dylib it finds, not one per device: with the stock iPhone12,3 cache plus a redirected libBKDM1 both the Touch ID (BKDM1) and the Face ID plugin (BKDM2) run in it. BKDM2 finds no sensor and logs 'AssertMacros: err == 0 (value = 0x10000003)' at each display change; BKDM1 still gets its events and Settings shows Touch ID & Passcode.
 Evidence: r27-fs07-1 (6580E14A) sweetdsc=6: logs/oslog/biometrickitd-1224-195814.txt, shot fs07-touchid-ios-1224-195933; enrolment not tested yet
+
+### L55 · 2026-12-24 20:07 · FS-07/claude · r27-fs07-1 (6580E14A) · observed
+Touch ID on the iPhone12,3 build of iOS 27.3 does not need the whole iPhone14,6 dyld cache (against L41): one library, libBKDM1.dylib, relinked out of that cache to a standalone file and redirected at /usr/lib/libBKDM1.dylib, is enough, because all 809 symbols it imports exist in the stock cache. Everything else Touch ID uses (BiometricKit, Settings pane, biometrickitd) is in the stock cache already.
+Evidence: r27-fs07-1 sweetdsc=6; owner 2026-12-24: 'no touchid regression, all working fine'
