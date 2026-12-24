@@ -7,6 +7,9 @@
 //       /var/local/hmetal/cache-seed (read-only: HAKIOS_METAL_CACHE_SEED, after the writable cache). A manifest whose
 //       stage name this host computes differently under the same key (a layout or hash difference between this host
 //       and the phone) is counted and said: those seeds would never be found.
+//       (GPU-43) With each stage that knew a buffer's bytes, the buffer's control mask goes into SEED/mask under this
+//       key: a process that cannot write the cache (iconservicesagent) otherwise translates the whole uber shader again
+//       for each mask, every time it starts, and that alone passes its memory limit.
 //   hm-seed time LIBRARY.metallib FUNCTION [--chip ID] [-c INDEX=VALUE]... [--known BINDING:HEX] [-n N]
 //       One function compiled N times (default 3) with no cache, then (with --known) specialised for the bytes: the
 //       wall and CPU ms of each and how much of it the front end and the folding took.
@@ -65,7 +68,7 @@ int build(const std::string& cache, const std::string& seed) {
         std::fprintf(stderr, "hm-seed: no %s/src (pull the phone's /var/local/hmetal/cache/src and bc)\n", cache.c_str());
         return 2;
     }
-    unsigned seen = 0, made = 0, refused = 0, unreadable = 0, otherKey = 0, otherName = 0;
+    unsigned seen = 0, made = 0, refused = 0, unreadable = 0, otherKey = 0, otherName = 0, noMask = 0;
     timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (dirent* e; (e = readdir(d)) != nullptr;) {
@@ -97,6 +100,11 @@ int build(const std::string& cache, const std::string& seed) {
         std::string why;
         if (compileManifestEntry(bc.data(), bc.size(), &why, constants, iboBase, kp)) {   // (hm-int3: kernels too)
             made++;
+            std::vector<uint8_t> mask;   // (GPU-43) filed by the call; the memo answers the stages that share one
+            if (hasKnown && knownControlMask(bc.data(), bc.size(), constants, known.binding, known.bytes.size(), &mask, &why) < 0) {
+                noMask++;
+                std::printf("hm-seed: %s: no control mask: %s\n", n.c_str(), why.c_str());
+            }
         } else {
             refused++;
             std::printf("hm-seed: %s refused: %s\n", n.c_str(), why.c_str());
@@ -107,7 +115,8 @@ int build(const std::string& cache, const std::string& seed) {
     std::printf("hm-seed: key \"%s\": %u manifests, %u stages made into %s, %u refused, %u unreadable, %u from another key, "
                 "%u named otherwise by this host; %.0f s\n", stageCacheKeyText(), seen, made, seed.c_str(), refused, unreadable, otherKey,
                 otherName, ms(t0, t1) / 1e3);
-    return refused == 0 && unreadable == 0 && otherName == 0 ? 0 : 1;
+    if (noMask != 0) std::printf("hm-seed: %u stages without their control mask\n", noMask);
+    return noMask == 0 && refused == 0 && unreadable == 0 && otherName == 0 ? 0 : 1;
 }
 
 int timeOne(int argc, char** argv) {
