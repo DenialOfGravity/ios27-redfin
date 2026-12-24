@@ -3,6 +3,8 @@
  * the screen again into a surface of ours, also with UBWC scanout on) one after another for SECONDS, keeps a 1/12 size copy
  * of each and reports every picture with an area that differs from BOTH the picture before and the one after, while
  * those two agree: a flash. An ordinary animation changes steadily and does not count.
+ *   scapburst SECONDS -s           instead: one line per picture that differs from the one before (time, gap since the last
+ *                                  change, mean and largest cell change): how smoothly something small moves
  *   scapburst SECONDS [OUTDIR]     OUTDIR gets the pictures around the first 6 flashes (NNN-{a,b,c}.bgra, 1/3 size)
  */
 #import <Foundation/Foundation.h>
@@ -44,7 +46,9 @@ int
 main(int argc, char **argv)
 {
 	double secs = argc > 1 ? atof(argv[1]) : 20;
-	const char *dir = argc > 2 ? argv[2] : NULL;
+	bool steps = argc > 2 && strcmp(argv[2], "-s") == 0;
+	const char *dir = argc > 2 && !steps ? argv[2] : NULL;
+	double lastStep = 0;
 	dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_NOW);
 	void (*render)(mach_port_t, CFStringRef, IOSurfaceRef, int, int) = dlsym(RTLD_DEFAULT, "CARenderServerRenderDisplay");
 	if (!render) { fprintf(stderr, "no CARenderServerRenderDisplay\n"); return 1; }
@@ -74,7 +78,22 @@ main(int argc, char **argv)
 			for (int y = 0; y < BH; y++) for (int x = 0; x < BW; x++)
 				p->big[y * BW + x] = *(const uint32_t *)(b + y * B * row + x * B * 4);
 		IOSurfaceUnlock(s, kIOSurfaceLockReadOnly, NULL);
-		if (n < 2) continue;
+		if (steps && n > 0) {
+			const Pic *o = &ring[(n - 1) % 3];
+			unsigned sum = 0;
+			int top = 0;
+			for (int y = TH / 2; y < TH * 5 / 6; y++) for (int x = 0; x < TW; x++) {      /* below the clock, above the buttons */
+				int c = apart(o->small[y][x], p->small[y][x]);
+				sum += c;
+				top = MAX(top, c);
+			}
+			if (top > 0) {
+				printf("step %.3f s  +%.0f ms  mean %.2f  max %d\n", p->t, (p->t - lastStep) * 1e3,
+				    (double)sum / (TW * (TH * 5 / 6 - TH / 2)), top);
+				lastStep = p->t;
+			}
+		}
+		if (steps || n < 2) continue;
 		const Pic *a = &ring[(n - 2) % 3], *m = &ring[(n - 1) % 3];
 		int bad = 0, change = 0, x0 = TW, x1 = 0, y0 = TH, y1 = 0, worst = 0;
 		for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++) {

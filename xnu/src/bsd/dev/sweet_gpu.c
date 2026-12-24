@@ -3811,7 +3811,7 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_pace_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &
     "SWEET GPU: GPU-07/GPU-22 min ms between background-renderer (poster/widget) submits while backboardd is drawing (0 off)");
 static int sweet_bg_gpu_yield = 3;
 SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_yield, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_yield, 0,
-    "SWEET GPU: GPU-22/GPU-25 bg poster/widget yield (1=wait active bb frame <=25ms, 2=defer during touch/anim <=500ms)");
+    "SWEET GPU: GPU-22/GPU-25/GPU-42 bg poster/widget yield (1=wait active bb frame <=25ms, 2=defer during touch <=500ms, 4=also while bb animates)");
 extern volatile uint32_t sweet_hid_touch_down;  /* GPU-24: iokit/Kernel/arm/hid/SweetHID.cpp */
 static volatile uint64_t bb_last_submit_abs, bb_prev_submit_abs;
 static struct { int pid; int8_t bg; uint64_t last_abs; } bg_pid[8];
@@ -4018,7 +4018,10 @@ sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, ui
 						uint64_t bp = bb_prev_submit_abs;
 						bool bb_anim = bl != 0 && cur > bl && (cur - bl) < quiet &&
 						    bp != 0 && bl > bp && (bl - bp) < anim_gap;
-						if (!sweet_hid_touch_down && !bb_anim) {
+						/* GPU-42: not for every animation of the compositor (bit 4, as before): the wallpaper's
+						 * own light animation after a wake keeps the compositor busy, so it held itself back
+						 * and jumped in steps of 540 ms */
+						if (!sweet_hid_touch_down && !(bb_anim && (sweet_bg_gpu_yield & 4))) {
 							break;
 						}
 						uint64_t dl = cur + step;
