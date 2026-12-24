@@ -67,8 +67,11 @@ These rules bind every agent the same way: Claude, Gemini, Antigravity, Codex an
   learnings named in the task's `Learnings` row. Host-only tasks still start this way. Add `--model` and `--effort`
   (`--model <your model ID> --effort <level>`) when you know them; they are optional and only feed usage stats.
 - **The phone is shared.** Other sessions may be live (`pa27 holder`). While your temp overrides (`state set|put
-  --temp`, `perf on`) are on the phone, keep a lease (`pa27 lease acquire ID --class perf|exclusive`) and revert them
-  when done. Never reboot under another session's temp state: `pa27` refuses it; ask that session first. Check
+  --temp`, `perf on`) are on the phone, keep a lease (`pa27 lease acquire ID --class perf|exclusive`).
+  When you finish, revert what was only for testing (test and debug builds, benchmark switches, `perf on`,
+  `pa27 awake on`) and anything that made something worse. **What works and moves us forward stays on the phone**
+  (owner, 2026-12-24), above all a build the owner still has to try: do not put the older one back. Say in the
+  checkpoint what you left on, how it was checked and how to undo it, then release the lease. Never reboot under another session's temp state: `pa27` refuses it; ask that session first. Check
   `kern.uuid` (`pa27 snap`) before trusting a measurement: someone may have booted another kernel.
 - **Write `pa27`, not `pa`,** in checkpoints, learnings, task files and docs: a bare `pa` copied into a shell runs
   `~/bin/pa`, the iOS 16 tool, which does not check which OS the phone runs.
