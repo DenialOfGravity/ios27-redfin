@@ -37,6 +37,13 @@ code, never commit them.
 - `ACAccount ams_setStorefront:` and the two NSHTTPURLResponse hooks were not checked.
 - `accountsd` is a thin launcher, the work is in AccountsDaemon (`userland` L22). `akd` does the Apple ID handshake and was
   idle without FairPlay lookups (`userland` L29); whether it can complete a sign-in here is unknown.
+- The owner tried to sign in on iOS 27 before without success (chat, 2026-12-24); no log or error of an attempt was kept.
+- KRN-13 looked at `akd`/`accountsd` only while idle and built kernel stand-ins (keystore assertions). Its `re/akd`,
+  `re/accountsd` and `re/authkit` write-ups are no longer on the PC. Its limit applies here too: do not forge Apple server
+  attestation or anisette data; the phone's own `akd` has to produce it. On iOS 16 it did: the installed wrappers only
+  insert `libmescal.dylib` into `accountsd` and `appstored`, and the `akd` wrapper was withdrawn (`akd_wrap.st-reverted`).
+- Each boot logs `accountsd` privilege 1002 and `identityservicesd` 12010/12011 denied by our sandbox stand-in. Whether that
+  matters for sign-in is not known.
 - iOS 27 processes do not load plain arm64 libraries: rebuild the shim, do not reuse the iOS 16 file (`macho` L1).
 
 ## Plan
