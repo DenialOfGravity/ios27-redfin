@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | blocked |
 | Owner | unassigned |
 | Branch | `task/TEL-06` (worktree `~/wt27/TEL-06`) |
 | Priority | tier 2 of 4 |
@@ -64,3 +64,4 @@ A call placed on LTE stays on LTE, and a call with Wi-Fi calling on and no cellu
 - Never place a test call to an emergency number. Do not commit phone numbers, IMSI, ICCID or the carrier's identity.
 
 ## Result log
+- 2026-12-25 00:09 TEL-06/claude [r27-fs07-1 (6580E14A)]: Read: cellular L5 L6 L7 L11 L15 L18. Steps 1 and 2 partly, 3 partly, 4 written, on task/TEL-06 (a2a7fea, docs only): iOS runs SIP itself and needs a voice service this modem does not publish; the modem's carrier files are in the Pixel's vendor.img and sweet_efs.c does not serve them. Two designs; recommended A: serve the files, let the modem do VoLTE. Driver-level reads and PC analysis only, nothing changed on the phone. next: owner decides on A (the modem will write its configuration into the rmtfs image copies, back them up first); then PDC read and a full CommCenter log
