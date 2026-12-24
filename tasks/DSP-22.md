@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | DSP-22/claude |
 | Branch | `task/DSP-22` (worktree `~/wt27/DSP-22`) |
 | Priority | - |
@@ -43,3 +43,4 @@ The light sensor reads the room, whatever is on the screen and however bright it
 
 ## Result log
 - 2026-12-24 13:32 DSP-22/claude [r27-dsp22-2 (127BB96C)]: OWNER ACTION: hands-on check on r27-dsp22-2 (task/DSP-22 baa7963, RAM-booted, left running): open Settings/Messages, and move between a bright and a dim place. Read learnings display L17/L26, hid. Cause: the ADSP light-sensor driver was never told the panel's state/level/Hz, so the under-display sensor read the panel's own light. Verified (driver), level 300, averaged build: Settings 78 lux with the switch off, 36 on. Verified (userland): CoreBrightness ramped to ~315 nits on a fake 6000 lux and back to 39 nits (switch off: 47) in a dim room with Settings open. The owner's visible flicker itself was not reproduced. panic 0, CRASH 0, Wi-Fi ok, sleep/wake ok. Undo: kern.sweet_als_sync=2, or boot r27-gpu42-3. Next: owner check, then merge
+- 2026-12-24 14:24 DSP-22/claude [r27-dsp22-3 (E15C548E)]: merged: task/DSP-22 (d1e8b44). Light sensor under the OLED is told panel state/level/Hz (message 999) and gets its TE2 window; auto-brightness verified (userland). human-verified: owner 2026-12-24 on r27-dsp22-2 'definitely keep it since it feels like it works'. White flash at app start: no display fault, it is the app's white launch placeholder on cold starts (learnings display); human-verified: owner does not see it when Messages is already loaded, and finds Settings noticeable because it loads long. Possible follow-up: Settings cold start time. Phone runs r27-dsp22-3 from RAM (boot slot untouched), smoke: >20 min uptime, 0 panic/CRASH, display/touch/Wi-Fi ok; test settings restored. Open: the first RAM boot of r27-dsp22-3 reset into fastboot without a log, the second booted; same symptom as r27-gpu42-2, cause unknown. Undo: kern.sweet_als_sync 0 or boot r27-gpu42-3

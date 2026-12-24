@@ -485,6 +485,7 @@ public:
 	void          publishSourceLimits(void);     /* 0990 */
 	void          publishScalingLimits(bool on); /* DSP-05 */
 	bool          setHz(uint32_t hz, bool tc);
+	void          te2Update(uint32_t hz);    /* DSP-22 */
 	bool          dsiSend(const uint8_t *pkt, uint32_t size);
 	bool          cpuWrote(SweetSurface *s);
 	void          statShown(uint64_t swapAbs);
@@ -989,6 +990,42 @@ AppleCLCD::dsiSend(const uint8_t *pkt, uint32_t size)
 	return done;
 }
 
+extern "C" {
+extern int sweet_als_sync;      /* DSP-22: bsd/dev/sweet_sensors.c */
+void sweet_sensors_display(uint32_t status, uint32_t level, uint32_t hz);
+}
+
+/*
+ * DSP-22: the panel's TE2 output marks the part of the frame in which the light sensor under it may integrate.
+ * s6e3hc2_te2_update_reg_locked() (msm/dsi/dsi_panel_switch.c, android-msm-redbull-4.19): rising/falling scan line,
+ * then TE2 output on. Lines from the TCS3701's registry te2_table; the 90 Hz falling edge is delay_te2 - 1183.
+ */
+static uint32_t sweet_te2_rise, sweet_te2_fall;         /* p te2 RISE FALL: instead of the registry's lines */
+
+void
+AppleCLCD::te2Update(uint32_t hz)
+{
+	if (!(sweet_als_sync & 2)) {
+		return;
+	}
+	uint32_t rise = hz == 90 ? 1915 : 3100, fall = hz == 90 ? 2155 : 3340;
+	if (sweet_te2_fall != 0) {
+		rise = sweet_te2_rise;
+		fall = sweet_te2_fall;
+	}
+	const uint8_t unlock[3] = { 0xf0, 0x5a, 0x5a }, lock[3] = { 0xf0, 0xa5, 0xa5 };
+	const uint8_t edge[5] = { 0xb9, 0x00, (uint8_t)(((rise >> 8) << 4) | (fall >> 8)), (uint8_t)rise, (uint8_t)fall };
+	const uint8_t para[3] = { 0xb0, 0x2c, 0xf2 };
+	const uint8_t tout[4] = { 0xf2, 0x01, 0x15, 0x80 };     /* short write, one parameter, last */
+	bool ok = dsiDcs(unlock, sizeof(unlock));
+	ok = ok && dsiDcs(edge, sizeof(edge)) && dsiDcs(para, sizeof(para)) && dsiSend(tout, sizeof(tout));
+	ok = dsiDcs(lock, sizeof(lock)) && ok;
+	static uint32_t logs;
+	if (logs++ < 4 || !ok) {
+		IOLog("SWEET FB: TE2 %u..%u at %u Hz %s\n", rise, fall, hz, ok ? "sent" : "NO DMA DONE");
+	}
+}
+
 /*
  * redfin 1186: kern.sweet_fb_sleep_blank (boot-arg sweetfbslp=N), default 0 = as before: at display off the panel
  * keeps its last level (DBV 0x4 after CoreBrightness's backlight 0) and shows the panel buffer (the stale boot frame).
@@ -1273,12 +1310,16 @@ AppleCLCD::sleepBlankSend(bool off)
 		const uint8_t dispon[4] = { 0x29, 0x00, 0x05, 0x80 };
 		ok = dsiSend(dispon, sizeof(dispon));
 		sweet_wake_stage(3);            /* PWR-20 */
+		if (did_slpin) {
+			te2Update(fHz);         /* DSP-22: vendor registers do not outlive Sleep In */
+		}
 		fBlHave = 0;
 		IOLockLock(fBlLock);
 		fSlpBlanked = false;
 		fSlpHave = false;
 		IOLockUnlock(fBlLock);
 	}
+	sweet_sensors_display(off ? 0 : 1, off ? 0 : fBlWant, fHz);     /* DSP-22 */
 	IOLog("SWEET FB sleep-blank %s (1186/1624/DSP-17: DCS %#x %s%s%s; autoref %#x; level %#x %s%u ms)\n",
 	    off ? "on" : "off", off ? 0x28 : 0x29,
 	    ok ? "sent" : "NO DMA DONE",
@@ -1403,6 +1444,7 @@ AppleCLCD::blLoop(void *arg)
 		if (ok) {
 			fb->fBlHave = want;
 			fb->fBlFails = 0;
+			sweet_sensors_display(1, want, fb->fHz);        /* DSP-22 */
 		} else if (++fb->fBlFails >= 3) {
 			IOLog("SWEET BL: three DSI commands without CMD_DMA_DONE: brightness off for this boot\n");
 		}
@@ -4337,6 +4379,8 @@ AppleCLCD::setHz(uint32_t hz, bool tc)
 	if (!ok) {
 		return false;
 	}
+	te2Update(hz);          /* DSP-22 */
+	sweet_sensors_display(fSlpHave ? 0 : 1, fSlpHave ? 0 : fBlWant, hz);
 	uint32_t old = fHwHz ? fHwHz : fHz;
 	uint64_t period;
 	nanoseconds_to_absolutetime(hz == 90 ? 11111111ULL : SWEET_FB_VSYNC_US * 1000ULL, &period);
@@ -10616,6 +10660,8 @@ sweet_wk_tick(AppleCLCD *fb, uint64_t now)
  * Poke commands (bsd/dev/sweet_poke.c "p WORD"):
  *   p fc            INTF1's TE frame counter (and INTF frame counter) twice, 1 s apart: the panel's real rate,
  *                   with the tear-check configuration
+ *   p te2 [RISE FALL] DSP-22: the light sensor's window in scan lines (no argument: the normal one)
+ *   p dsi HH HH ... DSP-22: one DCS write to the panel (hex bytes, up to 28); diagnosis only
  *   p hz 60|90 [tc] the panel's rate now (DCS 0x53), ticks and SyncRate with it; tc: tear-check line clock too
  *   p mdp ...       0948: display-engine dump and scanout tests (above)
  *   p scanout 0|1   0976: the direct scanout off / on (needs sweetscanout 1|2|3; 1046: 2 by default); no argument: the state
@@ -10634,6 +10680,44 @@ AppleCLCD::fbCmd(const char *s, const char *end)
 {
 	if (end - s >= 2 && !strncmp(s, "cm", 2) && (end - s == 2 || s[2] == ' ')) {
 		sweet_cm_cmd(this, s + 2, end);         /* 1116 */
+		return;
+	}
+	if (end - s >= 3 && !strncmp(s, "te2", 3)) {
+		uint32_t v[2] = { 0, 0 }, k = 0;
+		for (const char *q = s + 3; q < end && k < 2; k++) {
+			while (q < end && (*q < '0' || *q > '9')) {
+				q++;
+			}
+			while (q < end && *q >= '0' && *q <= '9') {
+				v[k] = v[k] * 10 + (uint32_t)(*q++ - '0');
+			}
+		}
+		if (v[0] > 0xfff || v[1] > 0xfff) {
+			return;
+		}
+		sweet_te2_rise = v[0];
+		sweet_te2_fall = v[1];
+		te2Update(fHz);
+		IOLog("SWEET FB: te2 window %u..%u%s\n", v[0], v[1], v[1] ? "" : " (normal)");
+		return;
+	}
+	if (end - s >= 4 && !strncmp(s, "dsi ", 4)) {
+		uint8_t b[28];
+		uint32_t n = 0, d = 0, x = 0;
+		for (const char *q = s + 4; q <= end && n < sizeof(b); q++) {
+			char c = q < end ? *q : ' ';
+			uint32_t h = c >= '0' && c <= '9' ? (uint32_t)(c - '0') : c >= 'a' && c <= 'f' ? (uint32_t)(c - 'a' + 10) :
+			    c >= 'A' && c <= 'F' ? (uint32_t)(c - 'A' + 10) : 16u;
+			if (h < 16) {
+				x = x << 4 | h;
+				d++;
+			} else if (d) {
+				b[n++] = (uint8_t)x;
+				d = x = 0;
+			}
+		}
+		bool ok = n != 0 && dsiDcs(b, n);
+		IOLog("SWEET FB: dsi %u bytes, %#x..: %s\n", n, n ? b[0] : 0, ok ? "sent" : "NOT SENT");
 		return;
 	}
 	if (end - s >= 7 && !strncmp(s, "scaling", 7)) {

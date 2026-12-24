@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | GPU-43/claude |
 | Branch | `task/GPU-43` (worktree `~/wt27/GPU-43`) |
 | Priority | tier 3 of 4 |
 | Value / complexity | 3/5 (photo search, subject lift and other on-device image recognition give right answers on the GPU; no GPU reset from a second request) / 4/5 |
@@ -73,3 +73,5 @@ Any number of requests in one process run without a GPU fault; then the services
   purgeable. Still a gap to close if anything else reuses one.
 
 ## Result log
+- 2026-12-24 14:06 GPU-43/claude [r27-dsp22-3 (E15C548E)]: Learnings read: hmetal L58 L66 L67, ios16/gpu L22 L23 L25. Reproduced: visiontest Classify gives recreation 0.0680 on the GPU against outdoor 0.4886 on the CPU. New tools: phone/tools/mpstest.m (single MPS kernels against CPU arithmetic: 32 float32/float16 convolutions, 8 with 8-bit weights by range and by lookup table, max pooling, mean, softmax, 7 neurons all right: verified (driver)) and esptest.m (a whole Espresso network, CPU engine against GPU engine, layer by layer). So plain convolution, weight width and MPS's 8-bit weights are not the cause. Classify's network is VisionCore sn3_4heads_combined_299 (table-quantised Inception). All 185 Espresso kernels tried compile. Defect found and fixed on the branch, unchecked on the phone: compute kernels naming textures past index 15 (MPSCNNMath_Arithmetic, 20) were refused and MPS aborts; host tests 490 of 490. Branch is stacked on task/GPU-44. / next: esptest on sn3 when DSP-22 releases the phone, then the wrong kernel, then the second-request fault
+- 2026-12-24 14:55 GPU-43/claude [r27-krn15-2 (502B0704)]: Learnings read: hmetal L57 L66 L67, userland L49, perf L55 L56, ios16/gpu L22-L25. Done: 'wrong results' explained (no Core Image context without Metal: black input; GPU right, test tool on the phone); cache seed now makes control masks under its own key, 13 installed on the phone in cache-seed/mask (undo: delete the 13 newest there) against iconservicesagent's idle-limit kills, effect unchecked until the next boots' logs. On the phone, test-only: /var/local/bin/{hm3dtest,visiontest,mpstest,esptest,scaletest}, /var/local/gpu44. Next: second-request fault with HM_BO_TRACE=1 once KRN-15's boots are over, then HM_SHOWN

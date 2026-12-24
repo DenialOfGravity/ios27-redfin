@@ -231,6 +231,7 @@ Evidence: blurbench --taps 104,106,108,202,204 warm, equal sums; ir3sweep defaul
 ### L57 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · inferred
 iconservicesagent dies on its 15 MB idle limit because of ordinary malloc memory: at the kill it held 42.5 MB internal, 2 MB iokit_mapped and nothing in graphics or tagged, right after a run of icon drawing, against 2.4 MB for an instance that has drawn nothing. The GPU pool (50 MB held then) is not charged to it. So trimming the pool cannot help; what must go when idle is heap memory gained while drawing, the in-process shader compiler being the main suspect.
 Evidence: r27-next-1 klog 156.096 EXITMEM iconservicesagent[348]; footprint -p 654 on r27-pwr22-3 = 2369 KB
+- confirmed 2026-12-24 14:52 by GPU-43/claude on r27-krn15-2 (5F66393F)
 
 ### L58 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · inferred
 MPS/CoreML style texture sets fill the GPU cap through layer padding: MobilePhone and Spotlight each make a burst of private RGBA16Float array textures (1x1, 6x6, 12x12 ... 180x180, up to about 1800 layers) soon after launch, and every linear array layer is rounded to 4096 bytes (ARRAY_PITCH counts 4 KB units), so a 1x1 layer of 8 bytes costs 4 KB. They stop at kern.sweet_gpu_cap_mb (320) with 'refused: a texture'. makeAliasable is not involved: neither process ever logged it.
@@ -316,3 +317,11 @@ Evidence: klog r27-gpu42-3: 564 (installed driver) and 812 (f10f85b) refusals on
 ### L78 · 2026-12-24 12:19 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
 A cache miss on CoreAnimation's generic fragment functions (fixed_frag_*, UberShader<half>, 94 KB of AIR) is very expensive: hm-seed on the PC takes 22 s and 1.47 GB for one such variant, the same with older front ends. So a build whose Mesa id changed must be installed with its own cache-seed. hm-seed keeps every compile's memory, so run mkseed.sh in batches of about 120 manifests, 4 at a time, with ulimit -v: 13 unbatched processes ran the PC out of memory.
 Evidence: manifest 14752fda...src from the phone's cache, /usr/bin/time on hm-seed of task_GPU-42 and task_GPU-44; 10072 manifests in about 5 min batched
+
+### L79 · 2026-12-24 14:51 · GPU-43/claude · r27-krn15-2 (5F66393F) · inferred
+The specialisation's control masks (cache/mask, cache-seed/mask) are named by a hash that includes the stage-cache key (format + Mesa id), so a mask copied from a phone that ran another driver build is never found. A process then translates the whole uber fragment shader (15k words) again for each mask, at every start; one that cannot write /var/local/hmetal/cache (iconservicesagent, uid 276; the folder is mobile's) never files the result, and three of them take it over its memory limit: EXIT ... signal 9 reason ns 1 code 0x7. hm-seed build now files the masks under its own key; a seed for a new driver needs mask/ made by it, not copied.
+Evidence: 16 netlogs of 2026-12-24: kills only in processes whose 'spec mask:' lines show the mask itself, none where they say 'from the disk cache'; hm-seed's 835de7af, aca0acae, f28c9136 equal the phone's own files
+
+### L80 · 2026-12-24 14:51 · GPU-43/claude · r27-krn15-2 (5F66393F) · observed
+Core Image on iOS has no CPU fallback for an app or daemon without a Metal device: -[CIContext initWithOptions:] tries Metal, then OpenGL ES (nil here), then returns nil, and a render through the nil context leaves the buffer black with no error. Only widget extensions, or option software_renderer with intValue 2 (@YES is not enough), get the software renderer. So a process HakiosMetal does not show the device to (HM_SHOWN) gives Vision a black picture: its CPU classifications are of black, not a reference for the GPU's.
+Evidence: ~/redfin27-work/re/coreimage (-[CIContext initWithOptions:] 0x1a6210b04, 24C69); scaletest prints '(no context)' without Metal; visiontest's CPU answer equals the one for black.png

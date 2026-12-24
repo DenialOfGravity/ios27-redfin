@@ -431,6 +431,8 @@ SweetAcceleratorUserClient::initWithTask(task_t owningTask, void *securityID, UI
  * The GPU pool is shared by every process (944 MB): one app must not take what the compositor needs. Others
  * hold at most sweetgpucap MB each (default 256) and never take the last sweetgpureserve MB (default 160),
  * which stay for backboardd and SpringBoard. A refused buffer is VK_ERROR_OUT_OF_DEVICE_MEMORY in Turnip.
+ * GPU-45: a small buffer may go further into the reserve, to a quarter of it under 1 MB and to half of it up to 4 MB.
+ * Its owner drops a draw or keeps a still picture when refused, and it takes little from the compositor.
  */
 bool
 SweetAcceleratorUserClient::v2PoolAllowed(uint64_t len)
@@ -441,6 +443,7 @@ SweetAcceleratorUserClient::v2PoolAllowed(uint64_t len)
 	if (fSystem) {
 		return true;
 	}
+	const uint64_t reserve = ((uint64_t)reserve_mb << 20) / (len < (1ULL << 20) ? 4 : len <= (4ULL << 20) ? 2 : 1);
 	const char *why = NULL;
 	if (cap_mb != 0 && fPoolBytes + fReuseBytes + len > ((uint64_t)cap_mb << 20)) {
 		/* GPU-36: charge fReuseBytes against cap_mb; drain own reuse cache first before refusing */
@@ -450,10 +453,10 @@ SweetAcceleratorUserClient::v2PoolAllowed(uint64_t len)
 	}
 	if (cap_mb != 0 && fPoolBytes + fReuseBytes + len > ((uint64_t)cap_mb << 20)) {
 		why = "its cap (kern.sweet_gpu_cap_mb)";
-	} else if (sweet_gpu_pool_avail() < len + ((uint64_t)reserve_mb << 20)) {
+	} else if (sweet_gpu_pool_avail() < len + reserve) {
 		/* 1097: other clients' reuse caches count as used; give them back before refusing */
 		if (sweet_mtl_drainall != 0 && sweet_mtl_reuse_drain_all() != 0 &&
-		    sweet_gpu_pool_avail() >= len + ((uint64_t)reserve_mb << 20)) {
+		    sweet_gpu_pool_avail() >= len + reserve) {
 			return true;
 		}
 		why = "the compositor's reserve (kern.sweet_gpu_reserve_mb)";
