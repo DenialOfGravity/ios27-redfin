@@ -1016,6 +1016,7 @@ hakios_metal_texture* hakios_metal_texture_new_memoryless(hakios_metal_device* d
     desc.samples = samples;
     desc.usage = usage;
     desc.compressed = compressed != 0;
+    desc.memoryless = true;   // (GPU-46)
     if (!memlessLazyOn()) {
         std::string why;
         std::shared_ptr<Texture> t = Texture::make(*d->gpu, desc, &why);

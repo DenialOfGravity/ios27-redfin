@@ -169,6 +169,7 @@ public:
         std::string lastUbwcFetch;
         uint32_t tileResolves = 0;   // (GPU-46) of the stores, those into fewer samples than GMEM holds
         uint32_t tileLoads = 0, tileStores = 0;   // event blits, carried out between memory and the model's GMEM
+        uint32_t ubwcDepthDraws = 0;                      // (GPU-46) draws with a compressed depth plane (RB_RENDER_CNTL.FLAG_DEPTH)
         uint32_t ubwcTileLoads = 0, ubwcTileStores = 0;   // (ui90 ubwc-gmem) those through a UBWC image's flags (bytes not modelled)
         uint32_t tileClears = 0;    // ...and clears in GMEM
         uint32_t binningPasses = 0, binnedDraws = 0, binData = 0;   // binning passes, the draws in them, tiles told their streams

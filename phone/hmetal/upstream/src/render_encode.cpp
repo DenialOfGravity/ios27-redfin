@@ -1277,6 +1277,11 @@ bool blendWords(const ColorBlend& b, const FormatInfo& f, BlendWords* out, std::
     return true;
 }
 
+// (GPU-46) RB_DEPTH_FLAG_BUFFER_PITCH of a compressed depth plane (Texture::depthFlags): the fields a colour's has
+uint32_t depthFlagPitch(const Texture& d) {
+    return A6XX_RB_MRT_FLAG_BUFFER_PITCH_PITCH(d.flagPitch()) | A6XX_RB_MRT_FLAG_BUFFER_PITCH_ARRAY_PITCH(d.flagLayerSize() >> 2);
+}
+
 // The fill itself, between the pass begin and the draw state (clear_sysmem_attachment, tu_clear_blit.cc:4402-4444,
 // with r2d_setup_common :455-521, r2d_coords :145-163, r2d_clear_value, r2d_dst :396-413, r2d_run :551-570): the
 // render area is the whole target, as a Metal Clear covers the attachment whatever the scissor. Then what
@@ -1300,7 +1305,7 @@ void fillStream(pm4::Stream& stream, const Texture& target, const ClearWords& c,
     reg(stream, REG_A6XX_SP_2D_DST_FORMAT, sp2dDstFormat(colorFmt(f), f.element == kElemInt, f.element == kElemUint, f.srgb));
     regs(stream, REG_A6XX_GRAS_2D_DST_TL, {regXY(0, 0), regXY(W - 1, H - 1)});
     regs(stream, REG_A6XX_RB_2D_SRC_SOLID_C0, {c.value[0], c.value[1], c.value[2], c.value[3]});
-    if (target.compressed()) {
+    if (target.compressed() || target.depthFlags()) {   // (GPU-46: a depth plane the same, tu_clear_blit.cc r2d_dst_depth)
         // (redfin hmv2) a Clear of a UBWC target (HM_UBWC_RT): r2d_dst over a UBWC view as the copy into one does it --
         // TILE6_3, WZYX (the CCU ignores the swap of a tiled layout: fd6_pipe2swap), FLAGS and the flag buffer; the
         // colour's channels go in component order, so the bytes land as the RB's own writes and the TP's WZYX read them
@@ -2347,7 +2352,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
               A6XX_RB_DEPTH_BUFFER_ARRAY_PITCH(uint32_t(pass.layers() > 1 ? d.sliceBytes() : d.depthPlaneBytes())), uint32_t(depthAt), uint32_t(depthAt >> 32),
               gmem != nullptr ? gmem->depthBase : 0u});
         reg(stream, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(depthFmt));
-        regs(stream, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
+        if (d.depthFlags()) regs(stream, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {uint32_t(d.flagAddress()), uint32_t(d.flagAddress() >> 32), depthFlagPitch(d)});   // (GPU-46)
+        else regs(stream, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
         if (pass.stencil == nullptr) reg(stream, REG_A6XX_RB_STENCIL_INFO, 0);
     }
     if (pass.stencil != nullptr) {
@@ -2411,7 +2417,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     if (o.renderCntl) {
         uint32_t flagMrts = 0;
         for (uint32_t i = 0; i < numRt; i++) flagMrts |= mrts[i].flagPitch != 0 ? 1u << i : 0u;
-        reg(stream, REG_A6XX_RB_RENDER_CNTL, o.renderCntlZero ? 0u : rbRenderCntlSysmem() | A6XX_RB_RENDER_CNTL_FLAG_MRTS(flagMrts));
+        const uint32_t flagDepth = pass.depth != nullptr && pass.depth->depthFlags() ? A6XX_RB_RENDER_CNTL_FLAG_DEPTH : 0u;   // (GPU-46)
+        reg(stream, REG_A6XX_RB_RENDER_CNTL, o.renderCntlZero ? 0u : rbRenderCntlSysmem() | A6XX_RB_RENDER_CNTL_FLAG_MRTS(flagMrts) | flagDepth);
     }
     // 8. LRZ (GPU-39: hardware LRZ for A620 GMEM depth+clear passes matching Turnip tu_lrz.cc:760-932;
     // otherwise off as before with zeroed LRZ buffer registers)
@@ -3775,8 +3782,10 @@ void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& pla
         const a6xx_format dfmt = d.format() == PixelFormat::kDepth16Unorm ? FMT6_16_UNORM : FMT6_32_FLOAT;
         const uint64_t base = d.levelAddress(pass.depthLevel) + uint64_t(pass.depthSlice) * d.sliceBytes();
         regs(stream, REG_A6XX_RB_BLIT_DST_INFO,
-             {rbBlitDstInfo(dfmt, TILE6_3, WZYX, ms), uint32_t(base), uint32_t(base >> 32), uint32_t(d.level(pass.depthLevel).pitch) >> 6});
-        regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {0, 0, 0});
+             {rbBlitDstInfo(dfmt, TILE6_3, WZYX, ms) | (d.depthFlags() ? A6XX_RB_BLIT_DST_INFO_FLAGS : 0u), uint32_t(base), uint32_t(base >> 32),
+              uint32_t(d.level(pass.depthLevel).pitch) >> 6});
+        if (d.depthFlags()) regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {uint32_t(d.flagAddress()), uint32_t(d.flagAddress() >> 32), depthFlagPitch(d)});   // (GPU-46)
+        else regs(stream, REG_A6XX_RB_BLIT_FLAG_DST, {0, 0, 0});
         reg(stream, REG_A6XX_RB_BLIT_BASE_GMEM, plan.depthBase);
         reg(stream, REG_A6XX_RB_BLIT_INFO, rbBlitInfo(type, true, 0, true));
         event(stream, BLIT);

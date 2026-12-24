@@ -275,6 +275,8 @@ static id<MTLTexture> sized(MTLPixelFormat f, NSUInteger w, NSUInteger h, NSUInt
 			d.textureType = MTLTextureType2DMultisample;
 			d.sampleCount = n;
 			d.storageMode = memoryless ? MTLStorageModeMemoryless : MTLStorageModePrivate;
+		} else if (memoryless) {
+			d.storageMode = MTLStorageModeMemoryless;
 		}
 	});
 }
@@ -374,7 +376,7 @@ static void t_mscost(void)
    pipelines in turn: what N adds in tiles is their state replayed a tile. The picture's hash is the same however it is drawn */
 static void t_drawcost(void)
 {
-	const unsigned w = 1125, h = 2436, counts[] = { 0, 100, 400, 800, 800, 800 };
+	const unsigned w = 1125, h = 2436, counts[] = { 0, 100, 400, 800, 800, 800, 160 };
 	id<MTLTexture> t = sized(MTLPixelFormatBGRA8Unorm, w, h, 1, NO), z = sized(MTLPixelFormatDepth32Float_Stencil8, w, h, 1, YES);
 	void (^with)(MTLRenderPipelineDescriptor *) = ^(MTLRenderPipelineDescriptor *d) {
 		d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -387,10 +389,14 @@ static void t_drawcost(void)
 		d.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
 		d.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
 	});
+	id<MTLRenderPipelineState> depthOnly = pipeline(@"vquad", @"flat", MTLPixelFormatDepth32Float_Stencil8, ^(MTLRenderPipelineDescriptor *d) {
+		with(d);
+		d.colorAttachments[0].writeMask = MTLColorWriteMaskNone;
+	});
 	id<MTLRenderPipelineState> fetch = pipeline(@"vquad", @"overit", MTLPixelFormatDepth32Float_Stencil8, with);
 	id<MTLRenderPipelineState> mesh = pipeline(@"vmesh", @"flat", MTLPixelFormatDepth32Float_Stencil8, with);
 	const char *only = getenv("HM3D_CASE");   /* one case alone, for a frame capture */
-	for (unsigned c = only != NULL ? atoi(only) : 0; c < (only != NULL ? atoi(only) + 1u : 6u); c++) {
+	for (unsigned c = only != NULL ? atoi(only) : 0; c < (only != NULL ? atoi(only) + 1u : 7u); c++) {
 		double best = 1e9, sum = 0;
 		NSString *err = nil;
 		for (unsigned n = 0; n < 40 && err == nil; n++) {
@@ -408,7 +414,14 @@ static void t_drawcost(void)
 				/* (the fifth case: 40 small shapes that read the pixel under them, each after one that does not, as Maps' dashed roads) */
 				draw(e, c == 5 && i % 20 == 7 ? fetch : (i / 8) & 1 ? q : p, (struct U){ { x, y, x + 0.12f, y + 0.05f }, { (r & 255) / 255.0f, (i & 63) / 63.0f, 0.3f, 0.6f }, 0.4f - (i & 255) / 1024.0f, { 0 } });
 			}
-			/* the last case: 14 meshes of 40000 vertices, as Maps' ground, and a few shapes over them */
+			/* the seventh: the depth alone written over the whole screen 8 times, as Maps clears it between its layers, and shapes tested against it */
+			for (unsigned i = 0; c == 6 && i < 8; i++) {
+				[e setDepthStencilState:depthState(MTLCompareFunctionAlways, YES)];
+				draw(e, depthOnly, (struct U){ { -1, -1, 1, 1 }, { 1, 0, 1, 1 }, 0.9f - i / 16.0f, { 0 } });
+				[e setDepthStencilState:depthState(MTLCompareFunctionLess, YES)];
+				for (unsigned k = 0; k < 20; k++) draw(e, q, (struct U){ { k / 10.0f - 1, i / 4.0f - 1, k / 10.0f - 0.8f, i / 4.0f - 0.7f }, { k / 20.0f, i / 8.0f, 1, 0.5f }, 0.3f + (k * 7 + i) % 20 / 32.0f, { 0 } });
+			}
+			/* the fifth: 14 meshes of 40000 vertices, as Maps' ground, and a few shapes over them */
 			for (unsigned i = 0; c == 4 && i < 14; i++) {
 				struct U u = { { (i % 4) * 0.5f - 1, (i / 4) * 0.5f - 1, 0.5f, 0.5f }, { 0.2f, i / 14.0f, 0.4f, 0.5f }, 0.1f, { 0 } };
 				[e setRenderPipelineState:mesh];
@@ -427,7 +440,7 @@ static void t_drawcost(void)
 		[t getBytes:px.mutableBytes bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
 		const uint32_t *v = px.bytes;
 		for (unsigned i = 0; i < w * h; i++) k = (k ^ v[i]) * 1099511628211ull;
-		result([NSString stringWithFormat:@"draw-cost-%u%s", counts[c], c == 4 ? "-mesh" : c == 5 ? "-fetch" : ""].UTF8String, !err, @"%.2f ms GPU a frame at best, %.2f on average, picture %016llx, %@", best, sum / 20, k, err);
+		result([NSString stringWithFormat:@"draw-cost-%u%s", counts[c], c == 4 ? "-mesh" : c == 5 ? "-fetch" : c == 6 ? "-zclear" : ""].UTF8String, !err, @"%.2f ms GPU a frame at best, %.2f on average, picture %016llx, %@", best, sum / 20, k, err);
 	}
 }
 

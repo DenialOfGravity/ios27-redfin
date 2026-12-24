@@ -5844,6 +5844,61 @@ TEST(gpu46_a_multisample_pass_in_tiles_resolves_with_its_stores) {
     run(StoreAction::kDontCare, 64, 64, true, false);      // (sRGB: averaged as linear light)
 }
 
+// a memoryless depth texture's depth plane is kept compressed: its flags behind the planes, which stay where any depth texture's
+// lie; its Clear and its draws go through them (and the tiles' loads and stores, which this GPU model has not for a depth plane:
+// hm3dtest's drawcost, on the phone)
+TEST(gpu46_a_memoryless_depth_is_compressed) {
+    Rig r;
+    std::string why;
+    for (PixelFormat f : {PixelFormat::kDepth32Float, PixelFormat::kDepth32FloatStencil8}) {
+        TextureDesc zd;
+        zd.format = f;
+        zd.width = 1125, zd.height = 2436;
+        zd.usage = kTextureUsageRenderTarget;
+        auto plain = Texture::make(*r.gpu, zd, &why);
+        zd.memoryless = true;
+        auto z = Texture::make(*r.gpu, zd, &why);
+        CHECK(plain != nullptr && z != nullptr);
+        CHECK(!plain->depthFlags() && z->depthFlags() && !z->compressed());
+        CHECK_EQ(z->flagPitch(), 128u);
+        CHECK_EQ(z->flagLayerSize(), 81920u);
+        CHECK_EQ(z->flagAddress(), z->gpuAddress() + plain->buffer()->length());
+        CHECK_EQ(z->buffer()->length(), plain->buffer()->length() + 81920);
+        CHECK_EQ(z->stencilOffset(), plain->stencilOffset());
+        auto t = target(r, 1125, 2436, kTextureUsageRenderTarget);
+        RenderPass pass;
+        pass.color0 = t.get();
+        pass.depth = z.get();
+        pass.depthLoad = LoadAction::kClear, pass.depthStore = StoreAction::kDontCare;
+        if (f == PixelFormat::kDepth32FloatStencil8) pass.stencil = z.get(), pass.stencilLoad = LoadAction::kClear, pass.stencilStore = StoreAction::kDontCare;
+        const auto s0 = r.fake->stats();
+        auto cb = r.queue->commandBuffer();
+        Draw d = wholeDraw();
+        d.viewport = {0, 0, 1125, 2436, 0, 1};
+        d.depth.compare = 1, d.depth.write = true;
+        for (int i = 0; i < 3; i++) {
+            CHECK(cb->draw(flatProgram(), pass, d, Bindings{}, Bindings{}));
+            pass.depthLoad = pass.stencilLoad = LoadAction::kLoad;
+        }
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        const auto s1 = r.fake->stats();
+        if (s1.faults != s0.faults) std::printf("       %s\n", s1.lastFault.c_str());
+        CHECK_EQ(s1.faults - s0.faults, 0u);
+        CHECK_EQ(s1.ubwcDepthDraws - s0.ubwcDepthDraws, 3u);
+    }
+    setenv("HM_UBWC_DEPTH", "0", 1);
+    TextureDesc zd;
+    zd.format = PixelFormat::kDepth32Float;
+    zd.width = zd.height = 512;
+    zd.usage = kTextureUsageRenderTarget;
+    zd.memoryless = true;
+    auto off = Texture::make(*r.gpu, zd, &why);
+    unsetenv("HM_UBWC_DEPTH");
+    CHECK(off != nullptr && !off->depthFlags());
+}
+
 // a multisample stencil plane whose rows are a multiple of 16 and not of 32: its Clear stays inside the texture (filled as an
 // 8-bit image, tiles 32 rows tall, it wrote past the end: the GPU hung on a 1080 x 1200 pass, and a Maps-sized one)
 TEST(gpu46_a_multisample_stencil_clear_stays_in_its_plane) {

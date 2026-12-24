@@ -2168,6 +2168,14 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
             }
             if (write && !inTile_) drawsWithoutDepthFlush_++;
             d.depthBase = base;
+            // (GPU-46) a compressed depth plane: RB_RENDER_CNTL.FLAG_DEPTH and a flag buffer in reach with a pitch, or neither
+            const uint64_t zflags = reg64(REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE);
+            const bool flagged = (reg(REG_A6XX_RB_RENDER_CNTL) & A6XX_RB_RENDER_CNTL_FLAG_DEPTH) != 0;
+            if (flagged != (zflags != 0) || (flagged && (zflags % 4096 != 0 || (reg(REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE + 2) & 0x7fu) == 0 || at(zflags, width * rows / 256 / 4) == nullptr))) {
+                fault(text("RB_RENDER_CNTL.FLAG_DEPTH %llu with a depth flag buffer at %#llx: both or neither, 4096-aligned, with a pitch, inside a buffer", flagged, zflags));
+                return false;
+            }
+            if (flagged) stats_.ubwcDepthDraws++;
         }
         d.depthCntl = depthCntl;
     }
