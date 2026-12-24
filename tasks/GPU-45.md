@@ -42,3 +42,8 @@ Small buffers are served down to a lower floor. Large ones keep the whole reserv
 
 ## Result log
 - 2026-12-24 14:50 GPU-45/claude [r27-gpu45-2 (5F66393F)]: small-buffer floors work on r27-gpu45-2: pool low 121 MB, 0 refusals after a render-server restart (driver), both home pages complete (userland, scap). Next: merge
+
+- 2026-12-24, r27-gpu45-2 (8ffd687): render server killed and restarted, then Spotlight and Maps. The pool fell to 121 MB
+  free, under the old 128 MB reserve; 0 buffers refused, 0 draws dropped (verified, driver). Both home pages complete:
+  all icons, widgets and the wallpaper, read with `scap` (verified, userland). No panic, touch and Wi-Fi fine.
+- The first boot, r27-gpu45-1, stalled in TrustZone (KRN-15, `stability` L6), not this change.
