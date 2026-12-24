@@ -21,3 +21,7 @@ Evidence: task/USB-01 4dbb0dc..8a163ba; rtr-0006 klog 2026-12-16 23:31-23:42 (11
 ### L5 · 2026-12-19 01:54 · KRN-10/gemini · r27-146 (276152D0) · observed
 In bsd/dev/sweet_usb.c (UDP 5141), binding INADDR_ANY with IP_RECVIF allows 192.168.7.255 broadcast packets from tools/agent/ over ue0 while rejecting en0/lo0 traffic; on-device callers are sweetctl corners (127.0.0.1 -> p scanout corners 0|1 on lo0) and labtrace.sh (192.168.7.2 -> swipe on lo0).
 Evidence: r27-146 (276152D0) klog: ue0 unicast+192.168.7.255 broadcast accepted, sweetctl corners accepted on lo0, 127.0.0.1 p fs/reboot and en0 192.168.0.238 p fs rejected; commit 7908d41
+
+### L6 · 2026-12-24 16:53 · KRN-16/claude · r27-krn16-6 (E5155CE4) · observed
+iOS 27.3 holds ios16/usb L1-L2: after a start from the flashed slot (not 'fastboot boot') no USB Ethernet appears on the host, even though sweet_usb.c finds usb30_prim's GDSC and clocks on; iOS is reachable over Wi-Fi only. pa27 snap/klog need PA_LINK=wifi (and PA_HOST=<Wi-Fi address> for klog.py), and klog refuses until a snap has verified the kernel. 'pa27 to-fastboot' over Wi-Fi, then 'pa27 boot IMAGE', brings USB back.
+Evidence: r27-krn16-6 flashed 2026-12-24 16:50: usbipd list has no iOS device, kern.uuid E5155CE4 read over Wi-Fi 16:52; ios16/usb L1 L2
