@@ -3,12 +3,6 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [GPU-44](GPU-44.md) | Reverse-engineer Apple's GPU stack (AGX, IOGPU, Metal, CoreAnimation, 3D frameworks) and audit HakiosMetal against it | GPU-44/claude | - | 5/5 / 4/5 | light | yes: a look at the UI and Maps before the merge | nothing |
-
 ## paused (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
@@ -27,7 +21,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-43](GPU-43.md) | Apple's image-recognition networks (Vision/Espresso) give wrong results on the GPU, and a second request faults it | unassigned | tier 3 of 4 | 3/5 (photo search, subject lift and other on-device image recognition give right answers on the GPU; no GPU reset from a second request) / 4/5 | light: a test tool and a temporary driver, no reboot expected | no | nothing |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (98)
+## done (99)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -119,6 +113,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-32](GPU-32.md) | Performance and Metal driver audit: unmeasured limits (memory bus, kernel_task, memory pressure, driver CPU), new tooling, fix plan | claude | - | ?/5 / ?/5 | heavy | yes: disk space (P0), merge decision | nothing |
 | [GPU-33](GPU-33.md) | Glass, icon and composite passes: same pixels, less GPU time | unassigned | - | ?/5 / ?/5 | none / light / heavy | hands-on test | nothing |
 | [GPU-42](GPU-42.md) | Fancy default wallpaper flashes in places at random | GPU-42/claude | - | ?/5 / ?/5 | heavy | yes: when and where it flashes, and the final look | nothing |
+| [GPU-44](GPU-44.md) | Reverse-engineer Apple's GPU stack (AGX, IOGPU, Metal, CoreAnimation, 3D frameworks) and audit HakiosMetal against it | GPU-44/claude | - | 5/5 / 4/5 | light | yes: a look at the UI and Maps before the merge | nothing |
 | [KRN-14](KRN-14.md) | Fix sweet_fast_abstime cmn x16 vs w16 mismatch in locore.s | KRN-14/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [NET-02](NET-02.md) | Fix 60s wifid Not Primary Interface (1005) disassociate loop and iOS 27.3 Apple80211 event layouts | NET-02/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [PWR-20](PWR-20.md) | Sleep/wake: power key wakes instantly, no AP system sleep on external power | unassigned | - | ?/5 / ?/5 | heavy | yes: quick taps and plugging in, unplugged | nothing |
