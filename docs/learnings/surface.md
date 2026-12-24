@@ -13,3 +13,7 @@ Evidence: disassembly of iOS 27.3 QuartzCore CA::CG::IOSurfaceContext::create_de
 ### L3 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
 IOSurface selector 10 with an empty key means all plain values, and the reply must unserialise to a dictionary even when there are none. IOSurfaceClientUpdateNonBulkValueCache does CFDictionaryGetValue(reply, CreationProperties) without a NULL check, so a 12-byte reply (header alone, after every value was removed) is a SIGSEGV in the client: mediaanalysisd's exits. An absent key inside the dictionary is fine.
 Evidence: ~/redfin27-work/dsc27-se/IOSurface; r27-usr12-1: 0 signal 11 exits in 18 min, 7 of mediaanalysisd in 13 min before (netlog-20261224-025010)
+
+### L4 · 2026-12-24 04:22 · GPU-42/claude · r27-gpu42-1 (693077A8) · inferred
+GPU fences carry their ring in bit 31, and numbers of two rings do not compare: SweetSurface's gpuFence/gpuWriteFence (kern.sweet_surf_inuse holds) compared them as one signed number, so a ring 0 job never replaced an older ring 1 fence and IOSurfaceIsInUse could go false while backboardd still read the surface. Keep one newest fence per ring and compare with (int32_t)((a - b) << 1), as cohWriteFence does
+Evidence: code reading, task/GPU-42 0eefe3df23 SweetSurface.cpp sweet_inuse_note_fence; not caught happening on its own
