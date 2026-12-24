@@ -1,6 +1,7 @@
 /*
- * Boot screen: a still picture. Loading takes under a second; what follows is XNU starting, which leaves the
- * screen alone (kBootFlagsSweetQuiet) until iOS draws its first frame.
+ * Boot screen: a still picture. Loading takes under a second; what follows is XNU starting, which keeps its
+ * text off the screen (kBootFlagsSweetQuiet) and makes the fish swim (xnu/src/bsd/dev/sweet_bootfish.c, same place
+ * and glyphs) until iOS draws its first frame.
  */
 #include "bootscreen.h"
 #include "console.h"
@@ -9,11 +10,10 @@
 #define BG	0xff000000U
 #define FIN	0xffff3b30U	/* red */
 #define BODY	0xffff9f8fU
-#define WATER	0xff3a6ea5U
 
 #define FISH_S	8		/* 64 x 128 pixel cells */
 #define FISH_Y	1010
-#define TEXT_S	4
+#define TEXT_S	3
 #define TEXT_Y	1210
 #define WHY_S	3
 #define WHY_Y	1330
@@ -39,12 +39,12 @@ static void centred(const char *s, int y, int scale, uint32_t fg)
 
 static void fish(int dead)
 {
-	static const char row[] = "~  ><(((o>  ~";
+	static const char row[] = "><(((o>";
 	const int n = sizeof(row) - 1, x = (FB_W - n * 8 * FISH_S) / 2;
 
 	for (int i = 0; i < n; i++) {
 		char c = dead && row[i] == 'o' ? 'x' : row[i];
-		uint32_t fg = c == '~' ? WATER : i < 5 || dead ? FIN : BODY;
+		uint32_t fg = i < 2 || dead ? FIN : BODY;
 		con_glyph(x + i * 8 * FISH_S, FISH_Y, FISH_S, c, fg, BG);
 	}
 }
