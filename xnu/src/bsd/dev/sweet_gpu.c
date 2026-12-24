@@ -3812,7 +3812,30 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_pace_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &
 static int sweet_bg_gpu_yield = 3;
 SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_yield, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_yield, 0,
     "SWEET GPU: GPU-22/GPU-25 bg poster/widget yield (1=wait active bb frame <=25ms, 2=defer during touch/anim <=500ms)");
+/*
+ * GPU-42: both are for swipes and the animation a swipe ends in. After a wake the wallpaper's own light animation keeps
+ * backboardd drawing, so it held itself back and jumped in steps of 540 ms. With no swipe in the last
+ * sweet_bg_gpu_swipe_ms only the shorter interval sweet_bg_gpu_calm_ms applies.
+ */
+static int sweet_bg_gpu_calm_ms = 33;
+SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_calm_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_calm_ms, 0,
+    "SWEET GPU: GPU-42 sweet_bg_gpu_pace_ms while nobody swipes (-1: always sweet_bg_gpu_pace_ms, as before)");
+static int sweet_bg_gpu_swipe_ms = 1500;
+SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_swipe_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_swipe_ms, 0,
+    "SWEET GPU: GPU-42 ms after a finger last moved that still count as a swipe");
 extern volatile uint32_t sweet_hid_touch_down;  /* GPU-24: iokit/Kernel/arm/hid/SweetHID.cpp */
+extern volatile uint64_t sweet_hid_swipe_abs;   /* GPU-42: same file */
+
+static bool
+sweet_gpu_swiping(void)
+{
+	uint64_t last = sweet_hid_swipe_abs, now = mach_absolute_time(), span;
+	if (sweet_bg_gpu_calm_ms < 0 || sweet_hid_touch_down) {
+		return true;
+	}
+	nanoseconds_to_absolutetime((uint64_t)MAX(sweet_bg_gpu_swipe_ms, 0) * NSEC_PER_MSEC, &span);
+	return last != 0 && (now < last || now - last < span);
+}
 static volatile uint64_t bb_last_submit_abs, bb_prev_submit_abs;
 static struct { int pid; int8_t bg; uint64_t last_abs; } bg_pid[8];
 static uint32_t bg_paced, bg_depth_waits, bg_passes;
@@ -3908,6 +3931,15 @@ sweet_gpu_ibmax(void)
 	return a6_submit_max;
 }
 
+/* GPU-42: the ring the calling process's jobs go to (as sweet_gpu_submit_v2 picks it): the compositor 0, others 1 */
+unsigned sweet_gpu_submit_ring(void);
+unsigned
+sweet_gpu_submit_ring(void)
+{
+	return (a6_preempt_mode > 0 && gpu.preempt_ready && gpu_irq_on && scangate_flag_pid > 0 &&
+	       proc_selfpid() != scangate_flag_pid) ? 1u : 0u;
+}
+
 /* Queue up to kern.sweet_gpu_ibmax IBs: the fence, 0 when the GPU is not usable, or 0 with *busy when the ring is full. */
 uint32_t
 sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, uint32_t flags, bool *busy)
@@ -3967,6 +3999,9 @@ sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, ui
 		if (is_bg) {
 			uint64_t now = mach_absolute_time(), active, anim_gap, pace, cap;
 			uint64_t pace_ms = (uint64_t)sweet_bg_gpu_pace_ms;
+			if (!sweet_gpu_swiping()) {
+				pace_ms = MIN(pace_ms, (uint64_t)sweet_bg_gpu_calm_ms);
+			}
 			uint64_t cap_ms = pace_ms > 500u ? 500u : pace_ms;
 			nanoseconds_to_absolutetime(150 * NSEC_PER_MSEC, &active);
 			nanoseconds_to_absolutetime(45 * NSEC_PER_MSEC, &anim_gap);
@@ -4009,7 +4044,7 @@ sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, ui
 						uint64_t bp = bb_prev_submit_abs;
 						bool bb_anim = bl != 0 && cur > bl && (cur - bl) < quiet &&
 						    bp != 0 && bl > bp && (bl - bp) < anim_gap;
-						if (!sweet_hid_touch_down && !bb_anim) {
+						if (!sweet_hid_touch_down && !(bb_anim && sweet_gpu_swiping())) {
 							break;
 						}
 						uint64_t dl = cur + step;

@@ -373,9 +373,11 @@ m2_wait_gpu_fence(SweetSurface *s)
 	if (f1 != 0 && !sweet_gpu_fence_done(f1)) {
 		(void)sweet_gpu_wait_fence_ns(f1, 500000000ULL);
 	}
-	uint32_t gf = __atomic_load_n(&s->gpuWriteFence, __ATOMIC_ACQUIRE);
-	if (gf != 0 && gf != f0 && gf != f1 && !sweet_gpu_fence_done(gf)) {
-		(void)sweet_gpu_wait_fence_ns(gf, 500000000ULL);
+	for (uint32_t r = 0; r < 2; r++) {      /* GPU-42: per ring */
+		uint32_t gf = __atomic_load_n(&s->gpuWriteFence[r], __ATOMIC_ACQUIRE);
+		if (gf != 0 && gf != f0 && gf != f1 && !sweet_gpu_fence_done(gf)) {
+			(void)sweet_gpu_wait_fence_ns(gf, 500000000ULL);
+		}
 	}
 }
 
