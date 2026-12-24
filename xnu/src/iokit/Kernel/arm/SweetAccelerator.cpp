@@ -1253,6 +1253,9 @@ SweetAcceleratorUserClient::v2Method(uint32_t method, const void *in, uint32_t i
 		if (nhold > 0) {
 			sweet_scan_wait_surfaces(hids, hwr, nhold);     /* gate writes to live detached scanout layers (e.g. Photos DMA0) */
 		}
+		if (nhold > 0) {
+			sweet_surface_xring_wait(hids, hpas, hwr, nhold);      /* GPU-42: the other ring still writes one */
+		}
 		bool busy = false;
 		uint32_t fence = sweet_gpu_submit_v2(iova, dw, nbuf,
 		    rq->flags & ~(NativeAdrenoAbiSubmitBoListFlag | NativeAdrenoAbiSubmitKernelCoherent), &busy);

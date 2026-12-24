@@ -62,8 +62,9 @@ public:
 	volatile SInt32           gpuHold;      /* 1 while a GPU job that uses it has not landed */
 	uint32_t                  gpuPending;   /* 1258: submissions between PENDING and fence/CANCEL (sweet_inuse_lock) */
 	uint32_t                  gpuWritePending; /* 1258: write submissions between PENDING and fence/CANCEL */
-	uint32_t                  gpuFence;     /* the newest such job's fence (0: none yet) */
-	uint32_t                  gpuWriteFence; /* the newest job that writes it (0: none known) */
+	/* GPU-42: per GPU ring (fence bit 31; their numbers do not compare), as cohWriteFence below. 0: none */
+	uint32_t                  gpuFence[2];  /* the newest such job's fence, both 0: only jobs being queued */
+	uint32_t                  gpuWriteFence[2]; /* the newest job that writes it */
 	uint64_t                  gpuHoldAbs;   /* when the hold began or was last moved on */
 	/* 1314 (kern.sweet_surf_coh, SweetSurfaceCoh.cpp): kernel-owned CPU cache coherency */
 	volatile uint32_t         cohWriteFence[2]; /* GPU-19: per-ring (0=Ring 0, 1=Ring 1) fence from flagged GPU writes */
@@ -160,6 +161,7 @@ IOMemoryDescriptor *sweet_surface_scan_md(uint32_t slot, uint64_t *pa);
  */
 extern "C" int sweet_surf_coh_get(void);    /* 1318: kern.sweet_surf_coh, start value from boot-arg sweetui90 bit 0 */
 void sweet_surface_coh_before(const uint32_t *ids, const uint64_t *pas, uint32_t n);
+void sweet_surface_xring_wait(const uint32_t *ids, const uint64_t *pas, const uint8_t *writes, uint32_t n); /* GPU-42 */
 void sweet_surface_coh_after(const uint32_t *ids, const uint64_t *pas, const uint8_t *writes, uint32_t n, uint32_t fence);
 void sweet_surface_coh_lock(SweetSurface *s, uint32_t options);   /* IOSurfaceLock's options */
 void sweet_surface_coh_unlock(SweetSurface *s, bool readOnly);

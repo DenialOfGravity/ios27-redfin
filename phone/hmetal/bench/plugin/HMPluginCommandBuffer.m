@@ -2309,6 +2309,23 @@ hmd_turn(void *context)
 	[self commit];
 }
 
+/* (GPU-42) commit, waitUntilScheduled, [drawable present] (CAMetalLayer presentsWithTransaction) hands the compositor a
+ * surface the GPU may not have drawn yet. The kernel then holds the compositor's job until it has
+ * (kern.sweet_gpu_xring), which costs the whole screen a frame. A wallpaper can wait for its own drawing instead, so
+ * in the poster processes scheduled means completed. HM_SCHED_COMPLETE=0|1: off / on whatever the process. */
+static bool
+hm_sched_complete(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("HM_SCHED_COMPLETE"), *name = getprogname();
+
+		on = e != NULL ? atoi(e) != 0 : name != NULL && strstr(name, "Poster") != NULL;
+	}
+	return on;
+}
+
 - (void)waitUntilScheduled
 {
 	HMT(HMT_WAIT, self);   /* (redfin hm-trace) */
@@ -2324,6 +2341,12 @@ hmd_turn(void *context)
 		dispatch_semaphore_wait(_sent, DISPATCH_TIME_FOREVER);
 		hm_pf_wait(hm_now() - hmPfW);
 		dispatch_semaphore_signal(_sent);
+	}
+	if (_committed && hm_sched_complete()) {
+		const double began = hm_now();
+
+		hakios_metal_cb_wait(_cb);
+		hm_pf_wait(hm_now() - began);
 	}
 }
 

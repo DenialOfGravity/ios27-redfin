@@ -26,6 +26,7 @@
 #   toybox-full  toybox 0.8.11 macos_defconfig + the applets the pinned bootstrap toybox lacks (xargs, killall, ...)
 #   mic_test (ios-redfin phone/audio)  record the default input, peak/RMS per second (SYS-03 mic check)
 #   scap OUT.bgra              what the screen shows, with UBWC scanout on and nothing restarted (1125x2436 BGRA)
+#   scapburst SECONDS [OUTDIR]  screenshots one after another: reports areas that flash for one picture (GPU-42)
 #   visiontest [ROUNDS]        Vision requests on a drawn picture, results as hashes: do networks compute the same under two HM_* settings (USR-12)
 #   icostress ROUNDS [OUTDIR]  app icons drawn in-process over and over and compared: finds drawing damage (SYS-05)
 #   hm3dtest [NAME,...]        the Metal features 3D engines use, and a SceneKit scene, checked by pixels on one driver bundle (GPU-44)
@@ -62,6 +63,7 @@ build icostress icostress.m -fobjc-arc -framework Foundation -framework CoreGrap
 build hm3dtest hm3dtest.m -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations -framework Foundation -framework CoreGraphics -framework IOKit -framework Metal -framework SceneKit
 build visiontest visiontest.m -fobjc-arc -Wno-unguarded-availability-new -framework Foundation -framework CoreGraphics -framework CoreVideo -framework ImageIO -framework Metal -framework Vision
 build scap scap.m -framework Foundation -framework IOSurface -framework QuartzCore
+build scapburst scapburst.m -fobjc-arc -framework Foundation -framework IOSurface -framework QuartzCore
 build imgdump imgdump.c -lobjc
 build mic_test mic_test.m -fobjc-arc -framework Foundation -framework AVFoundation -framework AudioToolbox -framework CoreFoundation
 build avplay avplay.m -fobjc-arc -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore

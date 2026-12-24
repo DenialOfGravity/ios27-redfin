@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | done |
+| Owner | GPU-42/claude |
 | Branch | `task/GPU-42` (worktree `~/wt27/GPU-42`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -49,4 +49,5 @@ The owner uses the default wallpaper for a day and sees no flash (human-verified
 - a fix needs a change to iOS userland
 
 ## Result log
-
+- 2026-12-24 04:50 GPU-42/claude [r27-gpu42-3 (03675C14)]: Cause found and fixed, not merged: waits for the owner's look. Flash: backboardd (GPU ring 0) sampled the wallpaper while MercuryPosterExtension (ring 1) was still drawing it; pictures show black and missing petals. Kernel: kern.sweet_gpu_xring 2 holds the job, surface fences per ring; driver bf7cfd2bbf: posters wait for their own drawing. Verified (userland) with scapburst on lock/wake: fix off 4 flashes in 65 s, on 0 in 65 s. Owner on r27-gpu42-1: no flickers or broken petals, but the light shifts about 1 s after wake = wallpaper throttle (3 steps, 540 ms apart), now 37-43 frames per wake. Running r27-gpu42-3 (RAM) + driver as temp override. Boots: 1 of 5 wedged at 48 s (CPU 1+3, known, stability L2), 1 reset before the log started, cause unknown. Read hmetal L2 L53, perf L6 L23 L27, ios16/stability L2. Next: owner check of the light after wake and return to Home, then merge
+- 2026-12-24 05:00 GPU-42/claude [r27-gpu42-3 (03675C14)]: merged: task/GPU-42 as 82aa97d. human-verified: owner on r27-gpu42-1 'no flickers or broken petal', then 'lgtm' to the summary of r27-gpu42-3 (light after wake, swipes). r27-gpu42-3 runs from RAM (boot slot untouched), driver bf7cfd2bbf is in the manifest and on the phone. Open: one reset during boot of r27-gpu42-2 left no log, cause unknown; TWRP image is now in the data folder for the next one

@@ -276,3 +276,43 @@ Evidence: phone/tools/visiontest.m on r27-usr12-1: hash 63e124ad (GPU) vs 806484
 ### L68 · 2026-12-24 04:22 · GPU-42/claude · r27-gpu42-1 (693077A8) · observed
 MercuryPosterExtension (the default 3D wallpaper) presents with CAMetalLayer presentsWithTransaction: commit, waitUntilScheduled, present, so its surface reaches CoreAnimation before the GPU has drawn it, and iOS relies on the GPU stack to order the compositor's job after it. Ours did that only while there was one ring: with kern.sweet_gpu_preempt backboardd (ring 0) overtakes the poster (ring 1) and samples a surface that is just cleared (all black) or lacks some petals. -presentDrawable: is safe because the plug-in presents on completion. The kernel now holds a submission until the other ring's newest write fence of each surface it names has landed (kern.sweet_gpu_xring 0 off, 1 count, 2 wait; counters in kern.sweet_gpu_xring_stats)
 Evidence: r27-gpu42-1, scapburst during lock/wake: xring 1 = 4 one-picture flashes in 65 s, xring 2 = 0 in 65 s; pictures showed black and half-drawn wallpaper; strings of the appex: setPresentsWithTransaction: waitUntilScheduled
+
+### L69 · 2026-12-24 04:49 · GPU-42/claude · r27-gpu42-3 (03675C14) · observed
+A process that presents after waitUntilScheduled should wait for its own GPU work, not leave the compositor to do it: held by the kernel (sweet_gpu_xring) backboardd waited 6-20 ms, up to 56, for each wallpaper frame. HakiosMetal's waitUntilScheduled therefore waits for completion in processes named *Poster* (HM_SCHED_COMPLETE 0|1 overrides), and the compositor's waits went to 0. While screenshots keep ring 0 full, a poster job on ring 1 can take 200-500 ms: do not judge its smoothness under scapburst
+Evidence: r27-gpu42-1, driver bf7cfd2bbf: xring_stats hits 371 before and after two wake runs; longest submit 345 ms under scapburst, 30-90 ms without
+
+### L70 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+On a6xx a fragment stage that writes memory (device buffer, atomic, image) must run with late depth: A6XX_LATE_Z on GRAS_SU_DEPTH_PLANE_CNTL and RB_DEPTH_PLANE_CNTL. Early depth or LRZ throws a hidden fragment away before it runs, so its stores never happen, but Metal runs it unless the function says [[early_fragment_tests]] (NIR info.fs.early_fragment_tests). WebGPU occlusion counters and CoreRE/VFX light lists depend on it; a wrong mode shows no error, only missing writes.
+Evidence: hm3dtest early on r27-gpu42-3: installed driver 0 hidden fragments ran, task/GPU-44 c0d024f 4096 without and 0 with early_fragment_tests
+
+### L71 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+SceneKit cannot build any pipeline without MTLRenderPipelineReflection: it asks newRenderPipelineStateWithDescriptor:options:reflection: for ArgumentInfo|BufferTypeInfo and binds its uniforms by argument name and struct member offset, so vertexArguments/fragmentArguments must carry name, index, bufferStructType members and texture type. The AIR metadata has all of it (air.arg_name, air.struct_type_info). Its lit shaders also pass SCNShaderLightingContribution* to one-block functions that add to this->diffuse: a local that holds a pointer beside numbers. A copied argument loses those writes, so the call has to be translated in place.
+Evidence: hm3dtest reflection, scene on r27-gpu42-3: FAIL with the installed driver, a lit scene with shadows with task/GPU-44 6963ac6; AIR dumps via HM3D_DUMP
+
+### L72 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+Maps (VectorKit) writes [[clip_distance]] arrays in 17 vertex functions: route line, transit lines, globe and every Flyover mesh. On a6xx the distances are ordinary linked outputs, CLIP_DIST0 (0 to 3) and CLIP_DIST1 (4 to 7) placed after position and point size, and the same mask goes to VPC_VS_CLIP_CNTL and its _V2 copy, GRAS_VS_CL_CNTL and PC_VS_OUT_CNTL.CLIP_MASK. A draw with clip distances covers less than its triangles, so no optimisation may treat it as a full cover (dead fill, lazy clear, reuse).
+Evidence: ir3sweep over VectorKit default.metallib 302 to 322 of 340 functions; hm3dtest clipdist 1536 of 1536 pixels; tu_pipeline.cc 949-962
+
+### L73 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+A 3D framework chooses its path from capability getters MTLDevice answers from ivars, not from the GPU family: supportsBaseVertexInstanceDrawing, supportsTextureCubeArray, supportsTextureSwizzle, supportsMSAADepthResolve and more. They read 0 until -initLimits, -initGPUFamilySupport and -initFeatureQueries were sent, which MTLAddDevice does; a tool that allocs the device class itself must send them. A driver can thus keep featureProfile 1 (render-pass blurs for Liquid Glass) and still offer 3D features one by one (HM_3D_CAPS).
+Evidence: ~/redfin27-work/re/scripts/devcaps.py over 24C69 Metal; hm3dtest caps all 0 without the three messages, 1 with them
+
+### L74 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · inferred
+IOGPUMetalCommandQueue starts with GPU priority 1 and background priority 3; 0 is above every app and 3 is refused as a foreground value by _validateGPUPriority. RenderBox reads -getGPUPriority as the value to return to after a raised command buffer, so a driver that answers 0 makes RenderBox put its queue on the top priority.
+Evidence: 24C69 IOGPU -[IOGPUMetalCommandQueue _setGPUPriority:backgroundPriority:] and its initialiser, ~/redfin27-work/re/iogpu/iogpu-all.c lines 3789-3790; not measured on the phone
+
+### L75 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · inferred
+AGX joins back-to-back compute encoders: computeCommandEncoderWithConfig first asks tryCoalescingPreviousComputeCommandEncoderWithConfig:, which reopens the previous encoder if it was the same class, no counter sampling was asked and nothing came between, adding a barrier only when the resource lists overlap. Clients written against it (QuartzCore, CoreRE) make an encoder per dispatch and expect that to be nearly free.
+Evidence: ~/redfin27-work/re/agxmetala13/agxmetala13-all.c
+
+### L76 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+newLibraryWithSource: works on the phone from any process (MTLCompilerService answers), and a plain tool can load a HakiosMetal.bundle from any path, alloc HakiosMetalDevice with an IOAcceleratorES service and draw offscreen, so a driver build can be tested without installing it or restarting the UI. It needs HAKIOS_METAL_ALL=1 (the plug-in hides from processes it does not list). SCNRenderer and any framework that takes a MTLDevice run on it the same way.
+Evidence: phone/tools/hm3dtest.m (HM3D_BUNDLE=PATH), 15 tests in 3 s on r27-gpu42-3
+
+### L77 · 2026-12-24 12:19 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+Maps draws its map in passes of 4 samples with a memoryless Depth32Float_Stencil8. The core has no multisample layout for that format, so HM_MSAA_FALLBACK makes the depth with one sample and the pass must drop to one sample as a whole: colour that resolves goes straight into its resolve target, colour that is discarded (storeAction DontCare, no resolve) needs a single-sample stand-in. Otherwise the core refuses every draw with 'a depth attachment of 1 sample(s) beside colour of 4'.
+Evidence: klog r27-gpu42-3: 564 (installed driver) and 812 (f10f85b) refusals on transit, satellite and route screens, 0 with the stand-in; hm3dtest discard
+
+### L78 · 2026-12-24 12:19 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+A cache miss on CoreAnimation's generic fragment functions (fixed_frag_*, UberShader<half>, 94 KB of AIR) is very expensive: hm-seed on the PC takes 22 s and 1.47 GB for one such variant, the same with older front ends. So a build whose Mesa id changed must be installed with its own cache-seed. hm-seed keeps every compile's memory, so run mkseed.sh in batches of about 120 manifests, 4 at a time, with ulimit -v: 13 unbatched processes ran the PC out of memory.
+Evidence: manifest 14752fda...src from the phone's cache, /usr/bin/time on hm-seed of task_GPU-42 and task_GPU-44; 10072 manifests in about 5 min batched
