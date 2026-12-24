@@ -217,3 +217,7 @@ Evidence: tools/agent/wake-lat.py on logs/traces/cpu01-idle-1223-123215, cpu01-h
 SpringBoard commits every one of its 21 CAContexts in nearly each CATransaction, one mach message (msgh_id 40002) per context, mostly 36-64 bytes. Paging Home that is ~39 messages per displayed frame, and each wakes backboardd's com.apple.coreanimation.render-server thread, which often preempts SpringBoard's main thread on the same A76: thousands of preemptions there are IPC, not a placement fault. kdebug 0x31ca01dd/0x31ca01de bracket one context's commit (arg1 context id, arg3 transaction seed).
 Evidence: logs/traces/cpu01-home-i2-1223-123847: 13671 commits, 669 transactions, 631 with 21 contexts; sweet-trace.py --ipc
 - confirmed 2026-12-23 13:41 by CPU-01/claude on r27-cpu01-2 (3F1DE764)
+
+### L54 · 2026-12-24 04:49 · GPU-42/claude · r27-gpu42-3 (03675C14) · observed
+Holding a wallpaper's GPU submits while backboardd animates throttles the wallpaper by itself: MercuryPosterExtension's light animation after a wake makes backboardd compose, so sweet_bg_gpu_yield 2 held each of its frames the full 500 ms and the light moved in 3 steps 540 ms apart. Hold it back only while and shortly after a finger moves (kern.sweet_bg_gpu_swipe_ms 1500), else use kern.sweet_bg_gpu_calm_ms 33. Lifting the hold for swipes too raises frames later than 1 vsync from 42 to 56 percent
+Evidence: r27-gpu42-3: poster submits per wake 11-15 (calm -1) vs 37-43 (calm 33); swipes late>=2v 42-44 % vs 45-48 %, >=3v 12 % both; r27-gpu42-2 pace 33 always: 55-57 %
