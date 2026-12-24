@@ -73,8 +73,23 @@ for `/readonly/vendor/mbn/` ends in "file not found". That the missing IMS servi
 **CommCenter's own reasons** (log of 2026-12-24 02:37, only the first seconds after the SIM PIN, so incomplete):
 `VoLTE Switch: Using manual preference Disabled`, and `kImsPrefUnavailable` for the IMS data connection.
 
-**Still open in step 3:** which configuration the modem has selected (PDC read), and a CommCenter log that runs on until
-LTE registration is complete.
+**The modem has no carrier configuration selected** (read on r27-fs07-1 with `phone/tools/pdcread.c`, three read-only PDC queries):
+
+- PDC "get selected config" answers 0x10 (not provisioned) for the hardware and the carrier type, so not even `SW_DEFAULT`
+  is active.
+- It stores 4 hardware and 25 carrier configurations. The two it moved out to `/var/local/fw/rw/mcfg_sw*` are zlib-compressed
+  and byte-identical to files in the Pixel's `vendor.img`: left over from Android, same file set.
+- The file for the owner's SIM (matched by network code) is in `vendor.img` and not among the 25.
+- The default file leaves every IMS service off (`qp_ims_service_enablement_config` all zero); the SIM's file sets it, along
+  with its registration settings, SIP agent, APN profiles and Wi-Fi tunnel (`iwlan_s2b_config.xml`).
+
+So yes, the right VoLTE information exists and the modem has a way to take it. **How the modem takes it** (firmware strings,
+inferred): it reads `mbn_sw.dig`; if that differs from the digest it stored, it reads `mbn_sw.txt`, loads each file
+listed, checks its hash, deletes the stored ones no longer listed, then selects by SIM number prefix or network code
+from each file's trailer. All of that is the modem's own work; Android's radio daemon also has code to load and select over
+PDC, so the modem may not select by itself (NV `mcfg_autoselect_by_uim`, value unknown).
+
+**Still open in step 3:** a CommCenter log that runs on until LTE registration is complete.
 
 ## Design (step 4): needs the owner's decision
 
@@ -88,7 +103,24 @@ LTE registration is complete.
 - **B. Bridge iOS's VoLTE to the modem.** SIP by CommCenter, and a voice service the modem does not have, written in the
   kernel or taken from the DSP. Very large.
 
-Recommendation: A, after backing up the four rmtfs images, first with nothing but the two digests and the files served.
+Recommendation: A.
+
+**Prepared for A (nothing active on the phone):**
+
+- `sweet_efs.c` maps `/readonly/vendor/mbn/` to `/var/local/fw/mbn/`, read only. Without that folder: "not found", as today.
+- The four rmtfs images and the two moved-out files are backed up on the PC (checksums equal), outside git. Take a fresh
+  backup right before the test.
+
+**The test, after the owner's yes to the modem rewriting its settings:**
+
+1. Boot the kernel in RAM; put only `mcfg_sw/` in `/var/local/fw/mbn/`. Leave `mcfg_hw/` out: it holds SIM slot, antenna and
+   transmit power settings, which work now and are not needed for VoLTE.
+2. Restart the phone (the modem asks about 10 s after its own start). Klog must show `mbn_sw.txt` and the files being read.
+3. `pdcread`: is a carrier configuration active? Are IMSS (0x12) and other IMS services on QRTR now?
+4. Calls, SMS and mobile data still work; then a call on LTE: does it stay on LTE?
+5. Not selected although loaded: selecting it takes a PDC write (0x23, 0x27) from the kernel. Ask the owner separately.
+
+**Undo:** remove the folder, put the four images and `/var/local/fw/rw` back while the modem is not running, restart.
 
 ## Done when
 
