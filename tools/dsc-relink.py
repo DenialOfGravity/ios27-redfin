@@ -44,6 +44,19 @@ def up(v, a):
     return (v + a - 1) & ~(a - 1)
 
 
+def writes(w, rd):
+    """does instruction W end the life of a page address in register RD? An epilogue's ldp from sp does not: the code
+    behind it is reached by other paths, on which RD still holds the page"""
+    if w & 0x7fc00000 in (0x29400000, 0x28c00000) and w >> 5 & 31 == 31:
+        return False
+    load = w & 0x0a000000 == 0x08000000
+    if load and (not w >> 22 & 1 or w >> 26 & 1) or w & 0x1c000000 == 0x14000000:
+        return False                        # stores, floating point loads, branches
+    if w & 0x1f000000 == 0x1e000000 or w & 0x9f000000 == 0x0e000000:
+        return False                        # floating point and vector arithmetic
+    return w & 31 == rd or (w & 0x3e400000 == 0x28400000 and w >> 10 & 31 == rd)
+
+
 def uleb(v):
     o = b''
     while True:
@@ -443,16 +456,8 @@ class Relink:
                 found += 1
             elif rn == rd and w & 0x3b000000 == 0x39000000:                    # other load/store with offset
                 die('unexpected access through a shared page at', hex(base + 4 * j), hex(w))
-            # writes to rd end its life; an epilogue's ldp from sp does not (other paths follow it)
-            if w & 0x7fc00000 in (0x29400000, 0x28c00000) and rn == 31:
-                continue
-            load = w & 0x0a000000 == 0x08000000
-            store = load and not w >> 22 & 1
-            br = w & 0x1c000000 == 0x14000000
-            if not store and not br and (w & 31 == rd or (w & 0x3e400000 == 0x28400000 and w >> 10 & 31 == rd)) \
-                    and not (load and w >> 26 & 1):
-                if w & 0x1f000000 != 0x1e000000 and w & 0x9f000000 != 0x0e000000:
-                    break
+            if writes(w, rd):
+                break
         if not found:
             die('no use found for the ADRP at', hex(base + 4 * i), hex(page))
 
@@ -819,6 +824,134 @@ class Relink:
         self.gotslots = {p: v for p, v in self.gotslots.items() if v}
 
 
+def verify(path, r, segs):
+    """Read the written file back, bind it the way dyld would, and compare what it does with the cache it came from."""
+    d = open(path, 'rb').read()
+    c = r.c
+    mem = [(s[1], len(s[2]), s[5]) for s in segs]
+
+    def at(va):
+        for a, n, o in mem:
+            if a <= va < a + n:
+                return o + va - a
+        die('verify: address', hex(va))
+    u32 = lambda va: struct.unpack_from('<I', d, at(va))[0]
+    off, fixoff, i = 32, 0, 0
+    libs = []
+    for _ in range(struct.unpack_from('<I', d, 16)[0]):
+        cc, n = struct.unpack_from('<II', d, off)
+        if cc == 0x80000034:
+            fixoff = struct.unpack_from('<I', d, off + 8)[0]
+        if cc in (0xc, 0x80000018, 0x8000001f):
+            libs.append(d[off + struct.unpack_from('<I', d, off + 8)[0]:].split(b'\0', 1)[0].decode())
+        off += n
+    _, so, io, no, ni, fmt, _ = struct.unpack_from('<7I', d, fixoff)
+    imp = []
+    for k in range(ni):
+        v = struct.unpack_from('<I', d, fixoff + io + 4 * k)[0]
+        b = fixoff + no + (v >> 9)
+        imp.append(r.lookup(libs[(v & 0xff) - 1], d[b:d.index(b'\0', b)]) or die('verify: import', k))
+    val = {}
+    for k in range(struct.unpack_from('<I', d, fixoff + so)[0]):
+        o = struct.unpack_from('<I', d, fixoff + so + 4 + 4 * k)[0]
+        if not o:
+            continue
+        o += fixoff + so
+        size, pg, pf, segoff, _, pc = struct.unpack_from('<IHHQIH', d, o)
+        for p in range(pc):
+            st = struct.unpack_from('<H', d, o + 22 + 2 * p)[0]
+            if st == 0xffff:
+                continue
+            a = r.t0 + segoff + p * pg + st
+            while True:
+                v = struct.unpack_from('<Q', d, at(a))[0]
+                val[a] = imp[v & 0xffffff] if v >> 62 & 1 else r.t0 + (v & (1 << 43) - 1)
+                nx = v >> 51 & 0x7ff
+                if not nx:
+                    break
+                a += nx * 8
+    if len(val) != len(r.fix):
+        die('verify: fixups', len(val), len(r.fix))
+
+    def same(new, old, where):
+        """does address NEW in our file mean the same as OLD in the cache?"""
+        if new == old or (old == r.h and new == r.t0):
+            return
+        o = c.owner(old)
+        if o and o[1] == '__OBJC_RO':
+            x = at(new)
+            if d[x:d.index(b'\0', x)] == c.cstr(old):
+                return
+        if o and o[1] == '__OBJC_RW' and c.cstr(c.ptr(old + 8)) == d[at(val[new + 8]):].split(b'\0', 1)[0]:
+            return
+        die('verify:', where, hex(new), 'is not', hex(old))
+    n = collections.Counter()
+    for _, va, vs, *_ in r.segs[1:]:
+        for a in c.slots(va, va + vs):
+            if a in val:
+                same(val[a], c.ptr(a), f'pointer at {a:#x}')
+                n['pointers'] += 1
+            else:
+                n['dropped (method caches)'] += 1
+    q = r.textsec
+    old = struct.unpack(f'<{q[2] // 4}I', c.read(q[1], q[2]))
+    new = struct.unpack_from(f'<{q[2] // 4}I', d, at(q[1]))
+    pages = {}                              # register -> (old page, new page), in code order
+    for i, (w, x) in enumerate(zip(old, new)):
+        pc = q[1] + 4 * i
+        if w & 0x9f000000 == 0x90000000:
+            pages[w & 31] = (adr_page(w, pc), adr_page(x, pc))
+            if (w ^ x) & 0x9f00001f:
+                die('verify: ADRP', hex(pc))
+            continue
+        if w & 0x7c000000 == 0x14000000 and not r.inside(pc + 4 * sx(w & 0x3ffffff, 26)):
+            k = r.call(pc + 4 * sx(w & 0x3ffffff, 26))
+            t = pc + 4 * sx(x & 0x3ffffff, 26)
+            if x >> 26 != w >> 26:
+                die('verify: branch kind', hex(pc))
+            if k[0] == 'msg':
+                a, b = u32(t), u32(t + 4)
+                same(val[adr_page(a, t) + (b >> 10 & 0xfff) * 8], k[1], f'selector at {pc:#x}')
+                if (a & 31, b & 1023) != (1, 33):
+                    die('verify: objc stub', hex(t))
+                t += 8
+            if r.segs[0][1] <= t < r.stubva:
+                same(t, k[-1], f'call at {pc:#x}')
+            else:
+                a, b = u32(t), u32(t + 4)
+                if (a & 31, b & 1023, u32(t + 8)) != (16, 528, 0xd61f0200):
+                    die('verify: stub', hex(t))
+                same(val[adr_page(a, t) + (b >> 10 & 0xfff) * 8], k[-1], f'call at {pc:#x}')
+            n['calls'] += 1
+            continue
+        rn = w >> 5 & 31
+        if rn in pages and pages[rn][0] != pages[rn][1] and w & 0xffc00000 in (0xf9400000, 0x91000000):
+            po, pn = pages[rn]
+            load = w >> 22 == 0xf9400000 >> 22
+            o = po + (w >> 10 & 0xfff) * (8 if load else 1)
+            m = pn + (x >> 10 & 0xfff) * (8 if x >> 22 == 0xf9400000 >> 22 else 1)
+            if po == r.h:
+                n['header references'] += 1
+            elif load:
+                if o in r.pageslots(po):
+                    same(val.get(m, 0), c.ptr(o), f'load at {pc:#x}')
+                    n['loads'] += 1
+            elif x != w:
+                same(val[m], o, f'selector load at {pc:#x}')
+                n['selector loads'] += 1
+            elif o in r.pageslots(po):
+                same(val.get(m, 0), c.ptr(o), f'slot address at {pc:#x}')
+                n['slot addresses'] += 1
+            if writes(w, rn):
+                del pages[rn]
+            continue
+        for g in [g for g in pages if writes(w, g)]:
+            del pages[g]
+        if w != x:
+            die('verify: instruction changed at', hex(pc), hex(w), hex(x))
+    print('read back and compared:', ', '.join(f'{v} {k}' for k, v in n.items()))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('cache'); ap.add_argument('image'); ap.add_argument('out'); ap.add_argument('--target')
@@ -836,6 +969,7 @@ def main():
     print(f'{len(r.stubs):6} stubs, {len(r.gotslots)} GOT pages, {len(r.imports)} imports, {len(r.strbuf)} bytes of strings')
     for s in segs:
         print(f'  {s[0]:14} {s[1]:#x} {len(s[2]):#x}')
+    verify(a.out, r, segs)
     if a.target:
         r.c = t = Cache(a.target)
         r._res = {}
