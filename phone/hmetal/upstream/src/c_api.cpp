@@ -1710,6 +1710,7 @@ static RenderPass passOf(const struct hakios_metal_render_pass* pass) {
     rp.stencilStore = StoreAction(pass->stencil_store_action);
     rp.clearStencil = pass->clear_stencil;
     rp.rotation = uint8_t(pass->rotation > 3 ? 4 : pass->rotation);
+    rp.arrayLength = pass->array_length;
     return rp;
 }
 
@@ -1840,6 +1841,8 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
     // alone has them whether it is drawn or refused
     std::shared_ptr<Buffer> indirect = std::move(cb->indirect);
     cb->indirect = nullptr;
+    const std::shared_ptr<ViewportSet> viewports = std::move(cb->viewports);   // (GPU-44: so are the viewports)
+    cb->viewports = nullptr;
     // the two [[buffer(n)]] tables by Metal's index (setVertexBuffer / setFragmentBuffer); render::encode reads what each
     // stage's pushed ranges name and refuses a range with nothing bound by name
     // (ws-hm-plugcpu) HM_PLUG_FAST: into the command buffer's own two tables, emptied (every field as a new one's) with
@@ -1971,6 +1974,7 @@ int drawCommon(hakios_metal_cb* cb, hakios_metal_program* p, const struct hakios
     if (scissor != nullptr) {
         d.scissor = Scissor{scissor->x, scissor->y, scissor->width, scissor->height};
     }
+    if (viewports != nullptr && (*progRef)->program.vs.writesViewport) d.viewports = viewports.get();
     if (pass != nullptr) {
         for (int i = 0; i < 4; i++) d.blendColor[i] = pass->blend_color[i];
         if (pass->depth_state_set) d.depth = DepthState{pass->depth_compare, pass->depth_write != 0};
@@ -2052,6 +2056,21 @@ struct VsTexPost {   // (redfin hm-perf) HM_DEFER_POOL
 PostPool<VsTexPost>& gVsTexPool = *new PostPool<VsTexPost>;   // (never destroyed: a queue's thread may put one back at exit)
 }  // namespace
 
+void hakios_metal_cb_set_viewports(hakios_metal_cb* cb, const struct hakios_metal_viewport* viewports, unsigned count,
+                                   const struct hakios_metal_scissor* scissors, unsigned scissorCount) {
+    std::shared_ptr<ViewportSet> v;
+    if (viewports != nullptr && count > 1) {
+        v = std::make_shared<ViewportSet>();
+        v->count = std::min(count, kMaxViewports);
+        v->scissors = scissors != nullptr ? std::min(scissorCount, kMaxViewports) : 0;
+        for (uint32_t i = 0; i < v->count; i++) {
+            v->viewport[i] = Viewport{viewports[i].x, viewports[i].y, viewports[i].width, viewports[i].height, viewports[i].znear, viewports[i].zfar};
+        }
+        for (uint32_t i = 0; i < v->scissors; i++) v->scissor[i] = Scissor{scissors[i].x, scissors[i].y, scissors[i].width, scissors[i].height};
+    }
+    if (deferring(cb)) return cb->deferrer->post(cb->pending, [cb, v] { cb->viewports = v; });
+    cb->viewports = v;
+}
 void hakios_metal_cb_set_vertex_textures(hakios_metal_cb* cb, hakios_metal_texture* const* textures, unsigned textureCount,
                                          hakios_metal_sampler* const* samplers, unsigned samplerCount) {
     if (deferring(cb)) {

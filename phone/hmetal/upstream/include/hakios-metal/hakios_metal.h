@@ -592,6 +592,9 @@ struct hakios_metal_render_pass {
 	unsigned fill_mode;
 	int depth_clamp;
 	float line_width;
+	/* (GPU-44) MTLRenderPassDescriptor.renderTargetArrayLength: 0, or how many slices of every attachment, from the one it
+	 * names on, a vertex function's [[render_target_array_index]] picks from; a Clear is of them all */
+	unsigned array_length;
 };
 
 /* One draw: PROGRAM over VERTEX_COUNT vertices from VERTEX_START, PRIMITIVE an MTLPrimitiveType (Point 0, Line 1,
@@ -639,6 +642,11 @@ int hakios_metal_cb_draw_indexed(hakios_metal_cb *cb, hakios_metal_program *prog
     hakios_metal_buffer *const *fs_buffers, const uint64_t *fs_offsets, unsigned fs_count,
     hakios_metal_texture *const *fs_textures, unsigned fs_texture_count,
     hakios_metal_sampler *const *fs_samplers, unsigned fs_sampler_count);
+/* (GPU-44) the next draw's several viewports and scissors (-setViewports:count:, -setScissorRects:count:; 16 at most), which
+ * a vertex function that writes [[viewport_array_index]] picks from; one past SCISSOR_COUNT is not scissored. The draw's own
+ * VIEWPORT and SCISSOR serve every other function. */
+void hakios_metal_cb_set_viewports(hakios_metal_cb *cb, const struct hakios_metal_viewport *viewports, unsigned count,
+				   const struct hakios_metal_scissor *scissors, unsigned scissor_count);
 /* The vertex stage's [[texture(n)]] and [[sampler(m)]] for the draws that follow on CB (setVertexTexture /
  * setVertexSamplerState): TEXTURES[n] for n < TEXTURE_COUNT and SAMPLERS[m] for m < SAMPLER_COUNT, NULL nothing
  * there; the tables are copied, and stay until the next call (counts of 0 clear them). The draws judge them as they

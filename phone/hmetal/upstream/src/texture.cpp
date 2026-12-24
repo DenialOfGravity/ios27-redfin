@@ -523,9 +523,10 @@ bool Texture::plan(const TextureDesc& desc, const FormatInfo** infoOut, uint64_t
     const uint32_t sliceUsage = desc.type == TextureType::kCube || desc.type == TextureType::kCubeArray
                                     ? kTextureUsageRead | kTextureUsageRenderTarget
                                                                : kTextureUsageRead | kTextureUsageWrite | kTextureUsageRenderTarget;
-    // (a depth 2D array -- a shadow map's cascades -- is each layer a tiled depth plane, drawn into and sampled: one level,
+    // (a depth 2D array -- a shadow map's cascades -- or a depth cube, a point light's (GPU-44), is each layer a tiled depth plane, drawn into and sampled: one level,
     // no stencil plane; what the depth check above already asked of its usage)
-    const bool depthArray = info->depth && !info->stencil && desc.type == TextureType::k2DArray && desc.mipLevels == 1 && desc.samples == 1;
+    const bool depthArray = info->depth && !info->stencil &&
+                            (desc.type == TextureType::k2DArray || desc.type == TextureType::kCube || desc.type == TextureType::kCubeArray) && desc.mipLevels == 1 && desc.samples == 1;
     if (slices && !depthArray && (info->depth || info->twoPlane || info->blockW > 1 || (desc.usage & (kTextureUsageRead | kTextureUsageWrite)) == 0 ||
                    (desc.usage & ~sliceUsage) != 0)) {
         refuse(why, std::string("a ") + (desc.type == TextureType::k3D ? "3D " : desc.type == TextureType::kCube ? "cube " : "2D array ") + info->name + " texture with usage " + n(desc.usage) +

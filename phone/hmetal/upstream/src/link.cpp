@@ -23,6 +23,8 @@
 
 #include "hakios-metal/a6xx.hpp"
 
+#include <tuple>
+
 namespace hakios::metal::render {
 
 namespace {
@@ -33,6 +35,7 @@ constexpr uint8_t kVaryingSlotPos = 0;
 constexpr uint8_t kVaryingSlotVar0 = 32;
 constexpr uint8_t kVaryingSlotClipDist0 = 17;   // VARYING_SLOT_CLIP_DIST0 (and 18, CLIP_DIST1): [[clip_distance]] 0 to 3 and 4 to 7
 constexpr uint8_t kVaryingSlotPsiz = 12;   // gl_varying_slot's VARYING_SLOT_PSIZ: a VS's [[point_size]]
+constexpr uint8_t kVaryingSlotLayer = 22, kVaryingSlotViewport = 23;   // VARYING_SLOT_LAYER, VARYING_SLOT_VIEWPORT
 constexpr uint8_t kVaryingSlotPntc = 25;   // [[point_coord]] (compiler.cpp lowers it to this input), filled by the VPC
 constexpr uint32_t kMaxLocations = 128;    // (upstream 984e334ee) VPC_VAR_DISABLE 4x32 / INTERP_MODE 8x16
 
@@ -127,6 +130,15 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
             continue;
         }
         int k = findOutput(vs, in.slot);
+        if (k < 0 && (in.slot == kVaryingSlotLayer || in.slot == kVaryingSlotViewport)) {
+            // (GPU-44) a fragment stage that reads the layer or the viewport it is drawn into, after a VS that names none:
+            // 0, which the VPC makes
+            if (!linkAdd(l, in.slot, a6xx::kRegidNone, in.compmask, in.inloc)) {
+                return refuse(why, "the link holds " + std::to_string(kMaxStageOutputs) + " entries and the fragment stage reads more varyings than that");
+            }
+            for (uint32_t c = 0; c < lastBit(in.compmask); c++) l.interpMode[(in.inloc + c) / 16] |= kInterpZero << (((in.inloc + c) % 16) * 2);
+            continue;
+        }
         if (k < 0) {
             return refuse(why, "the fragment stage reads varying slot " + std::to_string(in.slot) + " (" + slotName(in.slot) +
                                    "), which the vertex stage does not write");
@@ -172,6 +184,23 @@ bool link(const Stage& vs, const Stage& fs, Linkage* out, std::string* why) {
         l.psizeLoc = l.maxLoc;
         if (!linkAdd(l, kVaryingSlotPsiz, uint8_t(vs.pointSizeRegid), 0x1, uint8_t(l.maxLoc))) {
             return refuse(why, "the link holds " + std::to_string(kMaxStageOutputs) + " entries and has no room left for the point size");
+        }
+        for (uint32_t i = 0; i < 4; i++) l.varmask[i] = varyingsOnly[i];
+    }
+    // --- (GPU-44) the layer and the viewport index the VS writes: where the fragment stage reads them, or one more component
+    // each (tu6_emit_vpc, tu_pipeline.cc:925-936)
+    for (const auto& [slot, writes, at] : {std::tuple<uint8_t, uint8_t, uint32_t*>{kVaryingSlotLayer, vs.writesLayer, &l.layerLoc},
+                                           {kVaryingSlotViewport, vs.writesViewport, &l.viewLoc}}) {
+        const int k = findOutput(vs, slot);
+        if (!writes || k < 0) continue;
+        for (uint32_t i = 0; i < l.cnt; i++) {
+            if (l.var[i].slot == slot) *at = l.var[i].loc;
+        }
+        if (*at != 0xff) continue;
+        if (l.maxLoc + 1 > kMaxLocations) return refuse(why, "the VPC has no room left for the layer or viewport index");
+        *at = l.maxLoc;
+        if (!linkAdd(l, slot, vs.outputs[k].regid, 0x1, uint8_t(l.maxLoc))) {
+            return refuse(why, "the link holds " + std::to_string(kMaxStageOutputs) + " entries and has no room left for the layer or viewport index");
         }
         for (uint32_t i = 0; i < 4; i++) l.varmask[i] = varyingsOnly[i];
     }

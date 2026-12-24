@@ -138,7 +138,7 @@ a6xx_format mrtFormatOf(uint32_t bufInfo) {
 }
 
 // (at mip level LEVEL: its address and its pitch -- fdl6_view_init's base_miplevel, the RB told the level alone)
-MrtWords mrtWords(const Texture& t, uint32_t level, uint32_t slice = 0) {
+MrtWords mrtWords(const Texture& t, uint32_t level, uint32_t slice = 0, bool layered = false) {
     const FormatInfo& f = t.info();
     const TextureLevel L = t.level(level);
     MrtWords m{};
@@ -156,7 +156,7 @@ MrtWords mrtWords(const Texture& t, uint32_t level, uint32_t slice = 0) {
         m.flagPitch = A6XX_RB_MRT_FLAG_BUFFER_PITCH_PITCH(t.flagPitch()) | A6XX_RB_MRT_FLAG_BUFFER_PITCH_ARRAY_PITCH(t.flagLayerSize() >> 2);
     }
     m.pitch = rbMrtPitch(uint32_t(L.pitch));
-    m.arrayPitch = rbMrtArrayPitch(uint32_t(t.buffer()->length()));
+    m.arrayPitch = rbMrtArrayPitch(uint32_t(layered ? t.sliceBytes() : t.buffer()->length()));   // (GPU-44: a layered pass's layer is this far from the last)
     m.baseLo = uint32_t(base);
     m.baseHi = uint32_t(base >> 32);
     m.baseGmem = 0;
@@ -840,6 +840,9 @@ bool stageTextures(const Stage& fs, const Bindings& b, const RenderPass& pass, S
                 return refuse(why, name() + " reads [[color(" + n(kt.fbTarget - 1u) + ")]] through framebuffer fetch from slice " + n(a.slice) +
                                        ": a fetch from a layer, face or plane past the first is not served");
             }
+            if (pass.layers() > 1) {
+                return refuse(why, name() + " reads [[color(" + n(kt.fbTarget - 1u) + ")]] through framebuffer fetch in a layered pass: not served");
+            }
             TexConst d = a.texture->levelDescriptor(a.level);
             if (gmem != nullptr) {
                 d.dword[0] &= ~(A6XX_TEX_CONST_0_TILE_MODE__MASK | A6XX_TEX_CONST_0_SWAP__MASK);
@@ -1307,8 +1310,9 @@ void fillStream(pm4::Stream& stream, const Texture& target, const ClearWords& c,
     command1(stream, CP_BLIT, cpBlit0(BLIT_OP_SCALE));
 }
 
-void clearStream(pm4::Stream& stream, const Texture& target, const ClearWords& c, uint64_t ts, uint32_t level = 0, uint32_t slice = 0) {
-    fillStream(stream, target, c, TILE6_LINEAR, level, slice);
+// (LAYERS slices from SLICE on: the fills one after the other, then the one flush)
+void clearStream(pm4::Stream& stream, const Texture& target, const ClearWords& c, uint64_t ts, uint32_t level = 0, uint32_t slice = 0, uint32_t layers = 1) {
+    for (uint32_t i = 0; i < layers; i++) fillStream(stream, target, c, TILE6_LINEAR, level, slice + i);
     eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, ts, kClearFlushValue, false);
     if (!barrierLightOn()) waitForWord(stream, ts, kClearFlushValue);
     event(stream, PC_CCU_INVALIDATE_COLOR);
@@ -1319,11 +1323,11 @@ void clearStream(pm4::Stream& stream, const Texture& target, const ClearWords& c
 // the depth's float bits in SOLID_C0; the 2D engine sees FMT6_32_FLOAT, TILE6_3 as the image is laid out), then what
 // tu_clear_sysmem_attachment does after a depth clear (tu_clear_blit.cc:4480-4483): the colour CCU cleaned -- the 2D
 // engine writes through it -- and the depth CCU cleaned and invalidated, so the draw's depth test reads the fill
-void depthClearStream(pm4::Stream& stream, const Texture& depth, double clearDepth, uint64_t table, uint32_t level = 0, uint32_t slice = 0) {
+void depthClearStream(pm4::Stream& stream, const Texture& depth, double clearDepth, uint64_t table, uint32_t level = 0, uint32_t slice = 0, uint32_t layers = 1) {
     ClearWords c{};
     c.ifmt = R2D_FLOAT32;
     c.value[0] = fui(float(clearDepth));
-    fillStream(stream, depth, c, TILE6_3, level, slice);
+    for (uint32_t i = 0; i < layers; i++) fillStream(stream, depth, c, TILE6_3, level, slice + i);
     eventTimestamp(stream, PC_CCU_FLUSH_COLOR_TS, table + kTableDepthClearFlushAt, kDepthClearFlushValue, false);
     if (!barrierLightOn()) waitForWord(stream, table + kTableDepthClearFlushAt, kDepthClearFlushValue);
     eventTimestamp(stream, PC_CCU_FLUSH_DEPTH_TS, table + kTableDepthClearDepthFlushAt, kDepthClearDepthFlushValue, false);
@@ -1359,7 +1363,7 @@ void stencilClearStream(pm4::Stream& stream, const Texture& t, uint32_t value, u
 // the depth attachment's Clear and the stencil attachment's, each when asked for (tu_clear_sysmem_attachment, each aspect in turn)
 void zsClears(pm4::Stream& stream, const RenderPass& pass, uint64_t table, uint32_t skip = 0) {
     if (pass.depth != nullptr && pass.depthLoad == LoadAction::kClear && !((skip >> 8) & 1)) {
-        depthClearStream(stream, *pass.depth, pass.clearDepth, table, pass.depthLevel, pass.depthSlice);
+        depthClearStream(stream, *pass.depth, pass.clearDepth, table, pass.depthLevel, pass.depthSlice, pass.layers());
     }
     if (pass.stencil != nullptr && pass.stencilLoad == LoadAction::kClear && !((skip >> 9) & 1)) {
         stencilClearStream(stream, *pass.stencil, pass.clearStencil, table);
@@ -1404,6 +1408,9 @@ bool checkTarget(const RenderPass& pass, std::string* why) {
                                  t.type() == TextureType::k3D) ? t.depth() : 1;
         if (a.slice >= slices) {
             return refuse(why, at + "slice " + n(a.slice) + " of a texture of " + n(slices));
+        }
+        if (pass.layers() > slices - a.slice) {
+            return refuse(why, at + "a layered pass of " + n(pass.layers()) + " layers from slice " + n(a.slice) + " of a texture of " + n(slices));
         }
         if (!rbMrtPitchValid(uint32_t(t.bytesPerRow())) || t.buffer()->length() >= (1ull << 32)) {
             return refuse(why, at + "the target's pitch of " + n(t.bytesPerRow()) + " bytes or its " + n(t.buffer()->length()) +
@@ -1460,9 +1467,12 @@ bool checkTarget(const RenderPass& pass, std::string* why) {
                                    " bytes do not fit RB_DEPTH_BUFFER_PITCH / ARRAY_PITCH");
         }
         // (a depth array's layer, one of its own; anything else has the one)
-        const uint32_t depthLayers = d.type() == TextureType::k2DArray ? d.depth() : 1;
+        const uint32_t depthLayers = d.type() == TextureType::k2DArray || d.type() == TextureType::kCube || d.type() == TextureType::kCubeArray ? d.depth() : 1;
         if (pass.depthSlice >= depthLayers) {
             return refuse(why, "depth slice " + n(pass.depthSlice) + " of a depth texture of " + n(depthLayers) + " layer(s)");
+        }
+        if (pass.layers() > depthLayers - pass.depthSlice) {
+            return refuse(why, "a layered pass of " + n(pass.layers()) + " layers from slice " + n(pass.depthSlice) + " of a depth texture of " + n(depthLayers));
         }
         if (pass.depthLoad != LoadAction::kLoad && pass.depthLoad != LoadAction::kDontCare && pass.depthLoad != LoadAction::kClear) {
             return refuse(why, "depth load action " + n(uint32_t(pass.depthLoad)) + ": MTLLoadAction is DontCare (0), Load (1) or Clear (2)");
@@ -1522,7 +1532,7 @@ void clearAll(pm4::Stream& stream, const RenderPass& pass, const ClearWords c[kM
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         const Attachment a = attachmentOf(pass, i);
         if (a.texture != nullptr && ((a.load == LoadAction::kClear && !((skip >> i) & 1)) || ((forceZero >> i) & 1u))) {
-            clearStream(stream, *a.texture, c[i], clearFlushAt(table, i), a.level, a.slice);
+            clearStream(stream, *a.texture, c[i], clearFlushAt(table, i), a.level, a.slice, pass.layers());
         }
     }
 }
@@ -1816,9 +1826,6 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     if (program.noPosition && !program.rasterDiscard) {
         return refuse(why, std::string(stageName(vs)) + " writes no position: nothing to rasterize");
     }
-    if (vs.writesLayer || vs.writesViewport) {
-        return refuse(why, std::string(stageName(vs)) + " writes a layer or viewport index: not served");
-    }
     // Up to eight colour outputs, with gaps: CoreAnimation's fixed_frag_lph_cph writes [[color(fc_dest_index)]] alone --
     // [[color(1)]] beside an attachment 0 it reads through framebuffer fetch. A slot below the highest that the FS does
     // not write is an RB_MRT entry with nothing to write (no register, no components, no write mask), as turnip leaves
@@ -2049,38 +2056,66 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     const uint8_t rot = pass.rotation;
     const uint32_t LW = (rot == 1 || rot == 3) ? H : W;
     const uint32_t LH = (rot == 1 || rot == 3) ? W : H;
-    const Viewport& lvp = draw.viewport;
-    if (!finite(lvp.x) || !finite(lvp.y) || !finite(lvp.width) || !finite(lvp.height) || !finite(lvp.znear) || !finite(lvp.zfar)) {
-        return refuse(why, "a viewport with a non-finite value");
+    // (GPU-44) one viewport and its scissor onto the surface. EMPTY: given for one of several, set when no pixel can come of
+    // it; without it that is refused
+    auto placed = [&, W = W, H = H](const Viewport& lvp, Scissor lsc, Viewport* vpOut, Scissor* scOut, bool* empty) -> bool {
+        if (!finite(lvp.x) || !finite(lvp.y) || !finite(lvp.width) || !finite(lvp.height) || !finite(lvp.znear) || !finite(lvp.zfar)) {
+            return refuse(why, "a viewport with a non-finite value");
+        }
+        if (!(lvp.width > 0.0) || !(lvp.height > 0.0)) {
+            return refuse(why, "a viewport of " + n(uint64_t(std::max(lvp.width, 0.0))) + " x " + n(uint64_t(std::max(lvp.height, 0.0))) + " pixels: both sides must be positive");
+        }
+        // A viewport may reach past the target, as Metal's may (sokol's sgl sample draws through a 406 x 406 one into a 375 x
+        // 812 drawable): what falls outside is clipped by the viewport scissor, which step 16 clamps to the window. One that
+        // covers no pixel of the window at all would need an empty scissor, which inclusive corners cannot say: refused.
+        if (lvp.x >= double(LW) || lvp.y >= double(LH) || lvp.x + lvp.width <= 0.0 || lvp.y + lvp.height <= 0.0) {
+            if (empty != nullptr) return *empty = true;
+            return refuse(why, "viewport (" + std::to_string(lvp.x) + ", " + std::to_string(lvp.y) + ", " + std::to_string(lvp.width) + ", " + std::to_string(lvp.height) +
+                                   ") covers no pixel of the " + n(LW) + " x " + n(LH) + " target");
+        }
+        if (lsc.width == 0) {
+            lsc = Scissor{0, 0, LW, LH};   // render.hpp: width 0 is the whole target
+        } else if (lsc.height == 0) {
+            if (empty != nullptr) return *empty = true;
+            return refuse(why, "a scissor of " + n(lsc.width) + " x 0 pixels: an empty scissor draws nothing (width 0 means the whole target)");
+        } else if (uint64_t(lsc.x) + lsc.width > LW || uint64_t(lsc.y) + lsc.height > LH) {
+            return refuse(why, "scissor (" + n(lsc.x) + ", " + n(lsc.y) + ", " + n(lsc.width) + ", " + n(lsc.height) + ") lies outside the " + n(LW) + " x " + n(LH) + " target");
+        }
+        // (DSP-15) Map logical viewport and scissor into upright surface space (W x H).
+        // Hardware a6xx_rotation (probe 2D rotation): 1 = 90 CW (x_s=W-y_l, y_s=x_l), 2 = 180, 3 = 90 CCW (x_s=y_l, y_s=H-x_l).
+        *vpOut = rot == 1   ? Viewport{double(W) - (lvp.y + lvp.height), lvp.x, lvp.height, lvp.width, lvp.znear, lvp.zfar}
+                            : rot == 2 ? Viewport{double(W) - (lvp.x + lvp.width), double(H) - (lvp.y + lvp.height), lvp.width, lvp.height, lvp.znear, lvp.zfar}
+                            : rot == 3 ? Viewport{lvp.y, double(H) - (lvp.x + lvp.width), lvp.height, lvp.width, lvp.znear, lvp.zfar}
+                                       : lvp;
+        *scOut = rot == 1   ? Scissor{W - lsc.y - lsc.height, lsc.x, lsc.height, lsc.width}
+                           : rot == 2 ? Scissor{W - lsc.x - lsc.width, H - lsc.y - lsc.height, lsc.width, lsc.height}
+                           : rot == 3 ? Scissor{lsc.y, H - lsc.x - lsc.width, lsc.height, lsc.width}
+                                      : lsc;
+        return true;
+    };
+    Viewport vp;
+    Scissor sc;
+    if (!placed(draw.viewport, draw.scissor, &vp, &sc, nullptr)) return false;
+    // (GPU-44) several viewports, for a vertex stage that says which: all 16 are written, one past those set as viewport 0,
+    // so that no index reads what an earlier draw left. One that covers nothing has the empty scissor (1, 1)-(0, 0), as
+    // turnip writes it (tu6_emit_scissor)
+    const ViewportSet* views = vs.writesViewport && draw.viewports != nullptr && draw.viewports->count > 1 ? draw.viewports : nullptr;
+    ViewportSet placedViews;
+    uint32_t emptyViews = 0;
+    if (views != nullptr) {
+        if (views->count > kMaxViewports || views->scissors > kMaxViewports) {
+            return refuse(why, n(views->count) + " viewports and " + n(views->scissors) + " scissors: 16 at most");
+        }
+        for (uint32_t i = 0; i < kMaxViewports; i++) {
+            const uint32_t from = i < views->count ? i : 0;
+            bool empty = false;
+            if (!placed(views->viewport[from], from < views->scissors ? views->scissor[from] : Scissor{}, &placedViews.viewport[i], &placedViews.scissor[i], &empty)) return false;
+            if (empty) {
+                emptyViews |= 1u << i;
+                placedViews.viewport[i] = Viewport{0, 0, double(W), double(H), 0, 1};
+            }
+        }
     }
-    if (!(lvp.width > 0.0) || !(lvp.height > 0.0)) {
-        return refuse(why, "a viewport of " + n(uint64_t(std::max(lvp.width, 0.0))) + " x " + n(uint64_t(std::max(lvp.height, 0.0))) + " pixels: both sides must be positive");
-    }
-    // A viewport may reach past the target, as Metal's may (sokol's sgl sample draws through a 406 x 406 one into a 375 x
-    // 812 drawable): what falls outside is clipped by the viewport scissor, which step 16 clamps to the window. One that
-    // covers no pixel of the window at all would need an empty scissor, which inclusive corners cannot say: refused.
-    if (lvp.x >= double(LW) || lvp.y >= double(LH) || lvp.x + lvp.width <= 0.0 || lvp.y + lvp.height <= 0.0) {
-        return refuse(why, "viewport (" + std::to_string(lvp.x) + ", " + std::to_string(lvp.y) + ", " + std::to_string(lvp.width) + ", " + std::to_string(lvp.height) +
-                               ") covers no pixel of the " + n(LW) + " x " + n(LH) + " target");
-    }
-    Scissor lsc = draw.scissor;
-    if (lsc.width == 0) {
-        lsc = Scissor{0, 0, LW, LH};   // render.hpp: width 0 is the whole target
-    } else if (lsc.height == 0) {
-        return refuse(why, "a scissor of " + n(lsc.width) + " x 0 pixels: an empty scissor draws nothing (width 0 means the whole target)");
-    } else if (uint64_t(lsc.x) + lsc.width > LW || uint64_t(lsc.y) + lsc.height > LH) {
-        return refuse(why, "scissor (" + n(lsc.x) + ", " + n(lsc.y) + ", " + n(lsc.width) + ", " + n(lsc.height) + ") lies outside the " + n(LW) + " x " + n(LH) + " target");
-    }
-    // (DSP-15) Map logical viewport and scissor into upright surface space (W x H).
-    // Hardware a6xx_rotation (probe 2D rotation): 1 = 90 CW (x_s=W-y_l, y_s=x_l), 2 = 180, 3 = 90 CCW (x_s=y_l, y_s=H-x_l).
-    const Viewport vp = rot == 1   ? Viewport{double(W) - (lvp.y + lvp.height), lvp.x, lvp.height, lvp.width, lvp.znear, lvp.zfar}
-                        : rot == 2 ? Viewport{double(W) - (lvp.x + lvp.width), double(H) - (lvp.y + lvp.height), lvp.width, lvp.height, lvp.znear, lvp.zfar}
-                        : rot == 3 ? Viewport{lvp.y, double(H) - (lvp.x + lvp.width), lvp.height, lvp.width, lvp.znear, lvp.zfar}
-                                   : lvp;
-    const Scissor sc = rot == 1   ? Scissor{W - lsc.y - lsc.height, lsc.x, lsc.height, lsc.width}
-                       : rot == 2 ? Scissor{W - lsc.x - lsc.width, H - lsc.y - lsc.height, lsc.width, lsc.height}
-                       : rot == 3 ? Scissor{lsc.y, H - lsc.x - lsc.width, lsc.height, lsc.width}
-                                  : lsc;
     // --- the link: ir3_link_shaders over the two stages' tables (src/link.cpp), recomputed here so that a hand-built
     // Program needs none and the one linkProgram stored cannot disagree with the registers
     Linkage linkHere;
@@ -2096,6 +2131,10 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     const Linkage& link = *linkOf;
     // (GPU-44) the clip distances the link found registers for
     const uint32_t clipMask = (link.clip0Loc != kLocNone ? vs.clipMask & 0x0fu : 0u) | (link.clip1Loc != kLocNone ? vs.clipMask & 0xf0u : 0u);
+    // ...the layer a vertex names, in a layered pass (in any other it names nothing: Metal's one layer), and the viewport, when
+    // several are set. With neither, what the VS writes goes nowhere
+    const uint32_t layerLoc = pass.layers() > 1 ? link.layerLoc : uint32_t(kLocNone);
+    const uint32_t viewLoc = views != nullptr ? link.viewLoc : uint32_t(kLocNone);
     if (link.cnt == 0 || link.cnt > kMaxStageOutputs || link.positionLoc == kLocNone || link.maxLoc == 0) {
         return refuse(why, "the link of " + std::string(stageName(vs)) + " and " + stageName(fs) + " has no position entry");
     }
@@ -2192,7 +2231,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
                                uint32_t(d.gpuAddress()), uint32_t(d.gpuAddress() >> 32), 0, spFsMrtReg(rgba.fmt6, false, false), false};
             continue;
         }
-        mrts[i] = a.texture != nullptr ? mrtWords(*named, a.level, a.slice)
+        mrts[i] = a.texture != nullptr ? mrtWords(*named, a.level, a.slice, pass.layers() > 1)
                                        : mrtWords(*named, named == attachmentOf(pass, 0).texture ? attachmentOf(pass, 0).level : 0,
                                                   named == attachmentOf(pass, 0).texture ? attachmentOf(pass, 0).slice : 0);
         if (mrts[i].srgb && fs.colorRegid[i] != kRegidNone) srgbMask |= 1u << i;
@@ -2275,7 +2314,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         const a6xx_depth_format depthFmt = d.format() == PixelFormat::kDepth16Unorm ? DEPTH6_16 : DEPTH6_32;
         regs(stream, REG_A6XX_RB_DEPTH_BUFFER_INFO,
              {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(depthFmt), A6XX_RB_DEPTH_BUFFER_PITCH(uint32_t(d.level(pass.depthLevel).pitch)),
-              A6XX_RB_DEPTH_BUFFER_ARRAY_PITCH(uint32_t(d.depthPlaneBytes())), uint32_t(depthAt), uint32_t(depthAt >> 32),
+              A6XX_RB_DEPTH_BUFFER_ARRAY_PITCH(uint32_t(pass.layers() > 1 ? d.sliceBytes() : d.depthPlaneBytes())), uint32_t(depthAt), uint32_t(depthAt >> 32),
               gmem != nullptr ? gmem->depthBase : 0u});
         reg(stream, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(depthFmt));
         regs(stream, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
@@ -2307,7 +2346,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         reg(stream, REG_A6XX_RB_DITHER_CNTL, 0);
         reg(stream, REG_A6XX_RB_SRGB_CNTL, srgbMask);
         reg(stream, REG_A6XX_SP_SRGB_CNTL, srgbMask);
-        reg(stream, REG_A6XX_GRAS_MAX_LAYER_INDEX, 0);
+        reg(stream, REG_A6XX_GRAS_MAX_LAYER_INDEX, pass.layers() - 1);
     }
     // 6. one sample (tu6_emit_msaa, tu_cmd_buffer.cc:892-910; fd6 emit_msaa, fd6_gmem.cc:1037-1061): RAS_MSAA_CNTL 0 and
     // DEST_MSAA_CNTL MSAA_DISABLE in the three blocks, the sample-location configs 0 (fd6_context.cc:300-306),
@@ -2626,7 +2665,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         const uint64_t sbKey = uint64_t(dropMask) | (uint64_t(numRt) << 8) | (uint64_t(numOut) << 12) |
                                (uint64_t(fsThreads) << 16) | (uint64_t(fragDepthSb ? 1 : 0) << 24) |
                                (uint64_t(dual ? 1 : 0) << 25) | (uint64_t(o.vpc ? 1 : 0) << 26) |
-                               (uint64_t(o.fsInputs ? 1 : 0) << 27) | (uint64_t(o.fsOutputs ? 1 : 0) << 28);
+                               (uint64_t(o.fsInputs ? 1 : 0) << 27) | (uint64_t(o.fsOutputs ? 1 : 0) << 28) |
+                               (uint64_t(layerLoc != kLocNone ? 1 : 0) << 29) | (uint64_t(viewLoc != kLocNone ? 1 : 0) << 30);
         const bool useDrawState = sbUp != nullptr && drawStateOn();
         ProgramMemo::StateBlock* cachedSb = nullptr;
         {
@@ -2656,11 +2696,11 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
         reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
         reg(vpcStream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(clipMask, 0));
-        reg(vpcStream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone, false, false, false, clipMask));
+        reg(vpcStream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone, layerLoc != kLocNone, viewLoc != kLocNone, false, clipMask));
         reg(vpcStream, REG_A6XX_SP_VS_PRIMITIVE_CNTL, spVsPrimitiveCntl(link.cnt));
-        reg(vpcStream, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl());
-        reg(vpcStream, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl());
-        reg(vpcStream, REG_A6XX_GRAS_VS_LAYER_CNTL, 0);
+        reg(vpcStream, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl(layerLoc, viewLoc));
+        reg(vpcStream, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl(layerLoc, viewLoc));
+        reg(vpcStream, REG_A6XX_GRAS_VS_LAYER_CNTL, grasVsLayerCntl(layerLoc != kLocNone, viewLoc != kLocNone));
         vpcStream.registers(regVpcVaryingInterpMode(0), link.interpMode, kVpcVaryingRegs);
         vpcStream.registers(regVpcVaryingPsReplMode(0), link.psReplMode, kVpcVaryingRegs);
         reg(vpcStream, REG_A6XX_PC_PS_CNTL, 0);
@@ -2775,11 +2815,11 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
         reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
         reg(stream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(clipMask, 0));
-        reg(stream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone, false, false, false, clipMask));
+        reg(stream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone, layerLoc != kLocNone, viewLoc != kLocNone, false, clipMask));
         reg(stream, REG_A6XX_SP_VS_PRIMITIVE_CNTL, spVsPrimitiveCntl(link.cnt));
-        reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl());
-        reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl());
-        reg(stream, REG_A6XX_GRAS_VS_LAYER_CNTL, 0);
+        reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl(layerLoc, viewLoc));
+        reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl(layerLoc, viewLoc));
+        reg(stream, REG_A6XX_GRAS_VS_LAYER_CNTL, grasVsLayerCntl(layerLoc != kLocNone, viewLoc != kLocNone));
         stream.registers(regVpcVaryingInterpMode(0), link.interpMode, kVpcVaryingRegs);
         stream.registers(regVpcVaryingPsReplMode(0), link.psReplMode, kVpcVaryingRegs);
         reg(stream, REG_A6XX_PC_PS_CNTL, 0);
@@ -2915,7 +2955,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // (fd_calc_guardband; MAX_GB for a 64x64 viewport), the screen scissor as Metal's scissor rectangle (the whole target
     // when none), BR inclusive (both witnesses: the fd6 'off by one' in a6xx-draw.md was spurious)
     bool vpSame = false;
-    if (o.viewportScissor && groups != nullptr) {
+    if (views != nullptr) groupForget(GroupKeys::kViewport);
+    else if (o.viewportScissor && groups != nullptr) {
         // (redfin hm-perf) HM_GROUP_SKIP: by what decides the words (the viewport, the scissor, the window)
         GroupKeys::Vp k{};
         k.v[0] = vp.x, k.v[1] = vp.y, k.v[2] = vp.width, k.v[3] = vp.height, k.v[4] = vp.znear, k.v[5] = vp.zfar;
@@ -2927,16 +2968,30 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         groupForget(GroupKeys::kViewport);
     }
     if (o.viewportScissor && !vpSame) {
-        const ViewportWords v = viewportWords(vp.x, vp.y, vp.width, vp.height, vp.znear, vp.zfar);
-        regs(stream, regGrasClVport(REG_A6XX_GRAS_CL_VPORT_XOFFSET, 0), {v.xoffset, v.xscale, v.yoffset, v.yscale, v.zoffset, v.zscale});
-        const uint32_t vx0 = uint32_t(std::max(0.0, std::floor(vp.x))), vy0 = uint32_t(std::max(0.0, std::floor(vp.y)));   // (clamped to the window)
-        const uint32_t vx1 = std::min(W, uint32_t(std::ceil(vp.x + vp.width))) - 1, vy1 = std::min(H, uint32_t(std::ceil(vp.y + vp.height))) - 1;
-        regs(stream, regGrasScViewportScissor(REG_A6XX_GRAS_SC_VIEWPORT_SCISSOR_TL, 0), {scissorXY(vx0, vy0), scissorXY(vx1, vy1)});
-        const float zmin = float(std::min(vp.znear, vp.zfar)), zmax = float(std::max(vp.znear, vp.zfar));
-        regs(stream, regGrasClZClamp(REG_A6XX_GRAS_CL_Z_CLAMP_MIN, 0), {fui(zmin), fui(zmax)});
-        reg(stream, REG_A6XX_GRAS_CL_GUARDBAND_CLIP_ADJ, guardbandClipAdj(vp.x + vp.width / 2, vp.width / 2, vp.y + vp.height / 2, -vp.height / 2));
-        regs(stream, REG_A6XX_RB_Z_CLAMP_MIN, {fui(zmin), fui(zmax)});
-        regs(stream, regGrasScScreenScissor(REG_A6XX_GRAS_SC_SCREEN_SCISSOR_TL, 0), {scissorXY(sc.x, sc.y), scissorXY(sc.x + sc.width - 1, sc.y + sc.height - 1)});
+        float zlo = 0, zhi = 0;
+        uint32_t adj = 0;
+        for (uint32_t i = 0; i < (views != nullptr ? kMaxViewports : 1u); i++) {
+            const Viewport& p = views != nullptr ? placedViews.viewport[i] : vp;
+            const Scissor& q = views != nullptr ? placedViews.scissor[i] : sc;
+            const ViewportWords v = viewportWords(p.x, p.y, p.width, p.height, p.znear, p.zfar);
+            regs(stream, regGrasClVport(REG_A6XX_GRAS_CL_VPORT_XOFFSET, i), {v.xoffset, v.xscale, v.yoffset, v.yscale, v.zoffset, v.zscale});
+            const uint32_t vx0 = uint32_t(std::max(0.0, std::floor(p.x))), vy0 = uint32_t(std::max(0.0, std::floor(p.y)));   // (clamped to the window)
+            const uint32_t vx1 = std::min(W, uint32_t(std::ceil(p.x + p.width))) - 1, vy1 = std::min(H, uint32_t(std::ceil(p.y + p.height))) - 1;
+            regs(stream, regGrasScViewportScissor(REG_A6XX_GRAS_SC_VIEWPORT_SCISSOR_TL, i), {scissorXY(vx0, vy0), scissorXY(vx1, vy1)});
+            const float zmin = float(std::min(p.znear, p.zfar)), zmax = float(std::max(p.znear, p.zfar));
+            regs(stream, regGrasClZClamp(REG_A6XX_GRAS_CL_Z_CLAMP_MIN, i), {fui(zmin), fui(zmax)});
+            const uint32_t a = guardbandClipAdj(p.x + p.width / 2, p.width / 2, p.y + p.height / 2, -p.height / 2);
+            // (one guardband and one RB clamp for all of them: the narrowest band, the widest range)
+            adj = i == 0 ? a : std::min(adj & A6XX_GRAS_CL_GUARDBAND_CLIP_ADJ_HORZ__MASK, a & A6XX_GRAS_CL_GUARDBAND_CLIP_ADJ_HORZ__MASK) |
+                                   std::min(adj & A6XX_GRAS_CL_GUARDBAND_CLIP_ADJ_VERT__MASK, a & A6XX_GRAS_CL_GUARDBAND_CLIP_ADJ_VERT__MASK);
+            zlo = i == 0 ? zmin : std::min(zlo, zmin);
+            zhi = i == 0 ? zmax : std::max(zhi, zmax);
+            if ((emptyViews >> i) & 1) regs(stream, regGrasScScreenScissor(REG_A6XX_GRAS_SC_SCREEN_SCISSOR_TL, i), {scissorXY(1, 1), scissorXY(0, 0)});
+            else if (views != nullptr) regs(stream, regGrasScScreenScissor(REG_A6XX_GRAS_SC_SCREEN_SCISSOR_TL, i), {scissorXY(q.x, q.y), scissorXY(q.x + q.width - 1, q.y + q.height - 1)});
+        }
+        reg(stream, REG_A6XX_GRAS_CL_GUARDBAND_CLIP_ADJ, adj);
+        regs(stream, REG_A6XX_RB_Z_CLAMP_MIN, {fui(zlo), fui(zhi)});
+        if (views == nullptr) regs(stream, regGrasScScreenScissor(REG_A6XX_GRAS_SC_SCREEN_SCISSOR_TL, 0), {scissorXY(sc.x, sc.y), scissorXY(sc.x + sc.width - 1, sc.y + sc.height - 1)});
     }
     // 17. blending off, depth and stencil off (tu_pipeline.cc:2980-3062, 3240-3331; fd6_blend.cc:45-150; fd6_zsa.cc):
     // SP_BLEND_CNTL UNK8 (both pipelines; r3d 0), RB_BLEND_CNTL with every sample and turnip's INDEPENDENT_BLEND,
@@ -3227,6 +3282,7 @@ bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t
     if (pass.stencil != nullptr && (pass.depth == nullptr || pass.stencil != pass.depth || !pass.depth->info().stencil)) {
         return refuse(why, "stencil without paired Depth32Float_Stencil8 depth attachment: sysmem");
     }
+    if (pass.layers() > 1) return refuse(why, "a layered pass: sysmem");   // (GPU-44: a tile holds one layer)
     const auto [W, H] = windowOf(pass);
     if (W == 0 || H == 0 || W > 0x3fff || H > 0x3fff) return refuse(why, "an empty or oversized window");
     uint32_t bytes = 0;   // a pixel's, every attachment's together
@@ -3461,6 +3517,11 @@ bool drawArea(const RenderPass& pass, const Draw& draw, uint32_t area[4]) {
     if (rot > 3) return false;
     const uint32_t LW = (rot == 1 || rot == 3) ? H : W;
     const uint32_t LH = (rot == 1 || rot == 3) ? W : H;
+    if (draw.viewports != nullptr) {   // (GPU-44: any of them)
+        if (W == 0 || H == 0) return false;
+        area[0] = 0, area[1] = 0, area[2] = W - 1, area[3] = H - 1;
+        return true;
+    }
     const Viewport& lvp = draw.viewport;
     if (!finite(lvp.x) || !finite(lvp.y) || !finite(lvp.width) || !finite(lvp.height) || !(lvp.width > 0.0) || !(lvp.height > 0.0) || lvp.x >= double(LW) ||
         lvp.y >= double(LH) || lvp.x + lvp.width <= 0.0 || lvp.y + lvp.height <= 0.0) {
@@ -3517,6 +3578,8 @@ bool gmemDrawOk(const Program& program, const RenderPass& pass, const Draw& draw
         }
     }
     if (program.rasterDiscard) return refuse(why, "a pipeline that rasterizes nothing");
+    if (pass.layers() > 1) return refuse(why, "a layered pass");
+    if (program.vs.writesViewport && draw.viewports != nullptr) return refuse(why, "a draw into several viewports");
     if (draw.visibilityMode != 0) return refuse(why, "a visibility result: the tiles would count each sample once a tile");
     for (const Bindings* b : {&vsBindings, &fsBindings}) {
         for (const Texture* t : b->textures) {

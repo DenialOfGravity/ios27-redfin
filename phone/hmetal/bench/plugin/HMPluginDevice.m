@@ -924,6 +924,9 @@ hm_print_callers(const char *what)
 - (BOOL)supportsTextureSwizzle { return hm_3d_caps_on() ? YES : [super supportsTextureSwizzle]; }
 - (BOOL)supportsTextureCubeArray { return hm_3d_caps_on() ? YES : [super supportsTextureCubeArray]; }
 - (BOOL)supportsMSAADepthResolve { return hm_3d_caps_on() ? YES : [super supportsMSAADepthResolve]; }
+- (BOOL)supportsLayeredRendering { return hm_3d_caps_on() ? YES : [super supportsLayeredRendering]; }
+- (BOOL)supportsViewportAndScissorArray { return hm_3d_caps_on() ? YES : [super supportsViewportAndScissorArray]; }
+- (NSUInteger)maxViewportCount { return hm_3d_caps_on() ? 16 : [super maxViewportCount]; }
 
 /* (redfin hmv4, GPU-41, iOS 27) extended-range formats (550-555): CAMetalLayer checks supportsExtendedXR */
 - (BOOL)supportsExtendedXR { return YES; }

@@ -463,9 +463,6 @@ TEST(render_refuses_what_the_first_draw_does_not_serve_by_name) {
         p.noPosition = true;
         refused(r, p, pass, d, "hand_vs writes no position: nothing to rasterize");
         p = handProgram();
-        p.vs.writesLayer = 1;
-        refused(r, p, pass, d, "hand_vs writes a layer or viewport index: not served");
-        p = handProgram();
         p.vs.positionRegid = a6xx::kRegidNone;
         refused(r, p, pass, d, "hand_vs writes no position: nothing to rasterize");   // render::link's sentence
     }
@@ -6168,6 +6165,130 @@ TEST(a_depth_array_is_drawn_layer_by_layer_and_sampled_whole) {
     ds.format = PixelFormat::kDepth32FloatStencil8;
     CHECK(Texture::make(*r.gpu, ds, &why) == nullptr);
     CHECK_EQ(r.fake->stats().faults, 0u);
+}
+
+// (GPU-44) A layered pass: MTLRenderPassDescriptor.renderTargetArrayLength slices of a cube and a depth cube, the vertex
+// stage's [[render_target_array_index]] naming the one. The Clear fills them all, RB_MRT and RB_DEPTH_BUFFER step one slice,
+// GRAS_MAX_LAYER_INDEX is the last. The twin: the same program in a pass of one slice writes its layer nowhere.
+TEST(a_layered_pass_clears_every_slice_and_steps_by_one) {
+    using namespace a6xx;
+    Rig r;
+    std::string why;
+    TextureDesc d;
+    d.type = TextureType::kCube;
+    d.format = PixelFormat::kRGBA8Unorm;
+    d.width = d.height = 64;
+    d.depth = 6;
+    d.usage = kTextureUsageRead | kTextureUsageRenderTarget;
+    auto c = Texture::make(*r.gpu, d, &why);
+    d.format = PixelFormat::kDepth32Float;
+    auto z = Texture::make(*r.gpu, d, &why);
+    CHECK(c != nullptr && z != nullptr);
+    if (c == nullptr || z == nullptr) return;
+    Program p = flatProgram();
+    p.vs.outputs[p.vs.numOutputs++] = StageOutput{22, 20, 0, 0};   // VARYING_SLOT_LAYER
+    p.vs.writesLayer = 1;
+    CHECK(render::link(p.vs, p.fs, &p.link, &why));
+    CHECK(p.link.layerLoc != 0xffu);
+    RenderPass pass;
+    pass.color0 = c.get();
+    pass.depth = z.get();
+    pass.load = pass.depthLoad = LoadAction::kClear;
+    Draw dr = wholeDraw();
+    dr.depth = DepthState{1, true};
+    size_t blits[2] = {};
+    for (uint32_t layers : {0u, 6u}) {
+        pass.arrayLength = layers;
+        Encoded e(r, p, pass, dr);
+        CHECK(e.ok);
+        if (!e.ok) std::printf("       %s\n", e.error.c_str());
+        const uint32_t loc = layers != 0 ? p.link.layerLoc : 0xffu;
+        CHECK_EQ(e.reg(REG_A6XX_GRAS_MAX_LAYER_INDEX), layers != 0 ? 5u : 0u);
+        CHECK_EQ(e.reg(REG_A6XX_VPC_VS_LAYER_CNTL) & 0xffu, loc);
+        CHECK_EQ(e.reg(REG_A6XX_VPC_VS_LAYER_CNTL_V2) & 0xffu, loc);
+        CHECK_EQ(e.reg(REG_A6XX_GRAS_VS_LAYER_CNTL), layers != 0 ? 1u : 0u);
+        CHECK_EQ((e.reg(REG_A6XX_PC_VS_OUT_CNTL) & A6XX_PC_VS_OUT_CNTL_LAYER) != 0, layers != 0);
+        for (uint32_t at : e.stream.words()) blits[layers != 0] += at == e.stream.words()[e.find(CP_BLIT)];
+        auto cb = drawOnce(r, p, pass, dr);
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        if (layers != 0) CHECK_EQ(uint64_t(r.fake->stats().lastDraw.mrtArrayPitch), c->sliceBytes());
+    }
+    CHECK_EQ(blits[0], 2u);
+    CHECK_EQ(blits[1], 12u);
+    CHECK_EQ(r.fake->stats().faults, 0u);
+    pass.arrayLength = 7;
+    Encoded past(r, p, pass, dr);
+    CHECK(!past.ok);
+    expectRefusal(past.error, "a layered pass of 7 layers from slice 0 of a texture of 6");
+}
+
+// (GPU-44) Several viewports with a vertex stage that writes [[viewport_array_index]]: each has its own registers, one past
+// those set is the first again, one that covers nothing gets the empty scissor. A stage that writes none keeps to [0].
+TEST(a_viewport_array_fills_every_viewport) {
+    using namespace a6xx;
+    Rig r;
+    std::string why;
+    auto t = target(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    Program p = flatProgram();
+    p.vs.outputs[p.vs.numOutputs++] = StageOutput{23, 20, 0, 0};   // VARYING_SLOT_VIEWPORT
+    p.vs.writesViewport = 1;
+    CHECK(render::link(p.vs, p.fs, &p.link, &why));
+    CHECK(p.link.viewLoc != 0xffu);
+    ViewportSet v;
+    v.count = 3;
+    v.scissors = 2;
+    v.viewport[0] = Viewport{0, 0, 32, 64, 0, 1};
+    v.viewport[1] = Viewport{32, 0, 32, 64, 0.25, 0.5};
+    v.viewport[2] = Viewport{100, 100, 8, 8, 0, 1};
+    v.scissor[0] = Scissor{0, 0, 64, 64};
+    v.scissor[1] = Scissor{40, 8, 16, 16};
+    Draw d = wholeDraw();
+    d.viewport = v.viewport[0];
+    d.viewports = &v;
+    Encoded e(r, p, pass, d);
+    CHECK(e.ok);
+    if (!e.ok) std::printf("       %s\n", e.error.c_str());
+    const auto sc = [&](uint32_t i) { return e.reg(regGrasScScreenScissor(REG_A6XX_GRAS_SC_SCREEN_SCISSOR_TL, i)); };
+    const auto vs = [&](uint32_t i) { return e.reg(regGrasScViewportScissor(REG_A6XX_GRAS_SC_VIEWPORT_SCISSOR_TL, i)); };
+    CHECK_EQ(vs(1), scissorXY(32, 0));
+    CHECK_EQ(sc(1), scissorXY(40, 8));
+    CHECK_EQ(sc(2), scissorXY(1, 1));
+    CHECK_EQ(e.reg(regGrasScScreenScissor(REG_A6XX_GRAS_SC_SCREEN_SCISSOR_TL, 2) + 1), scissorXY(0, 0));
+    CHECK_EQ(vs(15), vs(0));
+    CHECK_EQ(e.reg(REG_A6XX_VPC_VS_LAYER_CNTL) >> 8 & 0xffu, p.link.viewLoc);
+    CHECK_EQ(e.reg(REG_A6XX_GRAS_VS_LAYER_CNTL), 2u);
+    CHECK_EQ(e.reg(REG_A6XX_RB_Z_CLAMP_MIN), fui(0.0f));
+    CHECK_EQ(e.reg(REG_A6XX_RB_Z_CLAMP_MIN + 1), fui(1.0f));
+    auto cb = drawOnce(r, p, pass, d);
+    CHECK(cb->status() == CommandBuffer::kCompleted);
+    CHECK_EQ(r.fake->stats().faults, 0u);
+    d.viewports = nullptr;
+    Encoded one(r, p, pass, d);
+    CHECK(one.ok);
+    CHECK_EQ(one.reg(REG_A6XX_GRAS_VS_LAYER_CNTL), 0u);
+}
+
+// (GPU-44) A fragment stage reading its layer after a vertex stage that writes none is given 0 by the VPC (INTERP_ZERO).
+TEST(a_layer_read_after_a_stage_that_writes_none_is_zero) {
+    Program p = flatProgram();
+    StageInput in{};
+    in.slot = 22;
+    in.compmask = 1;
+    in.inloc = uint8_t(p.fs.totalIn);
+    in.bary = in.flat = 1;
+    p.fs.inputs[p.fs.numInputs++] = in;
+    p.fs.totalIn++;
+    std::string why;
+    Linkage l{};
+    CHECK(render::link(p.vs, p.fs, &l, &why));
+    CHECK_EQ((l.interpMode[in.inloc / 16] >> (in.inloc % 16 * 2)) & 3u, 2u);
+    p.vs.outputs[p.vs.numOutputs++] = StageOutput{22, 20, 0, 0};
+    p.vs.writesLayer = 1;
+    CHECK(render::link(p.vs, p.fs, &l, &why));
+    CHECK_EQ(l.layerLoc, uint32_t(in.inloc));   // the fragment's own location, not a second one
+    CHECK_EQ((l.interpMode[in.inloc / 16] >> (in.inloc % 16 * 2)) & 3u, 1u);
 }
 
 // ...and a layer past the array's, or a layer of a depth texture that is not an array, is refused by name.

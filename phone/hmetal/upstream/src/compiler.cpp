@@ -3993,6 +3993,17 @@ std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, 
         if (V.pointSizeRegid != a6xx::kRegidNone) {
             ir3_link_add(&ml, VARYING_SLOT_PSIZ, uint8_t(V.pointSizeRegid), 0x1, uint8_t(ml.max_loc));
         }
+        // the layer and the viewport index the VS writes and no fragment input took above (tu_pipeline.cc:925-936)
+        for (const auto& [slot, writes] : {std::pair<uint8_t, uint8_t>{VARYING_SLOT_LAYER, V.writesLayer}, {VARYING_SLOT_VIEWPORT, V.writesViewport}}) {
+            static_assert(VARYING_SLOT_LAYER == 22 && VARYING_SLOT_VIEWPORT == 23, "link.cpp's kVaryingSlotLayer and kVaryingSlotViewport");
+            bool linked = !writes;
+            for (uint32_t i = 0; i < ml.cnt; i++) linked |= ml.var[i].slot == slot;
+            for (uint32_t i = 0; !linked && i < V.numOutputs; i++) {
+                if (V.outputs[i].slot != slot) continue;
+                ir3_link_add(&ml, slot, V.outputs[i].regid, 0x1, uint8_t(ml.max_loc));
+                linked = true;
+            }
+        }
         for (uint32_t half = 0; half < 2; half++) {   // and the clip distances (tu_pipeline.cc:953-962)
             static_assert(VARYING_SLOT_CLIP_DIST0 == 17 && VARYING_SLOT_CLIP_DIST1 == 18, "link.cpp's kVaryingSlotClipDist0");
             for (uint32_t i = 0; i < V.numOutputs; i++) {

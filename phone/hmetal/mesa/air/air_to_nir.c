@@ -3528,16 +3528,26 @@ translate_input(struct air_ctx *c, const struct air_md *node, unsigned *next_var
    }
 
    /* The layer and the viewport a fragment was drawn into, read BY the fragment
-    * stage: this GPU's passes here draw one layer through one viewport (a layered
-    * draw is refused where it is set up), so both are 0. VFX's particle_quad_frag
-    * reads them behind function constants for its stereo and cube passes. */
+    * stage: a flat varying of the slot the vertex stage writes them to. After a
+    * vertex stage that writes none the link makes it 0 (link.cpp, GPU-44). */
    if (c->nir->info.stage == MESA_SHADER_FRAGMENT &&
        (md_key(node, "air.render_target_array_index") >= 0 ||
         md_key(node, "air.viewport_array_index") >= 0)) {
       if (t->kind != AIR_TYPE_INT)
          return air_error(c, "interface: a fragment's layer or viewport index that is not "
                              "an integer");
-      c->params[param] = air_val_ssa(c, nir_imm_intN_t(&c->b, 0, t->bits));
+      gl_varying_slot slot = md_key(node, "air.viewport_array_index") >= 0 ? VARYING_SLOT_VIEWPORT
+                                                                            : VARYING_SLOT_LAYER;
+      nir_variable *var = nir_find_variable_with_location(c->nir, nir_var_shader_in, slot);
+      if (!var) {
+         var = nir_variable_create(c->nir, nir_var_shader_in, glsl_uint_type(),
+                                   slot == VARYING_SLOT_LAYER ? "layer" : "viewport");
+         var->data.location = slot;
+         var->data.interpolation = INTERP_MODE_FLAT;
+         var->data.driver_location = c->nir->num_inputs++;
+      }
+      nir_def *index = nir_load_var(&c->b, var);
+      c->params[param] = air_val_ssa(c, t->bits < 32 ? nir_u2uN(&c->b, index, t->bits) : index);
       return true;
    }
 

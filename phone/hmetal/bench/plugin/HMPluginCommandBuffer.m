@@ -926,10 +926,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		}
 		pass->visibility = [(HakiosMetalBuffer *)[d visibilityResultBuffer] hakiosBuffer];
 	}
-	if ([d renderTargetArrayLength] > 1) {
-		snprintf(why, size, "renderTargetArrayLength %lu (layered rendering); one layer is served", (unsigned long)[d renderTargetArrayLength]);
-		return NO;
-	}
+	pass->array_length = (unsigned)[d renderTargetArrayLength];   /* (GPU-44: the core checks it against every attachment) */
 	if ([d defaultRasterSampleCount] > 1) {
 		snprintf(why, size, "defaultRasterSampleCount %lu; one sample is served", (unsigned long)[d defaultRasterSampleCount]);
 		return NO;

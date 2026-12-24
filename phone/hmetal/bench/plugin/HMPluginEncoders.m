@@ -1167,6 +1167,7 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 	_viewport.znear = viewport.znear;
 	_viewport.zfar = viewport.zfar;
 	_hasViewport = YES;
+	_viewportCount = 0;
 	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
 		uint32_t a[6] = {(uint32_t)(int32_t)viewport.originX, (uint32_t)(int32_t)viewport.originY,
 				 (uint32_t)(int32_t)viewport.width, (uint32_t)(int32_t)viewport.height,
@@ -1178,13 +1179,18 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 - (void)setViewports:(const MTLViewport *)viewports count:(NSUInteger)count
 {
 	HMT(HMT_STATE, _commandBuffer);   /* (redfin hm-trace) */
-	if (count != 1 || viewports == NULL) {
-		hm_print("refused: %lu viewports; one viewport is served (no viewport arrays, no layer/viewport index output); the next draw is failed\n",
-			 (unsigned long)count);
-		snprintf(_refused, sizeof(_refused), "%lu viewports were set; one is served", (unsigned long)count);
+	if (count == 0 || count > 16 || viewports == NULL) {
+		hm_print("refused: %lu viewports; 1 to 16 are served; the next draw is failed\n", (unsigned long)count);
+		snprintf(_refused, sizeof(_refused), "%lu viewports were set; 1 to 16 are served", (unsigned long)count);
 		return;
 	}
 	[self setViewport:viewports[0]];
+	if (count == 1) return;
+	for (NSUInteger i = 0; i < count; i++) {
+		_viewports[i] = (struct hakios_metal_viewport){ viewports[i].originX, viewports[i].originY, viewports[i].width, viewports[i].height,
+								viewports[i].znear, viewports[i].zfar };
+	}
+	_viewportCount = (unsigned)count;
 }
 
 - (void)setScissorRect:(MTLScissorRect)rect
@@ -1195,6 +1201,7 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 	_scissor.width = (unsigned)rect.width;
 	_scissor.height = (unsigned)rect.height;
 	_hasScissor = YES;
+	_scissorCount = 0;
 	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
 		uint32_t a[6] = {(uint32_t)rect.x, (uint32_t)rect.y, (uint32_t)rect.width, (uint32_t)rect.height, 0, 0};
 		hakios_metal_framecap_cb_event([self hakiosCb], 23, 0, 0, 0, 0, a, NULL, NULL, NULL, 0);
@@ -1204,12 +1211,17 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 - (void)setScissorRects:(const MTLScissorRect *)rects count:(NSUInteger)count
 {
 	HMT(HMT_STATE, _commandBuffer);   /* (redfin hm-trace) */
-	if (count != 1 || rects == NULL) {
-		hm_print("refused: %lu scissor rectangles; one is served; the next draw is failed\n", (unsigned long)count);
-		snprintf(_refused, sizeof(_refused), "%lu scissor rectangles were set; one is served", (unsigned long)count);
+	if (count == 0 || count > 16 || rects == NULL) {
+		hm_print("refused: %lu scissor rectangles; 1 to 16 are served; the next draw is failed\n", (unsigned long)count);
+		snprintf(_refused, sizeof(_refused), "%lu scissor rectangles were set; 1 to 16 are served", (unsigned long)count);
 		return;
 	}
 	[self setScissorRect:rects[0]];
+	if (count == 1) return;
+	for (NSUInteger i = 0; i < count; i++) {
+		_scissors[i] = (struct hakios_metal_scissor){ (unsigned)rects[i].x, (unsigned)rects[i].y, (unsigned)rects[i].width, (unsigned)rects[i].height };
+	}
+	_scissorCount = (unsigned)count;
 }
 
 /* --- the buffer tables, one per stage, stored by index as the compute encoder stores its own --- */
@@ -2050,6 +2062,10 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 			return;
 		}
 		hakios_metal_cb_set_indirect(cb, [(HakiosMetalBuffer *)indirectArgs hakiosBuffer], (uint64_t)indirectOffset);
+	}
+	if (__builtin_expect(_viewportCount > 1, 0)) {   /* (GPU-44) for a vertex function that names one of them */
+		hakios_metal_cb_set_viewports(cb, _viewports, _viewportCount, _scissorCount > 1 ? _scissors : _hasScissor ? &_scissor : NULL,
+					      _scissorCount > 1 ? _scissorCount : _hasScissor ? 1 : 0);
 	}
 	const double coreBegan = hm_fps_on() ? hm_now() : 0;
 	if (indexBuffer != nil) {
