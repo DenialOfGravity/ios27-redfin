@@ -7,6 +7,9 @@
  *   2  launchd.plist, as read by pid 1 and by launchd_cache_loader, is SWEET_DSC_ALT "launchd.plist" (it has the
  *      com.apple.biometrickitd.mesa job). Both readers must get the same file: with only pid 1 redirected launchd
  *      drops the cache the loader sent and aborts with "No service cache".
+ *   4  instead of 1: the stock cache stays, and /usr/lib/libBKDM1.dylib, which no file or cache of the D421AP has, is
+ *      SWEET_DSC_ALT "libBKDM1.dylib" for stat and read-only open. That file is the one library Touch ID needs from the
+ *      other cache, made loadable on its own by tools/dsc-relink.py (FS-07): 1.4 MB in place of a 5.9 GiB cache.
  * Without the boot-arg nothing changes, so every other image, the flashed fallback included, keeps the stock cache
  * and plist. If the alternative cannot be opened the caller (openat_internal, bsd/vfs/vfs_syscalls.c) opens the
  * original path.
@@ -31,7 +34,10 @@
 
 #define SWEET_DSC_ALT   "/private/var/local/dsc-alt/"
 
+#define SWEET_BKDM_PATH "/usr/lib/libBKDM1.dylib"
+
 bool sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen);
+bool sweet_dsc_redirect_stat(user_addr_t path, char *out, size_t outlen);
 void sweet_dsc_result(const char *path, int error);
 
 TUNABLE(int, sweet_dsc_on, "sweetdsc", 0);
@@ -125,6 +131,9 @@ sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen)
 		}
 		return false;
 	}
+	if ((sweet_dsc_on & 5) == 4 && strcmp(in, SWEET_BKDM_PATH) == 0) {
+		return strlcpy(out, SWEET_DSC_ALT "libBKDM1.dylib", outlen) < outlen;
+	}
 	if (!(sweet_dsc_on & 1)) {
 		return false;
 	}
@@ -147,6 +156,18 @@ sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen)
 		printf("SWEET DSC: pid 1 opens %s: not redirected\n", in);
 	}
 	return false;
+}
+
+/* dyld asks stat() before it opens a library */
+bool
+sweet_dsc_redirect_stat(user_addr_t path, char *out, size_t outlen)
+{
+	char in[sizeof(SWEET_BKDM_PATH)];
+	size_t got = 0;
+
+	return __improbable((sweet_dsc_on & 5) == 4) &&
+	       copyinstr(path, in, sizeof(in), &got) == 0 && strcmp(in, SWEET_BKDM_PATH) == 0 &&
+	       strlcpy(out, SWEET_DSC_ALT "libBKDM1.dylib", outlen) < outlen;
 }
 
 void
