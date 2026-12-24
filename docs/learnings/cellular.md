@@ -86,3 +86,7 @@ Evidence: phone/tools/pdcread.c on r27-fs07-1 2026-12-25; strings of modem.b*; ~
 ### L21 · 2026-12-25 00:22 · TEL-06/claude · r27-fs07-1 (6580E14A) · observed
 QRTR flow control on /dev/sweet-mqrtr and -aux is up to the program: the modem stops after 10 packets to a port until it gets RESUME_TX (type 7, payload {7, node 1, own port, 0, 0}) in reply to a packet whose header has confirm_rx set. The block belongs to the port number and stays after the program exits (DEL_CLIENT at close did not clear it), so the next run on that port gets no answer at all and looks like a dead modem; sending one RESUME_TX first clears it.
 Evidence: pdcread: run 1 stopped after 10 answers, run 2 got 0, run 3 with RESUME_TX got all, modem never restarted (klog)
+
+### L22 · 2026-12-25 00:37 · TEL-06/claude · r27-tel06-1 (3A17F96E) · observed
+PDC on the Pixel 5 modem: List Configs (0x24) returns at most 25 entries and sets TLV 0x12 = 1 when there are more, so a short list does not show that a file is missing. A configuration's ID is the SHA-1 of its .mbn file: ask for one with Get Config Info (0x28). 0x2D reads the features of a slot (TLV 0x01 = slot; answer TLV 0x11 = selection mode, 3 = automatic by SIM), 0x2E sets them. If mbn_sw.dig equals the digest the modem stored, it reads only that file and neither loads nor selects anything, even with automatic selection on and none active.
+Evidence: phone/tools/pdcread.c on r27-tel06-1, two boots 2026-12-25; layouts from libqmiservices.so and libril-qc-hal-qmi.so of the Pixel vendor image
