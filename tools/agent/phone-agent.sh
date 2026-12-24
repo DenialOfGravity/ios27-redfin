@@ -46,6 +46,8 @@
 #                              userdata/metadata, never wipe/format/write a partition; scratch in /tmp
 #   twrp-push LOCAL REMOTE     TWRP: adb push LOCAL to REMOTE under /tmp/ only
 #   twrp-get REMOTE LOCAL      TWRP: adb exec-out cat REMOTE > LOCAL (LOCAL relative = under the project folder)
+#   twrp-hfs info|list|get PATH...  TWRP: list files of the iOS 16 root (HFS+ on userdata) or copy them as a tar -> $P/ios16.
+#                              Read-only, nothing is mounted (tools/agent/twrp-hfs.py, tools/hfsx.c)
 #   git-pull                   git pull in the repo
 #   reload                     start this script again (after Claude updated it)
 #   ssh-key                    make the key for the phone (~/.ssh/redfin-claude) and put its public half in agent/stage
@@ -715,6 +717,7 @@ run_action() {	# one request line
 		case $l in /*) ;; *) l=$P/$l;; esac
 		mkdir -p "$(dirname "$l")"
 		timeout 300 "$ADB" -d exec-out "cat '$r'" > "$l"; ls -la "$l";;
+	twrp-hfs) ADB="$ADB" P="$P" python3 -I "$T/twrp-hfs.py" "$rest";;
 	twrp-pull-log)
 		local f=$P/logs/sweetlog-$(date +%Y%m%d-%H%M%S).bin
 		local dev bytes skip
