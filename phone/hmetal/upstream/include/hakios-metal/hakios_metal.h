@@ -277,6 +277,11 @@ hakios_metal_texture *hakios_metal_texture_new_iosurface_plane(hakios_metal_devi
  * format, type or level count a buffer does not take. */
 hakios_metal_texture *hakios_metal_texture_new_buffer(hakios_metal_buffer *buffer, unsigned type, unsigned pixel_format,
     unsigned width, unsigned height, unsigned usage, uint64_t offset, uint64_t bytes_per_row);
+/* (USR-12) a texture laid out as hakios_metal_texture_new_layers lays it, from OFFSET (a multiple of 4096) of HEAP's bytes;
+ * *BYTES what it takes there. Others may lie over the same bytes (MTLHeap aliasing): the GPU runs work in commit order and
+ * one dispatch at a time. One level of an uncompressed colour format, not a render target; NULL with the reason. */
+hakios_metal_texture *hakios_metal_texture_new_in_heap(hakios_metal_buffer *heap, uint64_t offset, unsigned type, unsigned pixel_format,
+    unsigned width, unsigned height, unsigned layers, unsigned usage, uint64_t *bytes);
 /* -newTextureViewWithPixelFormat:textureType:levels:slices:: a texture over TEXTURE's memory, of PIXEL_FORMAT and TYPE,
  * TEXTURE's levels BASE_LEVEL .. + LEVELS - 1 and slices BASE_SLICE .. + SLICES - 1 (texture.hpp: Texture::view says
  * which are served). Freed on its own; the memory lives while either does. NULL with the reason. */

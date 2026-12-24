@@ -556,6 +556,8 @@ HM_REFUSES_OUT_LOUD
 }
 - (void)dealloc
 {
+	if (_memory != NULL) hakios_metal_buffer_free(_memory);   /* (a texture in it retains the heap: none is left) */
+	free(_taken);
 	[_descriptor release];
 	[_label release];
 	[_device release];
@@ -571,12 +573,25 @@ HM_REFUSES_OUT_LOUD
 - (MTLHeapType)type { return [_descriptor type]; }
 - (NSUInteger)protectionOptions { return 0; }   /* no protected memory on this port, as a texture answers */
 - (NSUInteger)size { return [_descriptor size]; }
-- (NSUInteger)usedSize { return _used; }
+- (NSUInteger)hakiosTaken   /* (under _lock) */
+{
+	NSUInteger bytes = 0;
+
+	for (unsigned i = 0; i < _takenCount; i++) bytes += _taken[i].bytes;
+	return bytes;
+}
+- (NSUInteger)usedSize
+{
+	os_unfair_lock_lock(&_lock);
+	const NSUInteger bytes = _used + [self hakiosTaken];
+	os_unfair_lock_unlock(&_lock);
+	return bytes;
+}
 - (NSUInteger)currentAllocatedSize { return [_descriptor size]; }
 - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment
 {
 	NSUInteger size = [_descriptor size];
-	NSUInteger aligned = _used;
+	NSUInteger aligned = [self usedSize];
 
 	if (alignment > 1 && (alignment & (alignment - 1)) == 0) {
 		if (aligned > NSUIntegerMax - (alignment - 1)) {
@@ -595,12 +610,120 @@ HM_REFUSES_OUT_LOUD
 	NSUInteger size = resource != nil ? [(id<MTLResource>)resource allocatedSize] : 0;
 
 	if (resource == nil) return nil;
-	if (_used + size > [_descriptor size]) {
+	os_unfair_lock_lock(&_lock);
+	const BOOL fits = _used + [self hakiosTaken] + size <= [_descriptor size];
+	if (fits) _used += size;
+	os_unfair_lock_unlock(&_lock);
+	if (!fits) {
 		[resource release];
 		return nil;
 	}
-	_used += size;
 	return resource;
+}
+/* (USR-12) HM_HEAP_ALIAS=1 (default): a kernel's temporary texture made from a private heap lies in the heap's memory, and
+ * after -makeAliasable another may lie over it. Espresso's MPSEngine makes one heap for all blobs of a colour of its
+ * graph and sends -makeAliasable to each texture whose -heap is not nil: with an allocation each, a network held the sum
+ * of its blobs, not the largest. 0: every resource its own allocation, as before. Only what a kernel stores to and
+ * nothing draws into; anything else a heap is asked for keeps its own allocation. */
+static int
+hm_heap_alias_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("HM_HEAP_ALIAS");
+
+		on = e == NULL || e[0] == 0 || atoi(e) != 0;
+	}
+	return on;
+}
+/* *REFUSED: the heap has no room for it (Metal's nil); else nil means "not one for the heap's memory" */
+- (id)hakiosResident:(MTLTextureDescriptor *)d refused:(BOOL *)refused
+{
+	const MTLTextureUsage usage = [d usage] & ~(MTLTextureUsage)(MTLTextureUsagePixelFormatView | 0x30000);
+	const MTLTextureType type = [d textureType];
+	hakios_metal_texture *texture = NULL;
+	NSUInteger bytes, at = 0;
+	uint64_t took = 0;
+	unsigned slot = 0;
+
+	*refused = NO;
+	if (!hm_heap_alias_on() || d == nil || [_descriptor type] != MTLHeapTypeAutomatic || [_descriptor storageMode] != MTLStorageModePrivate ||
+	    (type != MTLTextureType2DArray && type != MTLTextureType2D) || (usage & MTLTextureUsageShaderWrite) == 0 ||
+	    (usage & ~(MTLTextureUsage)(MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)) != 0 || [d mipmapLevelCount] != 1 ||
+	    [d sampleCount] != 1 || [d depth] != 1 || (type == MTLTextureType2D && [d arrayLength] != 1) ||
+	    [d swizzle].red != MTLTextureSwizzleRed || [d swizzle].green != MTLTextureSwizzleGreen ||
+	    [d swizzle].blue != MTLTextureSwizzleBlue || [d swizzle].alpha != MTLTextureSwizzleAlpha) {
+		return nil;
+	}
+	bytes = [_device heapTextureSizeAndAlignWithDescriptor:d].size;
+	if (bytes == 0) return nil;
+	bytes = (bytes + 4095) & ~(NSUInteger)4095;
+
+	os_unfair_lock_lock(&_lock);
+	for (slot = 0; slot < _takenCount && _taken[slot].at - at < bytes; slot++) {
+		at = _taken[slot].at + _taken[slot].bytes;
+	}
+	if (at + bytes > [_descriptor size] || _used + [self hakiosTaken] + bytes > [_descriptor size]) {
+		*refused = YES;
+		goto out;
+	}
+	if (_takenCount == _takenRoom) {
+		struct hm_heap_range *more = realloc(_taken, (_takenRoom + 16) * sizeof *more);
+
+		if (more == NULL) goto out;
+		_taken = more;
+		_takenRoom += 16;
+	}
+	if (_memory == NULL) {
+		_memory = hakios_metal_buffer_new([(HakiosMetalDevice *)_device hakiosDevice], (uint64_t)[_descriptor size]);
+		if (_memory == NULL) goto out;   /* (too large in one piece: its own allocation is tried) */
+	}
+	texture = hakios_metal_texture_new_in_heap(_memory, (uint64_t)at, (unsigned)type, (unsigned)[d pixelFormat], (unsigned)[d width],
+						   (unsigned)[d height], (unsigned)[d arrayLength], (unsigned)usage, &took);
+	if (texture != NULL) {
+		memmove(_taken + slot + 1, _taken + slot, (_takenCount - slot) * sizeof *_taken);
+		_taken[slot] = (struct hm_heap_range){ at, bytes };
+		_takenCount++;
+		_residents++;
+	} else if (_residents == 0) {
+		hakios_metal_buffer_free(_memory);
+		_memory = NULL;
+	}
+out:
+	os_unfair_lock_unlock(&_lock);
+	if (texture == NULL) return nil;
+	HM_ONCE("a heap of %lu bytes holds its textures in its own memory (HM_HEAP_ALIAS)\n", (unsigned long)[_descriptor size]);
+
+	HakiosMetalTexture *made = [[HakiosMetalTexture alloc] initWithHakiosDevice:(HakiosMetalDevice *)_device texture:texture descriptor:d usage:usage];
+
+	if (made == nil) {
+		[self hakiosRelease:at taken:YES gone:YES];
+		return nil;
+	}
+	[made hakiosSetHeap:self offset:at bytes:bytes];
+	return made;
+}
+/* a texture's bytes at OFFSET are free again (TAKEN: they were not yet), and the texture is GONE. A command buffer still
+ * using them keeps the memory, and runs before any that uses the next texture there. */
+- (void)hakiosRelease:(NSUInteger)offset taken:(BOOL)taken gone:(BOOL)gone
+{
+	hakios_metal_buffer *memory = NULL;
+
+	os_unfair_lock_lock(&_lock);
+	for (unsigned i = 0; taken && i < _takenCount; i++) {
+		if (_taken[i].at == offset) {
+			memmove(_taken + i, _taken + i + 1, (_takenCount - i - 1) * sizeof *_taken);
+			_takenCount--;
+			break;
+		}
+	}
+	if (gone && --_residents == 0) {
+		memory = _memory;
+		_memory = NULL;
+	}
+	os_unfair_lock_unlock(&_lock);
+	if (memory != NULL) hakios_metal_buffer_free(memory);
 }
 - (id)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options
 {
@@ -608,6 +731,10 @@ HM_REFUSES_OUT_LOUD
 }
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
 {
+	BOOL refused;
+	id resident = [self hakiosResident:descriptor refused:&refused];
+
+	if (resident != nil || refused) return resident;
 	return [self hakiosCounted:[_device newTextureWithDescriptor:descriptor]];
 }
 /* (upstream 4d86b443c) placement heap resource: its own allocation checked to fit at offset */
@@ -936,6 +1063,10 @@ HM_REFUSES_OUT_LOUD
 	if (_texture != NULL && (_parent == nil || _ownsView)) {
 		hakios_metal_texture_free(_texture);   /* a command buffer still using it keeps its memory */
 	}
+	if (_heap != nil) {   /* (USR-12) */
+		[_heap hakiosRelease:_heapOffset taken:!_heapAliasable gone:YES];
+		[_heap release];
+	}
 	if (_iosurface != NULL) {
 		__sync_fetch_and_sub(&hm_surf_live, 1);   /* (redfin hmv8) */
 		static int said;
@@ -981,20 +1112,33 @@ HM_REFUSES_OUT_LOUD
 - (MTLCPUCacheMode)cpuCacheMode             { return MTLCPUCacheModeWriteCombined; }
 - (MTLResourceOptions)resourceOptions       { return MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined; }
 - (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeDefault; }
-- (id)heap                                  { return nil; }
-- (NSUInteger)heapOffset                    { return 0; }
-- (BOOL)isAliasable                         { return NO; }
+- (id)heap                                  { return _heap; }   /* (USR-12) nil: an allocation of its own */
+- (NSUInteger)heapOffset                    { return _heapOffset; }
+- (NSUInteger)hakiosHeapBytes               { return _heapBytes; }
+- (BOOL)isAliasable                         { return _heapAliasable; }
+- (void)hakiosSetHeap:(HakiosMetalHeap *)heap offset:(NSUInteger)offset bytes:(NSUInteger)bytes
+{
+	_heap = [heap retain];
+	_heapOffset = offset;
+	_heapBytes = bytes;
+}
 
 /* the layout's own bytes, every level and slice of it (the core's plan, which -heapTextureSizeAndAlignWithDescriptor:
  * answers with too, so that a heap counts a texture as it sized it); a view's are its parent's memory */
 - (NSUInteger)allocatedSize
 {
-	return (NSUInteger)hakios_metal_texture_allocated_bytes(_texture);
+	return _heap != nil ? _heapBytes : (NSUInteger)hakios_metal_texture_allocated_bytes(_texture);
 }
 
-/* a texture is its own kernel allocation, as a buffer is; there is no heap to alias within */
+/* one in its heap's memory gives its bytes back to the heap; any other is its own kernel allocation, as a buffer is */
 - (void)makeAliasable
 {
+	if (_heap != nil) {
+		if (!__atomic_exchange_n(&_heapAliasable, YES, __ATOMIC_ACQ_REL)) {
+			[_heap hakiosRelease:_heapOffset taken:YES gone:NO];
+		}
+		return;
+	}
 	HM_ONCE("a texture was asked to become aliasable; every texture here is its own allocation and none aliases another\n");
 }
 
@@ -1012,9 +1156,26 @@ HM_REFUSES_OUT_LOUD
 - (MTLResourceOptions)unfilteredResourceOptions  { return _askedOptions; }
 - (NSUInteger)protectionOptions                  { return 0; }   /* no protected memory on this port */
 - (BOOL)isPurgeable                              { return NO; }
-- (BOOL)doesAliasResource:(id)resource           { (void)resource; return NO; }
-- (BOOL)doesAliasAnyResources:(const id *)resources count:(NSUInteger)count { (void)resources; (void)count; return NO; }
-- (BOOL)doesAliasAllResources:(const id *)resources count:(NSUInteger)count { (void)resources; (void)count; return NO; }
+- (BOOL)doesAliasResource:(id)resource
+{
+	if (_heap == nil || ![resource isKindOfClass:[HakiosMetalTexture class]] || [resource heap] != _heap) return NO;
+	return _heapOffset < [resource heapOffset] + [(HakiosMetalTexture *)resource hakiosHeapBytes] &&
+	       [resource heapOffset] < _heapOffset + _heapBytes;
+}
+- (BOOL)doesAliasAnyResources:(const id *)resources count:(NSUInteger)count
+{
+	for (NSUInteger i = 0; i < count; i++) {
+		if ([self doesAliasResource:resources[i]]) return YES;
+	}
+	return NO;
+}
+- (BOOL)doesAliasAllResources:(const id *)resources count:(NSUInteger)count
+{
+	for (NSUInteger i = 0; i < count; i++) {
+		if (![self doesAliasResource:resources[i]]) return NO;
+	}
+	return count != 0;
+}
 - (int)responsibleProcess                        { return 0; }   /* no accounting of GPU memory by process in this kernel */
 - (void)setResponsibleProcess:(int)pid           { (void)pid; }
 - (void)setResponsibleTaskIDs:(const unsigned int *)ids count:(NSUInteger)count { (void)ids; (void)count; }

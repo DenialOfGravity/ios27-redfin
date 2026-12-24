@@ -927,6 +927,29 @@ hakios_metal_texture* hakios_metal_texture_new_buffer(hakios_metal_buffer* b, un
     return r;
 }
 
+hakios_metal_texture* hakios_metal_texture_new_in_heap(hakios_metal_buffer* heap, uint64_t offset, unsigned type, unsigned pixelFormat, unsigned width,
+                                                       unsigned height, unsigned layers, unsigned usage, uint64_t* bytes) {
+    TextureDesc desc;
+    desc.type = TextureType(type);
+    desc.format = PixelFormat(pixelFormat);
+    desc.width = width;
+    desc.height = height;
+    desc.depth = layers;
+    desc.usage = usage;
+    std::string why;
+    uint64_t took = 0;
+    markBufExposed(heap);
+    std::shared_ptr<Texture> t = Texture::inHeap(liveBuf(heap), offset, desc, &took, &why);
+    if (t == nullptr) {
+        failed(why);
+        return nullptr;
+    }
+    if (bytes != nullptr) *bytes = took;
+    auto* r = new hakios_metal_texture;   // (no dev, no canPurge: the memory is the heap's)
+    r->texture = std::move(t);
+    return r;
+}
+
 hakios_metal_texture* hakios_metal_texture_new_view(hakios_metal_texture* t, unsigned pixelFormat, unsigned type, unsigned baseLevel, unsigned levels,
                                                     unsigned baseSlice, unsigned slices) {
     std::string why;

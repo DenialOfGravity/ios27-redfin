@@ -624,6 +624,35 @@ const Sampler* samplerById(uint64_t id) {
     return it != gSamplers.end() ? &it->second : nullptr;   // (an unordered_map's elements stay where they are)
 }
 
+namespace {
+// TEX_CONST_2.PITCHALIGN for a pitch plan made tighter than texturePitch's (GPU-27), else ~0u: the layout's own
+uint32_t tightPitchAlign(const TextureDesc& desc, const FormatInfo& info, uint64_t pitch) {
+    if (info.depth || info.twoPlane || info.blockW != 1 || desc.samples != 1 || desc.mipLevels != 1 || pitch >= texturePitch(info, desc.width)) return ~0u;
+    uint32_t a = 0;
+    while (a < log2u(info.bytesPerPixel) && pitch % (64u << (a + 1)) == 0) a++;
+    return a;
+}
+}  // namespace
+
+std::shared_ptr<Texture> Texture::inHeap(std::shared_ptr<Buffer> buffer, uint64_t offset, const TextureDesc& desc, uint64_t* bytesOut, std::string* why) {
+    const FormatInfo* info = nullptr;
+    uint64_t pitch = 0, bytes = 0;
+    if (!plan(desc, &info, &pitch, &bytes, why)) return nullptr;
+    if (desc.compressed || info->depth || info->twoPlane || info->blockW != 1 || info->xr != 0 || desc.mipLevels != 1 || desc.samples != 1 ||
+        (desc.usage & kTextureUsageRenderTarget) != 0) {
+        refuse(why, std::string("a ") + info->name + " texture with usage " + n(desc.usage) +
+                        " in a heap's memory: one level of an uncompressed colour format, single-sampled, not a render target, is what is placed");
+        return nullptr;
+    }
+    if (offset % 4096 != 0 || offset > buffer->length() || bytes > buffer->length() - offset) {
+        refuse(why, n(bytes) + " bytes at offset " + n(offset) + " of a heap of " + n(buffer->length()) + ": a page's multiple, inside the heap, is what is placed");
+        return nullptr;
+    }
+    if (bytesOut != nullptr) *bytesOut = bytes;
+    // (the buffer is not setOwned: what HM_REUSE knows of shared memory holds within one command buffer)
+    return adopt(new Texture(std::move(buffer), desc, info, pitch, offset, tightPitchAlign(desc, *info, pitch)));
+}
+
 std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::string* why) {
     const FormatInfo* info = nullptr;
     uint64_t pitch = 0, bytes = 0;
@@ -744,13 +773,7 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
         return nullptr;
     }
     buffer->setOwned(true);   // (GPU-33) HM_REUSE
-    uint32_t pitchAlign = ~0u;
-    if (!info->depth && !info->twoPlane && info->blockW == 1 && desc.samples == 1 && desc.mipLevels == 1 &&
-        pitch < texturePitch(*info, desc.width)) {
-        pitchAlign = 0;
-        while (pitchAlign < log2u(info->bytesPerPixel) && pitch % (64u << (pitchAlign + 1)) == 0) pitchAlign++;
-    }
-    Texture* t = new Texture(std::move(buffer), desc, info, pitch, 0, pitchAlign);
+    Texture* t = new Texture(std::move(buffer), desc, info, pitch, 0, tightPitchAlign(desc, *info, pitch));
     if (info->xr >= 5) {
         const uint64_t padH = (uint64_t(desc.height) + 3ull) & ~uint64_t(3);
         const uint64_t plane0Bytes = (padH * pitch + 4095) / 4096 * 4096;

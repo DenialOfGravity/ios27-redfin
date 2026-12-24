@@ -127,6 +127,8 @@
 #if defined(SWEET)
 #include <arm64/sweet_early.h>
 extern void sweet_ufs_crash_flush(const char *reason);
+extern void sweet_log_append(const char *c, int size);
+extern void sweet_netlog_panic_flush(void);
 #endif /* For gPanicBase */
 #include <arm/caches_internal.h>
 #include <arm/misc_protos.h>
@@ -141,6 +143,33 @@ extern volatile struct xnu_hw_shmem_dbg_command_info *hwsd_info;
 #endif
 
 extern int vsnprintf(char *, size_t, const char *, va_list);
+#if defined(SWEET)
+/*
+ * USR-12: the panic text into the klog ring, the ring to UFS, then what netlog has not sent yet out over USB (polled,
+ * bounded waits). First panic only: a fault in here must reach the stock path below.
+ */
+static void
+sweet_panic_flush(const char *fmt, va_list *args)
+{
+	static uint32_t entered;
+	static char text[1024];
+
+	if (__atomic_exchange_n(&entered, 1u, __ATOMIC_ACQ_REL) == 0) {
+		va_list copy;
+		strlcpy(text, "\nSWEET PANIC: ", sizeof(text));
+		size_t n = strlen(text);
+		va_copy(copy, *args);
+		(void)vsnprintf(text + n, sizeof(text) - n - 1, fmt, copy);
+		va_end(copy);
+		(void)strlcat(text, "\n", sizeof(text));
+		sweet_log_append(text, (int)strlen(text));
+		sweet_ufs_crash_flush("panic");
+		sweet_netlog_panic_flush();
+	} else {
+		sweet_ufs_crash_flush("panic");
+	}
+}
+#endif
 
 #if CONFIG_CSR
 #include <sys/csr.h>
@@ -1263,7 +1292,7 @@ panic_trap_to_debugger(const char *panic_format_str, va_list *panic_args, unsign
 
 #if defined(SWEET)
 	sweet_early_panic(panic_format_str, panic_args);
-	sweet_ufs_crash_flush("panic");
+	sweet_panic_flush(panic_format_str, panic_args);
 #endif
 
 	/* For very early panics before XNU serial initialization. */

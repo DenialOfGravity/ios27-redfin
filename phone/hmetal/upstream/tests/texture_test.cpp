@@ -1601,3 +1601,47 @@ TEST(own_memory_rgb10a8_2p_xr10_allocates_two_planes) {
         }
     }
 }
+
+// (USR-12) textures in a heap's memory: laid out as make's, at their offsets, two of them over the same bytes
+TEST(texture_in_a_heap_is_laid_out_as_its_own_would_be) {
+    Rig r;
+    std::string why;
+    TextureDesc d;
+    d.type = TextureType::k2DArray;
+    d.format = PixelFormat::kRGBA16Float;
+    d.width = 12;
+    d.height = 9;
+    d.depth = 5;
+    d.usage = kTextureUsageRead | kTextureUsageWrite;
+    auto own = Texture::make(r.gpu, d, &why);
+    CHECK(own != nullptr);
+    std::shared_ptr<Buffer> heap = newBuffer(r.gpu, 1 << 20, &why);
+    CHECK(heap != nullptr);
+    uint64_t bytes = 0;
+    auto a = Texture::inHeap(heap, 0, d, &bytes, &why), b = Texture::inHeap(heap, 8192, d, nullptr, &why);
+    CHECK(a != nullptr && b != nullptr);
+    CHECK_EQ(bytes, own->buffer()->length());
+    CHECK_EQ(a->bytesPerRow(), own->bytesPerRow());
+    CHECK_EQ(a->sliceBytes(), own->sliceBytes());
+    CHECK_EQ(b->gpuAddress(), heap->gpuAddress() + 8192);
+    CHECK(!heap->owned());
+    // the descriptors are make's but for the address (dwords 4 and 5's low bits)
+    const a6xx::TexConst s = own->sampledDescriptor(), t = b->sampledDescriptor(), u = own->storageDescriptor(), v = b->storageDescriptor();
+    for (int i = 0; i < 16; i++) {
+        if (i == 4 || i == 5) continue;
+        CHECK_EQ(s.dword[i], t.dword[i]);
+        CHECK_EQ(u.dword[i], v.dword[i]);
+    }
+    // slice 2 of A is slice 0 of B here
+    std::vector<uint8_t> in(12 * 8 * 9), out(in.size());
+    for (size_t i = 0; i < in.size(); i++) in[i] = uint8_t(i * 7 + 1);
+    CHECK_EQ(a->sliceBytes(), 4096ull);
+    CHECK(a->replaceSlices(0, 0, 0, 2, 12, 9, 1, in.data(), 96, 96 * 9, &why));
+    CHECK(b->readSlices(0, 0, 0, 0, 12, 9, 1, out.data(), 96, 96 * 9, &why));
+    CHECK(in == out);
+    CHECK(Texture::inHeap(heap, 100, d, nullptr, &why) == nullptr);
+    CHECK(Texture::inHeap(heap, (1 << 20) - 4096, d, nullptr, &why) == nullptr);
+    d.usage |= kTextureUsageRenderTarget;
+    CHECK(Texture::inHeap(heap, 0, d, nullptr, &why) == nullptr);
+    CHECK(has(why, "not a render target"));
+}

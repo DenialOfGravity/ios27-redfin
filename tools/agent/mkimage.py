@@ -196,7 +196,8 @@ def apply_adt_edits(adt_bytes, mp_dir, repo_dir):
     eff_flash, ov_flash = _eff('MKIMAGE_ADT_FLASH', 'flash')
     eff_bb, ov_bb = _eff('MKIMAGE_ADT_BB', 'baseband')
     eff_btn, ov_btn = _eff('MKIMAGE_ADT_BUTTONS', 'buttons')
-    env_overrode = ov_mesa or ov_soc or ov_excl or ov_flash or ov_bb or ov_btn
+    eff_env, ov_env = _eff('MKIMAGE_ADT_OSENV', 'osenvironment')
+    env_overrode = ov_mesa or ov_soc or ov_excl or ov_flash or ov_bb or ov_btn or ov_env
 
     edits = []
     if eff_mesa == '1':
@@ -235,6 +236,14 @@ def apply_adt_edits(adt_bytes, mp_dir, repo_dir):
         if c1 or c2:
             changed = True
             edits.append(f'/product/{{exclaves-enabled,has-exclaves}}={int(eff_excl)}')
+
+    if eff_env and not _adt_off(eff_env):
+        chosen = next((c for c in root.children if c.name == 'chosen'), None)
+        if chosen is None:
+            die('adt osenvironment: the base ADT has no /chosen')
+        if _set_adt_prop(chosen, 'osenvironment', bytes(int(eff_env))):
+            changed = True
+            edits.append(f'/chosen/osenvironment={eff_env} NULs')
 
     if eff_flash == '1':
         prod = next((c for c in root.children if c.name == 'product'), None)

@@ -24,6 +24,8 @@ bootargs = "debug=12 serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=
 soc_generation = "H12"
 exclaves = 0
 flash = 1
+# /chosen/osenvironment, this many NULs (iBoot's on a normal boot); without it IOMFB_bics_daemon crashes at every start.
+osenvironment = 32
 # /arm-io/mesa (Touch ID sensor type) + the Rest to Open label; without it Settings has no "Rest Finger to Open".
 mesa = 1
 baseband = "mav17"
@@ -416,14 +418,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-33-396bca8d0f/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_USR-12-aa697df0a4/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-33"
-sha = "396bca8d0f"
+ref = "task/USR-12"
+sha = "aa697df0a4"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "a17568795b9b6b74afc03ea564ac64579fd813015a419ac1015baa5a8aa3d8da", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "7e1e1ac85c1161d92dfe5de7504b6b8d8cd63055d1882b9702fd7c245bd2e20e", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.

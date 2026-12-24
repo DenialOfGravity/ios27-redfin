@@ -2866,6 +2866,18 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 			bin = s->valuesBin;
 			if (bin != NULL) {
 				bin->retain();
+			} else {
+				/*
+				 * USR-12: no values (all were removed). IOSurfaceClientUpdateNonBulkValueCache looks a key up in
+				 * the unserialised reply without a NULL check, so "all values" is an empty dictionary, never nothing.
+				 */
+				OSDictionary *none = OSDictionary::withCapacity(1);
+				OSSerialize *ser = OSSerialize::binaryWithCapacity(64);
+				if (none != NULL && ser != NULL && none->serialize(ser) && ser->getLength() > 0) {
+					bin = OSData::withBytes(ser->text(), ser->getLength());
+				}
+				OSSafeReleaseNULL(ser);
+				OSSafeReleaseNULL(none);
 			}
 		} else if (s->values != NULL) {
 			OSObject *val = s->values->getObject((const char *)(in + SWEET_SURF_VALUE_HDR));
