@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/AGT-10` (worktree `~/wt27/AGT-10`) |
 | Priority | - |
@@ -37,4 +37,4 @@ the phone does not come up well. The rules are at the top of `tools/agent/autofl
 - A flash fails and the old image cannot be put back.
 
 ## Result log
-
+- 2026-12-24 17:31 AGT-10/claude [r27-usb02-1 (F2870873)]: merged: task/AGT-10. pa27 autoflash + timer redfin-autoflash.timer (15 min, installed). 23 tests on a fake phone; on the real phone: sampling, image identification, known crashers and the in-use check. Not run for real yet: a flash by the tool and its way back. Mode watched: OWNER ACTION: be there for the first one (pa27 autoflash run --owner-watching), after a merged build has 3 clean starts and 1 h. Not covered: music playing with the screen off. My first test run deleted logs/journal.jsonl; about a third rebuilt. Correction to USB-02: its 'Wi-Fi HTTP 200' was taken over USB; the klog does show Wi-Fi joined at 35 s on that build. No userland or kernel changes.
