@@ -35,10 +35,8 @@
 #   pa27 flashed [NAME] [--manifest FILE]
 #                             the image flashed to the boot slot (what a power press boots; new images build on it);
 #                             --manifest also writes that manifest's [flashed] section (commit + merge it)
-#   pa27 approve flash-boot NAME   the OWNER, typing in a terminal: allow one pa27 flash-boot NAME within 30 min
-#   pa27 autoflash [status [NAME]] | sample | run [--dry-run] [--owner-watching] | off | on | watched
-#                             flash a build by itself once it passed the owner's rules (tools/agent/autoflash.py); on and
-#                             watched: the owner in a terminal; off: anyone
+#   pa27 approve flash-boot NAME --owner-said "WORDS"   allow one pa27 flash-boot NAME within 30 min: run by the agent the
+#                             owner said yes to for this image in its chat, quoting them (or by the owner in a terminal, no quote)
 #   pa27 start ID --resume      take over a task whose session died: its checkpoints, worktree state, phone actions
 #                             (start also makes the worktree ~/wt27/ID on task/ID when it is missing; --no-worktree: not)
 #   pa27 tasks [--all]          every task: state, owner, last activity, uncommitted files; STALE = doing but 2 h quiet
@@ -214,7 +212,7 @@ pa_help() {
 # The Python tools behind these print their own.
 if [[ ${2:-} == -h || ${2:-} == --help ]]; then
 	case $1 in
-	start|end|note|log|holder|flashed|approve|lease|locks|overlay|train|test|tasks|newtask|checkpoint|merge-check|learn|learnings|state|tidy|handtrace|autoflash) ;;
+	start|end|note|log|holder|flashed|approve|lease|locks|overlay|train|test|tasks|newtask|checkpoint|merge-check|learn|learnings|state|tidy|handtrace) ;;
 	*) pa_help "$1"; exit 0;;
 	esac
 fi
@@ -1290,7 +1288,6 @@ case $act in
 	end|note|log|holder|flashed|approve) PF="$P" P="$P" python3 -I "$T/phonelog.py" "$act" "$@";;
 	run) pa_run_scoped "$@";;
 	lease) PF="$P" P="$P" python3 -I "$T/palock.py" lease "$@";;
-	autoflash) PF="$P" P="$P" python3 -I "$T/autoflash.py" "$@";;
 	locks) PF="$P" P="$P" python3 -I "$T/palock.py" status "$@";;
 	overlay) PHONE_AGENT_INSIDE=1 PF="$P" REPO="$REPO" python3 -I "$T/state.py" overlay "$@";;
 	train) PF="$P" P="$P" REPO="$REPO" python3 -I "$T/train.py" "$@";;

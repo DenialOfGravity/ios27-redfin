@@ -528,13 +528,6 @@ def cmd_newtask(a):
     print(f'tasks/{a.id}.md created (committed to main): fill in the brief, then pa27 checkpoint {a.id} ... --state doing')
 
 
-def cmd_record_flashed(a):
-    """autoflash.py: the [flashed] section of main's manifest, committed on main."""
-    p = os.path.join(REPO, 'state', 'redfin.toml')
-    commit_to_main(p, f'AGT-10: manifest: the boot slot holds {a.name} (automatic flash)', lambda: subprocess.run(
-        [sys.executable, '-I', os.path.join(os.path.dirname(os.path.realpath(__file__)), 'phonelog.py'), 'flashed', a.name, '--manifest', p], check=True))
-
-
 def cmd_worktree(a):
     """`pa27 start`: the task's worktree, made if it is missing. Never fails the start, never touches an existing one."""
     wt, branch = os.path.join(WT, a.id), f'task/{a.id}'
@@ -840,7 +833,6 @@ def main():
     p.set_defaults(f=cmd_checkpoint)
     p = sp.add_parser('merge-check'); p.add_argument('id'); p.add_argument('--ref'); p.set_defaults(f=cmd_merge_check)
     p = sp.add_parser('resume'); p.add_argument('id'); p.set_defaults(f=cmd_resume)
-    p = sp.add_parser('record-flashed'); p.add_argument('name'); p.set_defaults(f=cmd_record_flashed)
     p = sp.add_parser('worktree'); p.add_argument('id'); p.set_defaults(f=cmd_worktree)
     p = sp.add_parser('newtask'); p.add_argument('id'); p.add_argument('title', nargs='+'); p.set_defaults(f=cmd_newtask)
     p = sp.add_parser('index'); p.set_defaults(f=cmd_index)
