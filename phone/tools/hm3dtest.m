@@ -645,6 +645,7 @@ static void t_surface(void)
 			[e endEncoding];
 			err = finish(cb);
 			ms += (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
+			if (n >= 12 && n % 7) continue;   /* hashing is the processor's time and heat; every seventh still meets every kind of frame */
 			for (unsigned part = 0; part < 2; part++) {   /* what a later pass sampled, and what the processor reads in the surface */
 				uint64_t one = 14695981039346656037ull;
 				if (part == 0) [seen getBytes:px.mutableBytes bytesPerRow:W * 4 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
