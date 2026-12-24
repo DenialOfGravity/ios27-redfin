@@ -48,7 +48,8 @@ Any number of requests in one process run without a GPU fault; then the services
 3. The fault: find which allocation the faulting address belongs to or last belonged to. `...200000` / `...200200` look
    like the start of a buffer, so suspect one freed or unmapped after the first request while a cached object still
    points at it. A guess, not checked.
-4. With the fault gone, add the refused services and stock apps to `HM_SHOWN`, with their memory limits and the GPU pool in mind.
+3. (done, see Notes) The cause was the kernel, not a freed buffer.
+4. (done, `274b177`; Camera, cameracaptured, chronod and routined left out) With the fault gone, add the refused services and stock apps to `HM_SHOWN`, with their memory limits and the GPU pool in mind.
 
 ## Done when
 
@@ -72,6 +73,10 @@ Any number of requests in one process run without a GPU fault; then the services
   (`IOSurfaceSetPurgeable` empty, 2560 KB) and makes it non-volatile before the next. Our kernel (GPU-23) unmapped it from
   the GPU at the emptying and gave it new pages at the refill for the CPU only; the process kept its texture, and the
   next render (`ci_affine_srgb_noop_swizzle_rgb1`) wrote into the hole. `HM_HEAP*` and the like could not matter.
+
+- Maps with the new driver: its 4x passes are now really drawn with 4 samples, in system memory, because `gmemPlan` takes only
+  one sample. Panning went from 11.4 to 77.9 ms a frame (median, one boot). `Maps:HM_MSAA_FALLBACK=2` in the env file gives
+  11.4 ms again (`hmetal` L81). Multisample passes in tile memory would give the smooth edges without that cost: not done.
 
 ## Result log
 - 2026-12-24 14:06 GPU-43/claude [r27-dsp22-3 (E15C548E)]: Learnings read: hmetal L58 L66 L67, ios16/gpu L22 L23 L25. Reproduced: visiontest Classify gives recreation 0.0680 on the GPU against outdoor 0.4886 on the CPU. New tools: phone/tools/mpstest.m (single MPS kernels against CPU arithmetic: 32 float32/float16 convolutions, 8 with 8-bit weights by range and by lookup table, max pooling, mean, softmax, 7 neurons all right: verified (driver)) and esptest.m (a whole Espresso network, CPU engine against GPU engine, layer by layer). So plain convolution, weight width and MPS's 8-bit weights are not the cause. Classify's network is VisionCore sn3_4heads_combined_299 (table-quantised Inception). All 185 Espresso kernels tried compile. Defect found and fixed on the branch, unchecked on the phone: compute kernels naming textures past index 15 (MPSCNNMath_Arithmetic, 20) were refused and MPS aborts; host tests 490 of 490. Branch is stacked on task/GPU-44. / next: esptest on sn3 when DSP-22 releases the phone, then the wrong kernel, then the second-request fault

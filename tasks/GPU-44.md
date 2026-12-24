@@ -53,6 +53,8 @@ buffers inside argument buffers (12).
 
 ## What 3D still needs, in order
 
+Done on `task/GPU-43` (test tool on the phone, 28 tests): 1, 2, 5, and kernel `stage_in` of 3. Next: 6, the rest of 3, and 9.
+
 1. Several viewports and scissors, `[[render_target_array_index]]`, `[[viewport_array_index]]`, layered passes: cube shadow maps and
    reflections in one pass (SceneKit, CoreRE, VectorKit, VFX send viewport arrays). The core's Stage already carries writesLayer and
    writesViewport; the draw refuses them.
@@ -63,6 +65,9 @@ buffers inside argument buffers (12).
 6. Visible function tables: CoreImage's uber shader, VFX lighting.
 7. Indirect command buffers, counter sample buffers, rasterization rate maps.
 8. Tessellation. Tile and mesh pipelines last: only offered to a device that says it has them, and ours does not.
+
+9. Multisample passes in tile memory: `gmemPlan` takes one sample only, so 4 samples cost Maps seven times the frame time
+   (`hmetal` L81). Until then `Maps:HM_MSAA_FALLBACK=2`. Any 3D app that draws with 4 samples has the same cost.
 
 Known risks left: a callee of more than one block still gets a copy of a struct that holds a pointer, so its writes are lost without a
 message; writes through pointers inside argument buffers are not in the hazard list; block-format uploads to array layers go by CPU at

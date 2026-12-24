@@ -374,7 +374,7 @@ restart = "SpringBoard"
 [[file]]
 path = "/var/local/hmetal/cache-seed.key"
 source = "hmetal-cache-seed.key"
-sha256 = "a549f0ad4fc62943a59a19007e8033ab9c3538048235026fe2da7b80fef98286"
+sha256 = "64d9f8a511ad841e376b582680888b7f2e9cdb3aae6bc27c6908a4e7db083730"
 mode = "644"
 owner = "0:0"
 
@@ -418,14 +418,14 @@ files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"
-source = "builds/hmetal-mesa/task_GPU-44-cafaa4f4a2/bench/HakiosMetal.bundle"
+source = "builds/hmetal-mesa/task_GPU-43-274b177967/bench/HakiosMetal.bundle"
 target = "hmetal-mesa"
-ref = "task/GPU-44"
-sha = "cafaa4f4a2"
+ref = "task/GPU-43"
+sha = "274b177967"
 restart = "backboardd"
 CFBundleIdentifier = "org.redfin.hakios-metal-bench"
 CFBundleVersion = "1"
-files = { HakiosMetal = "73e5d59efe38a9ce6835e17223a71f840fc8cccf1aac48f2330dba91cd98b305", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
+files = { HakiosMetal = "d6e97de882579a197ca0866a6806d2b2d112b60bc9e89bb3ee481f04eba2a0c9", "Info.plist" = "4e5e31dbeee1dddbe8cee3b74cbe495dd24ffeb0849aeca21fc9b0405417aebe", "_CodeSignature/CodeResources" = "c1cd51e0d90c1f0ab865aa0a4f152df641df269ea93bbfda6a803af9f883b92f" }
 
 
 # Symlinks.
@@ -675,6 +675,7 @@ Maps:HM_RT_CACHE_SLACK=100
 Maps:HM_RT_CACHE_IDLE_S=10
 Maps:HM_POOL_KEEP_MB=8
 Maps:HM_BUF_CACHE=1
+Maps:HM_MSAA_FALLBACK=2
 
 # Photos (full-screen 1125x2436 depth/stencil pass into GMEM; Photos on iOS 27, MobileSlideShow on iOS 16)
 Photos,MobileSlideShow:HM_GMEM=auto,128
