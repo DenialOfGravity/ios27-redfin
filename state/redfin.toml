@@ -18,6 +18,17 @@ kernel_uuid = "3B55405B-4517-3C86-9432-4FD196DC7814"
 cmdline_file = "cmdlines/r27-sys05-dsc3.cmdline"
 bootargs = "debug=12 serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=2 sweetgov=4060 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1 sb_idle_normal=1 sweettouchid=1 sweetdsc=3"
 
+[flashed]
+# The boot slot (what a power press or a reset boots): set with `pa27 flashed NAME --manifest FILE` after the
+# owner flashes an image; [boot] above is the baseline that should be running. state diff reports them apart.
+image = "r27-krn16-6"
+kernel_dir = "builds/xnu/task_KRN-16-beae901d01"
+kernel_branch = "task/KRN-16"
+kernel_sha = "beae901d01"
+kernel_uuid = "E5155CE4-54C5-3967-BA1F-67880054745D"
+cmdline_file = "r27-krn16-6/r27-krn16-6.cmdline"
+flashed = "2026-12-24"
+
 # Canonical ADT properties enforced idempotently by tools/agent/mkimage.py on every image repack.
 # Env vars (MKIMAGE_ADT_FLASH/BB/BUTTONS/MESA) override individual keys for one-off experiments (0/off disables).
 [adt]
