@@ -33,6 +33,8 @@
 #   mpstest [NAME-PART]        MetalPerformanceShaders' network kernels against the same arithmetic on the CPU (GPU-43)
 #   esptest NET [all|NAMES]    one Espresso network on the CPU and the GPU engine, compared layer by layer (GPU-43)
 #   scaletest                  a picture scaled by each route the image frameworks use, and what arrived (GPU-43)
+#   dylibtest PATH [SYMBOL]    load a library in its own process and check its classes and methods (FS-07; for an arm64e
+#                              library the tool needs cpusubtype 0x80000002 too, see learnings macho L1)
 #   avplay / vtdecode (ios-redfin phone/video)  AVPlayer / VideoToolbox decode probes (SYS-03 video check)
 # Left out of the iOS 16 list: expt/exq/runmigrator/imgtest (one-off probes), pdptest (xnu-1075 pdp_ip) and simpin
 # (talks to the iOS 16 wland daemon; cellular is SYS-02) kept as source, the venus/qsee/fpc component builds (camera/video/Touch ID wire-ups have their own steps).
@@ -71,6 +73,7 @@ build scaletest scaletest.m -fobjc-arc -Wno-unguarded-availability-new -framewor
 build scap scap.m -framework Foundation -framework IOSurface -framework QuartzCore
 build scapburst scapburst.m -fobjc-arc -framework Foundation -framework IOSurface -framework QuartzCore
 build imgdump imgdump.c -lobjc
+build dylibtest dylibtest.m -framework Foundation -lobjc
 build mic_test mic_test.m -fobjc-arc -framework Foundation -framework AVFoundation -framework AudioToolbox -framework CoreFoundation
 build avplay avplay.m -fobjc-arc -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore
 build vtdecode vtdecode.m venus_h264.c -fobjc-arc -framework Foundation -framework AVFoundation -framework VideoToolbox -framework CoreMedia -framework CoreVideo
