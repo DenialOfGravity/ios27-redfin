@@ -114,6 +114,8 @@ bsd/dev/sweet_flags.c			standard
 bsd/dev/sweet_stall_ctl.c		standard
 bsd/dev/sweet_thermal.c			standard
 bsd/dev/sweet_poke.c			standard
+bsd/dev/sweet_shimlog.c		standard
+bsd/dev/sweet_bootfish.c		standard
 bsd/dev/sweet_pmem.c			standard
 bsd/dev/sweet_gpu.c			standard
 bsd/dev/sweet_gpu_perf.c		standard

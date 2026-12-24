@@ -3,12 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (2)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-43](GPU-43.md) | Apple's image-recognition networks (Vision/Espresso) give wrong results on the GPU, and a second request faults it | GPU-43/claude | tier 3 of 4 | 3/5 (photo search, subject lift and other on-device image recognition give right answers on the GPU; no GPU reset from a second request) / 4/5 | light: a test tool and a temporary driver, no reboot expected | no | nothing |
-| [KRN-16](KRN-16.md) | Boot shim: fast payload loading, its log readable in iOS, and our own boot screen | KRN-16/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## paused (1)
 
@@ -27,7 +26,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [DSP-20](DSP-20.md) | Enable and tune `CoreBrightness` True Tone (Harmony), Night Shift, and ALS curves on Pixel 5 | unassigned | tier 3 of 4 | 3/5 (adds True Tone / ambient white-point adaptation and verifies Night Shift on top of `DSP-19`'s working brightness slider & TCS3701 Auto-Brightness) / 2/5 | light (`pa27 cycle` opt-in `FORCE_HARMONY_SUPPORT`, `oslog`, UBWC-off `pa27 shot` / visual check) | yes (hands-on visual check of Night Shift warmth and True Tone color shift under warm/cool light) | DSP-19 (done) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
-## done (102)
+## done (103)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -89,6 +88,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [KRN-06](KRN-06.md) | iOS 27.3 userland vs xnu-12377 (Darwin 25) kernel ABI skew | unassigned | tier 2 of 4 | 5/5 (prevents subtle synchronization corruption, daemon crashes, and UI hitches caused by Darwin 25 kernel vs iOS 27.3 userland flag/struct skew) / 3/5 | light (1 boot with per-process `0x200` / skew counters + klog/sysctl readout; mostly host RE) | no | USR-07 |
 | [KRN-11](KRN-11.md) | Fix EFS TFTP (M38), QSEE listener/VFS (M39), ABP publish (M43), vproxy/voicedev, passcode, and minor modem/audio races | unassigned | tier 2 of 4 | 4/5 (fixes TFTP block-0 negative write offset and peer check, QSEE stale VFS fds and DMA `qbuf` leak, ABP publish TOCTOU and W^X residual, voice-proxy teardown UAF risk and voicedev races, and passcode clock-jump/locking bugs) / 3/5 | medium (1–2 `pa27 cycle` RAM boots, modem/EFS/ABP bring-up check, Touch ID/passcode sanity check, voice-proxy / `/dev/redwood-voice` smoke check if enabled) | no (optional voice-call check only if testing live `sweet_vproxy` mode 2) | nothing (`TEL-03` touches `sweet_qmux.c`/`sweet_pdp.c`/`sweet_abp.c`; coordinate before merging if `TEL-03` is active) |
 | [KRN-12](KRN-12.md) | Reduce SpringBoard 14.9% `_posix_madvise` CPU via kernel `MADV_FREE_REUSABLE` batching | unassigned | tier 2 of 4 | 4/5 (targets ~14.9% of `SpringBoard` non-idle CPU samples from xzone `MADV_FREE_REUSABLE` calls across stock processes) / 3/5 | medium (`pa27 cycle`, `tsample`, `realuse-bench.py`, `transition-bench.py` A/B) | no (optional hands-on feel check if UI responsiveness improves noticeably) | nothing (coordinate with `GPU-26` before editing `osfmk/arm/pmap/` or `vm/`) |
+| [KRN-16](KRN-16.md) | Boot shim: fast payload loading, its log readable in iOS, and our own boot screen | KRN-16/claude | tier 2 of 4 | 4/5 (about 37 of the 54 s from `fastboot boot` to SSH pass before XNU starts) / 3/5 | light: a few RAM boots | yes: look at the boot screen; one boot with Volume Up held | nothing |
 | [NET-01](NET-01.md) | Wi-Fi auto-join on iOS 27.3: rejoin the saved network after boot without the owner tapping it in Settings | unassigned | tier 2 of 4 | 4/5 (Wi-Fi up on every boot gives a second link: `pa27` falls back to it and usb L1's `kern.sweet_usb_reattach` recovery needs it; profiling sessions stop dying with the USB gadget) / 2/5 | light (a few boots, wifid logs, `sysctl kern.sweet_wifi_*`) | no (the network is already saved: the owner joined it by hand on r27-76, 2026-12-16) | nothing |
 | [PWR-01](PWR-01.md) | Port SM7250 CPU idle (PSCI), AOSS system sleep, and normal display auto-lock to iOS 27.3 | PWR-01/gemini | tier 2 of 4 | 5/5 (replaces 13 silent weak power/sleep stubs with working PSCI CPU idle, AOSS suspend, and normal auto-lock; cuts idle heat and enables real unplugged battery life) / 4/5 | heavy (iterative RAM-boot sleep/wake cycles, `SWEET THERMAL` / `SWEET BATTERY` unplugged drain checks, rotation-after-sleep visual check via `pa27`) | yes (hands-on unplugged battery soak and sleep/wake check) | KRN-04, DSP-02 |
 | [PWR-02](PWR-02.md) | Eliminate idle heat: service crash loops, kernel_task wakeups, and pinned CPU/GPU clocks | PWR-02/gemini | tier 2 of 4 | 5/5 (cuts idle SoC die temperature from ~58–61 °C, eliminates 24k+ background SIGSEGV respawns, slashes 1,013/s `kernel_task` wakeups & 260/s ADSP sensor IRQs, and stops pinning CPU/GPU at max OPP while idle) / 3/5 | heavy (live A/B governor/DCVS thermal & `realuse-bench.py` / `transition-bench.py` checks, `launchd.plist` overlay/apply, `kern.sweet_wake_prof` before/after captures, 1–2 `pa27 cycle` RAM boots) | yes (hands-on thermal/feel check to confirm phone runs cool in hand without UI smoothness regression) | nothing |

@@ -29,6 +29,14 @@ _start:
 	add	x1, x1, :lo12:vectors
 	msr	vbar_el1, x1
 	isb
+	/* Instruction cache on (it works with the MMU off): or every loop is fetched from DRAM. */
+	ic	iallu
+	dsb	sy
+	isb
+	mrs	x20, sctlr_el1		/* as ABL left it, for XNU */
+	orr	x1, x20, #(1 << 12)
+	msr	sctlr_el1, x1
+	isb
 	/* zero .bss */
 	adrp	x1, _bss_start
 	add	x1, x1, :lo12:_bss_start
@@ -38,7 +46,9 @@ _start:
 	b.hs	2f
 	str	xzr, [x1], #8
 	b	1b
-2:	mov	x0, x19
+2:	adrp	x1, sctlr_enter
+	str	x20, [x1, :lo12:sctlr_enter]
+	mov	x0, x19
 	bl	shim_main
 3:	wfe
 	b	3b

@@ -3,13 +3,14 @@
  * every access is Device memory, so stay aligned (-mstrict-align).
  */
 #include "console.h"
+#include "copy.h"
 #include "font.h"
 
 #define SCALE		3
 #define CH_W		(8 * SCALE)
-#define CH_H		(16 * SCALE)
+#define CH_H		CON_CH_H	/* 16 * SCALE */
 #define MARGIN		24
-#define TOP		120	/* below the camera cutout */
+#define TOP		CON_TOP
 #define LABEL_COLS	8
 
 static volatile uint32_t *con_fb;
@@ -35,10 +36,27 @@ void con_clear(uint32_t bg)
 	row = 0;
 	if (!con_fb)
 		return;
-	for (int y = 0; y < FB_H; y++) {
-		volatile uint32_t *line = con_fb + y * con_stride;
-		for (int x = 0; x < FB_W; x++)
-			line[x] = bg;
+	for (int y = 0; y < FB_H; y++)
+		fill_wide((uintptr_t)(con_fb + y * con_stride), (uint64_t)bg << 32 | bg, FB_W * 4);
+}
+
+void con_at(int r, uint32_t bg)
+{
+	row = r;
+	con_bg = bg;
+}
+
+void con_glyph(int x, int y, int scale, char ch, uint32_t fg, uint32_t bg)
+{
+	if (ch < 0x20 || ch > 0x7e)
+		ch = '?';
+	const unsigned char *g = font8x16[ch - 0x20];
+	if (!con_fb || x < 0 || y < 0 || x + 8 * scale > FB_W || y + 16 * scale > FB_H)
+		return;
+	for (int py = 0; py < 16 * scale; py++) {
+		volatile uint32_t *p = con_fb + (y + py) * con_stride + x;
+		for (int px = 0; px < 8 * scale; px++)
+			p[px] = (g[py / scale] & (0x80 >> (px / scale))) ? fg : bg;
 	}
 }
 

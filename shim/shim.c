@@ -9,6 +9,7 @@
  * from TWRP without anyone watching the screen.
  */
 #include <stdint.h>
+#include "bootscreen.h"
 #include "console.h"
 #include "fdt.h"
 #include "loader.h"
@@ -46,7 +47,10 @@
 #define PSCI_SYSTEM_RESET2	0xc4000012UL
 #define SMCCC_VERSION		0x80000000UL
 
+#define ERROR_SHOW_MS		10000	/* below the watchdog's 30 s */
+
 static int ufs_ok;
+static int verbose;		/* volume up held: log and XNU console on screen */
 static volatile int in_exception;
 
 /* Header line, then the text; zero-padded to whole blocks. */
@@ -142,6 +146,8 @@ void exc_handler(uint64_t slot, uint64_t *regs)
 		   slot, rsr("esr_el1"), rsr("elr_el1"), rsr("far_el1"), rsr("spsr_el1"),
 		   regs[0], regs[1], regs[31]);
 	save_log("exception");
+	bs_error("the boot shim crashed");
+	delay_ms(ERROR_SHOW_MS);
 	reset();
 }
 
@@ -160,6 +166,7 @@ static void log_cpu(uintptr_t dtb)
 		   rsr("id_aa64mmfr1_el1"), rsr("id_aa64mmfr2_el1"));
 	log_printf("cpu: pfr0 %lx isar0 %lx isar1 %lx\n", rsr("id_aa64pfr0_el1"),
 		   rsr("id_aa64isar0_el1"), rsr("id_aa64isar1_el1"));
+	log_printf("cpu: sctlr at entry %lx\n", sctlr_enter);
 	log_printf("cpu: sctlr %lx ctr %lx cntfrq %lu vbar %lx\n", rsr("sctlr_el1"),
 		   rsr("ctr_el0"), rsr("cntfrq_el0"), rsr("vbar_el1"));
 	uint64_t lo = 0, hi = 0;
@@ -232,7 +239,13 @@ static void redfin_pmic_gpios(void)
 	spmi_write(VOLUP_SID, VOLUP_GPIO + 0x41, 0);
 	spmi_write(VOLUP_SID, VOLUP_GPIO + 0x42, 0);
 	spmi_write(VOLUP_SID, VOLUP_GPIO + 0x46, 0x80);
+	delay_ms(1);		/* let the pull-up charge the line */
 	pmic_gpio_dump("volup", VOLUP_SID, VOLUP_GPIO);
+	uint8_t st = 1, en = 0;	/* STATUS1: [0] level, low = pressed */
+	if (!spmi_read(VOLUP_SID, VOLUP_GPIO + 0x46, &en) && en == 0x80 &&
+	    !spmi_read(VOLUP_SID, VOLUP_GPIO + 0x08, &st))
+		verbose = !(st & 1);
+	log_printf("volume up: %s\n", verbose ? "held, verbose boot" : "not held");
 }
 
 /* Plain RAM where XNU will live: is it there and writable with the MMU off? */
@@ -251,12 +264,17 @@ static void log_ram(void)
 
 static void save_before_jump(void)
 {
+	if (verbose) {
+		con_clear(0xff000000);
+		con_text(log_buf, log_len, WHITE);
+	}
 	save_log("jumping to xnu");
 }
 
 void shim_main(uintptr_t dtb)
 {
-	log_printf("FLAMESHIM probe v1 t=%lu\n", ticks_now());
+	ticks_enter = ticks_now();
+	log_printf("ios27-redfin shim v2, entered at %lu ms\n", ms_now());
 	log_cpu(dtb);
 	int spmi_ok = !spmi_init();
 	if (spmi_ok) {
@@ -291,7 +309,7 @@ void shim_main(uintptr_t dtb)
 	}
 	reset();
 #endif
-	save_log("ufs up");
+	log_printf("ufs: done at %lu ms\n", ms_now());
 #ifdef SHIM_SMMUPROBE
 	wdt_arm(20);
 	smmuprobe_run();
@@ -313,30 +331,28 @@ void shim_main(uintptr_t dtb)
 #endif
 
 	sde_probe();
-	save_log("sde probe");
-	sde_sample("before", 8, 20);
 	uintptr_t fb = sde.pipe ? rd32(sde.pipe + 0x14) : 0;
 	uint32_t stride = sde.pipe ? rd32(sde.pipe + 0x24) & 0xffff : 0;
 	int con_ok = !con_init(fb, stride);
-	if (con_ok) {
-		con_clear(0xff203040);
-		con_str("FLAME", "shim probe v1");
-	}
+	if (con_ok)
+		bs_start();
 	sde_autorefresh(1);
-	sde_sample("autorefresh", 16, 20);
-	save_log("display");
+	log_printf("display: %s at %lu ms\n", con_ok ? "ready" : "no framebuffer", ms_now());
+	save_log("before loading");
 
 	/* An XNU payload in the ramdisk means: boot it. */
-	struct loader_fb lfb = { fb, stride, FB_W, FB_H, save_before_jump };
+	struct loader_fb lfb = { fb, stride, FB_W, FB_H, save_before_jump, verbose };
 	if (loader_has_payload(dtb))
 		wdt_arm(30);
 	const char *why = loader_boot(dtb, &lfb);
 	log_printf("loader: %s\n", why);
+	bs_error(why);
 
 	log_gic();
 	log_ram();
 	log_printf("done, resetting\n");
 	save_log("done");
+	delay_ms(ERROR_SHOW_MS);
 #ifdef SHIM_HOLDLOG
 	/* sunfish bring-up: no working UFS log yet, so show it and wait. */
 	/* redfin: the log is longer than one screen, so show it a page at a time,

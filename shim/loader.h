@@ -5,6 +5,7 @@
 struct loader_fb {
 	uint64_t base, stride, width, height;
 	void (*before_jump)(void);	/* last chance to save the log */
+	int verbose;			/* XNU draws its console on the screen */
 };
 
 int loader_has_payload(uintptr_t dtb);

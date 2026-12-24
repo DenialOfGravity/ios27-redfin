@@ -12,6 +12,9 @@ static inline void wr32(uintptr_t a, uint32_t v) { *(volatile uint32_t *)a = v; 
 #define wsr(r, v) __asm__ volatile("msr " r ", %0" : : "r"((uint64_t)(v)))
 
 uint64_t ticks_now(void);
+uint64_t ms_now(void);			/* since the counter started (reset) */
+extern uint64_t sctlr_enter;		/* SCTLR_EL1 as ABL left it (start.S) */
+extern uint64_t ticks_enter;		/* when ABL jumped to the shim */
 void delay_ms(unsigned ms);
 uint64_t smc_call(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3);
 uint64_t smc_call5(uint64_t fn, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,

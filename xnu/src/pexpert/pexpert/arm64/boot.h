@@ -41,6 +41,7 @@ struct Boot_Video {
 #define kBootVideoDepthBootRotateShift  (24)
 
 #define kBootFlagsDarkBoot              (1ULL << 0)
+#define kBootFlagsSweetQuiet            (1ULL << 40)    /* KRN-16, from shim/loader.c: no console text on the screen */
 
 typedef struct Boot_Video       Boot_Video;
 

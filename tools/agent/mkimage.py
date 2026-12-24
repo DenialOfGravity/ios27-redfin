@@ -6,6 +6,8 @@ Kept from BASE (P/BASE/redfin-BASE.img, checked against its .sha256): the boot h
 header cmdline), the shim (boot "kernel", LZ4), the ADT inside the payload (with its /chosen gpufw,* GPU firmware and
 sweet-poke script), the payload cmdline (or CMDLINE_FILE's first line), and the AVB footer's parameters (partition size,
 name, algorithm, salt: the same kernel gives the same image, byte for byte).
+MKIMAGE_SHIM=FILE (a build.sh shim shim-Image.lz4, checked against the SHA256SUMS next to it) replaces the shim; an image
+made so passes its shim on when it is a BASE.
 New: KERNEL_DIR/kernel.development.sweet(.gz) through the repo's tools/mkpayload.py (chained fixups resolved, segment
 table), then mkbootimg (AOSP, LineageOS android_system_tools_mkbootimg) and avbtool add_hash_footer (android_external_avb).
 mkpayload's ramlog VAs come from `nm`, which cannot read the Mach-O on Linux: they stay 0, as in every image so far
@@ -448,6 +450,20 @@ def main():
         # --- boot image: BASE's header arguments, the new payload as the ramdisk
         rd = margs.index('--ramdisk')
         margs[rd + 1] = pay
+        shim_img = os.path.join(u, 'kernel')
+        shim_note = 'shim           from the base'
+        if os.environ.get('MKIMAGE_SHIM', '').strip():
+            src = resolve_in_p(os.environ['MKIMAGE_SHIM'].strip())
+            ssum = os.path.join(os.path.dirname(src), 'SHA256SUMS')
+            if not os.path.isfile(src) or open(src, 'rb').read(4) != b'\x04\x22\x4d\x18':
+                die(f'MKIMAGE_SHIM {src}: not an LZ4 frame (want shim-Image.lz4)')
+            want = [l.split()[0] for l in open(ssum) if l.split()[-1] == os.path.basename(src)] if os.path.exists(ssum) else []
+            if want != [sha256(src)]:
+                die(f'MKIMAGE_SHIM {src}: its sha256 is not in {ssum}')
+            shim_img = os.path.join(t, 'shim.lz4')
+            shutil.copy(src, shim_img)
+            margs[margs.index('--kernel') + 1] = shim_img
+            shim_note = f'shim           {src} sha256 {want[0]} (not the base\'s)'
         img = os.path.join(t, 'boot.img')
         run([sys.executable, os.path.join(mkb, 'mkbootimg.py')] + margs + ['--output', img])
         # --- AVB footer with BASE's parameters
@@ -471,8 +487,8 @@ def main():
         u2 = os.path.join(t, 'u2')
         args2 = shlex.split(run([sys.executable, os.path.join(mkb, 'unpack_bootimg.py'), '--boot_img', img, '--out', u2,
                                  '--format=mkbootimg']))
-        if open(os.path.join(u2, 'kernel'), 'rb').read() != open(os.path.join(u, 'kernel'), 'rb').read():
-            die('!the shim differs from the base after repacking')
+        if open(os.path.join(u2, 'kernel'), 'rb').read() != open(shim_img, 'rb').read():
+            die('!the shim changed while repacking')
         norm = lambda xs: ['<file>' if x.startswith(t) else x for x in xs]   # noqa: E731
         if norm(args2) != norm(margs):
             die(f'!header arguments differ from {base}: {norm(args2)} vs {norm(margs)}')
@@ -498,6 +514,7 @@ def main():
 image sha256   {isha}
 base           {base} (redfin-{base}.img sha256 {bsha}): boot header, shim, ADT (GPU firmware, poke script),
                {'payload cmdline' if not clfile else 'cmdline from ' + clfile}, AVB footer parameters (salt {bi['Salt']})
+{shim_note}
 kernel         {os.path.relpath(kdir, P)}/kernel.development.sweet  sha256 {ksha}
 {train_note}KLOG_PA        {klog}
 {adt_note}
