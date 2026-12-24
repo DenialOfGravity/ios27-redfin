@@ -233,3 +233,7 @@ Evidence: netlog 2026-12-24 12:44:23 (driver cafaa4f4a2): 'no memory for the ver
 ### L57 · 2026-12-24 14:50 · GPU-45/claude · r27-gpu45-2 (5F66393F) · observed
 The GPU pool's compositor reserve is a floor by size since GPU-45 (v2PoolAllowed, SweetAccelerator.cpp): a client other than backboardd/SpringBoard gets a buffer under 1 MB while a quarter of kern.sweet_gpu_reserve_mb stays free (32 of 128 MB), up to 4 MB while half does (64 MB), above that only outside the whole reserve. The clients started together after a render-server restart push the pool to about 121 MB free for a moment, so a flat 128 MB reserve refused their 4 KB buffers, and a draw whose buffer is refused is dropped for good (a poster loads its textures once).
 Evidence: r27-gpu45-2, backboardd killed at 14:3x on 2026-12-24: pool low 121 MB, 0 'buffer refused'; scap pictures complete; before: 49 refusals in saved klogs
+
+### L58 · 2026-12-24 15:47 · GPU-43/claude · r27-gpu43-1 (224A751F) · observed
+With the display off the GPU clock is pinned at 275 MHz (gpu_off_level, GPU-10) even at 100 % busy: 'SWEET GPU DCVS 5s: 275:4970 ..'. A compute benchmark run over ssh with the screen off therefore measures 2.3x too slow; pa27 wake first. Screen on (625 MHz), Vision's networks take 1.5 s a request on the GPU against 1.06 s on the CPU, and the time scales with the clock (2155 to 1092 ms for the longest job): the shaders, not memory, are the limit.
+Evidence: visiontest 2 on r27-gpu43-1, 2026-12-24 15:49 and 15:52, klog DCVS lines
