@@ -231,6 +231,7 @@ Evidence: blurbench --taps 104,106,108,202,204 warm, equal sums; ir3sweep defaul
 ### L57 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · inferred
 iconservicesagent dies on its 15 MB idle limit because of ordinary malloc memory: at the kill it held 42.5 MB internal, 2 MB iokit_mapped and nothing in graphics or tagged, right after a run of icon drawing, against 2.4 MB for an instance that has drawn nothing. The GPU pool (50 MB held then) is not charged to it. So trimming the pool cannot help; what must go when idle is heap memory gained while drawing, the in-process shader compiler being the main suspect.
 Evidence: r27-next-1 klog 156.096 EXITMEM iconservicesagent[348]; footprint -p 654 on r27-pwr22-3 = 2369 KB
+- confirmed 2026-12-24 14:52 by GPU-43/claude on r27-krn15-2 (5F66393F)
 
 ### L58 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · inferred
 MPS/CoreML style texture sets fill the GPU cap through layer padding: MobilePhone and Spotlight each make a burst of private RGBA16Float array textures (1x1, 6x6, 12x12 ... 180x180, up to about 1800 layers) soon after launch, and every linear array layer is rounded to 4096 bytes (ARRAY_PITCH counts 4 KB units), so a 1x1 layer of 8 bytes costs 4 KB. They stop at kern.sweet_gpu_cap_mb (320) with 'refused: a texture'. makeAliasable is not involved: neither process ever logged it.
