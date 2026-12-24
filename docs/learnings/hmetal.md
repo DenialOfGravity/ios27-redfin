@@ -308,3 +308,7 @@ Evidence: ~/redfin27-work/re/agxmetala13/agxmetala13-all.c
 ### L76 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
 newLibraryWithSource: works on the phone from any process (MTLCompilerService answers), and a plain tool can load a HakiosMetal.bundle from any path, alloc HakiosMetalDevice with an IOAcceleratorES service and draw offscreen, so a driver build can be tested without installing it or restarting the UI. It needs HAKIOS_METAL_ALL=1 (the plug-in hides from processes it does not list). SCNRenderer and any framework that takes a MTLDevice run on it the same way.
 Evidence: phone/tools/hm3dtest.m (HM3D_BUNDLE=PATH), 15 tests in 3 s on r27-gpu42-3
+
+### L77 · 2026-12-24 12:19 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+Maps draws its map in passes of 4 samples with a memoryless Depth32Float_Stencil8. The core has no multisample layout for that format, so HM_MSAA_FALLBACK makes the depth with one sample and the pass must drop to one sample as a whole: colour that resolves goes straight into its resolve target, colour that is discarded (storeAction DontCare, no resolve) needs a single-sample stand-in. Otherwise the core refuses every draw with 'a depth attachment of 1 sample(s) beside colour of 4'.
+Evidence: klog r27-gpu42-3: 564 (installed driver) and 812 (f10f85b) refusals on transit, satellite and route screens, 0 with the stand-in; hm3dtest discard
