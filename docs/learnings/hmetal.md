@@ -267,3 +267,7 @@ Evidence: SYS-05 5a3e8a0: 60 fresh icostress runs with UI restarts, 4 died befor
 ### L66 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
 Espresso shares memory between a network's blobs only through MTLHeap: one heap per graph colour, and makeAliasable is sent only to textures whose -heap is not nil. With heap nil every blob had its own memory and a network held the sum: Spotlight 319 MB (its cap, then refused textures), 74 MB with the textures in the heap's memory (HM_HEAP_ALIAS). Safe here because the driver waits for idle after every dispatch and all queues feed one ring. Layer padding (L58) is real but not the main cause.
 Evidence: ~/redfin27-work/re/espresso/ANALYSIS.md; klog r27-usr12-1 'v2 Spotlight closed ... peak 74 MB'; visiontest hashes equal with HM_HEAP_ALIAS=0 and 1 (cap 600)
+
+### L67 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
+Vision networks run on the GPU by HakiosMetal are still wrong on iOS 27.3, with or without heap sharing: VNClassifyImageRequest gives recreation 0.068 where the CPU gives outdoor 0.489, and a second request in the same process page-faults the GPU (smmu fsr 2) and resets it. Not caused by HM_HEAP_ALIAS, HM_NOCOPY_MAP, HM_CS_BATCH or HM_HEAP. A process HakiosMetal does not list (HM_SHOWN) has no device and Vision answers from the CPU: check the device line before trusting a match.
+Evidence: phone/tools/visiontest.m on r27-usr12-1: hash 63e124ad (GPU) vs 806484a2 (CPU); klog 542.451 pid 1108, 861-909 pids 1331 1368 1398
