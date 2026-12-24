@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | DSP-22/claude |
 | Branch | `task/DSP-22` (worktree `~/wt27/DSP-22`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -42,4 +42,4 @@ The light sensor reads the room, whatever is on the screen and however bright it
 - the light sensor stops reporting after sleep/wake.
 
 ## Result log
-
+- 2026-12-24 13:32 DSP-22/claude [r27-dsp22-2 (127BB96C)]: OWNER ACTION: hands-on check on r27-dsp22-2 (task/DSP-22 baa7963, RAM-booted, left running): open Settings/Messages, and move between a bright and a dim place. Read learnings display L17/L26, hid. Cause: the ADSP light-sensor driver was never told the panel's state/level/Hz, so the under-display sensor read the panel's own light. Verified (driver), level 300, averaged build: Settings 78 lux with the switch off, 36 on. Verified (userland): CoreBrightness ramped to ~315 nits on a fake 6000 lux and back to 39 nits (switch off: 47) in a dim room with Settings open. The owner's visible flicker itself was not reproduced. panic 0, CRASH 0, Wi-Fi ok, sleep/wake ok. Undo: kern.sweet_als_sync=2, or boot r27-gpu42-3. Next: owner check, then merge
