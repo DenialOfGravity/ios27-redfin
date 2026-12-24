@@ -6,11 +6,13 @@
  *
  * Each has a BatteryData dictionary with raw values. They are plain IOServices: only the source is a power source, so
  * iOS keeps seeing one battery. All values come from SweetBattery, and only what is measured is published:
- *   NominalChargeCapacity   only once SweetBattery has measured the capacity itself (health = this / DesignCapacity)
+ *   NominalChargeCapacity   SweetBattery's own capacity measurement, until then what Android's gauge learned of this
+ *                           cell; left out if there is neither (health = this / DesignCapacity)
  *   Qmax                    never; powerd reads a missing Qmax as "unknown"
- *   Serial, manufacturer data, date of first use, lifetime data and the authentication services (AppleBatteryAuth,
- *   AppleAuthCPRelay)       never: this cell is not Apple's. Without a relay that vouches for the pack powerd keeps no
- *                           health record, and Settings has no maximum capacity to show.
+ *   Serial                  a plain name: powerd keeps no health record for a pack without one
+ *   manufacturer data, date of first use, lifetime data and the authentication services (AppleBatteryAuth,
+ *   AppleAuthCPRelay)       never: this cell is not Apple's. kern.sweet_batt_noauth (sweet_abp.c) tells powerd and
+ *                           Settings that this phone cannot authenticate a battery, which is true.
  * sweetbattpack=0 leaves the services out.
  */
 #if defined(ARM64_BOARD_CONFIG_SWEET)
@@ -155,7 +157,6 @@ AppleSmartBatteryPack::update(const SweetPackData &d)
 
 	OSDictionary *data = OSDictionary::withCapacity(16);
 	if (data) {
-		/* powerd keeps no health record for a pack without one; the gauge has none, so this names what it is */
 		if (OSString *serial = OSString::withCString("Pixel-5-battery")) {
 			data->setObject("Serial", serial);
 			serial->release();
