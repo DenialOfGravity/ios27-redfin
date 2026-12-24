@@ -657,6 +657,13 @@ static const uint32_t mg27_battauth_d421[6] = { 0xd503237f, 0xd10383ff, 0xa90d7b
 static const uint32_t mg27_battauth_se[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd, 0x910343fd, 0xf0180f28, 0xf944b508 };
 #define MG27_BATTAUTH_D421      0x1afe95cb8ULL
 #define MG27_BATTAUTH_SE        0x1aff71cb8ULL
+/*
+ * The same key's row in libMobileGestalt's table (__AUTH_CONST, 0x48 bytes): +0x08 the function above, +0x38 flags (u16),
+ * +0x3a slot in com.apple.MobileGestalt.plist CacheData (s16, 185), +0x3c type (u32, 11 = bool). A valid slot is answered
+ * from the file and the function is never called; slot -1 is "not cached" (sub_1aff3ccdc refuses > 0x2cf).
+ */
+#define MG27_BATTAUTH_ROW_D421  0x1e5469738ULL
+#define MG27_BATTAUTH_ROW_SE    0x1e5537bc0ULL
 
 static int abm_state;                   /* 0 never tried, 1 patched, 2 already patched, 3 skipped (1071 real boot), < 0 failed step */
 static uint32_t abm_skipped;
@@ -729,6 +736,35 @@ abp_patch_dsc2(proc_t p, const char *who, uint64_t slide, uint64_t unslid_va,
 	return 1;
 }
 
+/* This process only: take the key's cache slot away, so that the (patched) function answers. */
+static void
+sweet_batt_noauth_uncache(const char *name, uint64_t row)
+{
+	static const uint32_t expect[2] = { 0x00b90019, 0x0000000b };
+	const uint32_t uncached = 0xffff0019;
+	uint64_t at = row + 0x38;
+	uint32_t w[2] = { 0, 0 };
+	int pid = proc_selfpid();
+
+	if (copyin((user_addr_t)at, w, sizeof(w)) || w[0] != expect[0] || w[1] != expect[1]) {
+		if (w[0] != uncached) {
+			printf("SWEET ABP: %s pid %d: battery authentication row differs (%08x %08x): refused\n", name, pid, w[0], w[1]);
+		}
+		return;
+	}
+	vm_map_t map = current_map();
+	uint64_t pmask = (uint64_t)vm_map_page_mask(map);
+	uint64_t pg = at & ~pmask;
+	kern_return_t kr = vm_map_protect(map, pg, pg + pmask + 1, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+	if (kr != KERN_SUCCESS) {
+		printf("SWEET ABP: %s pid %d: battery authentication row not writable (%d)\n", name, pid, kr);
+		return;
+	}
+	int ce = copyout(&uncached, (user_addr_t)at, sizeof(uncached));
+	kr = vm_map_protect(map, pg, pg + pmask + 1, FALSE, VM_PROT_READ);
+	printf("SWEET ABP: %s pid %d: battery authentication slot off (write %d, protect %d)\n", name, pid, ce, kr);
+}
+
 static void
 sweet_batt_noauth_apply(proc_t p, const char *name, uint64_t cache_start)
 {
@@ -744,8 +780,10 @@ sweet_batt_noauth_apply(proc_t p, const char *name, uint64_t cache_start)
 		return;
 	}
 	bool se = memcmp(hdr + 0x58, dsc27_se_uuid, sizeof(dsc27_se_uuid)) == 0;
-	abp_patch_dsc2(p, name, cache_start - map0, se ? MG27_BATTAUTH_SE : MG27_BATTAUTH_D421,
-	    se ? mg27_battauth_se : mg27_battauth_d421, dsc27_ret0_patch, "battery authentication=no");
+	if (abp_patch_dsc2(p, name, cache_start - map0, se ? MG27_BATTAUTH_SE : MG27_BATTAUTH_D421,
+	    se ? mg27_battauth_se : mg27_battauth_d421, dsc27_ret0_patch, "battery authentication=no") > 0) {
+		sweet_batt_noauth_uncache(name, cache_start - map0 + (se ? MG27_BATTAUTH_ROW_SE : MG27_BATTAUTH_ROW_D421));
+	}
 }
 
 void
