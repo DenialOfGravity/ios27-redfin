@@ -751,7 +751,7 @@ hm_ubwc_f16_ok(void)
 	return on != 0;
 }
 
-static BOOL
+BOOL
 hm_ubwc_format_ok(MTLPixelFormat pf)
 {
 	return pf == MTLPixelFormatRGBA8Unorm || pf == MTLPixelFormatBGRA8Unorm ||

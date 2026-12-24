@@ -5778,6 +5778,189 @@ TEST(a_multisample_texture_is_cleared_whole_and_resolved_to_the_mean) {
     expectRefusal(cb->error(), "a resolve that scales or filters: a multisample source is resolved pixel for pixel");
 }
 
+// (GPU-46) a multisample pass in tiles: the samples loaded, the pass's resolve done by the tiles' stores and the samples
+// themselves written back only when their store action or a later copy asks for them
+TEST(gpu46_a_multisample_pass_in_tiles_resolves_with_its_stores) {
+    Rig r;
+    auto run = [&](StoreAction sa, uint32_t w, uint32_t h, bool srgb, bool half) {
+        const uint32_t kW = w, kH = h;
+        TextureDesc md;
+        md.type = TextureType::k2DMultisample;
+        md.samples = 4;
+        md.width = kW, md.height = kH;
+        md.format = srgb ? PixelFormat::kBGRA8UnormSrgb : PixelFormat::kBGRA8Unorm;
+        md.usage = kTextureUsageRenderTarget;
+        std::string why;
+        auto ms = Texture::make(*r.gpu, md, &why);
+        CHECK(ms != nullptr);
+        auto out = target(r, kW, kH, kTextureUsageRenderTarget | kTextureUsageRead, md.format);
+        auto* raw = static_cast<uint8_t*>(ms->buffer()->contents());
+        for (uint64_t i = 0; i < ms->buffer()->length(); i++) raw[i] = uint8_t(i * 7 + (i >> 8) * 13);
+        const std::vector<uint8_t> before(raw, raw + ms->buffer()->length());
+        RenderPass pass;
+        pass.color0 = ms.get();
+        pass.load = LoadAction::kLoad;
+        pass.store = sa;
+        const auto s0 = r.fake->stats();
+        auto cb = r.queue->commandBuffer();
+        cb->setGmem(true);
+        Program p = flatProgram();
+        p.samples = 4;
+        Draw d = wholeDraw();
+        d.viewport = {0, 0, double(kW), double(kH), 0, 1};
+        CHECK(cb->draw(p, pass, d, Bindings{}, Bindings{}));
+        cb->encoderEnd();
+        const render::BlitRect all{0, 0, kW, kH}, part{0, 0, kW / 2, kH};
+        CHECK(cb->blit(*ms, 0, half ? part : all, *out, 0, half ? part : all, false));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        if (cb->status() != CommandBuffer::kCompleted) std::printf("       %s | %s\n", cb->error().c_str(), r.fake->stats().lastFault.c_str());
+        const auto s1 = r.fake->stats();
+        const uint32_t tiles = cb->counts().tiles, resolves = s1.tileResolves - s0.tileResolves, stores = s1.tileStores - s0.tileStores;
+        CHECK(tiles != 0 && cb->counts().gmemPasses == 1);
+        CHECK_EQ(s1.tileLoads - s0.tileLoads, tiles);
+        const bool inTiles = !srgb && !half && kH % 4 == 0;
+        CHECK_EQ(resolves, inTiles ? tiles : 0u);
+        CHECK_EQ(cb->counts().copies, inTiles ? 0u : 1u);
+        // (the samples: stored when asked, or for the copy the tiles could not do)
+        CHECK_EQ(stores - resolves, sa == StoreAction::kStore || !inTiles ? tiles : 0u);
+        CHECK(memcmp(raw, before.data(), before.size()) == 0);   // (nothing is rasterized: what was loaded is what is stored)
+        auto* px = static_cast<const uint8_t*>(out->buffer()->contents());
+        uint32_t wrong = 0;
+        for (uint32_t y = 0; y < kH; y++) {
+            for (uint32_t x = 0; x < (half ? kW / 2 : kW) * 4; x++) {
+                uint32_t sum = 0;
+                for (uint32_t k = 0; k < 4; k++) sum += before[y * ms->bytesPerRow() + (x / 4) * 16 + k * 4 + x % 4];
+                wrong += px[y * out->bytesPerRow() + x] != (sum + 2) / 4;
+            }
+        }
+        CHECK_EQ(wrong, 0u);
+    };
+    run(StoreAction::kDontCare, 1080, 2340, false, false);
+    run(StoreAction::kStore, 300, 200, false, false);
+    run(StoreAction::kDontCare, 300, 201, false, false);   // (rows past the last: the 2D engine's)
+    run(StoreAction::kDontCare, 300, 200, false, true);    // (part of the window)
+    run(StoreAction::kDontCare, 64, 64, true, false);      // (sRGB: averaged as linear light)
+}
+
+// a memoryless depth texture's depth plane is kept compressed: its flags behind the planes, which stay where any depth texture's
+// lie; its Clear and its draws go through them (and the tiles' loads and stores, which this GPU model has not for a depth plane:
+// hm3dtest's drawcost, on the phone)
+TEST(gpu46_a_memoryless_depth_is_compressed) {
+    Rig r;
+    std::string why;
+    for (PixelFormat f : {PixelFormat::kDepth32Float, PixelFormat::kDepth32FloatStencil8}) {
+        TextureDesc zd;
+        zd.format = f;
+        zd.width = 1125, zd.height = 2436;
+        zd.usage = kTextureUsageRenderTarget;
+        auto plain = Texture::make(*r.gpu, zd, &why);
+        zd.memoryless = true;
+        auto z = Texture::make(*r.gpu, zd, &why);
+        CHECK(plain != nullptr && z != nullptr);
+        CHECK(!plain->depthFlags() && z->depthFlags() && !z->compressed());
+        CHECK_EQ(z->flagPitch(), 128u);
+        CHECK_EQ(z->flagLayerSize(), 81920u);
+        CHECK_EQ(z->flagAddress(), z->gpuAddress() + plain->buffer()->length());
+        CHECK_EQ(z->buffer()->length(), plain->buffer()->length() + 81920);
+        CHECK_EQ(z->stencilOffset(), plain->stencilOffset());
+        auto t = target(r, 1125, 2436, kTextureUsageRenderTarget);
+        RenderPass pass;
+        pass.color0 = t.get();
+        pass.depth = z.get();
+        pass.depthLoad = LoadAction::kClear, pass.depthStore = StoreAction::kDontCare;
+        if (f == PixelFormat::kDepth32FloatStencil8) pass.stencil = z.get(), pass.stencilLoad = LoadAction::kClear, pass.stencilStore = StoreAction::kDontCare;
+        const auto s0 = r.fake->stats();
+        auto cb = r.queue->commandBuffer();
+        Draw d = wholeDraw();
+        d.viewport = {0, 0, 1125, 2436, 0, 1};
+        d.depth.compare = 1, d.depth.write = true;
+        for (int i = 0; i < 3; i++) {
+            CHECK(cb->draw(flatProgram(), pass, d, Bindings{}, Bindings{}));
+            pass.depthLoad = pass.stencilLoad = LoadAction::kLoad;
+        }
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        const auto s1 = r.fake->stats();
+        if (s1.faults != s0.faults) std::printf("       %s\n", s1.lastFault.c_str());
+        CHECK_EQ(s1.faults - s0.faults, 0u);
+        CHECK_EQ(s1.ubwcDepthDraws - s0.ubwcDepthDraws, 3u);
+    }
+    setenv("HM_UBWC_DEPTH", "0", 1);
+    TextureDesc zd;
+    zd.format = PixelFormat::kDepth32Float;
+    zd.width = zd.height = 512;
+    zd.usage = kTextureUsageRenderTarget;
+    zd.memoryless = true;
+    auto off = Texture::make(*r.gpu, zd, &why);
+    unsetenv("HM_UBWC_DEPTH");
+    CHECK(off != nullptr && !off->depthFlags());
+}
+
+// a multisample stencil plane whose rows are a multiple of 16 and not of 32: its Clear stays inside the texture (filled as an
+// 8-bit image, tiles 32 rows tall, it wrote past the end: the GPU hung on a 1080 x 1200 pass, and a Maps-sized one)
+TEST(gpu46_a_multisample_stencil_clear_stays_in_its_plane) {
+    Rig r;
+    for (uint32_t samples : {2u, 4u}) {
+        for (uint32_t h : {1200u, 203u, 2340u, 444u}) {
+            TextureDesc md;
+            md.type = TextureType::k2DMultisample;
+            md.samples = samples;
+            md.width = 1080, md.height = h;
+            md.usage = kTextureUsageRenderTarget;
+            std::string why;
+            auto ms = Texture::make(*r.gpu, md, &why);
+            md.format = PixelFormat::kDepth32FloatStencil8;
+            auto z = Texture::make(*r.gpu, md, &why);
+            CHECK(ms != nullptr && z != nullptr);
+            CHECK_EQ(z->buffer()->length(), z->stencilOffset() + z->stencilPlaneBytes());
+            RenderPass pass;
+            pass.color0 = ms.get();
+            pass.load = LoadAction::kClear;
+            pass.depth = pass.stencil = z.get();
+            pass.depthLoad = pass.stencilLoad = LoadAction::kClear;
+            pass.clearStencil = 0x5a;
+            auto cb = r.queue->commandBuffer();
+            CHECK(cb->clear(pass));
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            if (cb->status() != CommandBuffer::kCompleted) std::printf("       %u samples, %u rows: %s\n", samples, h, r.fake->stats().lastFault.c_str());
+        }
+    }
+}
+
+TEST(gpu46_a_multisample_plan_makes_few_bins) {
+    Rig r;
+    TextureDesc md;
+    md.type = TextureType::k2DMultisample;
+    md.samples = 4;
+    md.width = 1080, md.height = 2340;
+    md.usage = kTextureUsageRenderTarget;
+    std::string why;
+    auto ms = Texture::make(*r.gpu, md, &why);
+    md.format = PixelFormat::kDepth32FloatStencil8;
+    auto z = Texture::make(*r.gpu, md, &why);
+    CHECK(ms != nullptr && z != nullptr);
+    RenderPass a;
+    a.color0 = ms.get();
+    render::GmemPlan p;
+    CHECK(render::gmemPlan(a, &p, &why));
+    std::printf("       4 samples of colour: %u x %u tiles of %u x %u\n", p.cols, p.rows, p.binW, p.binH);
+    CHECK_EQ(p.bpp[0], 16u);
+    CHECK(p.tiles() * uint64_t(p.binW) * p.binH < 1080ull * 2340 * 5 / 4);
+    CHECK(uint64_t(p.binW) * p.binH * 16 <= a6xx::kGmemCcuColorOffset);
+    // four times one sample's 23 bins and a little over: the bins stay full
+    CHECK(p.tiles() <= 110);
+    a.depth = a.stencil = z.get();
+    if (render::gmemPlan(a, &p, &why)) {   // (HM_GMEM_DEPTH: on the phone)
+        std::printf("       with depth and stencil: %u x %u tiles of %u x %u\n", p.cols, p.rows, p.binW, p.binH);
+        CHECK_EQ(p.depthBpp + p.stencilBpp, 20u);
+    }
+}
+
 // A depth texture sampled (a shadow map's lookup): tri_shadow_fs compares each pixel's texel of a Depth32Float texture
 // with REF through a Less sampler. The FS's table holds the tiled view (TILE6_3, TILE_ALL), which the fake reads as the
 // depth layout; the same draw with TILE_ALL taken off that descriptor is refused by the fake (the twin: its rule bites).
@@ -6526,6 +6709,33 @@ TEST(a_gmem_pass_split_by_a_draw_stores_what_dontcare_would_drop) {
             d.visibility = vis.get();
         }
         CHECK(cb->draw(flatProgram(), a, d, Bindings{}, Bindings{}));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        const auto s = r.fake->stats();
+        CHECK_EQ(s.faults, 0u);
+        CHECK_EQ(cb->counts().gmemPasses, 1u);
+        CHECK_EQ(cb->counts().passes, split ? 2u : 1u);
+        CHECK_EQ(s.tileStores, split ? 1u : 0u);
+    }
+}
+
+// (HM_GMEM_MESH) a dense mesh after a tiled pass's light draws sends the rest of the pass to memory, colour stored for it; one
+// among its first draws, or a few vertices, does not
+TEST(gpu46_a_dense_mesh_late_in_a_tiled_pass_goes_to_memory) {
+    for (const auto& [light, vertices, split] : {std::tuple<uint32_t, uint32_t, bool>{40, 9000, true}, {4, 9000, false}, {40, 3000, false}}) {
+        Rig r;
+        auto t = target(r);
+        fillCoords(*t);
+        RenderPass a;
+        a.color0 = t.get();
+        a.store = StoreAction::kDontCare;
+        auto cb = r.queue->commandBuffer();
+        for (uint32_t i = 0; i < light; i++) CHECK(cb->draw(flatProgram(), a, wholeDraw(), Bindings{}, Bindings{}));
+        Draw d = wholeDraw();
+        d.vertexCount = vertices;
+        CHECK(cb->draw(flatProgram(), a, d, Bindings{}, Bindings{}));
+        CHECK(cb->draw(flatProgram(), a, wholeDraw(), Bindings{}, Bindings{}));
         cb->commit();
         cb->waitUntilCompleted();
         CHECK(cb->status() == CommandBuffer::kCompleted);
@@ -9183,12 +9393,37 @@ TEST(cull_never_takes_a_cover_it_cannot_prove_opaque_and_whole) {
     float mz[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 2, 1};   // (z 2: outside the clip volume)
     memcpy(far.buffers[1].buffer->contents(), mz, 64);
     none(CullRig::lph(), far, wholeDraw(6), "a cover outside the clip volume");
-    // a pass with a depth attachment: never culled
+    // (GPU-46) a pass with a depth attachment: a draw that leaves the depth as it is goes under a cover no depth test can hide;
+    // it stays when it writes depth, or when the cover is tested, writes depth or has a stencil test
     auto z = target(c.r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kDepth32Float);
     RenderPass withDepth = c.pass;
     withDepth.depth = z.get();
     const Program cover = CullRig::lph();
-    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withDepth}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withDepth}}), 2u);
+    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withDepth}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withDepth}}), 1u);
+    CHECK_EQ(c.delta(0), 1u);
+    Draw writes = wholeDraw(3), tested = wholeDraw(6), stenciled = wholeDraw(6), reads = wholeDraw(3);
+    writes.depth.write = true;
+    CHECK_EQ(c.run({{&flat, {}, writes, &withDepth}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withDepth}}), 2u);
+    CHECK_EQ(c.delta(0), 0u);
+    tested.depth.compare = 1;
+    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withDepth}, {&cover, c.rect(-1, -1, 1, 1), tested, &withDepth}}), 2u);
+    CHECK_EQ(c.delta(0), 0u);
+    tested.depth.compare = 7, tested.depth.write = true;
+    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withDepth}, {&cover, c.rect(-1, -1, 1, 1), tested, &withDepth}}), 2u);
+    CHECK_EQ(c.delta(0), 0u);
+    auto zs = target(c.r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kDepth32FloatStencil8);
+    RenderPass withStencil = c.pass;
+    withStencil.depth = withStencil.stencil = zs.get();
+    stenciled.stencil.enabled = true;
+    stenciled.stencil.front.compare = stenciled.stencil.back.compare = 3;
+    CHECK_EQ(c.run({{&flat, {}, wholeDraw(3), &withStencil}, {&cover, c.rect(-1, -1, 1, 1), stenciled, &withStencil}}), 2u);
+    CHECK_EQ(c.delta(0), 0u);
+    // a victim that only tests the stencil goes, one that replaces it stays
+    reads.stencil = stenciled.stencil;
+    CHECK_EQ(c.run({{&flat, {}, reads, &withStencil}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withStencil}}), 1u);
+    CHECK_EQ(c.delta(0), 1u);
+    reads.stencil.front.pass = 2;
+    CHECK_EQ(c.run({{&flat, {}, reads, &withStencil}, {&cover, c.rect(-1, -1, 1, 1), wholeDraw(6), &withStencil}}), 2u);
     CHECK_EQ(c.delta(0), 0u);
 }
 

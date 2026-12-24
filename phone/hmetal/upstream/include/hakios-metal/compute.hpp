@@ -147,10 +147,22 @@ struct Options {
     // (GPU-08) HM_NONUNIFORM_TG: exact threadsPerGrid for dispatchThreads:threadsPerThreadgroup: (placed in
     // ir3_driver_params_cs.base_group_{x,y,z} = params[4..6]; {0,0,0} for uniform/indirect dispatches).
     uint32_t gridThreads[3] = {0, 0, 0};
+    // (GPU-46) the program's threadgroups along each axis in one hardware group; above 1 only for a kernel compiled
+    // kKernelPacked, which this has the dispatch fed the factors and (where gridThreads is unset) the grid
+    uint32_t pack[3] = {1, 1, 1};
+    bool packed = false;
     // (GPU-37) HM_CS_BATCH: same CS program + shared size as prior batched dispatch; skip HLSQ_INVALIDATE_CMD_CS_STATE,
     // shader config registers, ST6_SHADER preload, and compile-time immediates.
     bool skipProgram = false;
 };
+
+// (GPU-46) How many of the program's threadgroups to put into one hardware group (F), so that GROUPS groups of LOCAL
+// threads take the fewest waves: a group never shares a wave with another. At most a wave of threads in a group, factors
+// along an axis only where LOCAL is a power of two there (the kernel splits its ids by a shift). False when nothing is
+// won: no fewer groups, or so few of them that a second compile of the kernel is not worth it.
+bool packFactors(const uint32_t groups[3], const uint32_t local[3], uint32_t sharedBytes, uint32_t f[3]);
+// ... each with its own threadgroup memory, SHAREDBYTES of it, this far from the one before
+constexpr uint32_t packedSharedStride(uint32_t sharedBytes) { return (sharedBytes + 15) & ~15u; }
 
 // The whole dispatch into STREAM: KERNEL over GROUPS work groups of LOCAL threads each, BUFFERS bound by index,
 // IMMEDIATES in place of the kernel's own (kernel.numImmediates dwords; nullptr keeps the kernel's). PROGRAM is the GPU

@@ -322,7 +322,7 @@ public:
     // What the buffer holds, counted as it is recorded: passes opened (each a pass start, its flushes and the wait for
     // idle at its tail, which is a fixed cost whatever is drawn), the draws in them, and dispatches, copies and clears
     // (each a pass of its own). What a frame's GPU time goes to is read off these beside the time (metal_fps).
-    struct Counts { uint32_t passes = 0, draws = 0, dispatches = 0, copies = 0, clears = 0, gmemPasses = 0, tiles = 0, binnedPasses = 0,
+    struct Counts { uint32_t passes = 0, draws = 0, dispatches = 0, copies = 0, clears = 0, gmemPasses = 0, tileResolves = 0, tiles = 0, binnedPasses = 0,
                     fillsDropped = 0,
                     // (ws-hm-perf2) HM_PASS_FLUSH=lazy / HM_PASS_STATIC / HM_PASS_MERGE: pass tails left out (the pass ended with
                     // its colour in the CCU), barriers put down before a read of such colour (full: the CCU flushed; invalidate
@@ -345,7 +345,7 @@ public:
     // what each costs, beside what it was (a draw pass with its target's size and its draws, a copy, a clear, a
     // dispatch). Read once the buffer has completed. metal_fps names a frame's slowest passes with it.
     enum PassKind : uint32_t { kPassDraw = 0, kPassCopy = 1, kPassClear = 2, kPassDispatch = 3 };
-    struct PassTime { PassKind kind; uint32_t width, height, draws; double us; uint32_t tiles = 0; uint64_t tuneKey = 0; uint8_t attached = 0, touched = 0; std::string sysmemWhy;
+    struct PassTime { PassKind kind; uint32_t width, height, draws; double us; uint32_t tiles = 0; uint64_t tuneKey = 0; bool rest = false; uint8_t attached = 0, touched = 0; std::string sysmemWhy;
                       // (redfin hmv2, HM_PROF) colour attachment 0's MTLPixelFormat and layout (0 linear, 1 UBWC), and the
                       // bytes the pass's colour attachments had cleared (the sysmem fill, or a GMEM clear's tiles), loaded
                       // into GMEM and stored back from it (a sysmem pass loads and stores nothing: it draws into memory)
@@ -353,6 +353,7 @@ public:
                       // (redfin hmv3, HM_PROF) colour attachment 0's MTLLoadAction and MTLStoreAction as the pass asked them
                       // (0xff: no colour attachment)
                       uint8_t loadAction = 0xff, storeAction = 0xff; };   // ATTACHED / TOUCHED: the colour attachments set, and those its draws wrote or read (a GMEM pass's)   // tiles 0: in sysmem; tuneKey: CommandQueue::preferGmem's
+    // REST: (GPU-46) the part in memory of the tiled pass before it (HM_GMEM_MESH), timed as one with it for preferGmem
     static constexpr uint32_t kMaxProfiled = 64;
     void setProfile(bool on) { profile_ = on; }
     // ...and each draw of a sysmem pass on its own, the first kMaxProfiledDraws: a wait for idle before it and after it,
@@ -479,6 +480,10 @@ private:
     void capRecordComputeStateIfStandalone(const Kernel& k, const Bindings& bindings, uint64_t pipeId);
     uint32_t capStampBefore(bool gmem);
     void capStampAfter(uint32_t slot);
+    // (GPU-46) HM_FRAMECAP_TILES=1: a draw of a tiled pass timed too, the sum of what it took in every tile and in the binning
+    // pass, idle before and after it (the pass as a whole is slower so). It takes two slots; the words go into its draws'
+    uint32_t capTileBefore(pm4::Stream& s);
+    void capTileAfter(pm4::Stream& s, uint32_t slot);
     void capResolveAll(Status s);
     std::shared_ptr<framecap::CbCollector> cap_;
     std::vector<framecap::CounterDesc> capCounters_;
@@ -744,6 +749,10 @@ private:
         uint32_t clearsElided = 0;  // (GPU-16) GMEM clears elided by HM_CLEAR_DCE (skip DRAM load when inside)
         bool mlIsolated = false;    // (GPU-16) HM_GMEM_ISOLATE_ML=1|2: pass opened for a color1..N bracket; split back once read
         uint32_t clearWords[kMaxColorOutputs][4] = {};
+        // (GPU-46) a multisample pass in tiles whose encoder has ended: the resolves its tiles' stores do (resolveInTiles), and
+        // the attachments a later copy reads the samples of, stored whatever their store action
+        render::TileResolve resolves[kMaxColorOutputs] = {};
+        uint32_t keepSamples = 0;
         uint32_t perfEnc = 0xffff;  // (ws-hm-perf) the encoder that opened it (HM_PASS)
         uint64_t kind = 0;          // render::tuneKeyOf the pass and its ordinal in the buffer among passes of that kind
         uint32_t ordinal = 0, draws = 0;
@@ -824,6 +833,7 @@ private:
     void reuseResolve();   // (under reuseLock, in the order the buffers reach the GPU)
     void reuseDrop(ReusePass& p);
     void reuseCompare(ReusePass& p);
+    bool resolveInTiles(const Texture& src, uint32_t srcLevel, const render::BlitRect& s, const Texture& dst, uint32_t dstLevel, const render::BlitRect& d);   // (GPU-46)
     void cullResolve();   // (ws-hm-cull) HM_CULL: the open pass's covered draws made CP_NOPs (closePass, before anything else)
     // (ws-hm-perf2) LAZY (a draw opening the next pass, HM_PASS_FLUSH=lazy): a sysmem pass ends without its tail, its
     // attachments noted as left in the CCU (dirty_); otherwise the tail, and what earlier lazily ended passes left

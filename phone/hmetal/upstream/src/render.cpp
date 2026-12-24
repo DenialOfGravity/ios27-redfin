@@ -66,6 +66,7 @@ void appendStream(pm4::Stream& to, const pm4::Stream& from) {
 // time for a draw (12.4 us measured, probe "pass cost") goes on reading them. Written whatever it holds: a register
 // that is a command (HLSQ_INVALIDATE_CMD). Forgotten: everything, at a packet that may change registers behind the
 // stream's back -- anything but the waits, loads, draws, events and markers a draw is made of.
+constexpr uint32_t kGmemMeshAfter = 32;   // (GPU-46) HM_GMEM_MESH: the light draws a tiled pass has before a mesh may end it
 // (redfin SYS-05) HM_GMEM_RANGE=A,B: of the passes tiles can have, in the order they open, only those from A up to B (not
 // itself) may take them: finds by halving the one a damaged picture comes from. HM_GMEM_RANGE_LOG=1 names each.
 static bool gmemInRange(const RenderPass& pass) {
@@ -919,8 +920,8 @@ uint64_t fillsDropped() { return gFillsDropped.load(std::memory_order_relaxed); 
 //   HM_CULL=2: covers of part of the window too (SweetMetal2's SWEET_CULL=3); readers kept by overlap.
 //   HM_CULL=3: as 2, but blending is not a read: a blended draw reads only the attachment it blends into, which the
 //   victim never wrote unless the cover overwrites it.
-// Passes that may cull: sysmem only (never GMEM or recorded both ways), no depth or stencil attachment, colour 0 of
-// one sample. The level is read as a pass opens; nothing is reordered.
+// Passes that may cull: sysmem only (never GMEM or recorded both ways), colour 0 of one sample. In one with depth or stencil
+// (GPU-46, HM_CULL_DEPTH) a victim writes neither, and a cover passes every depth test and has no stencil test. The level is read as a pass opens; nothing is reordered.
 std::atomic<uint64_t> gCull[8];
 std::atomic<uint64_t> gHoistDce[6];   // (GPU-33) [0] hoisted, [1] fused, [2] aborts, [3] clears shrunk, [4] clears noped, [5] clear px saved
 void hoistDceStats(uint64_t out[6]) {
@@ -965,6 +966,18 @@ static std::string capInputs(const Program& p, const RenderPass& pass, const Dra
     add(view, sizeof view);
     add(nums, sizeof nums);
     put(" st=%llx", (unsigned long long)framecap::hashBytes(st.data(), st.size()));
+    // (GPU-46) what the draw writes: the colour mask and blend (source, destination, operation: colour / alpha), depth compare and
+    // write, stencil compare, operations, masks and reference (Metal's numbers)
+    if (pass.color0 != nullptr) {
+        const ColorBlend& b = p.blend;
+        put(" cw=%x", b.writeMask);
+        if (b.enabled) put(":%u,%u,%u/%u,%u,%u", unsigned(b.srcRgb), unsigned(b.dstRgb), unsigned(b.rgbOp), unsigned(b.srcAlpha), unsigned(b.dstAlpha), unsigned(b.alphaOp));
+    }
+    if (pass.depth != nullptr) put(" z=%u%s%s", d.depth.compare, d.depth.write ? "w" : "", p.fs.depthRegid != a6xx::kRegidNone ? "f" : "");
+    if (pass.stencil != nullptr && d.stencil.enabled) {
+        const StencilFace& f = d.stencil.front;
+        put(" s=%u:%u,%u,%u:%x/%x:%x", f.compare, f.stencilFail, f.depthFail, f.pass, f.readMask, f.writeMask, d.stencil.frontReference);
+    }
     // the vertices' bytes: the indexed (or drawn) range of every per-vertex layout, and the indices rebased to it
     uint64_t geo = 0;
     uint32_t lo = d.vertexStart, hi = d.vertexStart + d.vertexCount;
@@ -981,6 +994,17 @@ static std::string capInputs(const Program& p, const RenderPass& pass, const Dra
             lo = std::min(lo, v[i]), hi = std::max(hi, v[i] + 1);
         }
         for (uint32_t& x : v) x -= lo;
+        // (GPU-46) how often the vertex shader has to run: the vertices that differ, and the misses of a cache of the last 16
+        std::vector<uint8_t> seen(hi > lo ? hi - lo : 0);
+        uint32_t differ = 0, misses = 0, last[16];
+        for (uint32_t& x : last) x = ~0u;
+        for (uint32_t x : v) {
+            if (!seen[x]) seen[x] = 1, differ++;
+            bool hit = false;
+            for (uint32_t y : last) hit = hit || y == x;
+            if (!hit) last[misses++ % 16] = x;
+        }
+        put(" vx=%u/%u/%u", differ, misses, d.vertexCount);
         geo = framecap::hashBytes(v.data(), v.size() * 4);
     }
     uint32_t vbs = 0;
@@ -1073,9 +1097,71 @@ struct GeoSrcT {
 };
 using GeoSrc = GeoSrcT<2048>;
 
+// (GPU-46) VectorKit's map tiles (Maps, MapKit): PolygonFill::polygonFill_vertex drawing one unindexed quad of six vertices, as the
+// opaque fill under each tile's shapes is. Its position: attribute 0's xy scaled and moved (buffer 3, bytes 96 and 88), through
+// the tile's matrix (buffer 3, the columns 0, 1 and 3) and the view's (buffer 1) with 2 z - 1 for z. The variant that bends the
+// tile over the globe reads its patch from buffer 2 and is not served, nor is a tile seen at an angle. BOX and true when the
+// quad is a rectangle in pixels, exact to well under kRasterSlack; FACING: 1 clockwise as seen, 2 counterclockwise, 0 one of each
+bool vkTileGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[4], int* facing) {
+    if (d.primitive != Primitive::kTriangle || d.vertexCount != 6 || d.instanceCount != 1 || d.indirect != nullptr || d.indexBuffer != nullptr) return false;
+    if (!p.readsKnown || p.cbReadEnd[0][2] != 0 || p.cbReadEnd[0][1] < 64 || p.cbReadEnd[0][3] < 104 || vs.buffers.size() < 4) return false;
+    const VertexAttribute& a = p.vertexDescriptor.attributes[0];
+    const uint32_t comps = a.format == VertexFormat::kFloat4 ? 4 : a.format == VertexFormat::kFloat3 ? 3 : 0;
+    if (comps == 0 || a.bufferIndex >= vs.buffers.size()) return false;
+    const VertexLayout& layout = p.vertexDescriptor.layouts[a.bufferIndex];
+    if (layout.step != VertexStep::kPerVertex || layout.stride == 0) return false;
+    GeoSrcT<256> vb, viewSrc, fillSrc;
+    if (!vb.open(vs.buffers[a.bufferIndex]) || !viewSrc.open(vs.buffers[1]) || !fillSrc.open(vs.buffers[3])) return false;
+    const uint64_t first = uint64_t(d.vertexStart) * layout.stride + a.offset;
+    if (viewSrc.len < 64 || fillSrc.len < 104 || vb.len < first + 5ull * layout.stride + comps * 4) return false;
+    float view[16], fill[26];
+    viewSrc.get(0, view, sizeof view);
+    fillSrc.get(0, fill, sizeof fill);
+    vb.prefetch(first, first + 5ull * layout.stride + comps * 4);
+    const Viewport& vp = d.viewport;
+    if (!std::isfinite(vp.x) || !std::isfinite(vp.y) || !(vp.width > 0) || !(vp.height > 0) || !(vp.width < 32768) || !(vp.height < 32768)) return false;
+    double x[6], y[6];
+    for (uint32_t k = 0; k < 6; k++) {
+        float q[4] = {0, 0, 0, 1};
+        vb.get(first + uint64_t(k) * layout.stride, q, comps * 4);
+        const double qx = double(q[0]) * fill[24] + fill[22], qy = double(q[1]) * fill[25] + fill[23], z = 2.0 * q[2] - 1;
+        const double tx = qx * fill[0] + qy * fill[4] + fill[12], ty = qx * fill[1] + qy * fill[5] + fill[13];
+        // (each clip coordinate, and the sum of its terms' sizes: what the GPU's floats may be out by)
+        double c[4], size[4];
+        for (int i = 0; i < 4; i++) {
+            c[i] = view[i] * tx + view[4 + i] * ty + view[8 + i] * z + view[12 + i];
+            size[i] = std::fabs(view[i]) * (std::fabs(qx * fill[0]) + std::fabs(qy * fill[4]) + std::fabs(double(fill[12]))) +
+                      std::fabs(view[4 + i]) * (std::fabs(qx * fill[1]) + std::fabs(qy * fill[5]) + std::fabs(double(fill[13]))) +
+                      std::fabs(view[8 + i] * z) + std::fabs(double(view[12 + i]));
+        }
+        if (!(c[3] > 0) || !(c[2] >= 0) || !(c[2] <= c[3])) return false;   // (not a number, behind the eye, or outside the clip volume)
+        const double nx = c[0] / c[3], ny = c[1] / c[3], eps = 1.0 / (1 << 21);
+        const double ex = (size[0] + std::fabs(nx) * size[3]) / c[3] * eps * 0.5 * vp.width, ey = (size[1] + std::fabs(ny) * size[3]) / c[3] * eps * 0.5 * vp.height;
+        if (!(ex < 1.0 / 256) || !(ey < 1.0 / 256)) return false;
+        x[k] = vp.x + (nx + 1) * 0.5 * vp.width, y[k] = vp.y + (1 - ny) * 0.5 * vp.height;
+    }
+    box[0] = box[2] = x[0], box[1] = box[3] = y[0];
+    for (uint32_t k = 1; k < 6; k++) {
+        box[0] = std::min(box[0], x[k]), box[2] = std::max(box[2], x[k]);
+        box[1] = std::min(box[1], y[k]), box[3] = std::max(box[3], y[k]);
+    }
+    if (!(box[2] - box[0] > 1) || !(box[3] - box[1] > 1) || !(std::fabs(box[0]) < 1e6) || !(std::fabs(box[1]) < 1e6) || !(std::fabs(box[2]) < 1e6) || !(std::fabs(box[3]) < 1e6)) return false;
+    // two triangles of the box's corners that share a diagonal
+    unsigned id[6];
+    for (uint32_t k = 0; k < 6; k++) {
+        const bool right = x[k] > (box[0] + box[2]) / 2, low = y[k] > (box[1] + box[3]) / 2;
+        if (std::fabs(x[k] - (right ? box[2] : box[0])) > 1.0 / 1024 || std::fabs(y[k] - (low ? box[3] : box[1])) > 1.0 / 1024) return false;
+        id[k] = (right ? 1u : 0u) | (low ? 2u : 0u);
+    }
+    const unsigned ma = (1u << id[0]) | (1u << id[1]) | (1u << id[2]), mb = (1u << id[3]) | (1u << id[4]) | (1u << id[5]);
+    auto clockwise = [&](int i) { return (x[i + 1] - x[i]) * (y[i + 2] - y[i]) > (x[i + 2] - x[i]) * (y[i + 1] - y[i]); };   // (y down the screen)
+    *facing = clockwise(0) != clockwise(3) ? 0 : clockwise(0) ? 1 : 2;
+    return __builtin_popcount(ma) == 3 && __builtin_popcount(mb) == 3 && (ma | mb) == 15 && ((ma & mb) == 6 || (ma & mb) == 9);
+}
+
 // CoreAnimation's fixed_vert_lph_spc geometry in pixels: the box of its vertices (X0 Y0 X1 Y1, not rounded), and
 // whether they are exactly one rectangle drawn once (RECT). False when not known.
-bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[4], bool* rect, const char** failWhy = nullptr, bool boundsOnly = false) {
+bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[4], bool* rect, const char** failWhy = nullptr, bool boundsOnly = false, int* facing = nullptr) {
     auto nope = [&](const char* w) {
         if (failWhy != nullptr) *failWhy = w;
         return false;
@@ -1124,6 +1210,13 @@ bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[
             if (!(std::fabs(box[i]) < 1e6)) return false;
         }
         if (rx0 < rx1 && ry0 < ry1) *rect = true;
+        return true;
+    }
+    if (p.vs.k.name != nullptr && p.vs.k.name[0] == 'P' && strcmp(p.vs.k.name, "PolygonFill::polygonFill_vertex") == 0) {   // (GPU-46)
+        int f = 0;
+        if (!vkTileGeometry(p, d, vs, box, &f)) return nope("vk_tile");
+        if (facing != nullptr) *facing = f;
+        *rect = true;
         return true;
     }
     const bool isFixed = p.vs.k.name != nullptr && p.vs.k.name[0] == 'f' && strcmp(p.vs.k.name, "fixed_vert_lph_spc") == 0;
@@ -1284,7 +1377,7 @@ bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[
 }
 
 // a stage that writes memory other than its attachments, or a draw that counts or tests: never culled, never a cover
-bool sideEffects(const Program& program, const Draw& d) {
+bool writesElsewhere(const Program& program, const Draw& d) {
     if ((program.vs.k.numSsbos != 0 && (program.ssboWrites & 1)) || (program.fs.k.numSsbos != 0 && (program.ssboWrites & 2))) return true;
     for (const Stage* s : {&program.vs, &program.fs}) {
         for (uint32_t i = 0; i < kMaxTextureSlots; i++) {
@@ -1292,7 +1385,19 @@ bool sideEffects(const Program& program, const Draw& d) {
         }
     }
     if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp || program.vs.writesLayer || program.vs.writesViewport) return true;   // (GPU-44: covers other pixels than its triangles', or none)
-    return d.visibilityMode != 0 || d.stencil.enabled || d.depth.write || d.indirect != nullptr;
+    return d.visibilityMode != 0 || d.indirect != nullptr;
+}
+bool sideEffects(const Program& program, const Draw& d) {
+    return writesElsewhere(program, d) || d.stencil.enabled || d.depth.write;
+}
+// (GPU-46) in a pass of depth or stencil: a draw that changes neither (a stencil test alone is no reason to keep it)
+bool keepsDepthStencil(const Draw& d) {
+    if (d.depth.write) return false;
+    if (!d.stencil.enabled) return true;
+    for (const StencilFace* f : {&d.stencil.front, &d.stencil.back}) {
+        if (f->writeMask != 0 && (f->stencilFail != 0 || f->depthFail != 0 || f->pass != 0)) return false;
+    }
+    return true;
 }
 
 // the attachments a draw writes opaquely: each written attachment that has blending off, full RGBA write mask,
@@ -1301,7 +1406,10 @@ bool sideEffects(const Program& program, const Draw& d) {
 // when color0 is blended or fetched.
 uint32_t opaqueWrites(const Program& program, const RenderPass& pass) {
     const uint32_t w = render::drawnAttachments(program, pass);
-    if (w == 0 || program.samples > 1 || program.fs.hasKill || program.fs.writesSmask ||
+    // (GPU-46: a program made for several samples in a pass of one -- HM_MSAA_FALLBACK, Maps -- covers whole pixels as one of one
+    // sample does, unless its alpha says which)
+    const bool several = program.samples > 1 && (program.alphaToCoverage || pass.color0 == nullptr || pass.color0->samples() > 1);
+    if (w == 0 || several || program.fs.hasKill || program.fs.writesSmask ||
         program.fs.sampleMaskRegid != a6xx::kRegidNone) {
         return 0;
     }
@@ -1326,6 +1434,13 @@ uint32_t opaqueWrites(const Program& program, const RenderPass& pass) {
 // a pass that may cull: sysmem decided by the caller, no depth or stencil, colour 0 of one sample
 bool cullPassOk(const RenderPass& pass) {
     return pass.color0 != nullptr && pass.depth == nullptr && pass.stencil == nullptr && pass.color0->samples() == 1 && pass.layers() == 1;
+}
+
+// (GPU-46) HM_CULL_DEPTH (default on, 0 off): HM_CULL in a pass of depth or stencil as well, but for the uses that take a draw back
+// (HM_DEADFILL) and the memoryless ones
+bool cullDepthPassOk(const RenderPass& pass) {
+    static const bool on = [] { const char* e = getenv("HM_CULL_DEPTH"); return e == nullptr || e[0] != '0'; }();
+    return on && pass.color0 != nullptr && pass.color0->samples() == 1 && pass.layers() == 1;
 }
 
 }  // namespace
@@ -1390,7 +1505,8 @@ PassCullNote cullNote(const Program& program, const RenderPass& pass, const Draw
     }
     double box[4];
     bool rect = false;
-    const bool geo = areaOk && pass.rotation == 0 && caGeometry(program, d, vs, box, &rect);
+    int facing = 0;
+    const bool geo = areaOk && pass.rotation == 0 && caGeometry(program, d, vs, box, &rect, nullptr, false, &facing);
     n.geomKnown = geo && areaOk;
     if (geo && areaOk) {
         // the vertices' box rounded outward, within the area: (GPU-03) the pixels whose centres may lie inside it (single
@@ -1403,9 +1519,12 @@ PassCullNote cullNote(const Program& program, const RenderPass& pass, const Draw
         n.r[3] = std::min(n.r[3], int32_t(std::floor(box[3] - 0.5 + kRasterSlack)) + 1);
         if (n.r[0] >= n.r[2] || n.r[1] >= n.r[3]) n.r[0] = n.r[1] = n.r[2] = n.r[3] = 0;   // (nothing drawn)
     }
-    const bool fx = sideEffects(program, d);
-    n.victim = areaOk && !fx && n.writes != 0 && program.samples == 1;
-    if (geo && rect && areaOk && !fx && d.cullMode == 0) {
+    const bool fx = sideEffects(program, d) || (pass.depth != nullptr && d.depth.compare != 7);   // (GPU-46: a cover the depth test may hide)
+    n.victim = areaOk && !writesElsewhere(program, d) && keepsDepthStencil(d) && n.writes != 0 && (program.samples == 1 || (pass.color0 != nullptr && pass.color0->samples() == 1));
+    // (GPU-46) drawn whatever its cull mode: MTLWinding's front (0 clockwise) faces the eye and backs are culled, or the reverse
+    const bool front = facing != 0 && (facing == 1) == (d.winding == 0);
+    const bool drawn = d.cullMode == 0 || (facing != 0 && front == (d.cullMode == 2));
+    if (geo && rect && areaOk && !fx && drawn) {
         const uint32_t over = opaqueWrites(program, pass) & ~uint32_t(n.reads | n.readsFull);
         if (over != 0) {
             // the pixels whose centres lie inside the rectangle for certain: rounded inward, within the area
@@ -1426,7 +1545,18 @@ PassCullNote cullNote(const Program& program, const RenderPass& pass, const Draw
             }
         }
     }
-    if (dd) n.name = program.name != nullptr ? program.name : "?";
+    if (dd) {
+        n.name = program.name != nullptr ? program.name : "?";
+        // (GPU-46) why a map's tile (vkTileGeometry) hides nothing
+        if (!n.cover && d.vertexCount == 6 && d.indexBuffer == nullptr && n.name.compare(0, 13, "PolygonFill::") == 0) {
+            const VertexAttribute& a = program.vertexDescriptor.attributes[0];
+            char line[400];
+            std::snprintf(line, sizeof line, "dd: tile no cover: area %d geometry %d (attribute format %u, reads %d: %u %u %u, buffers %zu) opaque %x fx %d (stencil %d depth %u%s clamp %d fill %u) cull %u winding %u, %d samples, rotation %u",
+                          areaOk, geo, unsigned(a.format), program.readsKnown, program.cbReadEnd[0][1], program.cbReadEnd[0][2], program.cbReadEnd[0][3], vs.buffers.size(),
+                          opaqueWrites(program, pass), fx, d.stencil.enabled, d.depth.compare, d.depth.write ? "w" : "", d.depthClamp, d.fillMode, d.cullMode, d.winding, int(program.samples), unsigned(pass.rotation));
+            cullDd(line);
+        }
+    }
     return n;
 }
 
@@ -1521,6 +1651,30 @@ bool CommandBuffer::ensureUbwcZeroed(const Texture& t, const render::Options& op
     zp.clearColor[0] = zp.clearColor[1] = zp.clearColor[2] = zp.clearColor[3] = 0.0;
     return clear(zp, options);
 }
+
+// (GPU-46) HM_FRAMECAP_TILES: the words every tile reads again for one draw, by packet
+namespace {
+std::string capBody(const pm4::Stream& s, size_t from, size_t to) {
+    const std::vector<uint32_t>& w = s.words();
+    uint32_t regs = 0, loads = 0, loaded = 0, indirect = 0, units = 0, waits = 0, rest = 0;
+    for (size_t i = from; i < to && i < w.size();) {
+        const pm4::Header h = pm4::decode(w[i]);
+        if (h.kind == pm4::Header::kRegisters) {
+            regs += 1 + h.count;
+        } else if (h.opcode == a6xx::CP_LOAD_STATE6 || h.opcode == a6xx::CP_LOAD_STATE6_GEOM || h.opcode == a6xx::CP_LOAD_STATE6_FRAG) {
+            loads++, loaded += 1 + h.count;
+            if (h.count == 3) indirect++, units += (w[i + 1] & a6xx::CP_LOAD_STATE6_0_NUM_UNIT__MASK) >> a6xx::CP_LOAD_STATE6_0_NUM_UNIT__SHIFT;
+        } else {
+            rest += 1 + h.count;
+            waits += h.opcode == a6xx::CP_WAIT_FOR_IDLE || h.opcode == a6xx::CP_WAIT_FOR_ME || h.opcode == a6xx::CP_WAIT_MEM_WRITES ? 1u : 0u;
+        }
+        i += 1 + h.count;
+    }
+    char out[160];
+    snprintf(out, sizeof out, " body=%zu(regs %u, %u loads %u, %u indirect of %u units, %u waits, rest %u)", to - from, regs, loads, loaded, indirect, units, waits, rest);
+    return out;
+}
+}  // namespace
 
 bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, const Draw& d, const Bindings& vsGiven, const Bindings& fsGiven,
                          const render::Options& options) {
@@ -1813,7 +1967,16 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     // GMEM is decided as a pass opens, before its first draw is encoded (a draw in a tile is encoded for the tile:
     // encodeInPass). A draw a tile cannot replay ends a GMEM pass and opens a sysmem one of its own.
     std::string gmemWhy;
-    const bool tileable = options.gmem && gmem_ && render::gmemDrawOk(program, pass, d, *vsb, *fsb, &gmemWhy);
+    bool tileable = options.gmem && gmem_ && render::gmemDrawOk(program, pass, d, *vsb, *fsb, &gmemWhy);
+    // (GPU-46) HM_GMEM_MESH: a dense mesh late in a tiled pass goes to memory, and the rest of the pass with it. The binning
+    // pass shades its vertices once more, and each tile it reaches walks its triangles again: Maps' ground (14 draws, 576000
+    // of the frame's 698000 vertices, after 730 light ones over the whole screen) made the tiled frame half as long again
+    const bool mesh = tileable && joins && open_->gmem && !open_->dual && open_->plan.samples <= 1 && render::gmemMesh() != 0 &&
+                      open_->draws >= kGmemMeshAfter && uint64_t(d.vertexCount) * std::max(1u, d.instanceCount) >= render::gmemMesh();
+    if (mesh) {
+        tileable = false;
+        gmemWhy = "a dense mesh after the pass's light draws: its vertices are shaded and walked once in memory";
+    }
     const uint32_t needs = render::gmemNeeds(program, pass);
     const bool missed = tileable && joins && open_->gmem && (needs & open_->plan.unplanned) != 0;
     if (missed) {
@@ -1859,6 +2022,13 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         ((open_->pass.depth != nullptr && open_->pass.depth == pass.depth && pass.depthLoad == LoadAction::kLoad) ||
          (open_->pass.stencil != nullptr && open_->pass.stencil == pass.stencil && pass.stencilLoad == LoadAction::kLoad))) {
         open_->goesOn = true;
+    }
+    // (GPU-46) and samples the next pass loads: a parallel encoder's next sub-encoder, a pass that could not go on
+    if (!joins && open_ != nullptr && open_->gmem && open_->plan.samples > 1) {
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+            const render::Attachment now = render::attachmentOf(pass, i);
+            if (now.texture != nullptr && now.load == LoadAction::kLoad && now.texture == render::attachmentOf(open_->pass, i).texture) open_->goesOn = true;
+        }
     }
     const uint64_t pPassT0 = (!joins && prof::on()) ? prof::now() : 0;
     if (!joins) {
@@ -1951,16 +2121,20 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         const bool memlessDepth = pass.depth != nullptr && pass.depth->memoryless() && pass.depth->samples() == 1;
         const bool memlessLift = (memless != 0 && (render::memlessMode() >= 2 || (memless & ~plan.skip) != 0)) || memlessDepth;
         const bool ubwcLift = hasUbwc && ubwcGmem >= 1 && plan.tiles() <= 64;
-        if (gmem && gmemMaxTiles_ != 0 && plan.tiles() > gmemMaxTiles_ && !memlessLift && !ubwcLift) {
+        // (GPU-46) samples are always worth the tiles: in sysmem each is a write of its own to memory, and the resolve reads
+        // them all back; in tiles a pixel leaves GMEM once. So no tile limit, no fewest draws, no trial runs
+        const bool samplesInTiles = gmem && plan.samples > 1;
+        if (gmem && gmemMaxTiles_ != 0 && plan.tiles() > gmemMaxTiles_ && !memlessLift && !ubwcLift && !samplesInTiles) {
             // (redfin hmv3, HM_GMEM=N,T) too many bins: each loads and stores its share and replays the draws
             gmem = false;
             gmemWhy_ = std::to_string(plan.tiles()) + " tiles, more than HM_GMEM's limit of " + std::to_string(gmemMaxTiles_);
         }
-        if (gmem && (gmemMinDraws_ != 0 || tuning_)) {
+        if (gmem && !samplesInTiles && (gmemMinDraws_ != 0 || tuning_)) {
             kind = render::tuneKeyOf(pass);
             ordinal = ordinals_[kind]++;
         }
-        if (gmem && !(mlIsolated && isoMl == 2) && gmemMinDraws_ != 0) {
+        if (samplesInTiles) {
+        } else if (gmem && !(mlIsolated && isoMl == 2) && gmemMinDraws_ != 0) {
             const uint32_t minBar = (hasUbwc && ubwcGmem >= 2) ? std::max(gmemMinDraws_, 32u) : gmemMinDraws_;
             const uint32_t peak = queue_.peakDraws(kind, ordinal), last = queue_.lastDraws(kind, ordinal);
             uint32_t steady = 0;
@@ -2454,6 +2628,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             tracePass_ = profiled_.size() > stamped ? uint32_t(profiled_.size() - 1) : 0xffffffffu;   // (redfin hm-trace)
             if (profiled_.size() > stamped) {
                 profiled_.back().tuneKey = tuneKey;
+                profiled_.back().rest = mesh;   // (GPU-46)
                 // (redfin hmv2, HM_PROF) the targets' format, layout and cleared bytes (load and store: the GMEM tail's)
                 PassTime& pt = profiled_.back();
                 for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
@@ -2525,9 +2700,12 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         open_->mlIsolated = mlIsolated;
         open_->lrz = newLrz;
         open_->cullLevel = cullLevelEnv();   // (ws-hm-cull) HM_CULL, for the whole pass
-        open_->cullOk = open_->cullLevel != 0 && allowCull && cullPassOk(pass);
+        open_->cullOk = open_->cullLevel != 0 && allowCull && (cullPassOk(pass) || cullDepthPassOk(pass));
+        if (cullDdOn() && pass.depth != nullptr && render::windowOf(pass).first >= 1000) {
+            cullDd("dd: a pass of depth: level " + std::to_string(open_->cullLevel) + ", dual " + std::to_string(dual) + ", tiles " + std::to_string(gmem) + ", ok " + std::to_string(open_->cullOk));
+        }
         open_->dceOk = mlDceMask != 0;
-        const bool c0ClearDce = clearDceMode() >= 2 && open_->cullOk && pass.color0 != nullptr && pass.load == LoadAction::kClear && !((gmemClears_) & 1);
+        const bool c0ClearDce = clearDceMode() >= 2 && open_->cullOk && cullPassOk(pass) && pass.color0 != nullptr && pass.load == LoadAction::kClear && !((gmemClears_) & 1);
         if ((open_->dceOk || c0ClearDce) && headEnd > headStart) {
             // (GPU-33/GPU-35) locate each sysmem clearStream's [CP_BLIT .. WFI) span in head so an unread Clear can be CP_NOP'd
             uint32_t clearedSlots[kMaxColorOutputs] = {}, nCleared = 0;
@@ -2687,9 +2865,11 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         capRecordStateIfStandalone(program, pass, d, *vsb, *fsb, capPipeId);
     }
     const uint32_t capDrawSlot = (capActive && !gmem && !dual && &into == &stream_) ? capStampBefore(false) : 0xffffffffu;
+    const uint32_t capTileSlot = capActive && gmem && !dual ? capTileBefore(into) : 0xffffffffu;   // (GPU-46)
+    const size_t capBodyStart = into.size();
     // (redfin hm-int4) HM_DEADFILL: this draw may be taken back by the next: the stream and dedup state from before it
     const bool dfAllow = !open_->dual && (!open_->gmem || render::gmemCullOn());
-    const bool dfArm = !isMlOnly && (dfRole != 0 || df2Victim) && dfAllow && !timed && !traceTs && capDrawSlot == 0xffffffffu;   // (hm-trace: a stamped draw is not taken back)
+    const bool dfArm = !isMlOnly && (dfRole != 0 || df2Victim) && dfAllow && !timed && !traceTs && capDrawSlot == 0xffffffffu && capTileSlot == 0xffffffffu;   // (hm-trace: a stamped draw is not taken back)
     const size_t cullStart = direct ? directStart : into.size();   // (ws-hm-cull)
     if (dfArm) {
         open_->dfVictim = df2Victim;   // (ws-hm-cull) HM_DEADFILL=2
@@ -2780,6 +2960,8 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     if (timed) drawStamp(uint32_t(2 * (drawsProfiled_.size() - 1) + 1));
     if (traceTs) traceStamp(uint32_t(traceDraws_.size() - 1));   // (redfin hm-trace)
     if (capDrawSlot != 0xffffffffu) capStampAfter(capDrawSlot);
+    const size_t capBodyEnd = into.size();
+    if (capTileSlot != 0xffffffffu) capTileAfter(into, capTileSlot);
     if (dfArm) {
         open_->df.end = into.size();
         std::swap(open_->df.key, dfKey);   // (ws-hm-int13: the old key's storage reused next draw)
@@ -2836,7 +3018,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
                   : d.indexBuffer != nullptr ? framecap::CallKind::kDrawIndexed
                                              : framecap::CallKind::kDraw;
         dr.pipelineId = capPipeId;
-        dr.stampSlot = capDrawSlot;
+        dr.stampSlot = capTileSlot != 0xffffffffu ? capTileSlot : capDrawSlot;
         dr.cpuStartNs = capTimer.t0;
         dr.cpuDurNs = capTimer.elapsedNs();
         if (open_->gmem) dr.lowerFlags |= framecap::kLowerGmem;
@@ -2860,6 +3042,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         dr.name = program.name != nullptr ? program.name : "";
         if (!open_->gmem && !gmemWhy_.empty()) dr.detail = gmemWhy_;
         dr.detail += capInputs(program, pass, d, *vsb, *fsb);
+        if (capTileSlot != 0xffffffffu) dr.detail += capBody(into, capBodyStart, capBodyEnd);
         capLastCallIdx_ = cap_->addCall(std::move(dr));
     }
     return true;
@@ -2980,6 +3163,35 @@ bool CommandBuffer::freshen(const Bindings& b, const render::Options& options) {
     return true;
 }
 
+// (GPU-46) the resolve that follows a multisample pass's encoder, taken by the pass itself while it is still open: its tiles'
+// stores write the samples' mean straight into DST (closePass), and the samples never leave GMEM. False: the copy goes on as
+// before, the samples it reads stored by the tiles whatever their store action.
+bool CommandBuffer::resolveInTiles(const Texture& src, uint32_t srcLevel, const render::BlitRect& s, const Texture& dst, uint32_t dstLevel, const render::BlitRect& d) {
+    if (src.samples() == 1 || open_ == nullptr || !open_->gmem || open_->dual) return false;
+    const auto [W, H] = render::windowOf(open_->pass);
+    for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
+        const render::Attachment a = render::attachmentOf(open_->pass, i);
+        if (a.texture != &src) continue;
+        const render::TileResolve r{&dst, dstLevel, d.slice};
+        bool ok = open_->encoderEnded && open_->resolves[i].to == nullptr && open_->plan.bpp[i] != 0 && a.level == srcLevel && a.slice == s.slice && s.x == 0 &&
+                  s.y == 0 && d.x == 0 && d.y == 0 && s.w == W && s.h == H && d.w == W && d.h == H && render::tileResolves(src, r, W, H);
+        // (a texture this buffer already uses may be one the pass's draws sample: the first tile's store would change what the
+        // second tile's draws read)
+        const Bo* bo = ok ? &dst.buffer()->bo() : nullptr;
+        for (const BoUse& u : uses_) ok = ok && u.bo != bo;
+        if (!ok) {
+            open_->keepSamples |= 1u << i;
+            return false;
+        }
+        open_->resolves[i] = r;
+        use(*dst.buffer(), true);
+        keep(dst.buffer());
+        counts_.tileResolves++;
+        return true;
+    }
+    return false;
+}
+
 std::shared_ptr<CommandBuffer> CommandBuffer::freshenDeferred() {
     if (freshenLate_.empty()) return nullptr;
     std::shared_ptr<CommandBuffer> pre = queue_.commandBuffer();
@@ -3029,6 +3241,7 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
             return false;
         }
     }
+    if (resolveInTiles(src, srcLevel, s, dst, dstLevel, d)) return true;   // (GPU-46)
     closeCompute();
     closePass();   // the copy reads what the draws before it wrote: their pass's tail first
     std::string why;
@@ -3184,6 +3397,7 @@ bool CommandBuffer::append(CommandBuffer& other) {
     counts_.copies += other.counts_.copies;
     counts_.clears += other.counts_.clears;
     counts_.gmemPasses += other.counts_.gmemPasses;
+    counts_.tileResolves += other.counts_.tileResolves;
     counts_.binnedPasses += other.counts_.binnedPasses;
     counts_.tiles += other.counts_.tiles;
     other.counts_ = Counts{};
@@ -4595,11 +4809,13 @@ void CommandBuffer::closePass(bool lazy) {
         // (a Clear in the tiles clears what they cover: a pass that clears so is tiled over the whole window, as the
         // fill it stands in for covers it -- over the draws' area alone the rest kept its old pixels, probe "a Clear in
         // the tiles": 1224468 of them)
-        const uint32_t touched = (gmemOff_ & kGmemEveryAttachment) ? ~0u : (open_->written | open_->read | open_->clears);
+        uint32_t resolving = 0;   // (GPU-46) attachments the tiles resolve: every pixel of the window, drawn into or not
+        for (uint32_t i = 0; i < kMaxColorOutputs; i++) resolving |= open_->resolves[i].to != nullptr ? 1u << i : 0u;
+        const uint32_t touched = (gmemOff_ & kGmemEveryAttachment) ? ~0u : (open_->written | open_->read | open_->clears | resolving);
         const bool shared = !(gmemOff_ & kGmemNoShare) && render::gmemShare(&plan, touched);
-        if (open_->area[0] <= open_->area[2] && open_->area[1] <= open_->area[3] && !(gmemOff_ & kGmemWholeArea) && open_->clears == 0) {
+        if (open_->area[0] <= open_->area[2] && open_->area[1] <= open_->area[3] && !(gmemOff_ & kGmemWholeArea) && open_->clears == 0 && resolving == 0) {
             render::gmemTiles(&plan, open_->area);
-        } else if (shared) {
+        } else if (shared || resolving != 0) {
             const uint32_t whole[4] = {0, 0, W - 1, H - 1};
             render::gmemTiles(&plan, whole);
         }
@@ -4616,7 +4832,7 @@ void CommandBuffer::closePass(bool lazy) {
             const Texture* t = i == 0 ? open_->pass.color0 : open_->pass.more[i - 1].texture;
             const bool every = (gmemOff_ & kGmemEveryAttachment) != 0;
             const bool cleared = (open_->clears >> i) & 1;   // (cleared in the tiles: stored though no draw wrote it)
-            if (t == nullptr || (!every && !cleared && (((open_->written | open_->read) >> i) & 1) == 0)) continue;
+            if (t == nullptr || (!every && !cleared && (((open_->written | open_->read | resolving) >> i) & 1) == 0)) continue;
             if ((plan.skip >> i) & 1) continue;   // (redfin memless: no bin)
             const LoadAction la = i == 0 ? open_->pass.load : open_->pass.more[i - 1].load;
             const StoreAction sa = i == 0 ? open_->pass.store : open_->pass.more[i - 1].store;
@@ -4633,7 +4849,8 @@ void CommandBuffer::closePass(bool lazy) {
             const bool inside = render::alignUp(plan.area[3] + 1, t->compressed() ? 16u : a6xx::chip().gmemAlignH) <= H;
             const bool clearElided = ((open_->clearsElided >> i) & 1) != 0;
             if (!cleared && (every || !((la == LoadAction::kDontCare || clearElided) && inside))) load |= 1u << i;
-            if ((every || cleared || ((open_->written >> i) & 1)) && (sa != StoreAction::kDontCare || open_->goesOn)) store |= 1u << i;
+            if ((every || cleared || ((open_->written >> i) & 1)) && (sa != StoreAction::kDontCare || open_->goesOn ||
+                (t->samples() > 1 && (((open_->keepSamples >> i) & 1) != 0 || !open_->encoderEnded)))) store |= 1u << i;
         }
         // (upstream 6d7ddb062) hardware binning grid starts at (0,0); partial-screen tiled passes must not use visibility streams
         logLoad = load, logStore = store;
@@ -4655,7 +4872,7 @@ void CommandBuffer::closePass(bool lazy) {
         for (const auto& [first, words] : pm4::ibRuns(w)) bodies.emplace_back(ib.gpuAddress() + 4ull * first, words);
         pm4::Stream tiles;
         render::encodeGmem(tiles, open_->pass, plan, bodies, open_->table, open_->options, load, store, open_->read != 0,
-                           open_->clears, open_->clearWords, vsc, open_->lrz.base != 0 ? &open_->lrz : nullptr);
+                           open_->clears, open_->clearWords, vsc, open_->lrz.base != 0 ? &open_->lrz : nullptr, open_->resolves);
         if (cap_ != nullptr && open_->capPassIdx != 0xffffffffu) {
             const uint32_t capPassSlot = capStampBefore(true);
             open_->capSlot = capPassSlot;
@@ -4751,6 +4968,10 @@ void CommandBuffer::closePass(bool lazy) {
         render::encodeTail(tail, open_->table, open_->options, depth);
         appendStream(stream_, tail);
         noteFlushed(open_->pass);
+        for (const render::TileResolve& r : open_->resolves) {   // (GPU-46)
+            uint64_t lo, hi;
+            if (memoryOf(r.to, &lo, &hi)) flushed_.push_back(Range{lo, hi, false});
+        }
     }
     if ((profile_ || tuning_) && open_->tracePass < profiled_.size()) {
         stamp(uint32_t(2 * open_->tracePass + 1));
@@ -4808,6 +5029,8 @@ void CommandBuffer::retirePass() {
         p->clearsElided = 0;
         p->mlIsolated = false;
         memset(p->clearWords, 0, sizeof p->clearWords);
+        for (render::TileResolve& r : p->resolves) r = render::TileResolve{};
+        p->keepSamples = 0;
         p->perfEnc = 0xffff;
         p->kind = 0;
         p->ordinal = p->draws = p->fetches = p->missed = 0;

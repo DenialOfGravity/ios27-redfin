@@ -292,6 +292,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 	hakios_metal_texture *_texture;
 	MTLTextureUsage _usage;             /* what hakios-metal was given: ShaderRead, ShaderWrite, or both */
 	NSUInteger _hmMsWanted;             /* (ws-hm-camfix) HM_MSAA_FALLBACK: the samples asked for, made as one (0: as made) */
+	BOOL _hmMsKept;                     /* (GPU-46) the last pass into it stored its samples: a Load finds them */
 	MTLResourceOptions _askedOptions;   /* the descriptor's, for -unfilteredResourceOptions; what was GIVEN is shared memory */
 	BOOL _allowGPUOptimizedContents;    /* the descriptor's word; the layout is linear either way */
 	uint64_t _uniqueIdentifier;         /* from a counter, never 0 and never the object's address: see hm_next_resource_id */
@@ -369,6 +370,8 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 
 @interface HakiosMetalTexture (HMMsaa)
 - (NSUInteger)hmMsWanted;
+- (BOOL)hmMsKept;
+- (void)setHmMsKept:(BOOL)kept;
 - (void)hmSetMsWanted:(NSUInteger)samples;
 - (BOOL)hakiosSwizzle:(MTLTextureSwizzleChannels)swizzle;   /* (GPU-44) */
 - (BOOL)hmAllowRenderTarget;
@@ -561,6 +564,16 @@ hm_dump_cfg_on(void)
 			       offscreenRT:(BOOL)offscreenRT syncUsedMs:(int32_t *)syncUsedMs;
 @end
 
+/* (GPU-46) HM_UBWC_STANDIN: one kind of pass into a surface: the draws its last had, and which way of drawing it is faster */
+struct hm_standin_kind {
+	uint64_t key;
+	unsigned draws, passes;         /* passes since the last decision (or the first pass) */
+	unsigned every;                 /* passes from a decision to the next trial */
+	unsigned issued;                /* the trial's passes so far */
+	unsigned got[2];                /* its times taken, drawn into the surface and compressed */
+	float ms[2][8];
+	BOOL trial, decided, standin;
+};
 @interface HakiosMetalCommandQueue : _MTLCommandQueue {
 	HakiosMetalDevice *_device;
 	hakios_metal_queue *_queue;
@@ -569,12 +582,20 @@ hm_dump_cfg_on(void)
 	dispatch_queue_t _deferred;              /* commits held for an event, in commit order; made on the first one */
 	long _deferring;                         /* commits on _deferred not yet made (atomic) */
 	BOOL _hmdDecided;                        /* (ws-hm-defer) HM_DEFER looked at, at the first command buffer */
+	/* (GPU-46) HM_UBWC_STANDIN: the kinds of pass drawn into surfaces, and the compressed pictures drawn into instead */
+	struct hm_standin_kind _hmKinds[8];
+	unsigned _hmKindNext, _hmStandinNext;
+	HakiosMetalTexture *_hmStandin[2];
+	uint64_t _hmStandinKey[2];
 }
 - (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device descriptor:(id)descriptor;
 - (hakios_metal_queue *)hakiosQueue;
 - (dispatch_queue_t)hakiosCompletionQueue;
 - (BOOL)hakiosDeferring;
 - (void)hakiosDefer:(dispatch_block_t)commit;
+- (HakiosMetalTexture *)hakiosStandinFor:(HakiosMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key in:(HakiosMetalCommandBuffer *)buffer;
+- (void)hakiosPassOf:(uint64_t)key standin:(BOOL)standin took:(double)ms;
+- (void)hakiosPassOf:(uint64_t)key hadDraws:(unsigned)draws;
 @end
 
 @interface HakiosMetalCommandBuffer : _MTLCommandBuffer {
@@ -600,6 +621,8 @@ hm_dump_cfg_on(void)
 	int64_t _hmPfCommitNs;                   /* (redfin hm-int8) HM_PROF>=2 pace: a frame's commit (transport clock) */
 	double _hmCommitSecs;                    /* (redfin hmv4) HM_TRACE: the commit call's time */
 	void *_hmt;                              /* (redfin hm-trace) HM_TRACE's record (struct hmt_cb) */
+	uint64_t _hmStandinKey;                  /* (GPU-46, public as _hmFrame) HM_UBWC_STANDIN: the kind of pass in here that is being timed; 1 for more than one kind */
+	BOOL _hmStandinUsed;                     /* and whether it is drawn compressed */
 	BOOL _hmFrame;                           /* (redfin hmv3, public: hm_completed is a C function) a render pass here drew the display's IOSurface (hm_frame_target) */
 	BOOL _hmHasPresent;                      /* (GPU-10) presentDrawable: called on this CB */
 	BOOL _hmDeferred;                        /* (ws-hm-defer) recorded by its queue's deferred thread */
@@ -676,6 +699,9 @@ hm_dump_cfg_on(void)
 	BOOL _depthResolving;
 	HakiosMetalTexture *_stencilResolveFrom, *_stencilResolveTo;   /* (GPU-44) and the stencil attachment's */
 	BOOL _stencilResolving;
+	uint64_t _hmStandinKey;                     /* (GPU-46) HM_UBWC_STANDIN: this kind of pass, 0 for one never served */
+	unsigned _hmDraws;                          /* and the draws it had */
+	BOOL _hmStandin;                            /* colour attachment 0 is a compressed stand-in, copied into its target at the end */
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
 	struct hakios_metal_render_pass _pass;      /* its hakios texture, load and store actions, clear colour */
 	HakiosMetalRenderPipelineState *_pipeline;
@@ -717,6 +743,7 @@ hm_dump_cfg_on(void)
 - (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
 			       colorTexture:(HakiosMetalTexture *)texture sub:(hakios_metal_cb *)sub;
 - (void)hakiosTakeResolves:(MTLRenderPassDescriptor *)descriptor;
+- (void)hakiosDrawInto:(HakiosMetalTexture *)standin insteadOf:(HakiosMetalTexture *)target key:(uint64_t)key;
 @end
 
 
@@ -818,6 +845,8 @@ BOOL
 hm_tracing(void);
 BOOL
 hm_ubwc_memless(MTLTextureDescriptor *descriptor, MTLTextureUsage usage);
+BOOL
+hm_ubwc_format_ok(MTLPixelFormat pf);
 BOOL
 hm_ubwc_rt(MTLTextureDescriptor *descriptor, MTLTextureUsage usage);
 BOOL hm_probe_writable(void *bytes, NSUInteger length);

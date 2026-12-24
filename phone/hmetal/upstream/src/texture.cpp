@@ -663,6 +663,14 @@ std::shared_ptr<Texture> Texture::inHeap(std::shared_ptr<Buffer> buffer, uint64_
     return adopt(new Texture(std::move(buffer), desc, info, pitch, offset, tightPitchAlign(desc, *info, pitch)));
 }
 
+namespace {
+// (GPU-46) HM_UBWC_DEPTH=0: a memoryless depth texture uncompressed, as any other
+bool depthUbwcOn() {
+    const char* e = getenv("HM_UBWC_DEPTH");   // (read as a texture is made: a few a second at most)
+    return e == nullptr || e[0] == 0 || atoi(e) != 0;
+}
+}  // namespace
+
 std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::string* why) {
     const FormatInfo* info = nullptr;
     uint64_t pitch = 0, bytes = 0;
@@ -776,6 +784,17 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
         return nullptr;
 #endif
     }
+    // (GPU-46) HM_UBWC_DEPTH: room for the depth plane's flags after the planes, for a memoryless one of 32-bit depths, one sample
+    // and 256 x 256 pixels or more (an RGBA8's: 16 x 4 blocks, fdl6_layout's pitch to 64, rows to 16, size to 4096)
+    uint64_t depthFlagsAt = 0;
+    uint32_t depthFlagPitch = 0, depthFlagBytes = 0;
+    if (desc.memoryless && info->depth && info->element == kElemFloat && info->bytesPerPixel == 4 && desc.type == TextureType::k2D && desc.mipLevels == 1 &&
+        desc.samples == 1 && desc.width >= FDL_MIN_UBWC_WIDTH_HM && uint64_t(desc.width) * desc.height >= 65536 && depthUbwcOn()) {
+        depthFlagPitch = ((desc.width + 15) / 16 + 63) / 64 * 64;
+        depthFlagBytes = (depthFlagPitch * (((desc.height + 3) / 4 + 15) / 16 * 16) + 4095) / 4096 * 4096;
+        depthFlagsAt = (bytes + 4095) / 4096 * 4096;
+        bytes = depthFlagsAt + depthFlagBytes;
+    }
     // (ws-hm-pool) HM_RT_CACHE: a render target's memory may be a released one's (its contents undefined, as Metal's are)
     static const bool allTex = [] { const char* e = getenv("HM_TEX_CACHE_ALL"); return e != nullptr && atoi(e) != 0; }();
     std::shared_ptr<Buffer> buffer = newBuffer(gpu, bytes, why, kPoolTexture, allTex || (desc.usage & kTextureUsageRenderTarget) != 0);
@@ -784,6 +803,11 @@ std::shared_ptr<Texture> Texture::make(Gpu& gpu, const TextureDesc& desc, std::s
     }
     buffer->setOwned(true);   // (GPU-33) HM_REUSE
     Texture* t = new Texture(std::move(buffer), desc, info, pitch, 0, tightPitchAlign(desc, *info, pitch));
+    if (depthFlagBytes != 0) {
+        t->ubwcOffset_ = depthFlagsAt, t->ubwcPitch_ = depthFlagPitch, t->ubwcLayerSize_ = depthFlagBytes;
+        // (zeroed as a compressed colour target's: what flags of another texture describe is not what lies under them)
+        if (t->buffer()->contents() != nullptr) std::memset(static_cast<uint8_t*>(t->buffer()->contents()) + depthFlagsAt, 0, depthFlagBytes);
+    }
     if (info->xr >= 5) {
         const uint64_t padH = (uint64_t(desc.height) + 3ull) & ~uint64_t(3);
         const uint64_t plane0Bytes = (padH * pitch + 4095) / 4096 * 4096;

@@ -53,6 +53,21 @@ A Vision request on the GPU is faster than on the CPU, and Maps draws with 4 sam
 - Vision can only be fast enough on the CPU: whether to keep the photo services off the GPU for it is the owner's choice
   (they still need the device for Core Image, `hmetal` L80).
 
+## Left over at the close (2026-12-24, owner: "i'd say this task is now finished")
+
+Vision (step 1) and Maps' one-sample frame (step 3) are done. Not done, for a later task:
+
+- **Maps with 4 samples** (step 2's goal): plain 4-sample passes are drawn in tiles, but Maps' pass goes back to memory at its first draw
+  that reads the framebuffer (Hillshade), so `Maps:HM_MSAA_FALLBACK=2` stays. Needs framebuffer fetch of 4 samples in tiles, then
+  sRGB and float resolves from tiles.
+- **The rest of the 3D plan** (step 4): visible function tables, argument buffers inside argument buffers and textures in their
+  structs, then indirect command buffers, counters, rate maps, tessellation.
+- **Maps' standard map is at 21-22 ms GPU a frame**, about 45 frames a second. Known savings: showing compressed app surfaces directly
+  (the 1.4 ms copy; kernel work), four matrix loads an instance taken out of the vertex loop (~1 ms; new cache seed), a first Clear
+  nobody sees (~0.7 ms), Hillshade as a cover.
+- **WebGL was not looked at** with this driver: the refusals in WebKit.GPU (`hmetal`: replaceRegion on a multisample texture) are inferred to be harmless.
+- **The app smoke test ran on 6e042d6**, not on the final 6207b63 (which changes only when a surface is drawn compressed).
+
 ## Result log
 - 2026-12-24 17:47 GPU-46/claude [r27-usb02-1 (F2870873)]: Learnings read: hmetal L4 L5 L34, perf (275 MHz with the screen off), ios16/gpu L8. Cause of the slow Vision convolutions: MPS dispatches groups of 1x1x4 threads, and a threadgroup never shares a wave, so 60 of 64 lanes ran empty. HM_CS_PACK (default on, 238fa58): several of the program's groups in one hardware group, ids and threadgroup memory given back per thread. Same boot, 625 MHz: ClassifyImage 1.6 s -> 0.38 s (CPU 1.06 s), GenerateForegroundInstanceMask 1.75 s -> 0.94-1.29 s, results bit-identical: verified (userland). Host tests 491+18+244, 0 failed; hm3dtest 29 of 29 with a new 'groups' test (36 dispatches, ids and memory). On the phone as --temp: driver task_GPU-46-238fa58f26, kern.sweet_gpu_off_level 0 (test only) / next: what is left in Foreground, then 4-sample passes in tile memory
 - 2026-12-24 19:04 GPU-46/claude [r27-usb02-1 (F2870873)]: Done: a pass of 4 samples is drawn in tile memory (63b12be) and a 4-sample stencil clear no longer writes past its texture (bc89021; this overrun is also in main and in the GPU-43 driver, it hung the GPU): verified (driver), hm3dtest msaa/mstiles/mscost ok, pictures equal in tiles and in memory within 1/255. Maps was 33 ms a frame at one sample this evening against 11.5 ms in the afternoon: not the driver (old 70.6/60.4%, new 70.8/66.6% long frames, one boot) but Maps' dark appearance after sunset: backboardd's own frames cost 5 ms instead of 2.5; Maps' GPU time a frame is 31-36 ms in both, compare only within one appearance. Found: Maps' map pass (752 draws) runs in system memory; at 4 samples it starts in tiles and falls out at draw 72 (Hillshade reads the framebuffer). New: a dense mesh late in a tiled pass goes to memory (85d7b87, benchmark 32.5 -> 24.3 ms, same picture); Maps in tiles is still 50 ms, cause open. TWO SILENT RESETS on r27-usb02-1, no panic text, for KRN-15: 18:13 after a GPU hang (old driver, stencil overrun), and 18:27 at uptime 642 s while panning Maps with the GPU-43 driver, right after a Wi-Fi scan result line, 63 C, no fault or hang logged (logs/crashes/gpu46-ms-sysmem-20261224-181604, gpu46-maps-20261224-182911). FS-07: a reboot suits GPU-46 whenever no GPU-46 lease is held; please leave my --temp HakiosMetal in place. Next: per-draw times inside tiles (HM_FRAMECAP_TILES, 4cc2033), then framebuffer fetch with 4 samples in tiles.
