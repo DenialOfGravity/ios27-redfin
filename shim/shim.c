@@ -50,7 +50,7 @@
 #define ERROR_SHOW_MS		10000	/* below the watchdog's 30 s */
 
 static int ufs_ok;
-static int verbose;		/* volume up held: log on screen, -v for XNU */
+static int verbose;		/* volume up held: log and XNU console on screen */
 static volatile int in_exception;
 
 /* Header line, then the text; zero-padded to whole blocks. */
@@ -267,8 +267,6 @@ static void save_before_jump(void)
 	if (verbose) {
 		con_clear(0xff000000);
 		con_text(log_buf, log_len, WHITE);
-	} else {
-		bs_status("starting the kernel");
 	}
 	save_log("jumping to xnu");
 }
@@ -343,7 +341,7 @@ void shim_main(uintptr_t dtb)
 	save_log("before loading");
 
 	/* An XNU payload in the ramdisk means: boot it. */
-	struct loader_fb lfb = { fb, stride, FB_W, FB_H, save_before_jump, con_ok ? bs_progress : 0, verbose };
+	struct loader_fb lfb = { fb, stride, FB_W, FB_H, save_before_jump, verbose };
 	if (loader_has_payload(dtb))
 		wdt_arm(30);
 	const char *why = loader_boot(dtb, &lfb);

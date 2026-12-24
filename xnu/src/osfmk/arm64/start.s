@@ -542,7 +542,9 @@ LEXT(start_first_cpu)
 	mov		x21, #0
 
 #if defined(SWEET)
-	/* Stage 0: white 64x32 band, no stack or page tables needed. */
+	/* Stage 0: white 64x32 band, no stack or page tables needed. Not in a quiet boot (kBootFlagsSweetQuiet). */
+	ldr		x0, [x20, BA_BOOT_FLAGS]
+	tbnz	x0, #40, Lsweet_mark_done
 	MOV64	x0, (SWEET_EARLY_FB_PA + (SWEET_EARLY_FB_HEIGHT - 32) * SWEET_EARLY_FB_STRIDE)
 	mov		w1, #-1
 	mov		x2, #32
@@ -558,6 +560,7 @@ Lsweet_mark_pixel:
 	subs	x2, x2, #1
 	b.ne	Lsweet_mark_row
 	dsb		sy
+Lsweet_mark_done:
 #endif
 
 	// Set low reset vector before attempting any loads

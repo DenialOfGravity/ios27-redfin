@@ -12,6 +12,8 @@ void sweet_early_putc(char c);
 void sweet_early_panic(const char *fmt, va_list *args);
 void sweet_early_relocate(uint64_t base);
 void sweet_early_disable(void);
+void sweet_early_set_quiet(uint64_t boot_flags);
+extern int sweet_quiet;
 #else
 static inline void sweet_early_mark(unsigned int stage, const char *label)
 {
@@ -19,6 +21,7 @@ static inline void sweet_early_mark(unsigned int stage, const char *label)
 	(void)label;
 }
 static inline void sweet_early_disable(void) {}
+static inline void sweet_early_set_quiet(__unused uint64_t boot_flags) {}
 #endif
 
 #endif

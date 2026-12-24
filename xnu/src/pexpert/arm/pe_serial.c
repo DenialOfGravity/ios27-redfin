@@ -769,6 +769,9 @@ fbcon_init(void)
 	fbcon_cols = fbcon_width / (8 * FBCON_SCALE);
 	fbcon_rows = fbcon_height / (16 * FBCON_SCALE);
 	fbcon_col = fbcon_row = 0;
+	if (sweet_quiet && !panic_active()) {
+		return;                         /* KRN-16: the shim's boot screen stays */
+	}
 	for (uint32_t r = 0; r < fbcon_rows; r++) {
 		fbcon_clear_row(r);
 	}
@@ -783,6 +786,17 @@ fbcon_transmit_ready(void)
 static void
 fbcon_transmit_data(uint8_t c)
 {
+	static bool cleared;
+
+	if (sweet_quiet) {
+		if (!panic_active()) {
+			return;                 /* the klog has it already (sweet_log_append) */
+		}
+		if (!cleared) {
+			cleared = true;
+			fbcon_init();
+		}
+	}
 	if (c == '\r') {
 		fbcon_col = 0;
 		return;

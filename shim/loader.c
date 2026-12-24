@@ -54,7 +54,7 @@ _Static_assert(__builtin_offsetof(struct boot_args, CommandLine) == 108, "boot_a
 _Static_assert(sizeof(struct boot_args) == 736, "boot_args layout");
 
 #define MAX_SEGS	32
-#define CHUNK		0x40000UL	/* progress step */
+#define BOOTFLAG_QUIET	(1UL << 40)	/* kBootFlagsSweetQuiet, pexpert/arm64/boot.h */
 
 /*
  * The shim's log for XNU (bsd/dev/sweet_shimlog.c): the last SHIMLOG_SIZE bytes
@@ -69,15 +69,6 @@ struct shimlog {
 	char text[];
 };
 _Static_assert(sizeof(struct shimlog) == 32, "bsd/dev/sweet_shimlog.c layout");
-
-static uint64_t done_bytes, total_bytes;
-
-static void step(const struct loader_fb *fb, uint64_t n)
-{
-	done_bytes += n;
-	if (fb->progress)
-		fb->progress(done_bytes, total_bytes);
-}
 
 static int magic_ok(const volatile char *m, const char *want)
 {
@@ -187,6 +178,7 @@ const char *loader_boot(uintptr_t dtb, const struct loader_fb *fb)
 	if (rd_end > p->phys_base && rd_start < p->phys_base + p->mem_size)
 		return "ramdisk overlaps kernel memory";
 
+	uint64_t total_bytes = 0;
 	for (uint32_t i = 0; i < p->nsegs; i++) {
 		if (((p->segs[i].vmaddr | p->segs[i].vmsize) & 15) || p->segs[i].file_size > p->segs[i].vmsize)
 			return "bad segment in the payload";
@@ -197,16 +189,8 @@ const char *loader_boot(uintptr_t dtb, const struct loader_fb *fb)
 		const struct payload_seg *s = &p->segs[i];
 		uintptr_t dst = s->vmaddr + pa_of_va_base;
 		uint64_t file = (s->file_size + 15) & ~15UL;	/* mkpayload.py pads with zeros to 16 */
-		for (uint64_t o = 0, n; o < file; o += n) {
-			n = file - o < CHUNK ? file - o : CHUNK;
-			copy_wide(dst + o, pa + s->file_off + o, n);
-			step(fb, n);
-		}
-		for (uint64_t o = file, n; o < s->vmsize; o += n) {
-			n = s->vmsize - o < CHUNK ? s->vmsize - o : CHUNK;
-			fill_wide(dst + o, 0, n);
-			step(fb, n);
-		}
+		copy_wide(dst, pa + s->file_off, file);
+		fill_wide(dst + file, 0, s->vmsize - file);
 	}
 	log_printf("loader: %u segments, end %lx, %lu bytes in %lu ms\n", p->nsegs,
 		   p->kernel_end + pa_of_va_base, total_bytes, ms_now() - t0);
@@ -236,14 +220,12 @@ const char *loader_boot(uintptr_t dtb, const struct loader_fb *fb)
 	ba->deviceTreeLength = (uint32_t)p->adt_size;
 	for (int i = 0; i < BOOT_LINE_LENGTH; i++)
 		ba->CommandLine[i] = i < BOOT_LINE_LENGTH - 16 ? p->cmdline[i] : 0;
-	if (fb->verbose) {	/* the last 16 bytes are free: always room for this */
-		int n = 0;
-		while (ba->CommandLine[n])
-			n++;
-		ba->CommandLine[n] = ' ';
-		ba->CommandLine[n + 1] = '-';
-		ba->CommandLine[n + 2] = 'v';
-	}
+	int verbose = fb->verbose;	/* Volume Up, or -v in the boot-args */
+	for (int i = 0; i + 2 < BOOT_LINE_LENGTH - 16; i++)
+		if ((!i || p->cmdline[i - 1] == ' ') && p->cmdline[i] == '-' && p->cmdline[i + 1] == 'v' &&
+		    (!p->cmdline[i + 2] || p->cmdline[i + 2] == ' '))
+			verbose = 1;
+	ba->bootFlags = verbose ? 0 : BOOTFLAG_QUIET;
 	ba->memSizeActual = p->mem_size;
 	log_printf("loader: boot_args %lx top %lx\n", (uint64_t)ba_pa, (uint64_t)top);
 
