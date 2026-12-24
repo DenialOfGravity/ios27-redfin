@@ -655,6 +655,32 @@ hm_depth_store_of(MTLStoreAction a, BOOL resolved)
  * each (the encoder keeps them: -setColorStoreAction: of a resolve there is a Store). Returns D itself when nothing changes. */
 static const char hm_ms_subst_key = 0;
 
+/* (GPU-44) the single-sample texture drawn into in place of T, a multisample attachment whose picture the pass throws away
+ * (VectorKit has such passes, 4 samples of colour beside a Depth32Float_Stencil8 this driver makes with one): memoryless, made
+ * once and kept with T */
+static id
+hm_msaa_discard_standin(HakiosMetalTexture *t)
+{
+	static const char key = 0;
+	id s;
+
+	@synchronized (t) {
+		s = objc_getAssociatedObject(t, &key);
+		if (s == nil) {
+			MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:[t pixelFormat] width:[t width]
+												    height:[t height] mipmapped:NO];
+
+			[d setUsage:MTLTextureUsageRenderTarget];
+			[d setStorageMode:MTLStorageModeMemoryless];
+			s = [[[(id<MTLTexture>)t device] newTextureWithDescriptor:d] autorelease];
+			if (s != nil) {
+				objc_setAssociatedObject(t, &key, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+			}
+		}
+	}
+	return s;
+}
+
 static MTLRenderPassDescriptor *
 hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 {
@@ -690,6 +716,20 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 		if (r == nil || ![r isKindOfClass:[HakiosMetalTexture class]] || hakios_metal_texture_samples([(HakiosMetalTexture *)r hakiosTexture]) != 1 ||
 		    !(a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
 			if (hakios_metal_texture_samples([(HakiosMetalTexture *)t hakiosTexture]) > 1) {
+				id s = a == MTLStoreActionDontCare ? hm_msaa_discard_standin(t) : nil;
+
+				if (s != nil) {
+					if (n == nil) {
+						n = [[d copy] autorelease];
+					}
+					nc = [[n colorAttachments] objectAtIndexedSubscript:i];
+					[nc setTexture:s];
+					[nc setLevel:0];
+					[nc setSlice:0];
+					[nc setDepthPlane:0];
+					[nc setResolveTexture:nil];
+					continue;
+				}
 				HM_ONCE("msaa fallback: colour attachment %lu stays multisample (no resolve target to draw into) beside a "
 					"single-sample one; the pass is refused for its sample counts\n", (unsigned long)i);
 			}

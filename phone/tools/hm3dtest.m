@@ -422,6 +422,36 @@ static void t_noraster(void)
 	result("raster-off", !err && bad == 0, @"%u of 8 vertices' stores missing, %@", bad, err);
 }
 
+/* a pass of 4 samples with depth and stencil that keeps nothing (VectorKit has them): its fragments run all the same */
+static void t_discard(void)
+{
+	id<MTLBuffer> c = [dev newBufferWithLength:16 options:0];
+	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:64 height:64 mipmapped:NO];
+	id<MTLTexture> t, z;
+
+	d.textureType = MTLTextureType2DMultisample;
+	d.sampleCount = 4;
+	d.usage = MTLTextureUsageRenderTarget;
+	d.storageMode = MTLStorageModeMemoryless;
+	t = [dev newTextureWithDescriptor:d];
+	d.pixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+	z = [dev newTextureWithDescriptor:d];
+	MTLRenderPassDescriptor *r = pass(t, z);
+	r.stencilAttachment.texture = z;
+	r.colorAttachments[0].storeAction = r.depthAttachment.storeAction = r.stencilAttachment.storeAction = MTLStoreActionDontCare;
+	id<MTLCommandBuffer> cb = [queue commandBuffer];
+	id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:r];
+	[e setFragmentBuffer:c offset:0 atIndex:1];
+	draw(e, pipeline(@"vquad", @"count", MTLPixelFormatDepth32Float_Stencil8, ^(MTLRenderPipelineDescriptor *p) {
+		p.rasterSampleCount = 4;
+		p.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+	}), kFull);
+	[e endEncoding];
+	NSString *err = finish(cb);
+	unsigned n = *(uint32_t *)c.contents;
+	result("msaa-discard", !err && n >= 4096, @"%u fragments ran (4096 or more), %@", n, err);
+}
+
 /* [[clip_distance]] [6]: distance 0 cuts the left half, distance 5 the top quarter; 32 x 48 pixels are left */
 static void t_clipdist(void)
 {
@@ -559,7 +589,7 @@ int main(int argc, char **argv)
 	@autoreleasepool {
 		static const struct { const char *name; void (*run)(void); } tests[] = {
 			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "zresolve", t_zresolve }, { "slices", t_slices },
-			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist },
+			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene },
 		};
 		setenv("HAKIOS_METAL_ALL", "1", 1);   /* the plug-in shows itself to the processes it lists alone */
