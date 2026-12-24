@@ -332,6 +332,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (BOOL)hakiosIsTurned;
 - (void)hakiosTurnInto:(hakios_metal_cb *)cb;
 - (void)hakiosSetTurned:(hakios_metal_texture *)surface rotation:(unsigned)rotation;
+- (void)hakiosSetHeap:(HakiosMetalHeap *)heap offset:(NSUInteger)offset bytes:(NSUInteger)bytes;   /* (USR-12) */
 - (void)hakiosRefreshTurned:(hakios_metal_cb *)cb;   /* (redfin hmv4) */
 - (void)hakiosMarkTurnedCurrent;                     /* (DSP-14) */
 - (hakios_metal_texture *)hakiosSampledTexture;      /* (DSP-14) */
@@ -397,7 +398,6 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (void)hakiosSignal:(uint64_t)value;
 - (BOOL)hakiosReached:(uint64_t)value;
 - (void)hakiosWaitFor:(uint64_t)value;
-- (void)hakiosSetHeap:(HakiosMetalHeap *)heap offset:(NSUInteger)offset bytes:(NSUInteger)bytes;   /* (USR-12) */
 @end
 
 @interface HakiosMetalTextureLayout : NSObject {
