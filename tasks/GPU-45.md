@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/GPU-45` (worktree `~/wt27/GPU-45`) |
 | Priority | tier 2 of 4 |
@@ -47,3 +47,4 @@ Small buffers are served down to a lower floor. Large ones keep the whole reserv
   free, under the old 128 MB reserve; 0 buffers refused, 0 draws dropped (verified, driver). Both home pages complete:
   all icons, widgets and the wallpaper, read with `scap` (verified, userland). No panic, touch and Wi-Fi fine.
 - The first boot, r27-gpu45-1, stalled in TrustZone (KRN-15, `stability` L6), not this change.
+- 2026-12-24 14:50 GPU-45/claude [r27-gpu45-2 (5F66393F)]: merged: task/GPU-45 (023e88c). Phone runs r27-gpu45-2 (RAM boot; reboot returns to the flashed fallback); undo: sysctl kern.sweet_gpu_reserve_mb or an older image
