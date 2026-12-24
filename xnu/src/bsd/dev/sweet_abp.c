@@ -650,7 +650,7 @@ static const struct dsc27_site dsc27_d421_sites[DSC27_NSITES] = {
  * then wait for ever for an authentication service and show no battery health. In those two processes the answer is no:
  * they take iOS's own path for devices without it (health from the pack service, nothing said about a genuine battery).
  */
-TUNABLE_WRITEABLE(int, sweet_batt_noauth, "sweetbattnoauth", 0);
+TUNABLE_WRITEABLE(int, sweet_batt_noauth, "sweetbattnoauth", 1);
 SYSCTL_INT(_kern, OID_AUTO, sweet_batt_noauth, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_batt_noauth, 0,
     "PWR-25: powerd and Settings are told that the device has no battery authentication (read at their start)");
 static const uint32_t mg27_battauth_d421[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd, 0x910343fd, 0xf0181568, 0xf9464108 };
@@ -671,6 +671,13 @@ static const uint32_t mg27_battauth_se[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd
  * would add under Peak Performance does not show, because powerd says it cannot rate this pack (service state 5: no
  * WeightedRa, and we do not make one up).
  */
+/*
+ * powerd (24C69, main Mach-O): "is this a model whose battery Apple recalibrates" (the iPhone 11 programme, by model
+ * alone). While that runs, powerd hides the capacity it computed behind the value from the start of the programme; here
+ * there is none and Settings shows 0 %. It never ends without data only Apple's gauge has. A Pixel 5 is not in it.
+ */
+#define POWERD27_RECALIBRATES   0xd0e0ULL
+static const uint32_t powerd27_recalibrates[6] = { 0xd503237f, 0xa9be6ffc, 0xa9017bfd, 0x910043fd, 0xd11183ff, 0xd0000528 };
 #define CPMS27_SUPPORTED_D421   0x25fccbe70ULL
 #define CPMS27_SUPPORTED_SE     0x25fe77e70ULL
 static const uint32_t cpms27_supported_d421[6] = { 0xd2800002, 0x140fd257, 0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd };
@@ -799,6 +806,11 @@ sweet_batt_noauth_apply(proc_t p, const char *name, uint64_t cache_start)
 	if (strcmp(name, "Preferences") == 0) {
 		abp_patch_dsc2(p, name, cache_start - map0, se ? CPMS27_SUPPORTED_SE : CPMS27_SUPPORTED_D421,
 		    se ? cpms27_supported_se : cpms27_supported_d421, dsc27_ret1_words, "battery page on");
+	} else {
+		uint64_t mh = sweet_current_task_main_macho();
+		if (mh != 0) {
+			abp_patch_dsc2(p, name, mh, POWERD27_RECALIBRATES, powerd27_recalibrates, dsc27_ret0_patch, "recalibration=no");
+		}
 	}
 }
 
