@@ -133,3 +133,7 @@ Evidence: r27-dsp21b (kern.uuid C2BA1911, rebased on rtr-0018, task/DSP-21 a53d6
 ### L32 · 2026-12-23 04:21 · SYS-05/claude · r27-sys05-11 (0E0A2748) · inferred
 On iOS 27.3 (24C69) the Rest to Open lock-screen text (SBUIPoseidonIconView) is right-aligned to W*(x+length) of MobileGestalt UserIntentPhysicalButtonNormalizedCGRect = /product/side-button-location, so a right-edge button (x=1.0) pushes it past the screen edge. SBButtonBezelGeometryInfo asks for display index 0 first: /product/display0 (display-index, surface-type, *-button-location) can hold the real button positions separately. libMobileGestalt counts display nodes by surface-type; all callers only test count > 1.
 Evidence: layoutSubviews 0x1a8e809f0, MGCopyAnswerForDisplayAtIndex 0x1aff67760, V68 device tree /product/display0; mgask on r27-sys05-11 x=0.364 y=0
+
+### L33 · 2026-12-24 13:32 · DSP-22/claude · r27-dsp22-2 (127BB96C) · observed
+The S6E3HC2's TE2 output pulse times the under-display light sensor. It is set by scan line with F0 5A 5A; B9 00 (rise>>8)<<4|(fall>>8) rise&ff fall&ff; B0 2C F2; F2 01; F0 A5 A5. Lines come from the sensor registry's te2_table: 1915..2155 at 90 Hz, 3100..3340 at 60 Hz (90 Hz falling = delay_te2 - 1183). Google's driver sends it again after every refresh-rate switch and panel power-on. How much TE2 adds beyond message 999 (hid) was not measured separately.
+Evidence: msm/dsi/dsi_panel_switch.c s6e3hc2_te2_set_edge_info/_te2_update, android-msm-redbull-4.19-android13-qpr3; klog r27-dsp22-1 'SWEET FB: TE2 1915..2155 at 90 Hz sent'
