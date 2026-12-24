@@ -344,25 +344,100 @@ pm_smc_once(uint64_t x[8])
 }
 
 /*
- * Qualcomm TZ returns QCOM_SCM_INTERRUPTED (1) when a non-secure interrupt
- * arrives during a call (the shim never saw it: interrupts off). Like
- * Linux's __scm_smc_do_quirk: call again with x0 = 1, the same arguments
- * and the x6 TZ handed back (ARM_SMCCC_QUIRK_QCOM_A6), on the same CPU,
- * until a final result.
+ * KRN-15: every call into TrustZone goes through here, one at a time.
+ *
+ * TrustZone returns QCOM_SCM_INTERRUPTED (1) when a non-secure interrupt arrives during a call. The call then stays
+ * open inside TrustZone until it is resumed: x0 = 1, the same arguments and the x6 it handed back
+ * (ARM_SMCCC_QUIRK_QCOM_A6). A caller that stops resuming leaves it open for good, and a later PAS_AUTH_AND_RESET
+ * then never returned (cores stuck 1-3 s after the audio driver gave up at 100 resumes). So, like Linux's qcom_scm:
+ * one mutex over a whole call with its resumes, and no limit on them, only a warning each second.
+ *
+ * The mutex covers one SMC, not a QSEE conversation: a listener request or a blocked app is a finished SMC, and its
+ * answer is the next one, so other callers get their turn in between.
+ *
+ * A caller that cannot sleep (interrupts or preemption off, panic) goes without the lock and says so. With
+ * interrupts off nothing takes the pending interrupt, so only there the resumes end, after 2 s.
  */
 #define QCOM_SCM_INTERRUPTED    1
+#define SWEET_TZ_SLOW_US        500000ull
+#define SWEET_TZ_WAIT_US        20000ull
+
+static LCK_GRP_DECLARE(sweet_tz_grp, "sweet_tz");
+static LCK_MTX_DECLARE(sweet_tz_lock, &sweet_tz_grp);
+static struct {
+	uint64_t calls, resumes, waited, max_wait_us, max_call_us, unlocked, abandoned;
+	uint64_t max_wait_fn, max_wait_for, max_call_fn;
+} sweet_tz_stat;
+static uint64_t sweet_tz_now;           /* the function the holder of the lock is in, 0 = none */
+
+extern void sweet_log_kick(void);       /* sweet_ufs.c: write the log to UFS soon */
+
+static uint64_t
+sweet_tz_us(uint64_t since)
+{
+	uint64_t ns = 0;
+	absolutetime_to_nanoseconds(mach_absolute_time() - since, &ns);
+	return ns / NSEC_PER_USEC;
+}
+
+/* PAS image calls: few, long, and the ones a boot was lost in. Worth a line before and after. */
+static bool
+sweet_tz_loud(uint64_t fn)
+{
+	return (fn & 0x3f00ff00ull) == 0x02000200ull;
+}
 
 static void
 pm_smc(struct pmem_smc *s)
 {
-	uint64_t x[8], fn = s->x[0];
-	unsigned resumes = 0;
+	uint64_t x[8], fn = s->x[0], arg = s->x[2];
+	uint64_t resumes = 0, waited = 0, warned = 0, took, t0;
+	bool irqs = ml_get_interrupts_enabled();
+	bool locked = irqs && preemption_enabled() && !panic_active();
+	bool gave_up = false;
+	int cpu;
+
+	if (locked && !lck_mtx_try_lock(&sweet_tz_lock)) {
+		uint64_t other = os_atomic_load(&sweet_tz_now, relaxed);
+
+		t0 = mach_absolute_time();
+		lck_mtx_lock(&sweet_tz_lock);
+		waited = sweet_tz_us(t0);
+		sweet_tz_stat.waited++;
+		if (waited > sweet_tz_stat.max_wait_us) {
+			sweet_tz_stat.max_wait_us = waited;
+			sweet_tz_stat.max_wait_fn = fn;
+			sweet_tz_stat.max_wait_for = other;
+		}
+		if (waited >= SWEET_TZ_WAIT_US) {
+			printf("SWEET TZ: %llx waited %llu us for %llx\n", fn, waited, other);
+		}
+	}
+	if (locked) {
+		os_atomic_store(&sweet_tz_now, fn, relaxed);
+		if (sweet_tz_loud(fn)) {
+			printf("SWEET TZ: > %llx(%llx) cpu %d\n", fn, arg, cpu_number());
+			sweet_log_kick();
+		}
+	}
 	memcpy(x, s->x, sizeof(x));
 	_disable_preemption();
+	cpu = cpu_number();
+	t0 = mach_absolute_time();
 	for (;;) {
 		pm_smc_once(x);
-		if (x[0] != QCOM_SCM_INTERRUPTED || resumes >= 100000) {
+		if (x[0] != QCOM_SCM_INTERRUPTED) {
 			break;
+		}
+		took = sweet_tz_us(t0);
+		if (!irqs && took >= 2000000ull) {
+			gave_up = true;
+			break;
+		}
+		if (took / 1000000ull > warned) {
+			warned = took / 1000000ull;
+			printf("SWEET TZ: %llx(%llx) cpu %d STILL INTERRUPTED after %llu s, %llu resumes\n", fn, arg, cpu,
+			    warned, resumes);
 		}
 		uint64_t a6 = x[6];
 		memcpy(x, s->x, sizeof(x));
@@ -370,14 +445,48 @@ pm_smc(struct pmem_smc *s)
 		x[6] = a6;
 		resumes++;
 	}
+	took = sweet_tz_us(t0);
 	_enable_preemption();
+	if (locked) {
+		sweet_tz_stat.calls++;
+		sweet_tz_stat.resumes += resumes;
+		if (took > sweet_tz_stat.max_call_us) {
+			sweet_tz_stat.max_call_us = took;
+			sweet_tz_stat.max_call_fn = fn;
+		}
+		os_atomic_store(&sweet_tz_now, 0, relaxed);
+		lck_mtx_unlock(&sweet_tz_lock);
+	} else {
+		os_atomic_inc(&sweet_tz_stat.unlocked, relaxed);
+		printf("SWEET TZ: %llx(%llx) cpu %d called without the lock (irqs %d)\n", fn, arg, cpu, irqs);
+	}
 	memcpy(s->x, x, 4 * sizeof(uint64_t));
-	if (resumes) {
-		printf("SWEET PMEM: smc %llx resumed %u times -> %llx\n", fn, resumes, x[0]);
+	if (gave_up) {
+		os_atomic_inc(&sweet_tz_stat.abandoned, relaxed);
+		printf("SWEET TZ: %llx(%llx) cpu %d ABANDONED after %llu us, %llu resumes, interrupts off\n", fn, arg, cpu,
+		    took, resumes);
+	} else if (sweet_tz_loud(fn) || took >= SWEET_TZ_SLOW_US) {
+		printf("SWEET TZ: < %llx(%llx) cpu %d: %llx/%llx, %llu us, %llu resumes\n", fn, arg, cpu, x[0], x[1], took,
+		    resumes);
 	}
 }
 
-/* For bsd/dev/sweet_gpu.c (zap shader): x0..x7 in, x0..x3 out. */
+static int
+sysctl_sweet_tz SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	char line[320];
+
+	snprintf(line, sizeof(line), "calls %llu resumes %llu waited %llu max_wait_us %llu (%llx for %llx) max_call_us %llu (%llx) "
+	    "unlocked %llu abandoned %llu now %llx", sweet_tz_stat.calls, sweet_tz_stat.resumes, sweet_tz_stat.waited,
+	    sweet_tz_stat.max_wait_us, sweet_tz_stat.max_wait_fn, sweet_tz_stat.max_wait_for, sweet_tz_stat.max_call_us,
+	    sweet_tz_stat.max_call_fn, sweet_tz_stat.unlocked, sweet_tz_stat.abandoned, sweet_tz_now);
+	return SYSCTL_OUT(req, line, strlen(line) + 1);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_tz, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_tz, "A",
+    "KRN-15: TrustZone calls: count, resumes, waits for the lock, longest call");
+
+/* For every driver that calls TrustZone: x0..x7 in, x0..x3 out. May sleep on the lock. */
 void
 sweet_smc(uint64_t x[8])
 {
