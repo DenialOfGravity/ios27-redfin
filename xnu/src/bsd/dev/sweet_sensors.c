@@ -179,6 +179,9 @@ static struct {
 	uint32_t disp_status, disp_level, disp_hz;
 	uint32_t sent_status, sent_level, sent_hz, sent_on;
 	bool disp_known, disp_sent;
+	int64_t als_m[32][4], als_sum[4];       /* the last ALS samples, milli-units */
+	uint32_t als_n, als_pos, als_nv;
+	uint64_t als_ts;
 	volatile int disp_ack;
 	uint32_t disp_sends, disp_acks;
 } ss;
@@ -1053,6 +1056,39 @@ sns_emit_devmotion(uint64_t ts)
 	}
 }
 
+/*
+ * DSP-22: told the panel state, the ALS driver delivers one short (1 ms at 90 Hz) exposure per frame, each some +-20 %
+ * noisy. Average the last 32 (0.36 s) and post every 8th; the first after a pause or a change of format at once.
+ */
+static bool
+sns_als_average(uint64_t ts, uint32_t *v, int nv)
+{
+	if (ss.als_n == 0 || ts < ss.als_ts || ts - ss.als_ts > TICKS_PER_S * 3ULL / 10ULL || ss.als_nv != (uint32_t)nv) {
+		ss.als_n = ss.als_pos = 0;
+		ss.als_nv = (uint32_t)nv;
+		memset(ss.als_sum, 0, sizeof(ss.als_sum));
+	}
+	ss.als_ts = ts;
+	bool full = ss.als_n >= 32u, first = ss.als_n == 0;
+	for (int i = 0; i < nv && i < 4; i++) {
+		int64_t m = sweet_f32_to_milli(v[i]);
+		if (full) {
+			ss.als_sum[i] -= ss.als_m[ss.als_pos][i];
+		}
+		ss.als_m[ss.als_pos][i] = m;
+		ss.als_sum[i] += m;
+	}
+	ss.als_pos = (ss.als_pos + 1u) % 32u;
+	ss.als_n += full ? 0 : 1u;
+	if (!first && (ss.als_pos % 8u) != 0) {
+		return false;
+	}
+	for (int i = 0; i < nv && i < 4; i++) {
+		v[i] = sweet_milli_to_f32(ss.als_sum[i] / (int64_t)ss.als_n);
+	}
+	return true;
+}
+
 /* ---- event & sample handlers ---- */
 
 static void
@@ -1231,11 +1267,13 @@ sns_post_sample(struct sns_stream *s, uint32_t msg_id, uint64_t ts, const uint8_
 		}
 	}
 
-	(void)nv;
 	s->samples++;
 	s->last_data_ms = ss_now_ms();
 	/* Raw 19.2 MHz QTimer ticks (continuous domain); 0 lets SweetHID stamp mach_absolute_time. */
 	uint64_t orient_ts = ts ? ts : mach_continuous_time();
+	if (s->k->motion_index == SWEET_SENSOR_ALS && !sns_als_average(orient_ts, v, nv)) {
+		return;
+	}
 
 	if (!(s->orient_only && msg_id != 10u)) {
 		struct sweet_motion_sample m;
@@ -1710,12 +1748,10 @@ ss_send_display(void)
 		return;
 	}
 	int rc = -1;
-	for (int i = 0; i < 2 && !ss.disp_ack; i++) {
-		ss.disp_sends++;
-		rc = ss_request_ex(s, SNS_MSG_DISPLAY_INFO, pl, w.n, &cfg);
-		if (rc != 0) {
-			break;
-		}
+	ss.disp_sends++;
+	rc = ss_request_ex(s, SNS_MSG_DISPLAY_INFO, pl, w.n, &cfg);
+	if (rc == 0) {
+		/* Android waits 30 ms for an event 999; redfin's DSP takes the message without sending one */
 		bool dummy = false;
 		for (int k = 0; k < 6 && !ss.disp_ack; k++) {
 			(void)ss_drain(-1, 0, &dummy);
