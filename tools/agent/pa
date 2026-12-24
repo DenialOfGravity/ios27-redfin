@@ -195,12 +195,26 @@ pa_help() {
 		return
 	fi
 	if [ -n "${1:-}" ]; then
-		grep -E "^#   (pa27 )?$1( |\$|/)" "$T/pa" "$T/phone-agent.sh" | sed 's/^[^#]*#   /  /' || echo "no help for $1"
+		# its header line(s) and the indented lines below them
+		cat "$T/pa" "$T/phone-agent.sh" | awk -v a="$1" '
+			/^#   [^ ]/ { l = substr($0, 5); sub(/^pa27 /, "", l); on = l ~ ("^" a "([ /|]|$)") || $0 ~ ("[|] pa27 " a "([ /|]|$)") }
+			!/^#   / { on = 0 }
+			on { print "  " substr($0, 5); n++ }
+			END { exit !n }' || echo "no help for $1"
 		return
 	fi
 	sed -n '2,/^set -uo/p' "$T/pa" | sed '$d; s/^# \{0,1\}//'
 	echo "Agent actions:"; sed -n '/^#   status /,/^set -uo/p' "$T/phone-agent.sh" | sed '$d' | grep -E '^#   [a-z]' | awk '{print "  " $2}' | sort -u | tr '\n' ' '; echo
 }
+
+# `pa27 ACTION --help` only explains: most actions took it for a name and ran (a benchmark, traces called --help-...).
+# The Python tools behind these print their own.
+if [[ ${2:-} == -h || ${2:-} == --help ]]; then
+	case $1 in
+	start|end|note|log|holder|flashed|approve|lease|locks|overlay|train|test|tasks|newtask|checkpoint|merge-check|learn|learnings|state|tidy|handtrace) ;;
+	*) pa_help "$1"; exit 0;;
+	esac
+fi
 
 queue() {	# ACTION ARGS through the running agent
 	pgrep -f 'tools/agent/phone-agent.sh' >/dev/null || { echo "pa: the phone agent isn't running (needed for: $1). Start it in WSL."; return 69; }
