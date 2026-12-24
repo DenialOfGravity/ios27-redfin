@@ -1135,16 +1135,17 @@ TEST(a_kernel_with_a_texture_slot_map_takes_its_texture_from_the_metal_index_the
     auto queue = CommandQueue::make(*r.gpu, &why);
     CHECK(queue != nullptr);
     auto cb = queue->commandBuffer();
-    const uint32_t groups[3] = {4, 4, 1};
-    CHECK(cb->dispatch(k, groups, nullptr, bind({}, bound), nullptr, {}));
-    CHECK(cb->commit());
+    const uint32_t groups[3] = {4, 4, 1}, local[3] = {8, 8, 1};
+    CHECK(cb->dispatch(k, groups, local, bind({}, bound), nullptr, {}));
+    if (!cb->error().empty()) std::printf("       %s\n", cb->error().c_str());
+    cb->commit();
     cb->waitUntilCompleted();
     const FakeGpu::Stats s = r.fake->stats();
     CHECK_EQ(s.lastDispatch.tex.size(), size_t(2));
     if (s.lastDispatch.tex.size() == 2) checkIs2d(s.lastDispatch.tex[1], *in, true);
     if (!s.lastDispatch.ibo.empty()) checkIs2d(s.lastDispatch.ibo[0], *out, false);
     bound[20] = nullptr;   // the decoy at 1 is no stand-in for it
-    CHECK(!queue->commandBuffer()->dispatch(k, groups, nullptr, bind({}, bound), nullptr, {}));
+    CHECK(!queue->commandBuffer()->dispatch(k, groups, local, bind({}, bound), nullptr, {}));
 }
 
 TEST(a_dispatch_of_tex_sample_gid_loads_the_sampler_it_was_given) {
