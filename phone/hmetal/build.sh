@@ -71,7 +71,9 @@ fi
 
 # 2. the library: upstream's CORE list (Makefile), plus the transport; not upstream's iokit_transport.cpp (HakiosGPU)
 [ -x "$CC" ] || { echo "no $CC (the iOS cross compiler: tools/agent/localbuild ios_env, or a Mac's phone/metal2 setup)"; exit 1; }
-CXXFLAGS="-x c++ -std=c++17 -O2 -g -Wall -Wextra -Werror -DHAKIOS_METAL_NATIVE_ADRENO -I$UP/include -Iredfin -I../turnip"
+# (process-wide objects are not destroyed at exit: RenderBox's threads still compile while the process exits, and used the
+#  destroyed compile memo -- SIGSEGV in memoFind/memoKeep, "mutex lock failed". thread_local ones still are.)
+CXXFLAGS="-x c++ -std=c++17 -O2 -g -Wall -Wextra -Werror -fc++-static-destructors=thread-local -DHAKIOS_METAL_NATIVE_ADRENO -I$UP/include -Iredfin -I../turnip"
 LIBS=
 if [ -n "${MESA:-}" ]; then
 	: "${IOS_MESA_SRC:?MESA=1 wants IOS_MESA_SRC/IOS_MESA_BUILD (mesa/build-mesa.sh)}" "${IOS_MESA_BUILD:?}"

@@ -14,12 +14,18 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <objc/message.h>
 #include <dlfcn.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <unistd.h>
 #include <mach/mach_time.h>
 #define MSG(T, ...) ((T (*)(id, SEL, ##__VA_ARGS__))objc_msgSend)
 
 static NSData *draw(NSString *bid, double pt)
 {
-	id icon = MSG(id, id)([NSClassFromString(@"ISBundleIdentifierIcon") alloc], sel_registerName("initWithBundleIdentifier:"), bid);
+	/* the home screen's Clock is a dial without hands, a type icon SpringBoardHome asks for by this name */
+	id icon = [bid hasPrefix:@"com.apple.application-icon."]
+	    ? MSG(id, id)([NSClassFromString(@"ISTypeIcon") alloc], sel_registerName("initWithType:"), bid)
+	    : MSG(id, id)([NSClassFromString(@"ISBundleIdentifierIcon") alloc], sel_registerName("initWithBundleIdentifier:"), bid);
 	id d = MSG(id, CGSize, double)([NSClassFromString(@"ISImageDescriptor") alloc], sel_registerName("initWithSize:scale:"), CGSizeMake(pt, pt), 3.0);
 	MSG(void, BOOL)(d, sel_registerName("setIgnoreCache:"), YES);
 	id r = [NSClassFromString(@"ISGenerationRequest") new];
@@ -37,15 +43,28 @@ static NSData *draw(NSString *bid, double pt)
 	return o;
 }
 
+/* a crash prints where it was: the phone writes no report for this tool */
+static void crashed(int sig, siginfo_t *si, void *uc)
+{
+	void *pc[64]; char line[80];
+	int n = backtrace(pc, 64);
+	write(1, line, (size_t)snprintf(line, sizeof line, "CRASH signal %d at %p\n", sig, si->si_addr));
+	backtrace_symbols_fd(pc, n, 1);
+	_exit(99);
+}
+
 int main(int argc, char **argv)
 {
+	struct sigaction sa = { .sa_sigaction = crashed, .sa_flags = SA_SIGINFO };
+	sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL); sigaction(SIGABRT, &sa, NULL); sigaction(SIGTRAP, &sa, NULL);
 	setprogname("iconservicesagent");       /* HakiosMetal picks its processes by name */
 	int rounds = argc > 1 ? atoi(argv[1]) : 10, saved = 0, bad = 0, total = 0, none = 0, slight = 0;
 	const char *out = argc > 2 ? argv[2] : NULL;
 	dlopen("/System/Library/PrivateFrameworks/IconServices.framework/IconServices", RTLD_NOW);
 	NSArray *ids = @[@"com.apple.Music", @"com.apple.mobiletimer", @"com.apple.mobilesafari", @"com.apple.AppStore",
 	    @"com.apple.weather", @"com.apple.shortcuts", @"com.apple.Preferences", @"com.apple.Maps", @"com.apple.mobilenotes",
-	    @"com.apple.Health", @"com.apple.mobilemail", @"com.apple.reminders", @"com.apple.Home", @"com.apple.Passbook"];
+	    @"com.apple.Health", @"com.apple.mobilemail", @"com.apple.reminders", @"com.apple.Home", @"com.apple.Passbook",
+	    @"com.apple.application-icon.clock.base", @"com.apple.mobileslideshow", @"com.apple.facetime"];
 	const char *only = getenv("ICOSTRESS_ONLY"), *ref = getenv("ICOSTRESS_REF"), *save = getenv("ICOSTRESS_SAVE");
 	if (only) {
 		NSArray *want = [@(only) componentsSeparatedByString:@","];
