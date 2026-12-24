@@ -20,12 +20,12 @@ static const uint8_t bootfish_glyph[4][16] = {
 };
 static const uint8_t bootfish_row[BOOTFISH_CELLS] = { 0, 1, 2, 2, 2, 3, 0 };    /* ><(((o> */
 
-/* Pixels each cell sits below its place: a wave that runs from the head (still) to the tail. */
+/* Pixels each cell sits below its place: a wave from the head (which barely bobs) to the tail. */
 static const int8_t bootfish_dy[BOOTFISH_FRAMES][BOOTFISH_CELLS] = {
-	{   0,   0,   6,   6,   3, 0, 0 },
-	{  18,  13,   6,   0,  -3, 0, 0 },
-	{   0,   0,  -6,  -6,  -3, 0, 0 },
-	{ -18, -13,  -6,   0,   3, 0, 0 },
+	{   0,   0,   6,   6,   3,  0,  0 },
+	{  18,  13,   6,   0,  -3, -4, -4 },
+	{   0,   0,  -6,  -6,  -3,  0,  0 },
+	{ -18, -13,  -6,   0,   3,  4,  4 },
 };
 
 /* Moves cell i from offset `from` to offset `to`; every pixel is written once, so nothing flickers. */
