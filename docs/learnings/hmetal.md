@@ -300,3 +300,7 @@ Evidence: ~/redfin27-work/re/scripts/devcaps.py over 24C69 Metal; hm3dtest caps 
 ### L74 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · inferred
 IOGPUMetalCommandQueue starts with GPU priority 1 and background priority 3; 0 is above every app and 3 is refused as a foreground value by _validateGPUPriority. RenderBox reads -getGPUPriority as the value to return to after a raised command buffer, so a driver that answers 0 makes RenderBox put its queue on the top priority.
 Evidence: 24C69 IOGPU -[IOGPUMetalCommandQueue _setGPUPriority:backgroundPriority:] and its initialiser, ~/redfin27-work/re/iogpu/iogpu-all.c lines 3789-3790; not measured on the phone
+
+### L75 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · inferred
+AGX joins back-to-back compute encoders: computeCommandEncoderWithConfig first asks tryCoalescingPreviousComputeCommandEncoderWithConfig:, which reopens the previous encoder if it was the same class, no counter sampling was asked and nothing came between, adding a barrier only when the resource lists overlap. Clients written against it (QuartzCore, CoreRE) make an encoder per dispatch and expect that to be nearly free.
+Evidence: ~/redfin27-work/re/agxmetala13/agxmetala13-all.c
