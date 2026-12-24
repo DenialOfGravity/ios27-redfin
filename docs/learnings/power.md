@@ -111,3 +111,7 @@ Evidence: r27-next-1 99FD252F: ps shows no PerfPowerServices; oslog powerd-1223-
 ### L27 · 2026-12-24 01:13 · PWR-23/claude · r27-next-4 (125081D5) · observed
 iOS 27.3 thermalmonitord sets the charge rate limit as an index on the battery service, and index 0 means no limit, not an invalid value. If the kernel refuses it, thermalmonitord retries every 5 s for as long as it runs; accept 0 without touching a charger register. Indexes 1 to 7 are real limits.
 Evidence: d6962e8 (SweetBattery); klog of CF2AAEA1 at 77.330: one 'iOS charge rate limit index 0 (none) accepted, nothing to change' and no retries; before the fix a refusal every 5 s on 99FD252F
+
+### L28 · 2026-12-24 02:05 · PWR-25/claude · r27-pwr25-6 (C5BC58B6) · observed
+MobileGestalt (iOS 27.3) answers a key from the slot table in com.apple.MobileGestalt.plist CacheData before it calls the key's handler: slot values are 8 bytes at index*8, valid flags at 0x1680+index, and the index is the s16 at +0x3a of the key's 0x48-byte row in libMobileGestalt __AUTH_CONST (name +0, handler +8, flags +0x38, type +0x3c). Such keys are not findable by name in the plist, and patching the handler has no effect until the row's index is made invalid (-1).
+Evidence: PWR-25: DeviceSupportsBatteryModuleAuthentication slot 185 = 1; r27-pwr25-2 handler patched, powerd still authState -1; r27-pwr25-3 row index off, powerd logs authState=2
