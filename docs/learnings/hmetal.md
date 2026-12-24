@@ -364,3 +364,7 @@ Evidence: hm3dtest maptiles (60 frames, seams anywhere): 18.8 to 9.5 ms, same ha
 ### L89 · 2026-12-24 21:52 · GPU-46/claude · r27-fs07-1 (6580E14A) · observed
 To choose between two ways of drawing the same pass at run time (straight into a surface, where tiles may win, or into a compressed texture plus a copy), medians of each way over a few frames are not enough: an app that is opening changes its scene from frame to frame, so the two sets time different pictures. Order the passes plain, compressed, compressed, plain and decide by the median of the ratios of neighbours; ask again after ~120 passes. Which way wins differs by pass: a 150-draw pass that fits tiles is ~20 % slower compressed, Maps' 500-790-draw pass 5-11 % faster.
 Evidence: GPU-46 005682d hakiosPassOf:standin:took:; Maps opening: averages 12.3 plain / 15.6 compressed ms while the paired ratio was 0.95; before it one Maps launch of four settled on the slower way (25.3 against 21.6 ms GPU a frame)
+
+### L90 · 2026-12-24 23:45 · GPU-46/claude · r27-fs07-1 (6580E14A) · observed
+A Metal threadgroup never shares a shader wave with another on the Adreno 620, so what a dispatch costs depends on its group size: MPS (Vision's convolutions, iOS 27.3) dispatches groups of 1x1x4 threads, which leaves 60 of a wave's 64 lanes empty. Running several such groups in one wave (HM_CS_PACK, on by default) is the fix; it needs shaders without barriers across, or memory shared in, a group.
+Evidence: GPU-46 238fa58 and tasks/GPU-46.md 2026-12-24 17:47; visiontest
