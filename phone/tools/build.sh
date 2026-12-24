@@ -28,6 +28,7 @@
 #   scap OUT.bgra              what the screen shows, with UBWC scanout on and nothing restarted (1125x2436 BGRA)
 #   visiontest [ROUNDS]        Vision requests on a drawn picture, results as hashes: do networks compute the same under two HM_* settings (USR-12)
 #   icostress ROUNDS [OUTDIR]  app icons drawn in-process over and over and compared: finds drawing damage (SYS-05)
+#   hm3dtest [NAME,...]        the Metal features 3D engines use, and a SceneKit scene, checked by pixels on one driver bundle (GPU-44)
 #   avplay / vtdecode (ios-redfin phone/video)  AVPlayer / VideoToolbox decode probes (SYS-03 video check)
 # Left out of the iOS 16 list: expt/exq/runmigrator/imgtest (one-off probes), pdptest (xnu-1075 pdp_ip) and simpin
 # (talks to the iOS 16 wland daemon; cellular is SYS-02) kept as source, the venus/qsee/fpc component builds (camera/video/Touch ID wire-ups have their own steps).
@@ -58,6 +59,7 @@ build netsvc netsvc.m -fobjc-arc -framework Foundation -framework SystemConfigur
 build uiprobe uiprobe.m -fobjc-arc -framework Foundation -framework CoreGraphics
 build surfinuse surfinuse.c -framework IOSurface -framework CoreFoundation
 build icostress icostress.m -fobjc-arc -framework Foundation -framework CoreGraphics
+build hm3dtest hm3dtest.m -fobjc-arc -Wno-unguarded-availability-new -Wno-deprecated-declarations -framework Foundation -framework CoreGraphics -framework IOKit -framework Metal -framework SceneKit
 build visiontest visiontest.m -fobjc-arc -Wno-unguarded-availability-new -framework Foundation -framework CoreGraphics -framework CoreVideo -framework ImageIO -framework Metal -framework Vision
 build scap scap.m -framework Foundation -framework IOSurface -framework QuartzCore
 build imgdump imgdump.c -lobjc
