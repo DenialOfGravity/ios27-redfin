@@ -1,7 +1,7 @@
 /*
  * pdcread: ask the modem which carrier configuration (MCFG / "MBN") it has selected and which ones it stores.
  *
- * Read only by construction: qmi_send() sends the four PDC queries in allowed[] and nothing else. Setting, loading,
+ * Read only by construction: qmi_send() sends the queries in allowed[] and nothing else. Setting, loading,
  * deleting and (de)activating a configuration (0x23, 0x25, 0x26, 0x27, 0x2b) and "set feature" (0x2e) write the modem's storage and have no code
  * here on purpose; sweet_qmux.c keeps all of PDC away from iOS for the same reason.
  *
@@ -33,12 +33,18 @@
 #define QRTR_RESUME_TX  7u
 
 enum { GET_SELECTED = 0x22, LIST_CONFIGS = 0x24, GET_INFO = 0x28, GET_FEATURE = 0x2d };
-static const uint16_t allowed[] = { GET_SELECTED, LIST_CONFIGS, GET_INFO, GET_FEATURE };
+#define SVC_IMSS        0x12u           /* IMS settings: 0x90 which services are switched on */
+#define SVC_IMSA        0x21u           /* IMS application: 0x20 registration, 0x21 services */
+static const struct { uint8_t svc; uint16_t msg; } allowed[] = {
+	{ SVC_PDC, GET_SELECTED }, { SVC_PDC, LIST_CONFIGS }, { SVC_PDC, GET_INFO }, { SVC_PDC, GET_FEATURE },
+	{ SVC_IMSA, 0x20 }, { SVC_IMSA, 0x21 }, { SVC_IMSS, 0x90 },
+	{ SVC_IMSA, 0x33 }, { SVC_IMSS, 0x98 },         /* bind: which SIM this client asks about; gone when it closes */
+};
 
 struct hdr { uint32_t ver, type, src_node, src_port, confirm_rx, size, dst_node, dst_port; };
 
 static int fd = -1;
-static uint32_t pdc_node, pdc_port;
+static uint32_t svc = SVC_PDC, pdc_node, pdc_port;       /* the server being asked */
 static uint16_t txn;
 
 static uint32_t
@@ -127,7 +133,7 @@ qmi_send(uint16_t msg, const uint8_t *tl, uint16_t tn)
 {
 	int ok = 0;
 	for (unsigned i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
-		ok |= allowed[i] == msg;
+		ok |= allowed[i].svc == svc && allowed[i].msg == msg;
 	}
 	if (!ok || tn > 256) {
 		errno = EPERM;
@@ -181,7 +187,14 @@ query(uint16_t msg, const uint8_t *tl, uint16_t tn, uint8_t *out, size_t cap)
 				printf("  0x%02x: refused, QMI error 0x%x\n", msg, r[2] | r[3] << 8);
 				return -1;
 			}
-		} else if (b[0] == 4) {
+			if (svc != SVC_PDC) {   /* the answer is in the response itself */
+				if (ml > cap) {
+					return -1;
+				}
+				memcpy(out, b + 7, ml);
+				return (int)ml;
+			}
+		} else if (b[0] == 4 && svc == SVC_PDC) {
 			const uint8_t *r = tlv(b + 7, ml, 0x01, &l);
 			if (r && l >= 2 && (r[0] | r[1] << 8) != 0) {
 				printf("  0x%02x: result 0x%x%s\n", msg, r[0] | r[1] << 8,
@@ -260,6 +273,31 @@ info(uint32_t type, const uint8_t *id, uint8_t il, const char *what)
 	printf(" size %u\n", p && l >= 4 ? le32(p) : 0);
 }
 
+/* print every number in a response except the result (TLV 0x02); text (IMSA 0x20, TLV 0x13) as it is */
+static void
+show(uint16_t msg, const char *what)
+{
+	static uint8_t o[4096];
+	int n = query(msg, NULL, 0, o, sizeof(o));
+	printf("%s:", what);
+	for (uint32_t at = 0; n > 0 && at + 3 <= (uint32_t)n;) {
+		uint32_t tl = (uint32_t)(o[at + 1] | o[at + 2] << 8), v = 0;
+		if (at + 3 + tl > (uint32_t)n) {
+			break;
+		}
+		for (uint32_t i = 0; i < tl && i < 4; i++) {
+			v |= (uint32_t)o[at + 3 + i] << (8 * i);
+		}
+		if (o[at] == 0x13 && svc == SVC_IMSA && msg == 0x20) {
+			printf(" 0x13=\"%.*s\"", (int)tl, (const char *)o + at + 3);
+		} else if (o[at] != 0x02) {
+			printf(" 0x%02x=%u", o[at], v);
+		}
+		at += 3 + tl;
+	}
+	printf("\n");
+}
+
 int
 main(int argc, char **argv)
 {
@@ -271,7 +309,42 @@ main(int argc, char **argv)
 		printf("%s: %s\n", DEV, strerror(errno));
 		return 1;
 	}
+	int ims = argc > 1 && strcmp(argv[1], "-r") == 0;
 	double until = now() + 2;
+	if (ims) {                              /* pdcread -r: the modem's own IMS (libqmi names in the comments) */
+		uint32_t node[2] = { 0, 0 }, port[2] = { 0, 0 };
+		while ((!port[0] || !port[1]) && (n = rx(&h, b, sizeof(b), until)) > 0) {
+			uint32_t v = h.type == QRTR_NEW_SERVER && n > 20 ? le32(b + 4) : 0;
+			if (v == SVC_IMSA || v == SVC_IMSS) {
+				node[v == SVC_IMSS] = le32(b + 12);
+				port[v == SVC_IMSS] = le32(b + 16);
+			}
+		}
+		for (int i = 0; i < 2; i++) {
+			svc = i ? SVC_IMSS : SVC_IMSA;
+			pdc_node = node[i];
+			pdc_port = port[i];
+			if (!pdc_port) {
+				printf("service 0x%02x: not offered by the modem\n", svc);
+				continue;
+			}
+			resume();
+			static uint8_t o[4096];         /* without the bind every question gets error 0x46 */
+			const uint8_t primary[7] = { (uint8_t)(i ? 0x01 : 0x10), 4, 0, 0, 0, 0, 0 };
+			(void)query(i ? 0x98 : 0x33, primary, sizeof(primary), o, sizeof(o));
+			if (i == 0) {
+				/* 0x12: 0 not registered, 1 registering, 2 registered, 3 limited; 0x11 error; 0x14: 0 Wi-Fi, 1 mobile */
+				show(0x20, "registration");
+				/* 0x10 SMS, 0x11 voice, 0x12 video: 0 unavailable, 1 limited, 2 available */
+				show(0x21, "services");
+			} else {
+				/* 0x11 voice, 0x12 video, 0x15 Wi-Fi calling, 0x19 registration, 0x1b SMS: 1 = on */
+				show(0x90, "switched on");
+			}
+		}
+		close(fd);
+		return 0;
+	}
 	while (!pdc_port && (n = rx(&h, b, sizeof(b), until)) > 0) {
 		if (h.type == QRTR_NEW_SERVER && n > 20 && le32(b + 4) == SVC_PDC) {
 			pdc_node = le32(b + 12);

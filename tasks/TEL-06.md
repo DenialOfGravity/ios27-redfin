@@ -127,15 +127,40 @@ Recommendation: A.
 checksums equal) is in `/var/local/fw/mbn`. The modem read `mbn_sw.dig` at two starts and stopped: the digest is the one it already
 stored, so it loaded nothing and selected nothing. SIM and mobile data still work (pdp_ip0 up); calls and SMS not tried.
 
-**Next, each needs the owner's yes:**
+**(a) done 2026-12-25, same image, owner: "sure, try A": `mbn_sw.dig` got another value** (one read-only file of the served
+copy, written through `pa27 sh`; the original is in `vendor.img`).
 
-- (a) Give `mbn_sw.dig` another value, so the modem loads the set again and, by its strings, reselects at the end (inferred).
-  `pa27 put` refuses paths under `/var/local/fw` as firmware; do not go round that through `pa27 sh` without the owner's yes.
-- (b) If (a) selects nothing: select and activate the SIM's file with PDC 0x23 and 0x27, as Android's library can. A direct write of
-  modem settings; the block for iOS in `sweet_qmux.c` stays.
+- The modem read the index and the carrier files (about 360 requests), and the file for the owner's SIM is now **active**
+  (`pdcread`, slot 0). Still so after a second restart, without loading again. The hardware type stays "not provisioned".
+- Two services the modem did not have before: IMSS (0x12) and IMSA (0x21). IMSS says voice, Wi-Fi calling, SMS and
+  registration are switched on (`pdcread -r`).
+- **It does not register with the network:** IMSA registration 0, error 0, over 90 s right after the restart and again some
+  minutes later. So VoLTE does not work yet, and the first "Done when" line is not met.
+- No panic, no crash lines, no modem restart; SIM PIN accepted, mobile data up. **Calls and SMS not tried.** The file prefers LTE
+  for voice (`voice_domain_pref` 3) and for SMS (`sms_domain_pref` 1), so both need the owner's check.
+- PDC 0x23 and 0x27 (the earlier option (b)) are not needed.
+
+**Why it does not register** (PC reading; the cause is inferred, not shown):
+
+- Not the data profile: the modem's profile 3 is `ims`, as the carrier file defines it (kernel's profile backup at start).
+- Main suspect: the modem firmware has a client for the IMS data connection service, QMI 0x302 ("QMI DCM client init
+  successful", `ims_qmi_dcm_client.c`). On Android `imsdatadaemon` serves it (service object in the binary: 0x302, 17
+  messages, 7 indications). Our side offers 0x40, 0x1000, 0xe and 0xf only (`kern.sweet_bb_state`).
+- Against it: the client may matter only in "hybrid" mode (`ims_hybrid_enable`), which the Pixel's hardware files set to 1
+  and which we did not load. Its value in this modem is not known.
+- Also open: whether the serving cell offers voice over LTE (NAS 0x004d). Read it in `sweet_qmux.c` from the answers CommCenter
+  already gets; do not open another NAS client for it, the modem hangs at the 12th.
+
+**Next:**
+
+- (c) Kernel, no modem settings written: log the "voice over LTE" bit from SysInfo.
+- (d) Then a listener for 0x302 (`sbb_srv_register_local`) that only logs what the modem asks. A request for the `ims`
+  connection proves the suspect; then answer it, with the Android daemon's messages as the model.
+- `mcfg_hw/` stays out: SIM slot, antenna and transmit power settings. Loading it needs its own yes from the owner.
 
 **Undo:** remove the folder, put the four images and `/var/local/fw/rw` back as new files moved over the
-old ones (the running modem keeps writing to the old files), restart at once. Backup: `private/tel06-rmtfs-before` in `$PF27`.
+old ones (the running modem keeps writing to the old files), restart at once. Backup in `$PF27`: `private/tel06-rmtfs-before`
+(before any loading) or `private/tel06-rmtfs-beforeA`. Booting the flashed kernel does not undo it: the choice is in the modem's storage.
 
 ## Done when
 
