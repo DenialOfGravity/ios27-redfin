@@ -23,3 +23,7 @@ Evidence: netlog-20261219-045911.txt (r27-153 stock: KaleidoscopePost 546, Weath
 ### L5 · 2026-12-19 18:33 · mcp · r27-154 (28B8EC1F) · observed
 Running unbounded sctl -a on live iOS 27.3 SM7250 can wedge CPU0 by probing unsafe sysctl OIDs; always query targeted prefixes or specific OIDs instead of enumerating the entire sysctl tree.
 Evidence: GPU-23 2026-12-19 r27-154: unbounded sctl -a wedged CPU0; targeted prefix/OID queries are safe
+
+### L6 · 2026-12-24 14:26 · DSP-22/claude · r27-dsp22-3 (E15C548E) · inferred
+The TrustZone hang at 48-51 s of boot (L2) follows an abandoned call: sweet_adsp.c scm() resumes an interrupted SMC only 100 times, with preemption on, then returns -1 and leaves the call unfinished; 1-3 s later the modem's PAS_AUTH_AND_RESET never returns and two cores stay stuck in kernel_task. sweet_smc() (all other drivers) resumes up to 100000 times with preemption off, and nothing serialises the callers. The log line 'TrustZone keeps saying the call was interrupted' marks such a boot: reboot before measuring anything. Causal link inferred. Task KRN-15.
+Evidence: 62 netlogs with a modem start: 3 have that line and all 3 have a stuck cpu mask (0x24, 0xa, 0xa); the other 59 have neither; logs/krn-boot-stalls
