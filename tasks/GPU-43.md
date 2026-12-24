@@ -5,32 +5,68 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/GPU-43` (worktree `~/wt27/GPU-43`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Priority | tier 3 of 4 |
+| Value / complexity | 3/5 (photo search, subject lift and other on-device image recognition give right answers on the GPU; no GPU reset from a second request) / 4/5 |
+| Phone use | light: a test tool and a temporary driver, no reboot expected |
 | Owner needed | no |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task GPU-43` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/GPU-43` in `xnu/src` |
+| Related | USR-12 (found it, part E); iOS 16 GPU-24 (same symptom, fixed there) |
+| Learnings | `hmetal` L66 L67, `ios16/gpu` L22 L23 L25 |
+| Visual check | yes, only the final look check |
+| Kernel changes | none expected: HakiosMetal (`phone/hmetal`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Apple's Vision requests run their networks (Espresso, MPS compute kernels) through our Metal driver. On r27-usr12-1 with
+driver `task_USR-12-aa697df0a4` two things are wrong. Both were seen with the test tool only, not yet in an iOS app.
+
+1. **Wrong results.** Same drawn picture, same request, GPU against Apple's own CPU path:
+
+   | Request | GPU | CPU |
+   |---|---|---|
+   | `VNClassifyImageRequest` | recreation 0.0680, sport 0.0680, billiards 0.0667 (`63e124ad31912f1a`) | outdoor 0.4886, night_sky 0.4866, sky 0.4866 (`806484a2bcc10bde`) |
+   | feature print, first values | 0.0035 -0.0053 -0.0351 (`586eb474e73047a0`) | 0.0178 0.0233 -0.0720 (`461e40434731fa3d`) |
+
+   The GPU answer is the same on every run, so it is a wrong computation, not a race.
+2. **GPU fault on the second request in one process.** One request alone finishes. The next one page-faults on ring 1:
+   `v2 fence wait: GPU hang or fault ... smmu fsr 2 far 1600200200 fsynr0 10012` (also `far 1500200000 fsynr0 10002`),
+   then the GPU is reset and Espresso returns error -1. A reset hits every process that is drawing.
+
+Already ruled out, same result with each: `HM_HEAP_ALIAS=0`, `HM_NOCOPY_MAP=0`, `HM_CS_BATCH=0`, `HM_HEAP=0`.
+
+A process gets the GPU only if its name is in `HM_SHOWN` (`HMPluginDevice.m`); any other name silently runs on the CPU.
 
 ## Goal
 
+Vision networks give the CPU's answer on the GPU, and any number of requests in one process run without a GPU fault.
+
 ## Steps
 
-1. 
+1. Reproduce with `phone/tools/visiontest.m` (`visiontest [ROUNDS] [IMAGE]`; build with `phone/tools/build.sh`, install
+   with `pa27 state put --temp`). `VISIONTEST_ONLY=Classify|FeaturePrint|Image|Foreground` picks one request. The default
+   process name gets the GPU; `VISIONTEST_NAME=x` gives the CPU reference. `HM_HEAP_ALIAS=0` needs
+   `kern.sweet_gpu_cap_mb` 600. Check in the klog that a "GPU" run really opened the GPU.
+2. Wrong results: test single MPS kernels against a CPU computation before looking at whole networks
+   (`MPSCNNConvolution` 1x1, 3x3, depthwise; elementwise add; pooling; resampling). Kernels seen in these networks:
+   `cnnConvArray_*`, `TARR_elementwise_add_f16_pack4`, `read_tex2darray_4h_unpacked`, on RGBA16Float 2D arrays.
+   First suspect: `resolve_pointer_phi` in `phone/hmetal/mesa/air/air_to_nir.c`. On iOS 16 it froze loop-carried pointers
+   and gave the same kind of wrong answer (ios16/gpu L22). That fix is here too (the `is_backedge` check), so look
+   for what 27.3's shaders do differently.
+3. The fault: find which allocation the faulting address belongs to or last belonged to. `...200000` / `...200200` look
+   like the start of a buffer, so suspect one freed or unmapped after the first request while a cached object still
+   points at it. A guess, not checked.
+4. If 1 is right only after 2, re-check the CPU/GPU sync of no-copy buffers (ios16/gpu L23).
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- `visiontest` matches the CPU to about 3 decimals for Classify, FeaturePrint and the saliency image: verified (userland).
+- 20 requests in one process, mixed kinds, with no fence-wait fault or GPU reset in the klog: verified (userland).
+- Host tests pass, and a kernel test for each fixed MPS shape is added to them where the host can run it.
+- Icons, wallpaper and Photos look the same as before (screenshots, `icostress` no worse than 5-8 of 204).
 
 ## Stop and report if
 
-## Result log
+- The only way to right results is to keep Vision off the GPU: that is a choice for the owner (slower, more CPU).
+- A fix would need a change to iOS files, preferences or caches on the phone.
 
+## Result log
