@@ -35,7 +35,8 @@
 #   pa27 flashed [NAME] [--manifest FILE]
 #                             the image flashed to the boot slot (what a power press boots; new images build on it);
 #                             --manifest also writes that manifest's [flashed] section (commit + merge it)
-#   pa27 approve flash-boot NAME   the OWNER, typing in a terminal: allow one pa27 flash-boot NAME within 30 min
+#   pa27 approve flash-boot NAME --owner-said "WORDS"   allow one pa27 flash-boot NAME within 30 min: run by the agent the
+#                             owner said yes to for this image in its chat, quoting them (or by the owner in a terminal, no quote)
 #   pa27 start ID --resume      take over a task whose session died: its checkpoints, worktree state, phone actions
 #                             (start also makes the worktree ~/wt27/ID on task/ID when it is missing; --no-worktree: not)
 #   pa27 tasks [--all]          every task: state, owner, last activity, uncommitted files; STALE = doing but 2 h quiet

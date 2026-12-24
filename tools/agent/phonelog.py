@@ -14,7 +14,8 @@ Every agent, session and the owner share three files in the workspace (PF):
   phonelog.py start TASK [--agent NAME] [--model M] [--effort E] [--force] | end | holder | touch
                                                             the holder's lease ends after PA_HOLD_LEASE_MIN (20) min
                                                             without pa27 activity: then anyone may pa27 start (journaled)
-  phonelog.py approve ACTION NAME                           the owner, in a terminal: allow ACTION (flash-boot) for NAME
+  phonelog.py approve ACTION NAME [--owner-said WORDS]      allow ACTION (flash-boot) for NAME once: the owner in a terminal,
+                                                            or an agent quoting the owner's yes from its own chat
                                                             once, within 30 min. use-approval ACTION NAME consumes it
   phonelog.py note TEXT...                                  a manual action (by the owner when typed in a terminal)
   phonelog.py flashed [NAME] [--name] [--manifest FILE]    show / set the image flashed to the boot slot; with --manifest
@@ -685,13 +686,23 @@ def cmd_slot_check(a):
 
 
 def cmd_approve(a):
-    if not sys.stdin.isatty():
-        sys.exit('pa27 approve: only the owner, typing in a terminal, can approve (no terminal here)')
-    ans = input(f'Allow {a.action} {a.name} once within the next {APPROVAL_S // 60} min? Type the name to confirm: ').strip()
-    if ans != a.name:
-        sys.exit('not approved')
+    said = ' '.join((a.owner_said or '').split())
+    if said:        # AGT-10: an agent passes on what the owner wrote to it in its own chat, word for word
+        if '/' not in actor():
+            sys.exit('pa27 approve --owner-said: set PA_ACTOR=TASK/NAME, so the log says who passed the approval on')
+        img = os.path.join(PF, a.name, f'redfin-{a.name}.img')
+        if not os.path.isfile(img):
+            sys.exit(f'pa27 approve: no image {img}')
+    elif not sys.stdin.isatty():
+        sys.exit('pa27 approve: the owner types this in a terminal, or the agent the owner approved this image to adds '
+                 '--owner-said "THE OWNER\'S WORDS"')
+    else:
+        ans = input(f'Allow {a.action} {a.name} once within the next {APPROVAL_S // 60} min? Type the name to confirm: ').strip()
+        if ans != a.name:
+            sys.exit('not approved')
     save(os.path.join(APPROVALS, f'{a.action}-{a.name}.json'), {'action': a.action, 'name': a.name, 'at': now()})
-    journal('approve', by='owner', args=f'{a.action} {a.name}', detail=f'valid {APPROVAL_S // 60} min, once')
+    journal('approve', by=actor() if said else 'owner', args=f'{a.action} {a.name}',
+            detail=(f'owner said: "{said[:300]}"; ' if said else '') + f'valid {APPROVAL_S // 60} min, once')
     print(f'approved: {a.action} {a.name} (once, {APPROVAL_S // 60} min)')
 
 
@@ -699,8 +710,8 @@ def cmd_use_approval(a):
     f = os.path.join(APPROVALS, f'{a.action}-{a.name}.json')
     ap_ = load(f)
     if not ap_ or ap_.get('used') or now() - ap_.get('at', 0) > APPROVAL_S:
-        print(f'{a.action} {a.name} needs the owner\'s approval: the owner runs  pa27 approve {a.action} {a.name}  in a terminal '
-              f'(valid {APPROVAL_S // 60} min, once). Ask them; never work around it.')
+        print(f'{a.action} {a.name} needs the owner\'s approval: ask them in chat; after their yes: pa27 approve {a.action} {a.name} --owner-said "THEIR WORDS" '
+              f'(valid {APPROVAL_S // 60} min, once). Never without their yes to this image.')
         sys.exit(1)
     ap_['used'] = now()
     ap_['used_by'] = actor()
@@ -790,6 +801,7 @@ def main():
     p = sp.add_parser('holder'); p.set_defaults(f=cmd_holder)
     p = sp.add_parser('touch'); p.set_defaults(f=cmd_touch)
     p = sp.add_parser('approve'); p.add_argument('action', choices=['flash-boot']); p.add_argument('name')
+    p.add_argument('--owner-said', default='', help="the owner's own words approving this image, from this agent's chat")
     p.set_defaults(f=cmd_approve)
     p = sp.add_parser('use-approval'); p.add_argument('action'); p.add_argument('name'); p.set_defaults(f=cmd_use_approval)
     p = sp.add_parser('note'); p.add_argument('text', nargs='+'); p.set_defaults(f=cmd_note)

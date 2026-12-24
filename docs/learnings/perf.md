@@ -237,3 +237,11 @@ Evidence: r27-gpu45-2, backboardd killed at 14:3x on 2026-12-24: pool low 121 MB
 ### L58 · 2026-12-24 15:47 · GPU-43/claude · r27-gpu43-1 (224A751F) · observed
 With the display off the GPU clock is pinned at 275 MHz (gpu_off_level, GPU-10) even at 100 % busy: 'SWEET GPU DCVS 5s: 275:4970 ..'. A compute benchmark run over ssh with the screen off therefore measures 2.3x too slow; pa27 wake first. Screen on (625 MHz), Vision's networks take 1.5 s a request on the GPU against 1.06 s on the CPU, and the time scales with the clock (2155 to 1092 ms for the longest job): the shaders, not memory, are the limit.
 Evidence: visiontest 2 on r27-gpu43-1, 2026-12-24 15:49 and 15:52, klog DCVS lines
+
+### L59 · 2026-12-24 19:05 · GPU-46/claude · r27-usb02-1 (F2870873) · observed
+Maps switches to its dark appearance after sunset, and its glass panels then make backboardd's frame twice as dear (2.1-2.6 ms GPU by day, 4-5.4 ms dark). transition-bench's median frame interval jumps from 11.5 to 33.4 ms, because by day the display server also redraws between Maps' own frames; Maps' own GPU time a frame stays at 31-36 ms. Compare Maps runs only within one appearance, and by Maps' GPU time a frame, not by the median interval.
+Evidence: logs/transition-bench.tsv rows maps-merged2 (16:45) and maps-ab1..ab4 (18:32-18:36), screenshots of both, old and new driver equal
+
+### L60 · 2026-12-24 21:52 · GPU-46/claude · r27-fs07-1 (6580E14A) · observed
+Heat changes GPU benchmarks on redfin: sweet_thermal caps the CPUs from 75 C and the GPU (level 2) from 85 C, entered and left within seconds, so an average hides it; the 'SWEET THERMAL: level A -> B' klog lines are the record, not the 5 s temperature lines or 'cap' in the DCVS line. Continuous app launches right after a boot reach 85-89 C; 30 s of Maps panning from a chip at 50 C and a battery at 30 C stays under 70 C. The battery takes ~10 min with the screen off to go from 43 to 30 C, the chip 90 s from 66 to 52 C.
+Evidence: klog of r27-fs07-1, 2026-12-24 21:08-21:52: 23 GPU-cap entries during the app smoke test, 0 in the Maps runs started cool

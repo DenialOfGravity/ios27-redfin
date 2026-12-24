@@ -1,0 +1,66 @@
+# TEL-06: Get VoLTE and Wi-Fi calling to register (IMS): calls now fall back to 3G
+
+| | |
+|---|---|
+| State | todo |
+| Owner | unassigned |
+| Branch | `task/TEL-06` (worktree `~/wt27/TEL-06`) |
+| Priority | tier 2 of 4 |
+| Value / complexity | 4/5 (no calls where there is LTE but no 2G/3G; Wi-Fi calling does nothing) / 5/5 (guess: may need IMS bridged between the modem and CommCenter) |
+| Phone use | light for steps 1-3 (reads), medium after that |
+| Owner needed | yes: SIM PIN, test calls |
+| Depends on | nothing |
+| Related | TEL-01, TEL-02, TEL-03, KRN-15 (the call that showed this) |
+| Learnings | `cellular`, `sim-pin`, `ios16/cellular` |
+| Visual check | no |
+| Kernel changes | to be decided after step 3; probably `xnu/src/bsd/dev/sweet_qmux.c`, `sweet_efs.c` |
+
+## Problem
+
+Normal calls work (human-verified, 2026-12-24), but only as circuit-switched calls. For the call at 17:39:01 on
+r27-usb02-1 (F2870873), with Wi-Fi calling switched on in Settings and Wi-Fi connected, CommCenter logged:
+
+- `IMS Reg: false`, `ShouldNormalCallContinue: BBOnline: true, IMSReg: false, WiFiReg: false`, then `CS: true, VoIP: false`.
+- LTE before the call, `kRatUTRAN` (3G) during it.
+- `carrierSupportsWifiCalling: true`, so iOS thinks the carrier allows it.
+- `getPreferredContextType: cannot activate on IWLAN`.
+- `ipsec0` and `ipsec1` exist but carried 0 packets since boot; `pdp_ip1` to `pdp_ip7` are down.
+
+Leads from the same boot's klog. None of them is shown to be the cause:
+
+- The modem asked for its carrier configuration index and did not get it:
+  `/readonly/vendor/mbn/mcfg_sw/mbn_sw.dig -> not found` and `mcfg_hw/mbn_hw.dig -> not found` (uptime 28 s).
+- `sweet_qmux.c` refuses many Apple-only messages (NAS 0x5556, 0x5562, 0x5569, 0x557c; WDS 0x555b, 0x5566, 0x5567,
+  0x5570; BSP 0xe0xx) with error 0x5e. An iPhone modem would answer them. Which of them concern IMS is not known.
+
+## Goal
+
+A call placed on LTE stays on LTE, and a call with Wi-Fi calling on and no cellular signal goes over Wi-Fi.
+
+## Steps
+
+1. Establish which side runs IMS (SIP registration, IPsec, speech codec) on the iPhone 11 Pro: CommCenter or the
+   modem. Do the same for the Pixel 5 under Android. This decides the whole design, so do it before any code.
+2. Read CommCenter's log from boot to registration for the reason it does not register (setting, carrier bundle, IMS
+   APN, modem capability). Use `oslogshow FROM TO -l CommCenter` and filter on the phone: see the `cellular` learning
+   on telling what carried a call.
+3. Find out whether the modem runs with a carrier configuration at all (PDC 0x24, read only) and whether it offers IMS
+   services on QRTR. Check whether the Pixel's own `mcfg_sw` files are on the phone or in the factory image.
+4. Write the design here with what steps 1-3 showed, and ask the owner before building it if it is large.
+5. VoLTE first, then Wi-Fi calling.
+
+## Done when
+
+- `IMS Reg: true` in CommCenter's log, and a call on LTE logs `CS: false` and stays on LTE: verified (userland).
+- In airplane mode with Wi-Fi on, a call connects and traffic moves on an `ipsec` interface: verified (userland).
+- The owner hears both directions on one call of each kind: human-verified.
+- Normal 3G calls, SMS and mobile data still work.
+
+## Stop and report if
+
+- It needs a write to modem NV, a modem firmware partition or a SIM file: ask the owner first. `sweet_qmux.c` blocks
+  several of these on purpose; do not loosen that to try something.
+- It needs a change to iOS files or preferences (carrier bundle included): kernel only, unless the owner agrees.
+- Never place a test call to an emergency number. Do not commit phone numbers, IMSI, ICCID or the carrier's identity.
+
+## Result log

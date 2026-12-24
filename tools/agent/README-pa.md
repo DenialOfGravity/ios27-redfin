@@ -87,6 +87,12 @@ every command is in docs/tools.md; this file has the details that don't fit ther
 /tmp/), `pa twrp-get REMOTE LOCAL` (exec-out cat). For read-only diagnostics in a RAM-booted TWRP: never mount
 userdata/metadata, never wipe/format/decrypt, never write a partition. Backups: phone-agent.sh.pre-twrpsh, pa.pre-twrpsh.
 
+`pa27 twrp-hfs info | list PATH... | get PATH...` (FS-07) reads the iOS 16 root (HFS+ on `userdata`) without mounting it:
+`list` writes names, sizes and modes, `get` a tar, both to `$P/ios16` (mode 700: may hold personal data and Apple files,
+never commit). The device is opened read-only; it stops if `userdata` is mounted or not the expected partition, and
+compares SHA-256 with the phone. Files compressed with decmpfs are listed (`z`) but not copied. The journal is not
+replayed: after an unclean shutdown the newest changes may be missing. Reader: `tools/hfsx.c`, usable on any HFS+ image.
+
 
 ## 2026-11-26: low-context output (backup: pa.pre-ctx)
 - **Output cap**: when pa's stdout goes straight back to a non-interactive caller (not a TTY, pipe, or file redirect), output over

@@ -27,7 +27,7 @@
 #   klog [PA]                  the kernel log ring -> logs/klog.txt (tools/agent/klog.py)
 #   flash-boot NAME            flash NAME to the current boot slot (the fallback a power press boots and the base new
 #                              images build on), then reboot into it and verify. Needs the owner's approval first:
-#                              the owner types  pa27 approve flash-boot NAME  in a terminal (once, 30 min)
+#                              after their yes in chat: pa27 approve flash-boot NAME --owner-said "WORDS" (once, 30 min)
 #   twrp-pull                  TWRP: /vendor mounted read-only, ADSP + amplifier firmware and the audio
 #                              configuration copied to $P/recon/fw-adsp
 #   twrp-pull-sensors          TWRP: /vendor/etc/sensors, /vendor/dsp, /vendor/etc/acdbdata and /sys/devices/soc0 (read
@@ -46,6 +46,8 @@
 #                              userdata/metadata, never wipe/format/write a partition; scratch in /tmp
 #   twrp-push LOCAL REMOTE     TWRP: adb push LOCAL to REMOTE under /tmp/ only
 #   twrp-get REMOTE LOCAL      TWRP: adb exec-out cat REMOTE > LOCAL (LOCAL relative = under the project folder)
+#   twrp-hfs info|list|get PATH...  TWRP: list files of the iOS 16 root (HFS+ on userdata) or copy them as a tar -> $P/ios16.
+#                              Read-only, nothing is mounted (tools/agent/twrp-hfs.py, tools/hfsx.c)
 #   git-pull                   git pull in the repo
 #   reload                     start this script again (after Claude updated it)
 #   ssh-key                    make the key for the phone (~/.ssh/redfin-claude) and put its public half in agent/stage
@@ -715,6 +717,7 @@ run_action() {	# one request line
 		case $l in /*) ;; *) l=$P/$l;; esac
 		mkdir -p "$(dirname "$l")"
 		timeout 300 "$ADB" -d exec-out "cat '$r'" > "$l"; ls -la "$l";;
+	twrp-hfs) ADB="$ADB" P="$P" python3 -I "$T/twrp-hfs.py" "$rest";;
 	twrp-pull-log)
 		local f=$P/logs/sweetlog-$(date +%Y%m%d-%H%M%S).bin
 		local dev bytes skip

@@ -997,7 +997,7 @@ def redfin_guide() -> str:
             "Safety:",
             "  Session: pa_run(['start','TASK','--agent','<you>','--model','<model>','--effort','<level>'], task='TASK') + ['snap','--short']; finish: ['learn',...] + ['checkpoint','TASK','...','--state','done|paused'] + ['overlay','drop','TASK'] + ['end','TASK'].",
             "  Never flash ABL/XBL/TZ/modem/firmware or relock bootloader. Pushes checked by tools/hooks/pre-push.",
-            "  Flash only via pa_run(['flash-boot',NAME]) after owner runs `pa27 approve flash-boot NAME`; never fastboot flash.",
+            "  Flash only via pa_run(['flash-boot',NAME]) after the owner approved NAME (they type `pa27 approve flash-boot NAME`, or a local agent they told records it); never fastboot flash.",
         ]
     )
     return "\n".join(lines)

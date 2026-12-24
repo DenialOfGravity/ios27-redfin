@@ -5398,6 +5398,7 @@ open_dprotected_np(__unused proc_t p, struct open_dprotected_np_args *uap, int32
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 /* SYS-05: boot-arg sweetdsc (bsd/dev/sweet_dsc.c) */
 extern bool sweet_dsc_redirect(user_addr_t path, int flags, char *out, size_t outlen);
+extern bool sweet_dsc_redirect_stat(user_addr_t path, char *out, size_t outlen);
 extern void sweet_dsc_result(const char *path, int error);
 extern bool sweet_mg_stale(user_addr_t path, int flags);
 #endif
@@ -7430,6 +7431,13 @@ fstatat_internal(vfs_context_t ctx, user_addr_t path, user_addr_t ub,
 	struct fileproc *fp = NULL;
 	int needsrealdev = 0;
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	char alt[64];   /* FS-07 */
+	if (segflg == UIO_USERSPACE && !(flag & AT_FDONLY) && sweet_dsc_redirect_stat(path, alt, sizeof(alt))) {
+		path = CAST_USER_ADDR_T(alt);
+		segflg = UIO_SYSSPACE;
+	}
+#endif
 	follow = (flag & (AT_SYMLINK_NOFOLLOW | AT_SYMLINK_NOFOLLOW_ANY)) ? NOFOLLOW : FOLLOW;
 	ndp = kalloc_type(struct nameidata, Z_WAITOK);
 	NDINIT(ndp, LOOKUP, OP_GETATTR, follow | AUDITVNPATH1,
