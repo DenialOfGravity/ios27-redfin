@@ -2728,6 +2728,22 @@ is_io_service_match_property_table_bin(
 	return internal_io_service_match_property_table(service, matching, matchingCnt, matches);
 }
 
+#if defined(SWEET)
+/* USR-13: kern.sweet_iotrace (bsd/dev/sweet_iotrace.c) */
+extern "C" int sweet_iotrace_on(void);
+
+static void
+sweet_iotrace_match(const char * what, OSDictionary * dict, long result)
+{
+	OSSerialize * s = OSSerialize::withCapacity(1024);
+
+	if (s && dict->serialize(s)) {
+		printf("SWEET IOTRACE: %s %s %.400s -> %ld\n", proc_best_name(current_proc()), what, s->text(), result);
+	}
+	OSSafeReleaseNULL(s);
+}
+#endif /* SWEET */
+
 static kern_return_t
 internal_io_service_get_matching_services(
 	mach_port_t main_port,
@@ -2750,6 +2766,13 @@ internal_io_service_get_matching_services(
 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
 		*existing = IOUserIterator::withIterator(IOService::getMatchingServices( dict ));
 		kr = kIOReturnSuccess;
+#if defined(SWEET)
+		if (sweet_iotrace_on()) {
+			OSIterator * it = IOService::getMatchingServices( dict );
+			sweet_iotrace_match("match-all, any:", dict, it && it->getNextObject());
+			OSSafeReleaseNULL(it);
+		}
+#endif /* SWEET */
 	} else {
 		kr = kIOReturnBadArgument;
 	}
@@ -2833,6 +2856,11 @@ internal_io_service_get_matching_service(
 		IOTaskRegistryCompatibilityMatching(current_task(), dict);
 		*service = IOService::copyMatchingService( dict );
 		kr = *service ? kIOReturnSuccess : kIOReturnNotFound;
+#if defined(SWEET)
+		if (sweet_iotrace_on()) {
+			sweet_iotrace_match("match-one, found:", dict, *service != NULL);
+		}
+#endif /* SWEET */
 	} else {
 		kr = kIOReturnBadArgument;
 	}
@@ -4602,6 +4630,12 @@ is_io_service_open_extended(
 		}
 	}while (false);
 
+#if defined(SWEET)
+	if (sweet_iotrace_on()) {
+		printf("SWEET IOTRACE: %s open %s type %u -> 0x%x\n", proc_best_name(current_proc()),
+		    service->getMetaClass()->getClassName(), connect_type, res);
+	}
+#endif /* SWEET */
 	*connection = client;
 	*result = res;
 
@@ -5216,6 +5250,13 @@ is_io_connect_method
 	if (kIOReturnSuccess == ret) {
 		ret = client->callExternalMethod( selector, &args );
 	}
+#if defined(SWEET)
+	if (sweet_iotrace_on()) {
+		printf("SWEET IOTRACE: %s call %s sel %u in %u/%u out %u/%u -> 0x%x\n", proc_best_name(current_proc()),
+		    client->getMetaClass()->getClassName(), selector, scalar_inputCnt, inband_inputCnt,
+		    args.scalarOutputCount, args.structureOutputSize, ret);
+	}
+#endif /* SWEET */
 
 	*scalar_outputCnt = args.scalarOutputCount;
 	*inband_outputCnt = args.structureOutputSize;
@@ -5330,6 +5371,13 @@ is_io_connect_async_method
 	if (kIOReturnSuccess == ret) {
 		ret = client->callExternalMethod( selector, &args );
 	}
+#if defined(SWEET)
+	if (sweet_iotrace_on()) {
+		printf("SWEET IOTRACE: %s call %s sel %u in %u/%u out %u/%u -> 0x%x\n", proc_best_name(current_proc()),
+		    client->getMetaClass()->getClassName(), selector, scalar_inputCnt, inband_inputCnt,
+		    args.scalarOutputCount, args.structureOutputSize, ret);
+	}
+#endif /* SWEET */
 
 	*scalar_outputCnt = args.scalarOutputCount;
 	*inband_outputCnt = args.structureOutputSize;
