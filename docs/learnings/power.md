@@ -107,3 +107,7 @@ Evidence: thermalmonitord 24C69 0x100043818 (compare 0x100043930, set 0x1000439d
 ### L26 · 2026-12-23 23:15 · PWR-23/claude · r27-next-1 (99FD252F) · inferred
 Settings > Battery's usage card (the level graph and app list) spins forever without com.apple.PerfPowerServices, which gen-launchd-plist.py drops from the launchd plist (STEP11_DROP): no battery property from the kernel can fill it. Battery Health & Charging is a separate path: powerd finds AppleSmartBatteryPack, logs 'Battery health auth gate check (authState=-1)' and 'Not initializing due to auth not passing', and the page then keeps its spinner without end, with no 'not available' text and no genuine-part message.
 Evidence: r27-next-1 99FD252F: ps shows no PerfPowerServices; oslog powerd-1223-230913, Preferences-1223-230934; shots pwr23-battery-1223-231356, pwr23-health-1223-231415. Cause of the usage spinner is inferred: PerfPowerServices was not re-enabled to test
+
+### L27 · 2026-12-24 01:13 · PWR-23/claude · r27-next-4 (125081D5) · observed
+iOS 27.3 thermalmonitord sets the charge rate limit as an index on the battery service, and index 0 means no limit, not an invalid value. If the kernel refuses it, thermalmonitord retries every 5 s for as long as it runs; accept 0 without touching a charger register. Indexes 1 to 7 are real limits.
+Evidence: d6962e8 (SweetBattery); klog of CF2AAEA1 at 77.330: one 'iOS charge rate limit index 0 (none) accepted, nothing to change' and no retries; before the fix a refusal every 5 s on 99FD252F
