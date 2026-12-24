@@ -3,11 +3,16 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (2)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [GPU-43](GPU-43.md) | Apple's image-recognition networks (Vision/Espresso) give wrong results on the GPU, and a second request faults it | GPU-43/claude | tier 3 of 4 | 3/5 (photo search, subject lift and other on-device image recognition give right answers on the GPU; no GPU reset from a second request) / 4/5 | light: a test tool and a temporary driver, no reboot expected | no | nothing |
+
+## blocked (1)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
 | [KRN-16](KRN-16.md) | Boot shim: fast payload loading, its log readable in iOS, and our own boot screen | KRN-16/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## paused (1)
