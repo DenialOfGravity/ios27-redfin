@@ -58,6 +58,7 @@ extern boolean_t pmap_valid_address(uint64_t pa);
 extern vm_map_address_t phystokv(uint64_t pa);
 extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
 extern void ml_io_unmap(vm_offset_t addr, vm_size_t sz);
+extern boolean_t preemption_enabled(void);
 extern void _disable_preemption(void);
 extern void _enable_preemption(void);
 void sweet_pmem_init(void);
