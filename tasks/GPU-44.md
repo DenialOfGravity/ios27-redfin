@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | GPU-44/claude |
 | Branch | `task/GPU-44` (worktree `~/wt27/GPU-44`) |
 | Priority | - |
 | Value / complexity | 5/5 / 4/5 |
@@ -85,3 +85,4 @@ encode time; a vertex stride over 4095 is refused.
 - The UI or an app looks different with the new driver: try `HM_3D_CAPS=0` first and report which part.
 
 ## Result log
+- 2026-12-24 12:44 GPU-44/claude [r27-gpu42-3 (03675C14)]: Learnings read: hmetal L1-L68, surface L1-L4, perf L2-L49 (GPU preemption, pacing). Done: Apple's GPU stack decompiled and noted (~/redfin27-work/re, README rows), HakiosMetal audited; fixes, coverage and the 3D plan are in the table above. Branch at cafaa4f (main merged in), build builds/hmetal-mesa/task_GPU-44-cafaa4f4a2, host 485/18/238 tests 0 failed. verified (userland), driver temp-installed on r27-gpu42-3: Maps transit lines are drawn (missing before), Maps refused draws 564-812 -> 0, a SceneKit scene renders in hm3dtest (16 of 16), Home/CC/App Library/Settings/Clock/News/Health/TV look as before, 0 panics or CRASH. transition-bench with a live wallpaper: old 8.4-8.8% hitch3+, new 7.4-8.5%: no change. Phone put back to the installed driver. Not checked: Flyover, HM_3D_CAPS on other VFX posters, GPU priority 1/3 effect. Next: OWNER ACTION a look at the UI and Maps with the new driver; then merge with the new cache-seed (scratch-gpu44/seed/hmetal-cache-seed.tgz and .key, format 9 mesa 25.0.7+fe0109fde51c; a build without it recompiles CoreAnimation's uber shaders); then 3D step 1, viewports and layered passes.
