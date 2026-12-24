@@ -216,6 +216,15 @@ restart = "reboot"
 note = "the list launchd uses with sweetdsc (SYS-05); PWR-25: with PerfPowerServices and powerlogHelperd"
 
 [[file]]
+path = "/var/local/dsc-alt/libBKDM1.dylib"
+source = "fs07/libBKDM1.dylib"
+sha256 = "97af41aecaf56d0b0f95e9a77e36c9ad9a84363616bea6866d37d0e46c955d41"
+mode = "755"
+owner = "0:0"
+restart = "biometrickitd"
+note = "Touch ID plug-in relinked from the iPhone14,6 24C69 cache by tools/dsc-relink.py (FS-07); used with sweetdsc bit 4"
+
+[[file]]
 path = "/var/local/bin/dash"
 source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/dash"
 sha256 = "65fcd654d27ca3f961ab5195d871686c7fcf2e4043e722b0631b2f39bf9e89da"
