@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/PWR-22` (worktree `~/wt27/PWR-22`) |
 | Priority | - |
@@ -62,3 +62,4 @@ Known so far:
 - 2026-12-23 22:57 PWR-22/claude [r27-pwr22-3 (436E1607)]: r27-pwr22-3 (436E1607) runs done, lease released, keys reverted. Dark-wake fix verified (driver): 4 captures, auto-lock 2/2, key tap 3/3 long windows, display-off-first 6/6 incl. A/B windows; tap from a 20.5 s AOSS sleep: panel 439 ms, slept again 9 s later. psave A/B (wlan masked): 0 modem wakes in all four 60 s windows, so NO before/after gain shown; source switch-off works (20 off/20 on, err 0) and follows full wake. Not shown: sleep after a modem wake, registration, keep-alive A/B (nothing sent on Wi-Fi), scan stall (no scan in flight). wlan ends 194 of 209 sleeps with the full mask, 100% asleep without. next: Wi-Fi wakes on the PC (PWR-03)
 - 2026-12-23 23:11 PWR-22/claude [r27-next-1 (99FD252F)]: Wi-Fi wakes, PC only: 1bdf5e4 adds the firmware broadcast/multicast filter for system sleep (kern.sweet_wlan_sleep_filter, default 3) and kern.sweet_wlan_wakes (what kind of frame ended each sleep). Builds (task_PWR-22-1bdf5e4b0b), diff audit passes, not booted: nothing about its effect is known yet. Dark-wake power L24 confirmed; wifi learning added. Next: one short run on the joined network, filter 0/3/3/0 with full wake mask, then a ping to the phone's own address; merge waits for the owner's unplugged and call/SMS tests
 - 2026-12-23 23:29 PWR-22/claude [r27-next-2 (CF2AAEA1)]: 8b208b4 (builds: task_PWR-22-8b208b4a2b, not booted): beacon filter added as bit 4 of kern.sweet_wlan_sleep_filter (default 7), wait up to 20 ms for transmit completions before sleep, wake table names management frames and NS for others. The data filter alone (1bdf5e4, in r27-next-2) may add wakes: 0x7001 followed a data wake in 8 of 10 cases with it on, 0 of 19 with it off. Runner waits for quiet Wi-Fi and totals per value. Next: ab.py 0/3/7 alternating on 8b208b4; then decide on ARP/NS offload plus multicast list
+- 2026-12-24 01:13 PWR-22/claude [r27-next-4 (125081D5)]: merged: task/PWR-22 (8b208b4, merge d807d65); booted verified as part of r27-next-4 (125081D5), panic 0, CRASH 0 in 90 min of use; owner human-verified unplugged sleep, quick tap to wake and plugging in during sleep on an earlier image. Wi-Fi sleep filter is on by default (7) but its effect is NOT measured: moved to PWR-24 with the other unshown points
