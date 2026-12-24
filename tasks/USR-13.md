@@ -64,7 +64,10 @@ Ideas, cheapest first, none tested:
 - The startup list had an extra job, `com.apple.redfin.appleidd` = `/var/local/appleid-construct` (88 KB). By the iOS 16 notes
   it writes the primary Apple account into the accounts database itself (`ios16/siri` L11). `accountsd_wrap` inserts
   `fix_cansave.dylib` (AAAccountNotificationPlugin canSaveAccount: -> yes) and `libmescal.dylib`. `ipatool` was on the phone.
-  Inferred, not shown: the account did not come from a normal sign-in in Settings, so `akd` may never have been provisioned.
+  Corrected after reading the binary's strings (2026-12-24): it does nothing until a real sign-in has left an
+  `com.apple.account.idms` account with an altDSID ("not signed in (no IDMS account) -> nothing to do"), then creates or
+  re-wires the type-20 `com.apple.account.AppleAccount` as primary. So on iOS 16 the Apple ID handshake itself worked,
+  anisette included; the helper only finished the account records. Copy in `$P/ios16/backup-method` (private, not in git).
 - Wrappers for `akd` (stub push token) and `apsd` (client identity from the keychain) existed and were withdrawn.
 - Its kernel had a private FairPlay add-on (`kern.sweet_fairplay`, `ios16/stability` L11), not in the public repository. `adid`
   on iOS 27 is entitled to open `com_apple_driver_FairPlayIOKitUserClient` and imports IOServiceOpen and
