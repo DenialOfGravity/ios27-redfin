@@ -90,3 +90,7 @@ Evidence: pdcread: run 1 stopped after 10 answers, run 2 got 0, run 3 with RESUM
 ### L22 · 2026-12-25 00:37 · TEL-06/claude · r27-tel06-1 (3A17F96E) · observed
 PDC on the Pixel 5 modem: List Configs (0x24) returns at most 25 entries and sets TLV 0x12 = 1 when there are more, so a short list does not show that a file is missing. A configuration's ID is the SHA-1 of its .mbn file: ask for one with Get Config Info (0x28). 0x2D reads the features of a slot (TLV 0x01 = slot; answer TLV 0x11 = selection mode, 3 = automatic by SIM), 0x2E sets them. If mbn_sw.dig equals the digest the modem stored, it reads only that file and neither loads nor selects anything, even with automatic selection on and none active.
 Evidence: phone/tools/pdcread.c on r27-tel06-1, two boots 2026-12-25; layouts from libqmiservices.so and libril-qc-hal-qmi.so of the Pixel vendor image
+
+### L23 · 2026-12-25 00:51 · TEL-06/claude · r27-tel06-1 (3A17F96E) · observed
+The Pixel 5 modem reloads its carrier files (MCFG) only when mbn_sw.dig differs from the digest it stored: any other 32 bytes make it read mbn_sw.txt and the listed files at its next start, and with automatic selection on (PDC 0x2D mode 3) it then activates the file matching the SIM by itself, without PDC 0x23/0x27. The choice is kept in the rmtfs storage, so it holds across restarts and under other kernels. IMSS (0x12) and IMSA (0x21) appear on QRTR only once a carrier file is active.
+Evidence: r27-tel06-1 (3A17F96E): klog mbn reads, pdcread before/after and after a second restart, kern.sweet_bb_state; tasks/TEL-06.md
