@@ -993,6 +993,7 @@ namespace {
 // YCbCr lowering (format 500 or P010), fill *ycOut, bind any P010 chroma plane views into free texture slots on *b,
 // keep those views alive on *cb, and return true. Fast-path returns false in a few instructions when none are present.
 static bool prepareYcbcrBindings(const Kernel& k, Bindings* b, CommandBuffer* cb, YcbcrLowering* ycOut, std::string* why) {
+    if (k.texMapped) return false;   // (GPU-43) its slots are not Metal's indices: the decoded copy serves such a texture
     const size_t limit = std::min<size_t>(b->textures.size(), std::min<size_t>(k.numTextureSlots, kMaxTextureSlots));
     bool any = false;
     for (size_t i = 0; i < limit; i++) {

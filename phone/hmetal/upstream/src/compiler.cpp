@@ -366,6 +366,14 @@ struct Translation {
     uint32_t iboBase = 0;                       // (DSP-14) fragment stage's SSBO index offset in the shared 3D IBO table
     uint8_t uboMap[kMaxHwUbos] = {};            // (GPU-18) dense hw ST6_UBO slot -> Bindings::buffers index when uboMapped
     bool uboMapped = false;
+    uint8_t texMap[kMaxTextureSlots] = {};      // (GPU-43) texture slot -> Metal texture index when texMapped (kernel.hpp)
+    bool texMapped = false;
+    uint32_t textureSlot(uint32_t metal) const {   // where a Metal texture index is addressed; kMaxTextureSlots: nowhere
+        for (uint32_t i = 0; texMapped && i < kMaxTextureSlots; i++) {
+            if (texMap[i] == metal) return i;
+        }
+        return texMapped || metal >= kMaxTextureSlots ? kMaxTextureSlots : metal;
+    }
     Translation() = default;
     Translation(const Translation&) = delete;
     Translation& operator=(const Translation&) = delete;
@@ -2203,8 +2211,9 @@ bool fillKernel(Translation& t, const KernelHome& out, uint32_t highestSampler, 
         }
         // the shape the instructions address the index with, from the walk; a declared texture no instruction touches
         // keeps its zeros (kTexDimNone), which the dispatch then does not check a binding against
-        if ((kind == Resource::kTexture || kind == Resource::kImage) && r.index < kMaxTextureSlots) {
-            const KernelTexture& tx = k.textures[r.index];
+        const uint32_t slot = kind == Resource::kTexture || kind == Resource::kImage ? t.textureSlot(r.index) : kMaxTextureSlots;
+        if (slot < kMaxTextureSlots) {
+            const KernelTexture& tx = k.textures[slot];
             if ((kind == Resource::kTexture && tx.kind == kTexSampled) || (kind == Resource::kImage && tx.kind == kTexImage)) {
                 res.textureDim = tx.dim;
                 res.textureArray = tx.isArray;
@@ -2284,6 +2293,8 @@ bool fillKernel(Translation& t, const KernelHome& out, uint32_t highestSampler, 
     k.constantDataSize = v->constant_data_size;
     k.constantDataUbo = cs->consts_ubo.idx >= 0 ? uint32_t(cs->consts_ubo.idx) + 1 : 0;
     k.uboMapped = t.uboMapped ? 1 : 0;
+    k.texMapped = t.texMapped ? 1 : 0;
+    for (uint32_t i = 0; i < kMaxTextureSlots; i++) k.texMap[i] = t.texMapped ? t.texMap[i] : 0;
     k.hasBarrier = v->has_barrier ? 1 : 0;
     for (uint32_t i = 0; i < kMaxHwUbos; i++) k.uboMap[i] = t.uboMapped ? t.uboMap[i] : 0;
     // (GPU-18) If NIR emits untyped global pointer stores, conservatively mark all buffers writable.
@@ -2735,6 +2746,81 @@ bool lowerYcbcrTex(Translation& t, const YcbcrLowering& yc, std::string* why) {
     return true;
 }
 
+// (GPU-43) The texture indices past the descriptor table moved to slots the kernel leaves free (kernel.hpp: texMap). Runs
+// before walkTextures. A kernel with none, with more textures than slots, or with one chosen at run time is left as it is:
+// the walk then serves it or refuses it by name.
+void compactTextures(Translation& t) {
+    nir_shader* nir = t.nir;
+    uint64_t used[4] = {};   // by Metal index, 0 to 255
+    bool past = false, fixed = true;
+    auto each = [&](auto&& f) {
+        nir_foreach_function_impl(impl, nir) {
+            nir_builder b = nir_builder_create(impl);
+            nir_foreach_block(block, impl) {
+                nir_foreach_instr(instr, block) {
+                    if (instr->type == nir_instr_type_tex) {
+                        f(b, nir_instr_as_tex(instr), static_cast<nir_intrinsic_instr*>(nullptr));
+                    } else if (instr->type == nir_instr_type_intrinsic) {
+                        nir_intrinsic_instr* in = nir_instr_as_intrinsic(instr);
+                        switch (in->intrinsic) {
+                        case nir_intrinsic_image_load: case nir_intrinsic_image_store: case nir_intrinsic_image_size: case nir_intrinsic_image_levels:
+                        case nir_intrinsic_image_samples: case nir_intrinsic_image_atomic: case nir_intrinsic_image_atomic_swap:
+                            f(b, static_cast<nir_tex_instr*>(nullptr), in);
+                            break;
+                        default: break;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    each([&](nir_builder&, nir_tex_instr* tex, nir_intrinsic_instr* in) {
+        if (in != nullptr && !nir_src_is_const(in->src[0])) {
+            fixed = false;
+            return;
+        }
+        const uint32_t i = tex != nullptr ? tex->texture_index : uint32_t(nir_src_as_uint(in->src[0]));
+        if (i > 255) {
+            fixed = false;
+            return;
+        }
+        used[i / 64] |= 1ull << (i % 64);
+        past |= i >= kMaxTextureSlots;
+    });
+    if (!past || !fixed) return;
+    uint8_t slotOf[256] = {};
+    uint32_t free = 0;
+    memset(t.texMap, 0xff, sizeof(t.texMap));
+    for (uint32_t i = 0; i < 256; i++) {   // (ascending, so the indices under kMaxTextureSlots have taken their own slots)
+        if ((used[i / 64] >> (i % 64) & 1) == 0) continue;
+        uint32_t slot = i;
+        if (i >= kMaxTextureSlots) {
+            while (free < kMaxTextureSlots && t.texMap[free] != 0xff) free++;
+            if (free == kMaxTextureSlots) return;   // more textures than slots
+            slot = free;
+        }
+        t.texMap[slot] = uint8_t(i);
+        slotOf[i] = uint8_t(slot);
+    }
+    t.texMapped = true;
+    BITSET_ZERO(nir->info.textures_used);
+    BITSET_ZERO(nir->info.images_used);
+    nir->info.num_images = nir->info.num_textures = 0;
+    each([&](nir_builder& b, nir_tex_instr* tex, nir_intrinsic_instr* in) {
+        if (tex != nullptr) {
+            tex->texture_index = slotOf[tex->texture_index];
+            BITSET_SET(nir->info.textures_used, tex->texture_index);
+            nir->info.num_textures = MAX2(nir->info.num_textures, tex->texture_index + 1);
+            return;
+        }
+        const uint32_t slot = slotOf[nir_src_as_uint(in->src[0])];
+        b.cursor = nir_before_instr(&in->instr);
+        nir_src_rewrite(&in->src[0], nir_imm_intN_t(&b, slot, nir_src_bit_size(in->src[0])));
+        BITSET_SET(nir->info.images_used, slot);
+        nir->info.num_images = MAX2(nir->info.num_images, slot + 1);
+    });
+}
+
 // (redfin hm-int3) one compile of a kernel, no cache; the caller holds the compiler (compileAirFresh's CompileTurn)
 std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants, bool nonUniform = false, const YcbcrLowering* ycbcr = nullptr) {
     if (theCompiler() == nullptr) {
@@ -2753,6 +2839,7 @@ std::unique_ptr<CompiledKernel> compileAirOnce(const void* bitcode, size_t size,
     // the textures, images and samplers as the instructions address them, before any lowering touches them
     auto out = std::make_unique<CompiledKernel>();
     uint32_t highestSampler = 0;
+    compactTextures(t);
     if (!walkTextures(t.nir, out->kernel, &highestSampler, why)) return nullptr;
     if (!nullTextures(t, out->kernel, false, why)) return nullptr;
     if (!inlineSamplersOf(t, &out->inlineSamplers, why)) return nullptr;

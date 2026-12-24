@@ -177,6 +177,11 @@ struct Kernel {
     uint8_t uboMapped = 0;
     uint8_t hasBarrier = 0;              // (GPU-03) 1 when the compiled variant executes a workgroup barrier (v->has_barrier)
     uint64_t bufferWriteMask = ~0ull;   // bit i: buffer slot i may be written by this kernel/stage
+    // (GPU-43) A compute kernel naming Metal texture indices at or past kMaxTextureSlots (MPSCNNMath_Arithmetic: 20) has
+    // those moved to slots it leaves free; textures[], numTextureSlots and the instructions then speak of slots, and
+    // slot i holds the caller's texture texMap[i]. texMapped == 0: a slot is the Metal index, as in every other kernel.
+    uint8_t texMap[kMaxTextureSlots] = {};
+    uint8_t texMapped = 0;
 };
 
 } // namespace hakios::metal

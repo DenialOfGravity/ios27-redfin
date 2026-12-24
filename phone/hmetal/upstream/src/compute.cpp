@@ -671,8 +671,19 @@ bool CommandBuffer::dispatch(const Kernel& k, const uint32_t groups[3], const ui
     return dispatch(k, groups, local, b, immediates, options);
 }
 
+// (GPU-43) BINDINGS with the textures where a kernel with a slot map addresses them (kernel.hpp: texMap)
+static Bindings slotted(const Kernel& k, const Bindings& bindings) {
+    Bindings b = bindings;
+    b.textures.assign(kMaxTextureSlots, nullptr);
+    for (uint32_t i = 0; i < kMaxTextureSlots; i++) {
+        if (k.texMap[i] < bindings.textures.size()) b.textures[i] = bindings.textures[k.texMap[i]];
+    }
+    return b;
+}
+
 bool CommandBuffer::dispatch(const Kernel& k, const uint32_t groups[3], const uint32_t* local, const Bindings& bindings,
                              const uint32_t* immediates, const compute::Options& options) {
+    if (k.texMapped) return dispatchAny(k, groups, nullptr, 0, local, slotted(k, bindings), immediates, options);
     return dispatchAny(k, groups, nullptr, 0, local, bindings, immediates, options);
 }
 
@@ -682,6 +693,7 @@ bool CommandBuffer::dispatchIndirect(const Kernel& k, const Buffer& args, uint64
         return fail("an indirect dispatch's counts at " + std::to_string(offset) + " of a " + std::to_string(args.length()) +
                     "-byte buffer: three words inside it, at a multiple of 4");
     }
+    if (k.texMapped) return dispatchAny(k, nullptr, &args, offset, local, slotted(k, bindings), immediates, options);
     return dispatchAny(k, nullptr, &args, offset, local, bindings, immediates, options);
 }
 
