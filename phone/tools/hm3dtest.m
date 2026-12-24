@@ -70,6 +70,11 @@ static NSString *const kSource = @""
 "struct FC { float4 p [[position]]; float4 c; };\n"
 "fragment float4 flatc(FC v [[stage_in]]) { return v.c; }\n"
 "fragment float4 flat(V v [[stage_in]]) { return v.c; }\n"
+/* a map's tile, as VectorKit names and places it (the driver knows it by this), and a costly background */
+"namespace PolygonFill { struct In { float4 v [[attribute(0)]]; }; struct View { float4x4 m; float a; }; struct Fill { float4x4 m; float4 color; float s; float2 o, k; };\n"
+"vertex V polygonFill_vertex(In i [[stage_in]], constant View &view [[buffer(1)]], constant Fill &f [[buffer(3)]]) {\n"
+"  float2 q = i.v.xy * f.k + f.o; float4 t = f.m[0] * q.x + f.m[1] * q.y + f.m[3]; V o; o.p = view.m * float4(t.xy, i.v.z * 2 - 1, 1); o.c = f.color; return o; } }\n"
+"fragment float4 costly(V v [[stage_in]]) { float4 a = v.p * 0.001; for (int k = 0; k < 40; k++) a = fma(a, v.c, a.yzwx * 0.5); return float4(fract(a.xyz), 1); }\n"
 "fragment float4 tex(V v [[stage_in]], texture2d<float> t [[texture(0)]]) { return t.read(uint2(v.p.xy)); }\n"
 "fragment float4 lod(V v [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { return t.sample(s, float2(0.5), level(8)); }\n"
 "fragment float4 deptht(V v [[stage_in]], depth2d<float> t [[texture(0)]]) { return float4(t.read(uint2(v.p.xy)), 0, 0, 1); }\n"
@@ -478,6 +483,85 @@ static void t_drawcost(void)
 		for (unsigned i = 0; i < w * h; i++) k = (k ^ v[i]) * 1099511628211ull;
 		result([NSString stringWithFormat:@"draw-cost-%u%s", counts[c], c == 4 ? "-mesh" : c == 5 ? "-fetch" : c == 6 ? "-zclear" : c == 7 ? "-alpha" : ""].UTF8String, !err, @"%.2f ms GPU a frame at best, %.2f on average, picture %016llx, %@", best, sum / 20, k, err);
 	}
+}
+
+/* (GPU-46) a map: a costly background under four tiles that cover the screen in most frames and leave part of it in others, their
+ * seams anywhere in a pixel, with depth and stencil. The hash over every frame is the same with HM_CULL=0 (nothing dropped) */
+static void t_maptiles(void)
+{
+	const unsigned w = 1125, h = 2436;
+	id<MTLTexture> t = sized(MTLPixelFormatBGRA8Unorm, w, h, 1, NO), z = sized(MTLPixelFormatDepth32Float_Stencil8, w, h, 1, YES);
+	void (^with)(MTLRenderPipelineDescriptor *) = ^(MTLRenderPipelineDescriptor *d) {
+		d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+		d.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
+	};
+	id<MTLRenderPipelineState> clear = pipeline(@"vquad", @"flat", MTLPixelFormatDepth32Float_Stencil8, with), grid = pipeline(@"vquad", @"costly", MTLPixelFormatDepth32Float_Stencil8, with);
+	id<MTLRenderPipelineState> tile = pipeline(@"PolygonFill::polygonFill_vertex", @"flat", MTLPixelFormatDepth32Float_Stencil8, ^(MTLRenderPipelineDescriptor *d) {
+		with(d);
+		MTLVertexDescriptor *v = [MTLVertexDescriptor vertexDescriptor];
+		v.attributes[0].format = MTLVertexFormatFloat4;
+		v.layouts[0].stride = 16;
+		d.vertexDescriptor = v;
+	});
+	MTLDepthStencilDescriptor *sd = [MTLDepthStencilDescriptor new];
+	sd.depthCompareFunction = MTLCompareFunctionAlways;
+	sd.depthWriteEnabled = YES;
+	MTLStencilDescriptor *f = [MTLStencilDescriptor new];
+	f.depthStencilPassOperation = f.stencilFailureOperation = f.depthFailureOperation = MTLStencilOperationReplace;
+	sd.frontFaceStencil = sd.backFaceStencil = f;
+	id<MTLDepthStencilState> mark = [dev newDepthStencilStateWithDescriptor:sd];
+	sd.depthCompareFunction = MTLCompareFunctionLessEqual;
+	sd.depthWriteEnabled = NO;
+	f.depthStencilPassOperation = f.stencilFailureOperation = f.depthFailureOperation = MTLStencilOperationKeep;
+	f.stencilCompareFunction = MTLCompareFunctionEqual;
+	sd.frontFaceStencil = sd.backFaceStencil = f;
+	id<MTLDepthStencilState> marked = [dev newDepthStencilStateWithDescriptor:sd];
+	const float corner[6][4] = { { 0, 0, .5f, 1 }, { 1, 0, .5f, 1 }, { 1, 1, .5f, 1 }, { 0, 0, .5f, 1 }, { 1, 1, .5f, 1 }, { 0, 1, .5f, 1 } };
+	NSMutableData *px = [NSMutableData dataWithLength:w * h * 4];
+	uint64_t k = 14695981039346656037ull;
+	double sum = 0;
+	NSString *err = clear && grid && tile ? nil : @"no pipeline";
+
+	srand(7);
+	for (unsigned n = 0; n < 60 && err == nil; n++) {
+		/* the tiles' size and where they meet, in pixels: every fifth frame they fall short, and in some the seam is on a pixel's centre */
+		const double size = 1300 + rand() % 600 + (rand() % 1000) / 1000.0, sx = n % 5 == 4 ? 1200 + size - 1300 : 300 + rand() % 500 + (n % 3 ? (rand() % 1000) / 1000.0 : 0.5);
+		const double sy = 1100 + rand() % 200 + (n % 4 ? (rand() % 1000) / 1000.0 : 0.5 + (rand() % 9 - 4) / 256.0);
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
+		MTLRenderPassDescriptor *d = pass(t, z);
+		d.stencilAttachment.texture = z;
+		d.depthAttachment.storeAction = d.stencilAttachment.storeAction = MTLStoreActionDontCare;
+		id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
+		[e setStencilReferenceValue:0x80];
+		[e setDepthStencilState:mark];
+		draw(e, clear, (struct U){ { -1, -1, 1, 1 }, { .1f, .2f, .3f, 1 }, 1, { 0 } });
+		[e setDepthStencilState:marked];
+		draw(e, grid, (struct U){ { -1, -1, 1, 1 }, { .9f, .7f, .8f, .6f }, .5f, { 0 } });
+		[e setDepthStencilState:depthState(MTLCompareFunctionAlways, NO)];
+		[e setRenderPipelineState:tile];
+		for (unsigned i = 0; i < 4; i++) {
+			const float W = 0.00385f, a = W * 2 * size / w, b = -W * 2 * size / h;
+			struct { float m[16], a, pad[3]; } view = { { a, 0, 0, 0, 0, b, 0, 0, 0, 0, -.001f, -.000977f, 0, 0, .002f, W } };
+			struct { float m[16], color[4], s, pad, o[2], k[2], end[2]; } fill = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 }, { i / 4.0f, .5f, 1 - i / 4.0f, 1 }, 1, 0, { 0, 0 }, { 1, 1 }, { 0, 0 } };
+			view.m[12] = W * (2 * (sx - (i & 1 ? 0 : size)) / w - 1);
+			view.m[13] = W * (1 - 2 * (sy - (i & 2 ? 0 : size)) / h);
+			[e setVertexBytes:corner length:sizeof corner atIndex:0];
+			[e setVertexBytes:&view length:sizeof view atIndex:1];
+			[e setVertexBytes:&fill length:sizeof fill atIndex:3];
+			[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+		}
+		for (unsigned i = 0; i < 12; i++) draw(e, clear, (struct U){ { i / 6.0f - 1, -.2f, i / 6.0f - .9f, .3f }, { 1, i / 12.0f, 0, 1 }, .4f, { 0 } });
+		[e endEncoding];
+		err = finish(cb);
+		sum += (cb.GPUEndTime - cb.GPUStartTime) * 1e3;
+		[t getBytes:px.mutableBytes bytesPerRow:w * 4 fromRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0];
+		const uint32_t *v = px.bytes;
+		uint64_t one = 14695981039346656037ull;
+		for (unsigned i = 0; i < w * h; i++) one = (one ^ v[i]) * 1099511628211ull;
+		k = (k ^ one) * 1099511628211ull;
+		if (getenv("HM3D_EACH")) printf("frame %u size %.3f seam %.3f %.3f: %016llx\n", n, size, sx, sy, one);
+	}
+	result("map-tiles", !err, @"%.2f ms GPU a frame on average, pictures %016llx, %@", sum / 60, k, err);
 }
 
 /* what a vertex and a triangle cost: a grid of 600 x 300 vertices, 358202 triangles, indexed as a mesh, without colour: kept out of the
@@ -1309,7 +1393,7 @@ int main(int argc, char **argv)
 {
 	@autoreleasepool {
 		static const struct { const char *name; void (*run)(void); } tests[] = {
-			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "mstiles", t_mstiles }, { "mscost", t_mscost }, { "drawcost", t_drawcost }, { "vtxcost", t_vtxcost }, { "zresolve", t_zresolve }, { "slices", t_slices },
+			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "mstiles", t_mstiles }, { "mscost", t_mscost }, { "drawcost", t_drawcost }, { "vtxcost", t_vtxcost }, { "maptiles", t_maptiles }, { "zresolve", t_zresolve }, { "slices", t_slices },
 			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
 			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "levels", t_levels }, { "groups", t_groups }, { "morph", t_morph },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene }, { "omni", t_omni },

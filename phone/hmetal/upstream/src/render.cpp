@@ -920,8 +920,8 @@ uint64_t fillsDropped() { return gFillsDropped.load(std::memory_order_relaxed); 
 //   HM_CULL=2: covers of part of the window too (SweetMetal2's SWEET_CULL=3); readers kept by overlap.
 //   HM_CULL=3: as 2, but blending is not a read: a blended draw reads only the attachment it blends into, which the
 //   victim never wrote unless the cover overwrites it.
-// Passes that may cull: sysmem only (never GMEM or recorded both ways), no depth or stencil attachment, colour 0 of
-// one sample. The level is read as a pass opens; nothing is reordered.
+// Passes that may cull: sysmem only (never GMEM or recorded both ways), colour 0 of one sample. In one with depth or stencil
+// (GPU-46, HM_CULL_DEPTH) a victim writes neither, and a cover passes every depth test and has no stencil test. The level is read as a pass opens; nothing is reordered.
 std::atomic<uint64_t> gCull[8];
 std::atomic<uint64_t> gHoistDce[6];   // (GPU-33) [0] hoisted, [1] fused, [2] aborts, [3] clears shrunk, [4] clears noped, [5] clear px saved
 void hoistDceStats(uint64_t out[6]) {
@@ -1086,6 +1086,66 @@ struct GeoSrcT {
 };
 using GeoSrc = GeoSrcT<2048>;
 
+// (GPU-46) VectorKit's map tiles (Maps, MapKit): PolygonFill::polygonFill_vertex drawing one unindexed quad of six vertices, as the
+// opaque fill under each tile's shapes is. Its position: attribute 0's xy scaled and moved (buffer 3, bytes 96 and 88), through
+// the tile's matrix (buffer 3, the columns 0, 1 and 3) and the view's (buffer 1) with 2 z - 1 for z. The variant that bends the
+// tile over the globe reads its patch from buffer 2 and is not served, nor is a tile seen at an angle. BOX and true when the
+// quad is a rectangle in pixels, exact to well under kRasterSlack
+bool vkTileGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[4]) {
+    if (d.primitive != Primitive::kTriangle || d.vertexCount != 6 || d.instanceCount != 1 || d.indirect != nullptr || d.indexBuffer != nullptr) return false;
+    if (!p.readsKnown || p.cbReadEnd[0][2] != 0 || p.cbReadEnd[0][1] < 64 || p.cbReadEnd[0][3] < 104 || vs.buffers.size() < 4) return false;
+    const VertexAttribute& a = p.vertexDescriptor.attributes[0];
+    const uint32_t comps = a.format == VertexFormat::kFloat4 ? 4 : a.format == VertexFormat::kFloat3 ? 3 : 0;
+    if (comps == 0 || a.bufferIndex >= vs.buffers.size()) return false;
+    const VertexLayout& layout = p.vertexDescriptor.layouts[a.bufferIndex];
+    if (layout.step != VertexStep::kPerVertex || layout.stride == 0) return false;
+    GeoSrcT<256> vb, viewSrc, fillSrc;
+    if (!vb.open(vs.buffers[a.bufferIndex]) || !viewSrc.open(vs.buffers[1]) || !fillSrc.open(vs.buffers[3])) return false;
+    const uint64_t first = uint64_t(d.vertexStart) * layout.stride + a.offset;
+    if (viewSrc.len < 64 || fillSrc.len < 104 || vb.len < first + 5ull * layout.stride + comps * 4) return false;
+    float view[16], fill[26];
+    viewSrc.get(0, view, sizeof view);
+    fillSrc.get(0, fill, sizeof fill);
+    vb.prefetch(first, first + 5ull * layout.stride + comps * 4);
+    const Viewport& vp = d.viewport;
+    if (!std::isfinite(vp.x) || !std::isfinite(vp.y) || !(vp.width > 0) || !(vp.height > 0) || !(vp.width < 32768) || !(vp.height < 32768)) return false;
+    double x[6], y[6];
+    for (uint32_t k = 0; k < 6; k++) {
+        float q[4] = {0, 0, 0, 1};
+        vb.get(first + uint64_t(k) * layout.stride, q, comps * 4);
+        const double qx = double(q[0]) * fill[24] + fill[22], qy = double(q[1]) * fill[25] + fill[23], z = 2.0 * q[2] - 1;
+        const double tx = qx * fill[0] + qy * fill[4] + fill[12], ty = qx * fill[1] + qy * fill[5] + fill[13];
+        // (each clip coordinate, and the sum of its terms' sizes: what the GPU's floats may be out by)
+        double c[4], size[4];
+        for (int i = 0; i < 4; i++) {
+            c[i] = view[i] * tx + view[4 + i] * ty + view[8 + i] * z + view[12 + i];
+            size[i] = std::fabs(view[i]) * (std::fabs(qx * fill[0]) + std::fabs(qy * fill[4]) + std::fabs(double(fill[12]))) +
+                      std::fabs(view[4 + i]) * (std::fabs(qx * fill[1]) + std::fabs(qy * fill[5]) + std::fabs(double(fill[13]))) +
+                      std::fabs(view[8 + i] * z) + std::fabs(double(view[12 + i]));
+        }
+        if (!(c[3] > 0) || !(c[2] >= 0) || !(c[2] <= c[3])) return false;   // (not a number, behind the eye, or outside the clip volume)
+        const double nx = c[0] / c[3], ny = c[1] / c[3], eps = 1.0 / (1 << 21);
+        const double ex = (size[0] + std::fabs(nx) * size[3]) / c[3] * eps * 0.5 * vp.width, ey = (size[1] + std::fabs(ny) * size[3]) / c[3] * eps * 0.5 * vp.height;
+        if (!(ex < 1.0 / 256) || !(ey < 1.0 / 256)) return false;
+        x[k] = vp.x + (nx + 1) * 0.5 * vp.width, y[k] = vp.y + (1 - ny) * 0.5 * vp.height;
+    }
+    box[0] = box[2] = x[0], box[1] = box[3] = y[0];
+    for (uint32_t k = 1; k < 6; k++) {
+        box[0] = std::min(box[0], x[k]), box[2] = std::max(box[2], x[k]);
+        box[1] = std::min(box[1], y[k]), box[3] = std::max(box[3], y[k]);
+    }
+    if (!(box[2] - box[0] > 1) || !(box[3] - box[1] > 1) || !(std::fabs(box[0]) < 1e6) || !(std::fabs(box[1]) < 1e6) || !(std::fabs(box[2]) < 1e6) || !(std::fabs(box[3]) < 1e6)) return false;
+    // two triangles of the box's corners that share a diagonal
+    unsigned id[6];
+    for (uint32_t k = 0; k < 6; k++) {
+        const bool right = x[k] > (box[0] + box[2]) / 2, low = y[k] > (box[1] + box[3]) / 2;
+        if (std::fabs(x[k] - (right ? box[2] : box[0])) > 1.0 / 1024 || std::fabs(y[k] - (low ? box[3] : box[1])) > 1.0 / 1024) return false;
+        id[k] = (right ? 1u : 0u) | (low ? 2u : 0u);
+    }
+    const unsigned ma = (1u << id[0]) | (1u << id[1]) | (1u << id[2]), mb = (1u << id[3]) | (1u << id[4]) | (1u << id[5]);
+    return __builtin_popcount(ma) == 3 && __builtin_popcount(mb) == 3 && (ma | mb) == 15 && ((ma & mb) == 6 || (ma & mb) == 9);
+}
+
 // CoreAnimation's fixed_vert_lph_spc geometry in pixels: the box of its vertices (X0 Y0 X1 Y1, not rounded), and
 // whether they are exactly one rectangle drawn once (RECT). False when not known.
 bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[4], bool* rect, const char** failWhy = nullptr, bool boundsOnly = false) {
@@ -1137,6 +1197,11 @@ bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[
             if (!(std::fabs(box[i]) < 1e6)) return false;
         }
         if (rx0 < rx1 && ry0 < ry1) *rect = true;
+        return true;
+    }
+    if (p.vs.k.name != nullptr && p.vs.k.name[0] == 'P' && strcmp(p.vs.k.name, "PolygonFill::polygonFill_vertex") == 0) {   // (GPU-46)
+        if (!vkTileGeometry(p, d, vs, box)) return nope("vk_tile");
+        *rect = true;
         return true;
     }
     const bool isFixed = p.vs.k.name != nullptr && p.vs.k.name[0] == 'f' && strcmp(p.vs.k.name, "fixed_vert_lph_spc") == 0;
@@ -1297,7 +1362,7 @@ bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[
 }
 
 // a stage that writes memory other than its attachments, or a draw that counts or tests: never culled, never a cover
-bool sideEffects(const Program& program, const Draw& d) {
+bool writesElsewhere(const Program& program, const Draw& d) {
     if ((program.vs.k.numSsbos != 0 && (program.ssboWrites & 1)) || (program.fs.k.numSsbos != 0 && (program.ssboWrites & 2))) return true;
     for (const Stage* s : {&program.vs, &program.fs}) {
         for (uint32_t i = 0; i < kMaxTextureSlots; i++) {
@@ -1305,7 +1370,19 @@ bool sideEffects(const Program& program, const Draw& d) {
         }
     }
     if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp || program.vs.writesLayer || program.vs.writesViewport) return true;   // (GPU-44: covers other pixels than its triangles', or none)
-    return d.visibilityMode != 0 || d.stencil.enabled || d.depth.write || d.indirect != nullptr;
+    return d.visibilityMode != 0 || d.indirect != nullptr;
+}
+bool sideEffects(const Program& program, const Draw& d) {
+    return writesElsewhere(program, d) || d.stencil.enabled || d.depth.write;
+}
+// (GPU-46) in a pass of depth or stencil: a draw that changes neither (a stencil test alone is no reason to keep it)
+bool keepsDepthStencil(const Draw& d) {
+    if (d.depth.write) return false;
+    if (!d.stencil.enabled) return true;
+    for (const StencilFace* f : {&d.stencil.front, &d.stencil.back}) {
+        if (f->writeMask != 0 && (f->stencilFail != 0 || f->depthFail != 0 || f->pass != 0)) return false;
+    }
+    return true;
 }
 
 // the attachments a draw writes opaquely: each written attachment that has blending off, full RGBA write mask,
@@ -1339,6 +1416,13 @@ uint32_t opaqueWrites(const Program& program, const RenderPass& pass) {
 // a pass that may cull: sysmem decided by the caller, no depth or stencil, colour 0 of one sample
 bool cullPassOk(const RenderPass& pass) {
     return pass.color0 != nullptr && pass.depth == nullptr && pass.stencil == nullptr && pass.color0->samples() == 1 && pass.layers() == 1;
+}
+
+// (GPU-46) HM_CULL_DEPTH (default on, 0 off): HM_CULL in a pass of depth or stencil as well, but for the uses that take a draw back
+// (HM_DEADFILL) and the memoryless ones
+bool cullDepthPassOk(const RenderPass& pass) {
+    static const bool on = [] { const char* e = getenv("HM_CULL_DEPTH"); return e == nullptr || e[0] != '0'; }();
+    return on && pass.color0 != nullptr && pass.color0->samples() == 1 && pass.layers() == 1;
 }
 
 }  // namespace
@@ -1416,8 +1500,8 @@ PassCullNote cullNote(const Program& program, const RenderPass& pass, const Draw
         n.r[3] = std::min(n.r[3], int32_t(std::floor(box[3] - 0.5 + kRasterSlack)) + 1);
         if (n.r[0] >= n.r[2] || n.r[1] >= n.r[3]) n.r[0] = n.r[1] = n.r[2] = n.r[3] = 0;   // (nothing drawn)
     }
-    const bool fx = sideEffects(program, d);
-    n.victim = areaOk && !fx && n.writes != 0 && program.samples == 1;
+    const bool fx = sideEffects(program, d) || (pass.depth != nullptr && d.depth.compare != 7);   // (GPU-46: a cover the depth test may hide)
+    n.victim = areaOk && !writesElsewhere(program, d) && keepsDepthStencil(d) && n.writes != 0 && program.samples == 1;
     if (geo && rect && areaOk && !fx && d.cullMode == 0) {
         const uint32_t over = opaqueWrites(program, pass) & ~uint32_t(n.reads | n.readsFull);
         if (over != 0) {
@@ -2583,9 +2667,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         open_->mlIsolated = mlIsolated;
         open_->lrz = newLrz;
         open_->cullLevel = cullLevelEnv();   // (ws-hm-cull) HM_CULL, for the whole pass
-        open_->cullOk = open_->cullLevel != 0 && allowCull && cullPassOk(pass);
+        open_->cullOk = open_->cullLevel != 0 && allowCull && (cullPassOk(pass) || cullDepthPassOk(pass));
         open_->dceOk = mlDceMask != 0;
-        const bool c0ClearDce = clearDceMode() >= 2 && open_->cullOk && pass.color0 != nullptr && pass.load == LoadAction::kClear && !((gmemClears_) & 1);
+        const bool c0ClearDce = clearDceMode() >= 2 && open_->cullOk && cullPassOk(pass) && pass.color0 != nullptr && pass.load == LoadAction::kClear && !((gmemClears_) & 1);
         if ((open_->dceOk || c0ClearDce) && headEnd > headStart) {
             // (GPU-33/GPU-35) locate each sysmem clearStream's [CP_BLIT .. WFI) span in head so an unread Clear can be CP_NOP'd
             uint32_t clearedSlots[kMaxColorOutputs] = {}, nCleared = 0;
