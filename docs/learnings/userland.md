@@ -214,3 +214,7 @@ Evidence: umprobe on r27-next-2: currentUser UID -1, ENOENT; r27-next-4 (24bf3c1
 ### L52 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
 IOMFB_bics_daemon needs /chosen/osenvironment in the device tree: it calls CFDataGetLength on it before its NULL check and dies with SIGSEGV at every launch without it. The property must have a length: a zero length strncmp-matches darwinos-ramdisk and parks it in a 1 s loop. iBoot writes 32 NULs.
 Evidence: ~/redfin27-work/re/bics/ANALYSIS.md; r27-usr12-1: one start, still pid 98 after 18 min
+
+### L53 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
+The widget extensions killed at boot by ChronodWidgetExtensionWatchdog (about 15 s after launch) are starved, not broken: from about 70 to 130 s all 8 cores are 100 % busy while thermal caps gold to 1728 MHz, and FindMy, Calendar, Weather and World Clock need longer than the watchdog just to reach their sandbox call. The relaunch at about 117 s takes 0.3 s to get there and stays up.
+Evidence: klog r27-usr12-1: CalendarWidgetExtension spawn 85.9, container 98.6, killed 116.5; relaunch 116.6, container 116.9; CPUFREQ lines 72.9-128.4
