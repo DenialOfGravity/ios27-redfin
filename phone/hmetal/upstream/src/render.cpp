@@ -1523,6 +1523,30 @@ bool CommandBuffer::ensureUbwcZeroed(const Texture& t, const render::Options& op
     return clear(zp, options);
 }
 
+// (GPU-46) HM_FRAMECAP_TILES: the words every tile reads again for one draw, by packet
+namespace {
+std::string capBody(const pm4::Stream& s, size_t from, size_t to) {
+    const std::vector<uint32_t>& w = s.words();
+    uint32_t regs = 0, loads = 0, loaded = 0, indirect = 0, units = 0, waits = 0, rest = 0;
+    for (size_t i = from; i < to && i < w.size();) {
+        const pm4::Header h = pm4::decode(w[i]);
+        if (h.kind == pm4::Header::kRegisters) {
+            regs += 1 + h.count;
+        } else if (h.opcode == a6xx::CP_LOAD_STATE6 || h.opcode == a6xx::CP_LOAD_STATE6_GEOM || h.opcode == a6xx::CP_LOAD_STATE6_FRAG) {
+            loads++, loaded += 1 + h.count;
+            if (h.count == 3) indirect++, units += (w[i + 1] & a6xx::CP_LOAD_STATE6_0_NUM_UNIT__MASK) >> a6xx::CP_LOAD_STATE6_0_NUM_UNIT__SHIFT;
+        } else {
+            rest += 1 + h.count;
+            waits += h.opcode == a6xx::CP_WAIT_FOR_IDLE || h.opcode == a6xx::CP_WAIT_FOR_ME || h.opcode == a6xx::CP_WAIT_MEM_WRITES ? 1u : 0u;
+        }
+        i += 1 + h.count;
+    }
+    char out[160];
+    snprintf(out, sizeof out, " body=%zu(regs %u, %u loads %u, %u indirect of %u units, %u waits, rest %u)", to - from, regs, loads, loaded, indirect, units, waits, rest);
+    return out;
+}
+}  // namespace
+
 bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, const Draw& d, const Bindings& vsGiven, const Bindings& fsGiven,
                          const render::Options& options) {
     const uint64_t pT0 = prof::on() ? prof::now() : 0;
@@ -2710,6 +2734,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     }
     const uint32_t capDrawSlot = (capActive && !gmem && !dual && &into == &stream_) ? capStampBefore(false) : 0xffffffffu;
     const uint32_t capTileSlot = capActive && gmem && !dual ? capTileBefore(into) : 0xffffffffu;   // (GPU-46)
+    const size_t capBodyStart = into.size();
     // (redfin hm-int4) HM_DEADFILL: this draw may be taken back by the next: the stream and dedup state from before it
     const bool dfAllow = !open_->dual && (!open_->gmem || render::gmemCullOn());
     const bool dfArm = !isMlOnly && (dfRole != 0 || df2Victim) && dfAllow && !timed && !traceTs && capDrawSlot == 0xffffffffu && capTileSlot == 0xffffffffu;   // (hm-trace: a stamped draw is not taken back)
@@ -2803,6 +2828,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     if (timed) drawStamp(uint32_t(2 * (drawsProfiled_.size() - 1) + 1));
     if (traceTs) traceStamp(uint32_t(traceDraws_.size() - 1));   // (redfin hm-trace)
     if (capDrawSlot != 0xffffffffu) capStampAfter(capDrawSlot);
+    const size_t capBodyEnd = into.size();
     if (capTileSlot != 0xffffffffu) capTileAfter(into, capTileSlot);
     if (dfArm) {
         open_->df.end = into.size();
@@ -2884,6 +2910,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         dr.name = program.name != nullptr ? program.name : "";
         if (!open_->gmem && !gmemWhy_.empty()) dr.detail = gmemWhy_;
         dr.detail += capInputs(program, pass, d, *vsb, *fsb);
+        if (capTileSlot != 0xffffffffu) dr.detail += capBody(into, capBodyStart, capBodyEnd);
         capLastCallIdx_ = cap_->addCall(std::move(dr));
     }
     return true;

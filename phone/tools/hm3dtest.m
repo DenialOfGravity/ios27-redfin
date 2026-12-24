@@ -389,7 +389,8 @@ static void t_drawcost(void)
 	});
 	id<MTLRenderPipelineState> fetch = pipeline(@"vquad", @"overit", MTLPixelFormatDepth32Float_Stencil8, with);
 	id<MTLRenderPipelineState> mesh = pipeline(@"vmesh", @"flat", MTLPixelFormatDepth32Float_Stencil8, with);
-	for (unsigned c = 0; c < 6; c++) {
+	const char *only = getenv("HM3D_CASE");   /* one case alone, for a frame capture */
+	for (unsigned c = only != NULL ? atoi(only) : 0; c < (only != NULL ? atoi(only) + 1u : 6u); c++) {
 		double best = 1e9, sum = 0;
 		NSString *err = nil;
 		for (unsigned n = 0; n < 40 && err == nil; n++) {
