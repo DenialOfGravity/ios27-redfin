@@ -1523,7 +1523,18 @@ PassCullNote cullNote(const Program& program, const RenderPass& pass, const Draw
             }
         }
     }
-    if (dd) n.name = program.name != nullptr ? program.name : "?";
+    if (dd) {
+        n.name = program.name != nullptr ? program.name : "?";
+        // (GPU-46) why a map's tile (vkTileGeometry) hides nothing
+        if (!n.cover && d.vertexCount == 6 && d.indexBuffer == nullptr && n.name.compare(0, 13, "PolygonFill::") == 0) {
+            const VertexAttribute& a = program.vertexDescriptor.attributes[0];
+            char line[400];
+            std::snprintf(line, sizeof line, "dd: tile no cover: area %d geometry %d (attribute format %u, reads %d: %u %u %u, buffers %zu) opaque %x fx %d (stencil %d depth %u%s clamp %d fill %u) cull %u winding %u, %d samples, rotation %u",
+                          areaOk, geo, unsigned(a.format), program.readsKnown, program.cbReadEnd[0][1], program.cbReadEnd[0][2], program.cbReadEnd[0][3], vs.buffers.size(),
+                          opaqueWrites(program, pass), fx, d.stencil.enabled, d.depth.compare, d.depth.write ? "w" : "", d.depthClamp, d.fillMode, d.cullMode, d.winding, int(program.samples), unsigned(pass.rotation));
+            cullDd(line);
+        }
+    }
     return n;
 }
 
@@ -2668,6 +2679,9 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
         open_->lrz = newLrz;
         open_->cullLevel = cullLevelEnv();   // (ws-hm-cull) HM_CULL, for the whole pass
         open_->cullOk = open_->cullLevel != 0 && allowCull && (cullPassOk(pass) || cullDepthPassOk(pass));
+        if (cullDdOn() && pass.depth != nullptr && render::windowOf(pass).first >= 1000) {
+            cullDd("dd: a pass of depth: level " + std::to_string(open_->cullLevel) + ", dual " + std::to_string(dual) + ", tiles " + std::to_string(gmem) + ", ok " + std::to_string(open_->cullOk));
+        }
         open_->dceOk = mlDceMask != 0;
         const bool c0ClearDce = clearDceMode() >= 2 && open_->cullOk && cullPassOk(pass) && pass.color0 != nullptr && pass.load == LoadAction::kClear && !((gmemClears_) & 1);
         if ((open_->dceOk || c0ClearDce) && headEnd > headStart) {
