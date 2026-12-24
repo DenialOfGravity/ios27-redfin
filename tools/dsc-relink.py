@@ -128,7 +128,11 @@ class Relink:
             for q in secs:
                 if q[6] & 0xff in (1, 0xc) and q[2]:
                     self.buf[n][q[1] - va:q[1] - va + q[2]] = bytes(q[2])
-        self.sec = {q[0]: q for s in self.segs for q in s[5] if q[2]}
+        self.sec = {}                       # by section name; the first one, and only for names used once
+        for s in self.segs:
+            for q in s[5]:
+                if q[2]:
+                    self.sec.setdefault(q[0], q)
         self.fix = {}               # va -> ('r', target va, high8) | ('b', import index)
         self.imports, self.impidx = [], {}
         self.strs, self.strbuf = {}, bytearray()
@@ -520,8 +524,9 @@ class Relink:
                 lsda.append(self.h + ls)
         for a in set(lsda):
             self.lsda(a)
-        for n, q in self.sec.items():
-            if q[1] >= self.text[1] + self.text[2] or q[1] < self.h or n in (
+        for q in self.text[5]:              # not self.sec: __const exists in three segments
+            n = q[0]
+            if not q[2] or n in (
                     '__text', '__cstring', '__oslogstring', '__ustring', '__unwind_info', '__objc_methlist',
                     '__gcc_except_tab', '__eh_frame', '__swift5_reflstr'):
                 continue
@@ -763,7 +768,8 @@ class Relink:
         # load commands
         lc = []
         for s in segs:
-            b = struct.pack('<16sQQQQIIII', s[0].encode(), s[1], len(s[2]), s[5], len(s[2]), s[3], s[3], len(s[4]), 0)
+            b = struct.pack('<16sQQQQIIII', s[0].encode(), s[1], len(s[2]), s[5], len(s[2]), s[3], s[3], len(s[4]),
+                            0x10 if s[0].endswith('_CONST') else 0)     # SG_READ_ONLY: dyld insists
             for q in s[4]:
                 ty = q[7] if s[0].endswith(('STUBS', 'GOT')) else q[6]
                 if ty & 0xff in (1, 0xc, 8, 6, 7):  # zero-fill is stored; stub/pointer types need an indirect table
@@ -885,7 +891,7 @@ def verify(path, r, segs):
         if o and o[1] == '__OBJC_RW' and c.cstr(c.ptr(old + 8)) == d[at(val[new + 8]):].split(b'\0', 1)[0]:
             return
         die('verify:', where, hex(new), 'is not', hex(old))
-    n = collections.Counter()
+    n, unsure, rels = collections.Counter(), [], {x[0] for x in r.rel}
     for _, va, vs, *_ in r.segs[1:]:
         for a in c.slots(va, va + vs):
             if a in val:
@@ -893,6 +899,20 @@ def verify(path, r, segs):
                 n['pointers'] += 1
             else:
                 n['dropped (method caches)'] += 1
+    for q in r.text[5]:
+        if not q[2] or q[0] in ('__text', '__cstring', '__oslogstring', '__ustring', '__objc_methlist', '__swift5_reflstr'):
+            continue
+        for a in range(q[1], q[1] + q[2] - 3, 1 if q[0] == '__swift5_typeref' else 4):
+            v, x = c.i32(a), struct.unpack_from('<i', d, at(a))[0]
+            t = a + v & ~7
+            if q[0] == '__unwind_info':
+                continue
+            if v == x:
+                if v and not r.inside(t) and c.find(t) and c.owner(t) is None and t in r.pageslots(t & ~0xfff):
+                    unsure.append((q[0], hex(a), hex(v & 0xffffffff)))
+            elif q[0] != '__swift5_typeref' or a in rels:
+                same(val.get(a + x & ~7, 0), c.ptr(t), f'relative reference at {a:#x}')
+                n['relative references'] += 1
     q = r.textsec
     old = struct.unpack(f'<{q[2] // 4}I', c.read(q[1], q[2]))
     new = struct.unpack_from(f'<{q[2] // 4}I', d, at(q[1]))
@@ -949,6 +969,8 @@ def verify(path, r, segs):
             del pages[g]
         if w != x:
             die('verify: instruction changed at', hex(pc), hex(w), hex(x))
+    if unsure:
+        print('left alone, but could be references to shared slots:', unsure[:12], len(unsure))
     print('read back and compared:', ', '.join(f'{v} {k}' for k, v in n.items()))
 
 
