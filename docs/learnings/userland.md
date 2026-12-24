@@ -218,3 +218,7 @@ Evidence: ~/redfin27-work/re/bics/ANALYSIS.md; r27-usr12-1: one start, still pid
 ### L53 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
 The widget extensions killed at boot by ChronodWidgetExtensionWatchdog (about 15 s after launch) are starved, not broken: from about 70 to 130 s all 8 cores are 100 % busy while thermal caps gold to 1728 MHz, and FindMy, Calendar, Weather and World Clock need longer than the watchdog just to reach their sandbox call. The relaunch at about 117 s takes 0.3 s to get there and stays up.
 Evidence: klog r27-usr12-1: CalendarWidgetExtension spawn 85.9, container 98.6, killed 116.5; relaunch 116.6, container 116.9; CPUFREQ lines 72.9-128.4
+
+### L54 · 2026-12-24 20:01 · FS-07/claude · r27-fs07-1 (6580E14A) · observed
+biometrickitd on iOS 27.3 loads every /usr/lib/libBKDM<N>.dylib it finds, not one per device: with the stock iPhone12,3 cache plus a redirected libBKDM1 both the Touch ID (BKDM1) and the Face ID plugin (BKDM2) run in it. BKDM2 finds no sensor and logs 'AssertMacros: err == 0 (value = 0x10000003)' at each display change; BKDM1 still gets its events and Settings shows Touch ID & Passcode.
+Evidence: r27-fs07-1 (6580E14A) sweetdsc=6: logs/oslog/biometrickitd-1224-195814.txt, shot fs07-touchid-ios-1224-195933; enrolment not tested yet
