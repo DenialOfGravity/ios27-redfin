@@ -203,3 +203,7 @@ Evidence: tools/agent/mkimage.py apply_adt_edits; r27-usr12-1 README 'ADT edit /
 ### L50 · 2026-12-24 03:49 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
 A panic on purpose: only debug.panic_test 4 works. debug.xnu_spinlock_panic_test just leaves two CPUs spinning (the lock timeout does not fire on this kernel) until a reboot. sctl cannot set either, as it reads first and both handlers refuse a read (EINVAL, ERANGE): write the int with sysctlbyname and no old buffer. Since r27-usr12-1 the first panic's text goes into the klog ring (SWEET PANIC: ...), to UFS, then over USB to the PC's netlog, where it may appear twice; registers and backtrace printed later by stock code are not in it.
 Evidence: netlog-20261224-032258 03:47:17 'SWEET PANIC: xnu_vs_xnu_panic_test'; next boot kern.sweet_lastlog 'ufs crash #23 (panic) uptime 1521.463'
+
+### L51 · 2026-12-24 04:22 · GPU-42/claude · r27-gpu42-1 (693077A8) · observed
+scapburst SECONDS [OUTDIR] (phone/tools) finds one-frame flashes that a single screenshot misses: about 60-70 CARenderServerRenderDisplay pictures a second with UBWC scanout on, reports areas that differ from both neighbours while these agree. Only trust it on a still screen (lock and wake with pa27 key 0 100): moving icons and text in swipes count as flashes too
+Evidence: GPU-42 runs b2 (swipes: 68 false hits) and b3/c1/c2 on r27-usr12-1 and r27-gpu42-1
