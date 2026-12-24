@@ -308,6 +308,11 @@ def build(seed=None, qemu=False, highmem=False, camera=False, flash=False, backl
         ('random-seed', seed),
         ('debug-enabled', u32(1)),
         ('firmware-version', cstr('redfin27-shim')),
+        # iBoot's OS environment name, 32 NULs on a normal boot. IOMFB_bics_daemon
+        # calls CFDataGetLength on it before its NULL check (USR-12: SIGSEGV every
+        # launch without it), and strncmp(.., length)s it with "darwinos-ramdisk":
+        # a zero-length property would match and park the daemon in a 1 s loop.
+        ('osenvironment', bytes(32)),
         ('system-firmware-version', cstr('redfin27-shim')),
         # iBoot's SHA-384 of the boot manifest; /sbin/mount -P 1 exits unless
         # it exists (bind mounts /private/preboot/<hex>/usr/standalone/firmware,

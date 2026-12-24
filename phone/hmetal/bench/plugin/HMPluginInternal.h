@@ -274,6 +274,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 	}
 	return (h ^ (h >> 4)) & (HM_FAST_PROG_N - 1);
 }
+@class HakiosMetalHeap;
 @interface HakiosMetalTexture : _MTLResource {
 	HakiosMetalDevice *_device;
 	hakios_metal_texture *_texture;
@@ -303,6 +304,9 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 	BOOL _ownsView;                     /* ...unless the view names a level or slices of it: then _texture is the core's
 	                                     * own view of the parent's memory (Texture::view), and is the view's to free */
 	NSUInteger _parentLevel, _parentSlice;
+	HakiosMetalHeap *_heap;             /* (USR-12) HM_HEAP_ALIAS: the heap whose memory it lies in (retained), nil: its own */
+	NSUInteger _heapOffset, _heapBytes;
+	BOOL _heapAliasable;                /* ... and -makeAliasable was sent: its bytes are the heap's to give again */
 	BOOL _swizzled;                     /* a swizzled view: _texture is the core's, read through _swizzle */
 	MTLTextureSwizzleChannels _swizzle;
 	void (^_deallocator)(void *, NSUInteger);   /* a no-copy texture's: its caller's bytes are given back at dealloc */
@@ -393,6 +397,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (void)hakiosSignal:(uint64_t)value;
 - (BOOL)hakiosReached:(uint64_t)value;
 - (void)hakiosWaitFor:(uint64_t)value;
+- (void)hakiosSetHeap:(HakiosMetalHeap *)heap offset:(NSUInteger)offset bytes:(NSUInteger)bytes;   /* (USR-12) */
 @end
 
 @interface HakiosMetalTextureLayout : NSObject {
@@ -406,9 +411,16 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 	id<MTLDevice> _device;
 	NSString *_label;
 	MTLHeapDescriptor *_descriptor;
-	NSUInteger _used;
+	NSUInteger _used;                   /* bytes of the resources with an allocation of their own */
+	/* (USR-12) HM_HEAP_ALIAS: the textures that lie in the heap's own memory */
+	os_unfair_lock _lock;
+	hakios_metal_buffer *_memory;       /* the descriptor's size, made for the first of them, freed after the last */
+	NSUInteger _residents;              /* textures in it, those made aliasable too */
+	struct hm_heap_range { NSUInteger at, bytes; } *_taken;   /* bytes no new texture may lie over, by offset */
+	unsigned _takenCount, _takenRoom;
 }
 - (instancetype)initWithDevice:(id)device descriptor:(MTLHeapDescriptor *)descriptor;
+- (void)hakiosRelease:(NSUInteger)offset taken:(BOOL)taken gone:(BOOL)gone;
 @end
 
 /* An argument encoder (MTLArgumentEncoder) over the layout the AIR front end reads back (nir_air.h, air_argbuf): the

@@ -323,6 +323,9 @@ public:
     // BYTES_PER_ROW apart -- the same memory, so a write through either is seen through the other. One level of a
     // colour format, 1D or 2D; the rows the TP takes (a pitch and a start that are multiples of 64 bytes, as for a
     // surface), inside the buffer. nullptr with *why.
+    // (USR-12) a texture laid out as make's (plan: its pitch and bytes) from OFFSET of BUFFER, a heap's memory, which other
+    // textures of the heap may share: one level, single-sampled, uncompressed colour, not a render target
+    static std::shared_ptr<Texture> inHeap(std::shared_ptr<Buffer> buffer, uint64_t offset, const TextureDesc& desc, uint64_t* bytes, std::string* why);
     static std::shared_ptr<Texture> overBuffer(std::shared_ptr<Buffer> buffer, uint64_t offset, uint64_t bytesPerRow, const TextureDesc& desc, std::string* why);
     // -newTextureViewWithPixelFormat:textureType:levels:slices:: a texture over PARENT's memory (a write through either
     // is seen through the other), in FORMAT -- PARENT's, or another colour format of the same bytes a pixel -- of TYPE,
