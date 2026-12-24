@@ -586,6 +586,8 @@ extern "C" volatile uint64_t sweet_hid_touch_abs[2];
 volatile uint64_t sweet_hid_touch_abs[2];
 extern "C" volatile uint32_t sweet_hid_touch_down;      /* GPU-24: non-zero while any finger is down */
 volatile uint32_t sweet_hid_touch_down;
+extern "C" volatile uint64_t sweet_hid_swipe_abs;       /* GPU-42: when a finger last moved fast (a tap does not count) */
+volatile uint64_t sweet_hid_swipe_abs;
 
 void
 SweetHIDTouch::touch(int finger, bool down, int x, int y, uint64_t stamp)
@@ -653,6 +655,12 @@ SweetHIDTouch::touch(int finger, bool down, int x, int y, uint64_t stamp)
 	if (was == down && !moved) {
 		IOLockUnlock(fLock);
 		return;
+	}
+	if (was && moved) {
+		IOFixed dx = nx - fX[finger], dy = ny - fY[finger];
+		if (dx > 0x100 || dx < -0x100 || dy > 0x100 || dy < -0x100) {   /* 1/256 of the screen since the last report */
+			sweet_hid_swipe_abs = mach_absolute_time();
+		}
 	}
 	if (!was && down) {
 		fEdge[finger] = x < SWEET_TOUCH_EDGE_PX || x > SWEET_PANEL_W - 1 - SWEET_TOUCH_EDGE_PX ||

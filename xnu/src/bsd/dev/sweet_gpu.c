@@ -3806,13 +3806,36 @@ static uint64_t pid_fence_seq;
  * one per kern.sweet_bg_gpu_pace_ms (default 33: <= 30 Hz); each wait is capped at 50 ms. When backboardd is idle the
  * poster runs unpaced (its own animation on a still Lock Screen). 0 = off. Counters: kern.sweet_bg_gpu_pace_stats.
  */
-static int sweet_bg_gpu_pace_ms = 33;   /* GPU-42: 200 (GPU-22) showed the wallpaper's light after a wake in jumps */
+static int sweet_bg_gpu_pace_ms = 200;
 SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_pace_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_pace_ms, 0,
     "SWEET GPU: GPU-07/GPU-22 min ms between background-renderer (poster/widget) submits while backboardd is drawing (0 off)");
 static int sweet_bg_gpu_yield = 3;
 SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_yield, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_yield, 0,
-    "SWEET GPU: GPU-22/GPU-25/GPU-42 bg poster/widget yield (1=wait active bb frame <=25ms, 2=defer during touch <=500ms, 4=also while bb animates)");
+    "SWEET GPU: GPU-22/GPU-25 bg poster/widget yield (1=wait active bb frame <=25ms, 2=defer during touch/anim <=500ms)");
+/*
+ * GPU-42: both are for swipes and the animation a swipe ends in. After a wake the wallpaper's own light animation keeps
+ * backboardd drawing, so it held itself back and jumped in steps of 540 ms. With no swipe in the last
+ * sweet_bg_gpu_swipe_ms only the shorter interval sweet_bg_gpu_calm_ms applies.
+ */
+static int sweet_bg_gpu_calm_ms = 33;
+SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_calm_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_calm_ms, 0,
+    "SWEET GPU: GPU-42 sweet_bg_gpu_pace_ms while nobody swipes (-1: always sweet_bg_gpu_pace_ms, as before)");
+static int sweet_bg_gpu_swipe_ms = 1500;
+SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_swipe_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_swipe_ms, 0,
+    "SWEET GPU: GPU-42 ms after a finger last moved that still count as a swipe");
 extern volatile uint32_t sweet_hid_touch_down;  /* GPU-24: iokit/Kernel/arm/hid/SweetHID.cpp */
+extern volatile uint64_t sweet_hid_swipe_abs;   /* GPU-42: same file */
+
+static bool
+sweet_gpu_swiping(void)
+{
+	uint64_t last = sweet_hid_swipe_abs, now = mach_absolute_time(), span;
+	if (sweet_bg_gpu_calm_ms < 0 || sweet_hid_touch_down) {
+		return true;
+	}
+	nanoseconds_to_absolutetime((uint64_t)MAX(sweet_bg_gpu_swipe_ms, 0) * NSEC_PER_MSEC, &span);
+	return last != 0 && (now < last || now - last < span);
+}
 static volatile uint64_t bb_last_submit_abs, bb_prev_submit_abs;
 static struct { int pid; int8_t bg; uint64_t last_abs; } bg_pid[8];
 static uint32_t bg_paced, bg_depth_waits, bg_passes;
@@ -3976,6 +3999,9 @@ sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, ui
 		if (is_bg) {
 			uint64_t now = mach_absolute_time(), active, anim_gap, pace, cap;
 			uint64_t pace_ms = (uint64_t)sweet_bg_gpu_pace_ms;
+			if (!sweet_gpu_swiping()) {
+				pace_ms = MIN(pace_ms, (uint64_t)sweet_bg_gpu_calm_ms);
+			}
 			uint64_t cap_ms = pace_ms > 500u ? 500u : pace_ms;
 			nanoseconds_to_absolutetime(150 * NSEC_PER_MSEC, &active);
 			nanoseconds_to_absolutetime(45 * NSEC_PER_MSEC, &anim_gap);
@@ -4018,10 +4044,7 @@ sweet_gpu_submit_v2(const uint64_t *iova, const uint32_t *dwords, unsigned n, ui
 						uint64_t bp = bb_prev_submit_abs;
 						bool bb_anim = bl != 0 && cur > bl && (cur - bl) < quiet &&
 						    bp != 0 && bl > bp && (bl - bp) < anim_gap;
-						/* GPU-42: not for every animation of the compositor (bit 4, as before): the wallpaper's
-						 * own light animation after a wake keeps the compositor busy, so it held itself back
-						 * and jumped in steps of 540 ms */
-						if (!sweet_hid_touch_down && !(bb_anim && (sweet_bg_gpu_yield & 4))) {
+						if (!sweet_hid_touch_down && !(bb_anim && sweet_gpu_swiping())) {
 							break;
 						}
 						uint64_t dl = cur + step;
