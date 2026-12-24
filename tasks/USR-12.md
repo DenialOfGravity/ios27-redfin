@@ -66,4 +66,4 @@ A to E no longer happen in normal use, F and G if they turn out cheap. Kernel or
 - E changes how ordinary app textures look or costs frame time.
 
 ## Result log
-
+- 2026-12-24 03:19 USR-12/claude [r27-pwr25-7 (57DA9FBB)]: A, B, E, G written and building in one kernel + driver. Read: userland L49 L50, hmetal L57 L58 L61-L65, surface L1 L2, ios16/iosurface L4 L5, ios16/gpu L25. Next: boot the combined image, count exits and refused textures. Nothing verified yet.
