@@ -296,3 +296,7 @@ Evidence: ir3sweep over VectorKit default.metallib 302 to 322 of 340 functions; 
 ### L73 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
 A 3D framework chooses its path from capability getters MTLDevice answers from ivars, not from the GPU family: supportsBaseVertexInstanceDrawing, supportsTextureCubeArray, supportsTextureSwizzle, supportsMSAADepthResolve and more. They read 0 until -initLimits, -initGPUFamilySupport and -initFeatureQueries were sent, which MTLAddDevice does; a tool that allocs the device class itself must send them. A driver can thus keep featureProfile 1 (render-pass blurs for Liquid Glass) and still offer 3D features one by one (HM_3D_CAPS).
 Evidence: ~/redfin27-work/re/scripts/devcaps.py over 24C69 Metal; hm3dtest caps all 0 without the three messages, 1 with them
+
+### L74 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · inferred
+IOGPUMetalCommandQueue starts with GPU priority 1 and background priority 3; 0 is above every app and 3 is refused as a foreground value by _validateGPUPriority. RenderBox reads -getGPUPriority as the value to return to after a raised command buffer, so a driver that answers 0 makes RenderBox put its queue on the top priority.
+Evidence: 24C69 IOGPU -[IOGPUMetalCommandQueue _setGPUPriority:backgroundPriority:] and its initialiser, ~/redfin27-work/re/iogpu/iogpu-all.c lines 3789-3790; not measured on the phone
