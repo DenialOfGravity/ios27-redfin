@@ -304,3 +304,7 @@ Evidence: 24C69 IOGPU -[IOGPUMetalCommandQueue _setGPUPriority:backgroundPriorit
 ### L75 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · inferred
 AGX joins back-to-back compute encoders: computeCommandEncoderWithConfig first asks tryCoalescingPreviousComputeCommandEncoderWithConfig:, which reopens the previous encoder if it was the same class, no counter sampling was asked and nothing came between, adding a barrier only when the resource lists overlap. Clients written against it (QuartzCore, CoreRE) make an encoder per dispatch and expect that to be nearly free.
 Evidence: ~/redfin27-work/re/agxmetala13/agxmetala13-all.c
+
+### L76 · 2026-12-24 05:26 · GPU-44/claude · r27-gpu42-3 (03675C14) · observed
+newLibraryWithSource: works on the phone from any process (MTLCompilerService answers), and a plain tool can load a HakiosMetal.bundle from any path, alloc HakiosMetalDevice with an IOAcceleratorES service and draw offscreen, so a driver build can be tested without installing it or restarting the UI. It needs HAKIOS_METAL_ALL=1 (the plug-in hides from processes it does not list). SCNRenderer and any framework that takes a MTLDevice run on it the same way.
+Evidence: phone/tools/hm3dtest.m (HM3D_BUNDLE=PATH), 15 tests in 3 s on r27-gpu42-3
