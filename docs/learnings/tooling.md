@@ -227,3 +227,7 @@ Evidence: netlog-20261224-162306: 'SWEET FISH: stopped after 122 frames, iOS dra
 ### L56 · 2026-12-24 16:35 · KRN-16/claude · r27-krn16-6 (E5155CE4) · observed
 An image built by mkimage or 'pa27 cycle' takes its boot shim from its BASE image, never from the checkout: BASE defaults to the flashed image, and agent/cycle-base.txt is used only when that is unknown. So shim changes merged to main reach nobody until BASE is an image that carries them (or MKIMAGE_SHIM=FILE is given; the result then passes the shim on). With an older shim, a new kernel says 'SWEET SHIM: no log handed over' and shows its text on screen, because nobody sets kBootFlagsSweetQuiet.
 Evidence: tools/agent/phone-agent.sh cycle case; mkimage.py MKIMAGE_SHIM; r27-krn16-6 has the shim of 6a8d44f5b7, r27-main the old one
+
+### L57 · 2026-12-24 16:53 · KRN-16/claude · r27-krn16-6 (E5155CE4) · observed
+If TWRP is up (Windows lists 18d1:d001 'Android Composite ADB Interface') but pa27 twrp-sh keeps saying 'no devices found' for a minute, the Windows ADB server is stale: adb.exe kill-server + start-server on the PC finds the phone at once. TWRP can then copy the boot slot before a flash: pa27 twrp-get /dev/block/by-name/boot_a FILE (100663296 bytes, sha256 equal on both sides).
+Evidence: 2026-12-24 16:48-16:50, boot_a sha256 abc5ba2f before r27-krn16-6 was flashed
