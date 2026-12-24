@@ -49,6 +49,47 @@ A call placed on LTE stays on LTE, and a call with Wi-Fi calling on and no cellu
 4. Write the design here with what steps 1-3 showed, and ask the owner before building it if it is large.
 5. VoLTE first, then Wi-Fi calling.
 
+## Findings, steps 1 to 3 (2026-12-25, on the PC plus one read of the phone's sysctls)
+
+**Who runs IMS.**
+
+- iPhone 11 Pro, iOS 27.3: the phone side. `libIPTelephony.dylib` holds the SIP stack, the AKA answers and the IPsec
+  associations. The modem gives a data connection and carries the voice: `QMIRTPCommandDriver` (messages of a namespace
+  `ms`: session initialize, configure, stream direction, DTMF, RTCP reports; AMR and EVS parameters) or, for Intel
+  modems, `IBIImsME*`.
+- Pixel 5, Android: not fully shown. Its vendor image has `imsqmidaemon`, `imsdatadaemon`, `ims_rtp_daemon` and
+  `port-bridge`, the usual helpers of a Qualcomm modem that registers by itself (inferred, not read from the binaries).
+
+**What this modem offers.** `kern.sweet_bb_state` on r27-fs07-1 lists its services. PDC (0x24) is there. IMSS (0x12) is
+not, and neither is 0x52, which `sweet_qmux.c` names "MS" and which is probably the voice service that
+`QMIRTPCommandDriver` needs (the number is not confirmed in the binary). So iOS's own VoLTE has nothing on this modem to
+carry the voice, even if its SIP registration succeeded.
+
+**Carrier configuration.** The files the modem asks for exist in the Pixel's `vendor.img`, under
+`/rfs/msm/mpss/readonly/vendor/mbn` (`mcfg_sw/mbn_sw.dig`, `mcfg_hw/mbn_hw.dig`, 121 `.mbn` files, 9.4 MB). Copy:
+`~/redfin27-work/radio/mbn`. `sweet_efs.c` serves only `/readonly/firmware/image/` and `/readwrite/`, so every request
+for `/readonly/vendor/mbn/` ends in "file not found". That the missing IMS services come from this is likely, not shown.
+
+**CommCenter's own reasons** (log of 2026-12-24 02:37, only the first seconds after the SIM PIN, so incomplete):
+`VoLTE Switch: Using manual preference Disabled`, and `kImsPrefUnavailable` for the IMS data connection.
+
+**Still open in step 3:** which configuration the modem has selected (PDC read), and a CommCenter log that runs on until
+LTE registration is complete.
+
+## Design (step 4): needs the owner's decision
+
+- **A. Let the modem do VoLTE itself, as under Android.** Serve the Pixel's carrier files read-only from
+  `sweet_efs.c`; the modem then picks the carrier's configuration and may register on its own. A VoLTE call would reach
+  iOS through the same QMI voice service and audio path as today's calls. Small in code. Open: iOS would still
+  say `IMS Reg: false`, so the first "Done when" line would change; whether the modem registers without Android's
+  helpers; Wi-Fi calling is not solved by it. **The modem would write the chosen configuration into its own storage**:
+  here that is the image copies in `/var/local/fw/rmtfs`, not the modem partitions, and they can be backed up and put
+  back. "Stop and report if" still asks for the owner's yes.
+- **B. Bridge iOS's VoLTE to the modem.** SIP by CommCenter, and a voice service the modem does not have, written in the
+  kernel or taken from the DSP. Very large.
+
+Recommendation: A, after backing up the four rmtfs images, first with nothing but the two digests and the files served.
+
 ## Done when
 
 - `IMS Reg: true` in CommCenter's log, and a call on LTE logs `CS: false` and stays on LTE: verified (userland).
