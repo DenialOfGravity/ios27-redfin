@@ -7,30 +7,44 @@
 | Branch | `task/PWR-23` (worktree `~/wt27/PWR-23`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Phone use | light |
 | Owner needed | no |
 | Depends on | nothing |
 | Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task PWR-23` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
+| Learnings | `power` (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task PWR-23` shows them) |
+| Visual check | yes (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
 | Kernel changes | commits on `task/PWR-23` in `xnu/src` |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+SweetBattery is a bare IOPMPowerSource. iOS's battery clients also look for the services behind it
+(`AppleSmartBatteryPack`, `AppleSmartBatteryBank`): powerd logs "Failed to find battery pack with ID 0" and has no
+battery-health record, and Settings > Battery Health has no data.
 
 ## Goal
 
+The stock clients find the services they look for, with real values from SweetBattery only. No serial number,
+manufacturer data or authentication result is made up, and battery authentication is not bypassed. Writes from iOS (charge
+limits and the like) are logged and refused.
+
 ## Steps
 
-1. 
+1. Clients and what they read: `~/redfin27-work/re/powerd/ANALYSIS.md`, `re/batteryui/ANALYSIS.md`.
+2. `SweetBatteryPack.cpp`: pack (ID 0) and bank below the source, `BatteryPackCount` 1, `BatteryData`.
+   `sweetbattpack=0` leaves them out.
+3. Cycles counted on from Android's 817 (charge taken in) and a measured capacity, in the same 22 SDAM bytes: the record
+   format was packed tighter (one byte was free outside it). An older kernel ignores the new record and starts from Android's value or voltage.
+4. Gauge: no correction from a voltage that is still settling (owner's trace, host test `recorded()`).
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- verified (userland): powerd reads the pack, still sees one battery; percentage, charging state and adapter as before
+- verified (userland): what Settings > Battery and Battery Health show (screenshot); no client crash-loops
+- a list of the property writes iOS attempted
 
 ## Stop and report if
+
+- something needs a value we do not have (serial, authentication): leave it absent
 
 ## Result log
 - 2026-12-23 22:02 PWR-23/claude [r27-pwr22-2 (9F3B189A)]: Learnings read: power topic (all of PWR-21's entries), userland L43. Done: reverse engineering of powerd's battery health path and of Settings' BatteryUsageUI (ANALYSIS.md in ~/redfin27-work/re/powerd and re/batteryui). Settings gets health only from powerd; powerd creates it only for a pack whose AppleAuthCPRelay relay reports trusted, and iPhone models always require that, so Maximum Capacity cannot come from the kernel without faking authentication (which we do not do). main (6a2a022) merged. Next: powerlogd and PowerUI clients, then an AppleSmartBatteryPack service fed by SweetBattery, build; phone only when PWR-22 hands it over

@@ -222,15 +222,47 @@ rbatMohm(int tempC10)
 }
 
 /*
- * How far a voltage estimate may be off (1 sigma, centi-percent): 8 mV of table and ADC error, 40 mOhm of doubt about
- * the resistance, 25 mV while the cell has not rested for 10 minutes, 12 mV for the charge/discharge hysteresis,
- * through the local slope of the curve. On the plateau near 40 % that is several percent; near 85 % about one.
+ * Polarisation: after the current changes the cell's voltage moves on for the better part of an hour (up while
+ * charging, down on battery) beyond current x resistance. Two running means of the current show how much of that is
+ * still to come. Measured on this phone (PWR-23): unplugged after charging at 1.2 A, the voltage said 67 mV (6 %) too
+ * much, 5 minutes later 40 mV, 30 minutes later 5 mV.
+ */
+struct Polar {
+	int fast, slow;         /* mean current, mA: 3 and 15 minutes */
+	int unknown;            /* mA: what may have flowed before the first poll, fading over 15 minutes */
+
+	void reset(void)
+	{
+		fast = slow = 0;
+		unknown = 600;
+	}
+	void update(int ma, uint64_t ms)
+	{
+		int64_t dt = ms > 7200000 ? 7200000 : (int64_t)ms;
+		fast += (int)((ma - fast) * dt / (180000 + dt));
+		int64_t d = (ma - slow) * dt, step = d / (900000 + dt);
+		slow += step ? (int)step : d > 0 ? 1 : d < 0 ? -1 : 0;
+		unknown -= (int)((unknown * dt + 899999) / (900000 + dt));
+		unknown = unknown < 0 ? 0 : unknown;
+	}
+	/* mV the voltage may still be off */
+	int mv(int ma) const
+	{
+		return (absi(fast - ma) * 25 + absi(slow - ma) * 40 + unknown * 40) / 1000;
+	}
+};
+
+/*
+ * How far a voltage estimate may be off (1 sigma, centi-percent): 8 mV of table and ADC error, 30 mOhm of doubt about
+ * the resistance, the polarisation still to come (see above) and 10 mV more until the cell has rested for 10 minutes,
+ * 12 mV for the charge/discharge hysteresis, through the local slope of the curve. On the plateau near 40 % that is
+ * several percent; near 85 % about one.
  */
 static inline int
-ocvSigma(int ocvMv, int ma, unsigned restSec, int tempC10, bool charging)
+ocvSigma(int ocvMv, int ma, int polarMv, unsigned restSec, int tempC10, bool charging)
 {
-	int64_t ir = (int64_t)absi(ma) * 40 / 1000;
-	int64_t relax = restSec >= 600 ? 0 : 25;
+	int64_t ir = (int64_t)absi(ma) * 30 / 1000;
+	int64_t relax = polarMv + (restSec >= 600 ? 0 : 10);
 	int mvSigma = (int)isqrt((uint64_t)(8 * 8 + 12 * 12 + ir * ir + relax * relax));
 	int up = socFromOcv(ocvMv + mvSigma, tempC10, charging);
 	int down = socFromOcv(ocvMv - mvSigma, tempC10, charging);
@@ -262,7 +294,7 @@ struct Gauge {
 		noise = 0;
 		disagree = 0;
 	}
-	/* mA for ms. The doubt grows by 4 % of the charge moved (the capacity may be off) and by 4 mA of current offset. */
+	/* mA for ms. The doubt grows by 6 % of the charge moved (the capacity may be off) and by 4 mA of current offset. */
 	void count(int ma, uint64_t ms)
 	{
 		int64_t moved = (int64_t)ma * (int64_t)ms / 3600;
@@ -273,7 +305,7 @@ struct Gauge {
 			uah = capUah;
 		}
 		int64_t a = moved < 0 ? -moved : moved;
-		int64_t doubt = a * 40 / 1000 + (int64_t)(ms * 4 / 3600);       /* uAh */
+		int64_t doubt = a * 60 / 1000 + (int64_t)(ms * 4 / 3600);       /* uAh */
 		noise += doubt * 10000 * 1000 / capUah;                         /* centi-percent / 1000 */
 		if (noise >= 1000) {
 			sigma = clampi(sigma + (int)(noise / 1000), 20, 3000);  /* errors of one sign: they add */
@@ -284,10 +316,15 @@ struct Gauge {
 	 * A voltage estimate of `v` +- `vs`. Used only when it says more than the count already does, so a biased
 	 * curve cannot drag a good count: one update, then not again until the count is the worse of the two.
 	 * A count that stays more than 3 sigma away for 10 checks was wrong: its claimed accuracy is dropped.
+	 * While the cell's voltage still has more than 25 mV to settle (`polarMv`), only a count that knows nothing
+	 * (8 % or worse) is corrected: such an estimate is off to one side, which weighing it by its size does not cure.
 	 * Returns true when the charge was changed.
 	 */
-	bool voltage(int v, int vs)
+	bool voltage(int v, int vs, int polarMv)
 	{
+		if (polarMv > 25 && sigma < 800) {
+			return false;
+		}
 		int diff = v - soc();
 		int both = (int)isqrt((uint64_t)((int64_t)sigma * sigma + (int64_t)vs * vs));
 		if (absi(diff) > 3 * both) {
@@ -349,6 +386,79 @@ struct Empty {
 		return critical ? 0 : 1;
 	}
 };
+
+/*
+ * What survives a reset: 11 bytes, two copies written in turn. Little endian:
+ * 0-1 charge in centi-percent | sequence << 14, 2 its uncertainty / 20, 3-5 RTC seconds / 4, 6 checksum of Android's
+ * own state, 7-8 charge taken in since we count it, in percent of a full one (100 = one cycle), 9 measured capacity
+ * (0 = none, else 2000 + 10 * (n - 1) mAh), 10 CRC-8. The first format (PWR-21) had 'S', the sequence, and no cycles.
+ */
+struct Record {
+	unsigned soc, sigma, rtc, cycles, capMah;
+	uint8_t seq, android;
+};
+static const unsigned kRecordLen = 11;
+
+static inline uint8_t
+crc8(const uint8_t *data, unsigned len, uint8_t crc)
+{
+	while (len--) {
+		crc ^= *data++;
+		for (unsigned b = 0; b < 8; ++b) {
+			crc = (uint8_t)((crc & 0x80) ? (crc << 1) ^ 0x31 : crc << 1);
+		}
+	}
+	return crc;
+}
+
+static inline void
+recordPack(const Record *r, uint8_t *b)
+{
+	unsigned word = (r->soc > 10000 ? 10000 : r->soc) | (unsigned)(r->seq & 3) << 14, rtc = r->rtc >> 2;
+	unsigned cycles = r->cycles > 0xffff ? 0xffff : r->cycles;
+	b[0] = (uint8_t)word;
+	b[1] = (uint8_t)(word >> 8);
+	b[2] = (uint8_t)(r->sigma / 20 > 255 ? 255 : r->sigma / 20);
+	b[3] = (uint8_t)rtc;
+	b[4] = (uint8_t)(rtc >> 8);
+	b[5] = (uint8_t)(rtc >> 16);
+	b[6] = r->android;
+	b[7] = (uint8_t)cycles;
+	b[8] = (uint8_t)(cycles >> 8);
+	b[9] = r->capMah < 2000 || r->capMah > 4540 ? 0 : (uint8_t)((r->capMah - 2000) / 10 + 1);
+	b[10] = crc8(b, 10, 0x5a);
+}
+
+/* `now`: RTC seconds, for the bits of the time that are not stored. */
+static inline bool
+recordParse(const uint8_t *b, uint32_t now, Record *r)
+{
+	if (crc8(b, 10, 0x5a) == b[10]) {
+		unsigned word = b[0] | (unsigned)b[1] << 8;
+		r->soc = word & 0x3fff;
+		r->seq = (uint8_t)(word >> 14);
+		r->sigma = b[2] * 20u;
+		uint32_t low = (b[3] | (uint32_t)b[4] << 8 | (uint32_t)b[5] << 16) << 2;
+		r->rtc = low ? (now & 0xfc000000u) | low : 0;
+		if (r->rtc > now && r->rtc >= 0x04000000u) {
+			r->rtc -= 0x04000000u;
+		}
+		r->android = b[6];
+		r->cycles = b[7] | (unsigned)b[8] << 8;
+		r->capMah = b[9] ? 2000 + (b[9] - 1u) * 10 : 0;
+		return r->soc <= 10000;
+	}
+	if (b[0] == 'S' && crc8(b, 10, 0xff) == b[10]) {
+		r->seq = b[1] & 3;
+		r->soc = b[2] | (unsigned)b[3] << 8;
+		r->sigma = b[4] * 20u;
+		r->rtc = b[5] | (uint32_t)b[6] << 8 | (uint32_t)b[7] << 16 | (uint32_t)b[8] << 24;
+		r->android = b[9];
+		r->cycles = r->capMah = 0;
+		return r->soc <= 10000;
+	}
+	return false;
+}
 
 } /* namespace sweetbatt */
 #endif /* SWEET_BATTERY_MODEL_H */
