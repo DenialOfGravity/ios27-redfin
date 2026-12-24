@@ -235,6 +235,7 @@ Evidence: r27-next-1 klog 156.096 EXITMEM iconservicesagent[348]; footprint -p 6
 ### L58 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · inferred
 MPS/CoreML style texture sets fill the GPU cap through layer padding: MobilePhone and Spotlight each make a burst of private RGBA16Float array textures (1x1, 6x6, 12x12 ... 180x180, up to about 1800 layers) soon after launch, and every linear array layer is rounded to 4096 bytes (ARRAY_PITCH counts 4 KB units), so a 1x1 layer of 8 bytes costs 4 KB. They stop at kern.sweet_gpu_cap_mb (320) with 'refused: a texture'. makeAliasable is not involved: neither process ever logged it.
 Evidence: netlog-20261223-203713.txt 592.5 (MobilePhone), netlog-20261223-145517.txt 5304.1 (Spotlight); phone/hmetal/upstream/src/texture.cpp layer computation
+- CONTRADICTED 2026-12-24 03:41 by USR-12/claude on r27-usr12-1 (95D1EDF7): The padding is real (4 KB array pitch) but not what fills the cap: Espresso does rely on MTLHeap aliasing; makeAliasable was never seen because our textures answered heap nil. With heap memory shared Spotlight peaks at 74 MB instead of 319 (USR-12).
 
 ### L59 · 2026-12-23 23:06 · SYS-05/claude · r27-next-1 (99FD252F) · observed
 Damaged cached icons are still produced occasionally on the current driver: after clearing com.apple.IconsCache, a Music icon among 208 redrawn ones came out with thin light lines through the black note, spaced by a few rows, the same row-wise pattern as the older cutouts. iOS never redraws a cached icon, so one bad drawing stays until the cache is cleared.
