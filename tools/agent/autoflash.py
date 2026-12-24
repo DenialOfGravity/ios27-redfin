@@ -7,7 +7,7 @@ none is an agent's word):
   tested    this very image (name + sha256): 3 clean starts of 5 min or more since its last failed one, 1 h of uptime
             together, each with USB, Wi-Fi and the display seen working; no crash of its kernel; no process crashing that
             did not crash before
-  quiet     no session, lease or cycle on the phone, nobody using the screen
+  quiet     no session, lease or cycle on the phone; screen dark for 15 min, no hotspot, no call
   rate      one flash in 24 h
   undo      the flashed image is on this PC with a good checksum. After the flash the phone must start by itself and pass
             the same checks, or that image is flashed back. Either way a failure switches automatic flashing off.
@@ -42,9 +42,12 @@ LOGS = os.path.join(pl.PF, 'logs')
 PA27 = os.path.join(pl.T, 'pa')
 ME = 'AUTOFLASH/pa27'
 STARTS, MIN_START_S, TOTAL_S, EVERY_S = 3, 300, 3600, 24 * 3600
+QUIET_S = 14 * 60                           # the timer comes every 15 min
 MIN_FRAMES = 300
 CRASH_SIGNALS = (4, 5, 6, 7, 10, 11)
 RE_EXIT = re.compile(r'EXIT ([^\[\s]+)\[\d+\] signal (\d+) ')
+# The driver's own line: with the cable in, a web request from the phone may go out over USB and prove nothing.
+RE_WIFI = re.compile(r'net: the link \(wcn3990\) is up')
 RE_KCRASH = re.compile(r'SWEET LASTLOG: ufs crash #(\d+) \((\w+)\).*?uuid ([0-9A-Fa-f-]{36})')
 
 
@@ -231,13 +234,20 @@ def busy():
     return why
 
 
-def screen_in_use():
-    a = read_phone('usb')
-    time.sleep(10)
-    b = read_phone('usb')
-    if not a or not b:
+def in_use(s):
+    """Is the owner using the phone? The panel drew nothing since the last tick (15 min), no hotspot, no call."""
+    p, last = read_phone('usb'), s.get('seen') or {}
+    if not p:
         return ['the phone does not answer over USB']
-    return ['the screen is on'] if a['frames'] != b['frames'] else []
+    out = pa27('sh', 'ifconfig ap1; /var/local/bin/sctl kern.sweet_voice', timeout=30)[1]
+    why = []
+    if 'kern.sweet_voice: 0' not in out:
+        why.append('a call is on, or its state is unknown')
+    if 'status: active' in out:
+        why.append('the hotspot is on')
+    if last.get('boottime') != p['boottime'] or last.get('frames') != p['frames'] or pl.now() - (last.get('at') or pl.now()) < QUIET_S:
+        why.append(f'the screen was on in the last {QUIET_S // 60} min')
+    return why
 
 
 def sample(s, quiet=False):
@@ -270,9 +280,8 @@ def sample(s, quiet=False):
     for f in glob.glob(os.path.join(LOGS, 'netlog-2*.txt')):
         if os.path.getmtime(f) > p['boottime'] and time.mktime(time.strptime(os.path.basename(f)[7:22], '%Y%m%d-%H%M%S')) >= p['boottime'] - 5:
             text += open(f, errors='replace').read()
-    wifi = read_phone('wifi')
     rec.update(uptime=int(pl.now() - p['boottime']), usb=bool(rec.get('usb') or p['usb']), frames=p['frames'],
-               wifi=bool(rec.get('wifi') or (wifi and wifi['uuid'] == p['uuid'])))
+               wifi=bool(rec.get('wifi') or RE_WIFI.search(text)))
     if 'known' not in ev:                       # once per image: it reads every older log
         ev['known'] = sorted(known_crashers(os.path.getmtime(image_file(name))))
     new = crashed_processes(text) - set(ev['known'])
@@ -344,7 +353,7 @@ def cmd_run(a):
         print('autoflash: no build passes (pa27 autoflash status)')
         return 0
     why = check_rate(s) + check_undo() + busy()
-    why = why or ([] if a.owner_watching else screen_in_use())
+    why = why or ([] if a.owner_watching else in_use(s))
     if why:
         print(f'autoflash: {name} is ready, not now: ' + '; '.join(why))
         return 0
@@ -451,7 +460,14 @@ def cmd_tick(a):
     if s['mode'] != 'on':
         return 0
     a.owner_watching = a.dry_run = False
-    return cmd_run(a)
+    rc = cmd_run(a)
+    p = read_phone('usb') if not palock.active_leases() else None
+    s = state()                                 # after the run: it wrote its own
+    old = s.get('seen') or {}
+    if p and (old.get('boottime'), old.get('frames')) != (p['boottime'], p['frames']):
+        s['seen'] = {'boottime': p['boottime'], 'frames': p['frames'], 'at': pl.now()}
+        pl.save(STATE, s)
+    return rc
 
 
 def cmd_mode(a):

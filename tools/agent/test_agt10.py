@@ -22,6 +22,7 @@ import autoflash as af  # noqa: E402
 import palock  # noqa: E402
 
 pl = af.pl
+REAL_IN_USE = af.in_use
 for path in (pl.PF, pl.JOURNAL, pl.FLASHED, pl.BOOTED, af.STATE, af.LOCK, pl.REPO):
     if not os.path.realpath(path).startswith(os.path.realpath(TMP) + os.sep):
         sys.exit(f'test_agt10: {path} is not in {TMP}: refusing to run on real data')
@@ -96,7 +97,7 @@ class Rules(unittest.TestCase):
         self.s = {'mode': 'on', 'images': {NEW: {'sha256': af.sha256(af.image_file(NEW)),
                                                  'boots': {str(T0 + i * 5000): dict(boot) for i in range(3)}}}}
         af.pa27, af.comes_up, af.record_in_git = self.phone.pa27, self.phone.comes_up, lambda n: None
-        af.busy, af.screen_in_use = lambda: self.phone.busy, lambda: self.phone.screen
+        af.busy, af.in_use = lambda: self.phone.busy, lambda s: self.phone.screen
         pl.save(af.STATE, self.s)
 
     def lacks(self):
@@ -190,6 +191,26 @@ class Rules(unittest.TestCase):
             setattr(self.phone, k, v); self.assertIn('not now', self.run_it()); setattr(self.phone, k, [])
         self.s['last_flash'] = pl.now() - 3600; pl.save(af.STATE, self.s)
         self.assertIn('one in 24 h', self.run_it()); self.assertEqual(self.phone.flashed, [])
+
+    def test_in_use(self):
+        real, now = REAL_IN_USE, pl.now()
+        out = {'t': 'ap1: flags\n\tstatus: inactive\nkern.sweet_voice: 0\n'}
+        keep, af.read_phone = af.read_phone, lambda link: {'uuid': 'A', 'boottime': T0, 'frames': 50, 'usb': True}
+        af.pa27 = lambda *a, **k: (0, out['t'])
+        try:
+            seen = {'boottime': T0, 'frames': 50, 'at': now - 900}
+            self.assertEqual(real({'seen': seen}), [])
+            self.assertIn('screen', real({})[0])
+            self.assertIn('screen', real({'seen': {**seen, 'frames': 49}})[0])
+            self.assertIn('screen', real({'seen': {**seen, 'at': now - 60}})[0])
+            out['t'] = '\tstatus: active\nkern.sweet_voice: 0\n'; self.assertEqual(real({'seen': seen}), ['the hotspot is on'])
+            out['t'] = ''; self.assertIn('call', real({'seen': seen})[0])
+        finally:
+            af.read_phone = keep
+
+    def test_wifi_line(self):
+        self.assertTrue(af.RE_WIFI.search('[  35.256] net: the link (wcn3990) is up'))
+        self.assertFalse(af.RE_WIFI.search('net: en0 attached on wcn3990 (a radio), link down'))
 
     def test_no_undo_image(self):
         open(af.image_file(OLD), 'ab').write(b'x')
