@@ -844,6 +844,21 @@ hm_nonuniform_tg_on(void)
 	return on;
 }
 
+/* (GPU-44) HM_3D_CAPS=1 (default): -supportsTextureSwizzle and the other questions a 3D engine asks one by one answer what is
+ * served, whatever Apple's table has for our feature profile (1); 0 leaves them to the table, which says NO to each */
+int
+hm_3d_caps_on(void)
+{
+	static int on = -1;
+
+	if (on < 0) {
+		const char *e = getenv("HM_3D_CAPS");
+
+		on = e == NULL || e[0] == '\0' || atoi(e) != 0;
+	}
+	return on;
+}
+
 int
 hm_memless_lazy_on(void)
 {

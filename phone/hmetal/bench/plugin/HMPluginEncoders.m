@@ -96,7 +96,7 @@ hm_blit_texture(hakios_metal_cb *cb, id object, const char *what)
 }
 
 /* Texture copies are hakios-metal's 2D engine (hakios_metal_cb_blit: turnip's r2d copy, one pixel format, texel for
- * texel). One slice is what a texture here has; a region with depth other than 1 is refused by name. */
+ * texel, slice by slice). */
 - (void)copyFromTexture:(id)sourceTexture sourceSlice:(NSUInteger)sourceSlice sourceLevel:(NSUInteger)sourceLevel
 	   sourceOrigin:(MTLOrigin)sourceOrigin sourceSize:(MTLSize)sourceSize toTexture:(id)destinationTexture
        destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel
@@ -110,20 +110,29 @@ hm_blit_texture(hakios_metal_cb *cb, id object, const char *what)
 	if (to == NULL) {
 		return;
 	}
-	if (sourceSlice != 0 || destinationSlice != 0 || sourceOrigin.z != 0 || destinationOrigin.z != 0 || sourceSize.depth != 1) {
+	/* (GPU-44) SLICE is an array's layer or a cube's face; a 3D texture's planes run from the origin's z, SOURCE_SIZE.depth of
+	 * them, each a 2D copy of its own (into an array they are layers, and the other way) */
+	const BOOL fromPlanes = hakios_metal_texture_type(from) == MTLTextureType3D, toPlanes = hakios_metal_texture_type(to) == MTLTextureType3D;
+
+	if ((!fromPlanes && !toPlanes && sourceSize.depth != 1) || (!fromPlanes && sourceOrigin.z != 0) || (!toPlanes && destinationOrigin.z != 0)) {
 		char why[160];
 
-		snprintf(why, sizeof(why), "a texture copy of slice %lu into slice %lu, depth %lu at z %lu: one slice and depth 1 are served",
-			 (unsigned long)sourceSlice, (unsigned long)destinationSlice, (unsigned long)sourceSize.depth, (unsigned long)sourceOrigin.z);
+		snprintf(why, sizeof(why), "a texture copy of depth %lu at z %lu into z %lu of textures that are not 3D", (unsigned long)sourceSize.depth,
+			 (unsigned long)sourceOrigin.z, (unsigned long)destinationOrigin.z);
 		hm_print("refused: %s\n", why);
 		hakios_metal_cb_refuse(cb, why);
 		return;
 	}
 	[(HakiosMetalTexture *)sourceTexture hmwbBlitRead:_commandBuffer];   /* (ws-hm-alib) HM_BLIT_WB */
 	[(HakiosMetalTexture *)destinationTexture hmwbBlitWrite:_commandBuffer level:destinationLevel];
-	if (hakios_metal_cb_blit(cb, from, (unsigned)sourceLevel, (unsigned)sourceOrigin.x, (unsigned)sourceOrigin.y, (unsigned)sourceSize.width,
-				 (unsigned)sourceSize.height, to, (unsigned)destinationLevel, (unsigned)destinationOrigin.x,
-				 (unsigned)destinationOrigin.y, (unsigned)sourceSize.width, (unsigned)sourceSize.height, 0) != 0) {
+	for (NSUInteger z = 0; z < sourceSize.depth; z++) {
+		if (hakios_metal_cb_blit_slice(cb, from, (unsigned)sourceLevel, (unsigned)(fromPlanes ? sourceOrigin.z + z : sourceSlice + z),
+					       (unsigned)sourceOrigin.x, (unsigned)sourceOrigin.y, (unsigned)sourceSize.width, (unsigned)sourceSize.height, to,
+					       (unsigned)destinationLevel, (unsigned)(toPlanes ? destinationOrigin.z + z : destinationSlice + z),
+					       (unsigned)destinationOrigin.x, (unsigned)destinationOrigin.y, (unsigned)sourceSize.width,
+					       (unsigned)sourceSize.height, 0) == 0) {
+			continue;
+		}
 		/* the buffer ends in error; what was asked, for telling a copy of a texture onto itself from two textures that
 		 * share their memory */
 		hm_print("refused: a texture copy: %s (%s texture %p, level %lu, %lux%lu at (%lu, %lu), into %p level %lu at (%lu, %lu))\n",
@@ -131,6 +140,7 @@ hm_blit_texture(hakios_metal_cb *cb, id object, const char *what)
 			 (unsigned long)sourceLevel, (unsigned long)sourceSize.width, (unsigned long)sourceSize.height,
 			 (unsigned long)sourceOrigin.x, (unsigned long)sourceOrigin.y, (void *)destinationTexture,
 			 (unsigned long)destinationLevel, (unsigned long)destinationOrigin.x, (unsigned long)destinationOrigin.y);
+		return;
 	}
 }
 
@@ -140,28 +150,30 @@ hm_blit_texture(hakios_metal_cb *cb, id object, const char *what)
        destinationLevel:(NSUInteger)destinationLevel sliceCount:(NSUInteger)sliceCount levelCount:(NSUInteger)levelCount
 {
 	HMT(HMT_BLIT, _commandBuffer);   /* (redfin hm-trace) */
-	if (sliceCount != 1) {
-		hakios_metal_cb_refuse([_commandBuffer hakiosCommandBuffer], "a texture copy of several slices: one slice is served");
-		hm_print("refused: a texture copy of %lu slices: one slice is served\n", (unsigned long)sliceCount);
-		return;
-	}
-	for (NSUInteger l = 0; l < levelCount; l++) {
-		NSUInteger w = [sourceTexture width] >> (sourceLevel + l), h = [sourceTexture height] >> (sourceLevel + l);
+	const NSUInteger depth = [sourceTexture textureType] == MTLTextureType3D ? [sourceTexture depth] : 1;
 
-		[self copyFromTexture:sourceTexture sourceSlice:sourceSlice sourceLevel:sourceLevel + l sourceOrigin:MTLOriginMake(0, 0, 0)
-			   sourceSize:MTLSizeMake(w ? w : 1, h ? h : 1, 1) toTexture:destinationTexture destinationSlice:destinationSlice
-		     destinationLevel:destinationLevel + l destinationOrigin:MTLOriginMake(0, 0, 0)];
+	for (NSUInteger z = 0; z < sliceCount; z++) {
+		for (NSUInteger l = 0; l < levelCount; l++) {
+			NSUInteger w = [sourceTexture width] >> (sourceLevel + l), h = [sourceTexture height] >> (sourceLevel + l), d = depth >> (sourceLevel + l);
+
+			[self copyFromTexture:sourceTexture sourceSlice:sourceSlice + z sourceLevel:sourceLevel + l sourceOrigin:MTLOriginMake(0, 0, 0)
+				   sourceSize:MTLSizeMake(w ? w : 1, h ? h : 1, d ? d : 1) toTexture:destinationTexture
+			     destinationSlice:destinationSlice + z destinationLevel:destinationLevel + l destinationOrigin:MTLOriginMake(0, 0, 0)];
+		}
 	}
 }
 
-/* every level, each whole: the two textures of one size and level count (Metal's own rule for this form) */
+/* every slice and level, each whole: the two textures of one size, slice and level count (Metal's own rule for this form) */
 - (void)copyFromTexture:(id)sourceTexture toTexture:(id)destinationTexture
 {
 	HMT(HMT_BLIT, _commandBuffer);   /* (redfin hm-trace) */
 	NSUInteger levels = MIN([sourceTexture mipmapLevelCount], [destinationTexture mipmapLevelCount]);
 
+	const MTLTextureType type = [sourceTexture textureType];
+	const NSUInteger slices = [sourceTexture arrayLength] * (type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray ? 6 : 1);
+
 	[self copyFromTexture:sourceTexture sourceSlice:0 sourceLevel:0 toTexture:destinationTexture destinationSlice:0 destinationLevel:0
-		   sliceCount:1 levelCount:levels];
+		   sliceCount:slices levelCount:levels];
 }
 
 /* each level from the one above, halved with linear filtering (hakios_metal_cb_generate_mipmaps) */
@@ -207,6 +219,86 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	return rows;
 }
 
+/* (GPU-44) one image of a buffer's rows into slice SLICE of TO's LEVEL: NO when the rows could not be made a texture (the
+ * caller says what then); a copy the core refused has failed the command buffer already */
+static BOOL
+hm_rows_in(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_metal_buffer *from, uint64_t offset, uint64_t bytesPerRow, MTLSize size,
+	   hakios_metal_texture *to, NSUInteger level, NSUInteger slice, MTLOrigin origin)
+{
+	hakios_metal_buffer *staging;
+	uint64_t pitch;
+	int failed = 0;
+	hakios_metal_texture *rows = hm_rows_texture(self, cb, from, offset, bytesPerRow, to, size, &staging, &pitch);
+
+	if (rows == NULL) {
+		hm_print("refused: a buffer-to-texture copy of %lux%lu from offset %llu, %llu bytes a row: %s\n", (unsigned long)size.width,
+			 (unsigned long)size.height, (unsigned long long)offset, (unsigned long long)bytesPerRow, hakios_metal_error());
+		if (staging != NULL) hakios_metal_buffer_free(staging);
+		return NO;
+	}
+	if (staging != NULL) {
+		uint64_t length = hakios_metal_buffer_length(from);
+
+		for (NSUInteger y = 0; y < size.height && !failed; y++) {
+			uint64_t at = offset + (uint64_t)y * bytesPerRow;
+			uint64_t n = at < length ? MIN(bytesPerRow, length - at) : 0;   /* the last row may end early */
+
+			failed = hakios_metal_cb_copy(cb, from, at, staging, (uint64_t)y * pitch, n) != 0;
+		}
+	}
+	if (!failed) {
+		failed = hakios_metal_cb_blit_slice(cb, rows, 0, 0, 0, 0, (unsigned)size.width, (unsigned)size.height, to, (unsigned)level, (unsigned)slice,
+						    (unsigned)origin.x, (unsigned)origin.y, (unsigned)size.width, (unsigned)size.height, 0) != 0;
+	}
+	if (failed) {
+		hm_print("refused: a buffer-to-texture copy of %lux%lu into slice %lu: %s\n", (unsigned long)size.width, (unsigned long)size.height,
+			 (unsigned long)slice, hakios_metal_error());   /* the buffer ends in error */
+	}
+	hakios_metal_texture_free(rows);
+	if (staging != NULL) hakios_metal_buffer_free(staging);
+	return YES;
+}
+
+/* ...and the other way: slice SLICE of FROM's LEVEL into a buffer's rows */
+static BOOL
+hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_metal_texture *from, NSUInteger level, NSUInteger slice, MTLOrigin origin,
+	    MTLSize size, hakios_metal_buffer *to, uint64_t offset, uint64_t bytesPerRow)
+{
+	hakios_metal_buffer *staging;
+	uint64_t pitch;
+	int failed;
+	hakios_metal_texture *rows = hm_rows_texture(self, cb, to, offset, bytesPerRow, from, size, &staging, &pitch);
+
+	if (rows == NULL) {
+		hm_print("refused: a texture-to-buffer copy of %lux%lu to offset %llu, %llu bytes a row: %s\n", (unsigned long)size.width,
+			 (unsigned long)size.height, (unsigned long long)offset, (unsigned long long)bytesPerRow, hakios_metal_error());
+		if (staging != NULL) hakios_metal_buffer_free(staging);
+		return NO;
+	}
+	failed = hakios_metal_cb_blit_slice(cb, from, (unsigned)level, (unsigned)slice, (unsigned)origin.x, (unsigned)origin.y, (unsigned)size.width,
+					    (unsigned)size.height, rows, 0, 0, 0, 0, (unsigned)size.width, (unsigned)size.height, 0) != 0;
+	if (staging != NULL) {
+		uint64_t length = hakios_metal_buffer_length(to);
+
+		/* only the row's own bytes: what lies between rows in the destination is the caller's and is not written */
+		uint64_t rowBytes = (uint64_t)hakios_metal_texture_bytes_per_pixel(from) * size.width;
+
+		for (NSUInteger y = 0; y < size.height && !failed; y++) {
+			uint64_t at = offset + (uint64_t)y * bytesPerRow;
+			uint64_t n = at < length ? MIN(MIN(rowBytes, bytesPerRow), length - at) : 0;
+
+			failed = hakios_metal_cb_copy(cb, staging, (uint64_t)y * pitch, to, at, n) != 0;
+		}
+	}
+	if (failed) {
+		hm_print("refused: a texture-to-buffer copy of %lux%lu from slice %lu: %s\n", (unsigned long)size.width, (unsigned long)size.height,
+			 (unsigned long)slice, hakios_metal_error());
+	}
+	hakios_metal_texture_free(rows);
+	if (staging != NULL) hakios_metal_buffer_free(staging);
+	return YES;
+}
+
 /* the same copy with blit options: MTLBlitOptionNone is the copy above; the others (a depth or stencil plane of a
  * combined format, PVRTC rows) are layouts this device does not have, refused by name */
 - (void)copyFromBuffer:(id)sourceBuffer sourceOffset:(NSUInteger)sourceOffset sourceBytesPerRow:(NSUInteger)sourceBytesPerRow
@@ -237,12 +329,7 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	hakios_metal_cb *cb = [_commandBuffer hakiosCommandBuffer];
 	hakios_metal_buffer *from = hm_buffer_of(self, sourceBuffer, "source");
 	hakios_metal_texture *to = from != NULL ? hm_blit_texture(cb, destinationTexture, "destination") : NULL;
-	hakios_metal_buffer *staging;
-	hakios_metal_texture *rows;
-	uint64_t pitch;
-	int failed = 0;
 
-	(void)sourceBytesPerImage;   /* one image: depth 1 is all a texture here has */
 	if (from == NULL) {
 		hakios_metal_cb_refuse(cb, "a buffer-to-texture copy named a buffer that is not this device's");
 		return;
@@ -259,7 +346,19 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	    sourceSize.width != 0 && sourceSize.height != 0 && sourceSize.depth != 0) {
 		const uint8_t *base = hakios_metal_buffer_contents(from);
 		const BOOL planes = hakios_metal_texture_type(to) == MTLTextureType3D;
+		const unsigned format = hakios_metal_texture_format(to);
 
+		/* (GPU-44) a plain format (not a block one, nor an XR one, whose layers the core does not copy) goes through the GPU, image by image, as a 2D texture's does: in order with what the
+		 * commands before it write into the buffer */
+		if ((format < 130 || format > 236) && (format < 550 || format > 555) && (planes || sourceSize.depth == 1)) {
+			BOOL done = YES;
+
+			for (NSUInteger z = 0; z < sourceSize.depth && done; z++) {
+				done = hm_rows_in(self, cb, from, sourceOffset + (uint64_t)z * sourceBytesPerImage, sourceBytesPerRow, sourceSize, to,
+						  destinationLevel, planes ? destinationOrigin.z + z : destinationSlice, destinationOrigin);
+			}
+			if (done) return;
+		}
 		/* (upstream d7170b7f) check source bytes against the buffer before reading */
 		if (base == NULL || (!planes && sourceSize.depth != 1) ||
 		    hakios_metal_buffer_holds_region(from, sourceOffset, to, (unsigned)sourceSize.width, (unsigned)sourceSize.height,
@@ -313,38 +412,8 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 			return;
 		}
 	}
-	rows = hm_rows_texture(self, cb, from, sourceOffset, sourceBytesPerRow, to, sourceSize, &staging, &pitch);
-	if (rows == NULL) {
-		hm_print("refused: a buffer-to-texture copy of %lux%lu from offset %lu, %lu bytes a row: %s\n", (unsigned long)sourceSize.width,
-			 (unsigned long)sourceSize.height, (unsigned long)sourceOffset, (unsigned long)sourceBytesPerRow, hakios_metal_error());
+	if (!hm_rows_in(self, cb, from, sourceOffset, sourceBytesPerRow, sourceSize, to, destinationLevel, 0, destinationOrigin)) {
 		hakios_metal_cb_refuse(cb, "a buffer-to-texture copy's rows could not be made a texture");
-		if (staging != NULL) {
-			hakios_metal_buffer_free(staging);
-		}
-		return;
-	}
-	if (staging != NULL) {
-		uint64_t length = hakios_metal_buffer_length(from);
-
-		for (NSUInteger y = 0; y < sourceSize.height && !failed; y++) {
-			uint64_t at = sourceOffset + (uint64_t)y * sourceBytesPerRow;
-			uint64_t n = at < length ? MIN((uint64_t)sourceBytesPerRow, length - at) : 0;   /* the last row may end early */
-
-			failed = hakios_metal_cb_copy(cb, from, at, staging, (uint64_t)y * pitch, n) != 0;
-		}
-	}
-	if (!failed) {
-		failed = hakios_metal_cb_blit(cb, rows, 0, 0, 0, (unsigned)sourceSize.width, (unsigned)sourceSize.height, to,
-					      (unsigned)destinationLevel, (unsigned)destinationOrigin.x, (unsigned)destinationOrigin.y,
-					      (unsigned)sourceSize.width, (unsigned)sourceSize.height, 0) != 0;
-	}
-	if (failed) {
-		hm_print("refused: a buffer-to-texture copy of %lux%lu: %s\n", (unsigned long)sourceSize.width,
-			 (unsigned long)sourceSize.height, hakios_metal_error());   /* the buffer ends in error */
-	}
-	hakios_metal_texture_free(rows);
-	if (staging != NULL) {
-		hakios_metal_buffer_free(staging);
 	}
 }
 
@@ -357,12 +426,7 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	hakios_metal_cb *cb = [_commandBuffer hakiosCommandBuffer];
 	hakios_metal_texture *from = hm_blit_texture(cb, sourceTexture, "source");
 	hakios_metal_buffer *to = from != NULL ? hm_buffer_of(self, destinationBuffer, "destination") : NULL;
-	hakios_metal_buffer *staging;
-	hakios_metal_texture *rows;
-	uint64_t pitch;
-	int failed;
 
-	(void)destinationBytesPerImage;
 	if (from == NULL) {
 		return;
 	}
@@ -371,49 +435,26 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 		hakios_metal_cb_refuse(cb, "a texture-to-buffer copy named a buffer that is not this device's");
 		return;
 	}
-	if (sourceSlice != 0 || sourceOrigin.z != 0 || sourceSize.depth != 1 || sourceSize.width == 0 || sourceSize.height == 0) {
+	/* (GPU-44) a layer or face is SOURCE_SLICE, a 3D texture's planes run from the origin's z, each an image further on in the
+	 * buffer; the core refuses one past the texture's */
+	const BOOL planes = hakios_metal_texture_type(from) == MTLTextureType3D;
+
+	if (sourceSize.width == 0 || sourceSize.height == 0 || sourceSize.depth == 0 || (!planes && (sourceSize.depth != 1 || sourceOrigin.z != 0))) {
 		char why[160];
 
-		snprintf(why, sizeof(why), "a texture-to-buffer copy of %lux%lux%lu from slice %lu at z %lu: one slice, depth 1 and a size are served",
+		snprintf(why, sizeof(why), "a texture-to-buffer copy of %lux%lux%lu from slice %lu at z %lu: a size, and depth 1 but for a 3D texture",
 			 (unsigned long)sourceSize.width, (unsigned long)sourceSize.height, (unsigned long)sourceSize.depth,
 			 (unsigned long)sourceSlice, (unsigned long)sourceOrigin.z);
 		hm_print("refused: %s\n", why);
 		hakios_metal_cb_refuse(cb, why);
 		return;
 	}
-	rows = hm_rows_texture(self, cb, to, destinationOffset, destinationBytesPerRow, from, sourceSize, &staging, &pitch);
-	if (rows == NULL) {
-		hm_print("refused: a texture-to-buffer copy of %lux%lu to offset %lu, %lu bytes a row: %s\n", (unsigned long)sourceSize.width,
-			 (unsigned long)sourceSize.height, (unsigned long)destinationOffset, (unsigned long)destinationBytesPerRow, hakios_metal_error());
-		hakios_metal_cb_refuse(cb, "a texture-to-buffer copy's rows could not be made a texture");
-		if (staging != NULL) {
-			hakios_metal_buffer_free(staging);
+	for (NSUInteger z = 0; z < sourceSize.depth; z++) {
+		if (!hm_rows_out(self, cb, from, sourceLevel, planes ? sourceOrigin.z + z : sourceSlice, sourceOrigin, sourceSize, to,
+				 destinationOffset + (uint64_t)z * destinationBytesPerImage, destinationBytesPerRow)) {
+			hakios_metal_cb_refuse(cb, "a texture-to-buffer copy's rows could not be made a texture");
+			return;
 		}
-		return;
-	}
-	failed = hakios_metal_cb_blit(cb, from, (unsigned)sourceLevel, (unsigned)sourceOrigin.x, (unsigned)sourceOrigin.y,
-				      (unsigned)sourceSize.width, (unsigned)sourceSize.height, rows, 0, 0, 0, (unsigned)sourceSize.width,
-				      (unsigned)sourceSize.height, 0) != 0;
-	if (staging != NULL) {
-		uint64_t length = hakios_metal_buffer_length(to);
-
-		/* only the row's own bytes: what lies between rows in the destination is the caller's and is not written */
-		uint64_t rowBytes = (uint64_t)hakios_metal_texture_bytes_per_pixel(from) * sourceSize.width;
-
-		for (NSUInteger y = 0; y < sourceSize.height && !failed; y++) {
-			uint64_t at = destinationOffset + (uint64_t)y * destinationBytesPerRow;
-			uint64_t n = at < length ? MIN(MIN(rowBytes, (uint64_t)destinationBytesPerRow), length - at) : 0;
-
-			failed = hakios_metal_cb_copy(cb, staging, (uint64_t)y * pitch, to, at, n) != 0;
-		}
-	}
-	if (failed) {
-		hm_print("refused: a texture-to-buffer copy of %lux%lu: %s\n", (unsigned long)sourceSize.width,
-			 (unsigned long)sourceSize.height, hakios_metal_error());
-	}
-	hakios_metal_texture_free(rows);
-	if (staging != NULL) {
-		hakios_metal_buffer_free(staging);
 	}
 }
 
@@ -678,20 +719,18 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	}
 }
 
-/* The LOD clamps narrow a sampler's range per binding; on this GPU they are TEX_SAMP_1's MIN_LOD/MAX_LOD (Mesa
- * fd6_texture.cc:285-286), which hakios-metal computes once per sampler state and the C interface takes no per-binding
- * variant of yet. So the sampler is bound as made, and the clamps are applied only when they ask for nothing the default
- * does not already give: a minimum of 0 and a maximum at or beyond 1000 (Metal's FLT_MAX default, far past any level a
- * one-level texture has). Anything narrower is said once, not silently dropped. */
+/* (GPU-44) the binding's own LOD clamps (-hakiosClampedTo:max:); a foreign sampler goes on to its refusal as it is */
+static id
+hm_clamped_sampler(id sampler, float lodMinClamp, float lodMaxClamp)
+{
+	return [sampler isKindOfClass:[HakiosMetalSamplerState class]]
+		? [(HakiosMetalSamplerState *)sampler hakiosClampedTo:lodMinClamp max:lodMaxClamp] : sampler;
+}
+
 - (void)setSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
-	if (!(lodMinClamp == 0.0f && lodMaxClamp >= 1000.0f)) {
-		HM_ONCE("a sampler was bound with LOD clamps %g..%g at index %lu; this plug-in binds the sampler as it was made and "
-			"does NOT apply per-binding clamps yet (the textures here have one level, which the clamps could only hide)\n",
-			(double)lodMinClamp, (double)lodMaxClamp, (unsigned long)index);
-	}
-	[self setSamplerState:sampler atIndex:index];
+	[self setSamplerState:hm_clamped_sampler(sampler, lodMinClamp, lodMaxClamp) atIndex:index];
 }
 
 - (void)setSamplerStates:(const id *)samplers lodMinClamps:(const float *)lodMinClamps lodMaxClamps:(const float *)lodMaxClamps withRange:(NSRange)range
@@ -993,6 +1032,35 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	return self;
 }
 
+/* (GPU-44) the slice a resolve writes: a 3D texture's plane, an array's layer or a cube's face */
+static unsigned
+hm_resolve_slice(MTLRenderPassAttachmentDescriptor *a)
+{
+	return (unsigned)([[a resolveTexture] textureType] == MTLTextureType3D ? [a resolveDepthPlane] : [a resolveSlice]);
+}
+
+/* whether a depth attachment has samples of its own and a texture of this device to resolve them into */
+static BOOL
+hm_depth_resolves(MTLRenderPassDepthAttachmentDescriptor *a)
+{
+	id from = [a texture], to = [a resolveTexture];
+
+	return [from isKindOfClass:[HakiosMetalTexture class]] && [to isKindOfClass:[HakiosMetalTexture class]] &&
+	       hakios_metal_texture_samples([(HakiosMetalTexture *)from hakiosTexture]) > 1 && hakios_metal_texture_samples([(HakiosMetalTexture *)to hakiosTexture]) == 1;
+}
+
+/* one resolve, after the pass: FROM's samples into TO, pixel for pixel; one the core refuses fails the command buffer */
+static void
+hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to, unsigned level, unsigned slice, const char *what, unsigned index)
+{
+	const unsigned w = (unsigned)[from width], h = (unsigned)[from height];
+
+	if (hakios_metal_cb_blit_slice(cb, [from hakiosTexture], 0, 0, 0, 0, w, h, [to hakiosTexture], level, slice, 0, 0, w, h, 0) != 0) {
+		hm_print("refused: the resolve of %s attachment %u: %s\n", what, index, hakios_metal_error());
+		hakios_metal_cb_refuse(cb, hakios_metal_error());
+	}
+}
+
 - (void)hakiosTakeResolves:(MTLRenderPassDescriptor *)descriptor
 {
 	for (NSUInteger i = 0; i < 8; i++) {
@@ -1005,7 +1073,23 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 		_resolveFrom[i] = [(HakiosMetalTexture *)[c texture] retain];
 		_resolveTo[i] = [(HakiosMetalTexture *)[c resolveTexture] retain];
 		_resolveLevel[i] = (unsigned)[c resolveLevel];
+		_resolveSlice[i] = hm_resolve_slice(c);
 		_resolving[i] = a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown;
+	}
+	/* (GPU-44) the depth attachment's, sample 0 (the default depth resolve filter; the others are said once) */
+	MTLRenderPassDepthAttachmentDescriptor *da = [descriptor depthAttachment];
+
+	if (hm_depth_resolves(da)) {
+		const MTLStoreAction a = [da storeAction];
+
+		_depthResolveFrom = [(HakiosMetalTexture *)[da texture] retain];
+		_depthResolveTo = [(HakiosMetalTexture *)[da resolveTexture] retain];
+		_depthResolveLevel = (unsigned)[da resolveLevel];
+		_depthResolveSlice = hm_resolve_slice(da);
+		_depthResolving = a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown;
+		if ([da depthResolveFilter] != MTLMultisampleDepthResolveFilterSample0) {
+			HM_ONCE("depth resolve filter %lu (min or max): sample 0 is what is resolved\n", (unsigned long)[da depthResolveFilter]);
+		}
 	}
 }
 
@@ -1015,6 +1099,8 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 		[_resolveFrom[i] release];
 		[_resolveTo[i] release];
 	}
+	[_depthResolveFrom release];
+	[_depthResolveTo release];
 	[_colorTexture release];
 	[_pipeline release];
 	for (unsigned i = 0; i < HM_MAX_BUFFERS; i++) {
@@ -1356,15 +1442,13 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 - (void)setVertexSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
-	(void)lodMinClamp; (void)lodMaxClamp;
-	[self setVertexSamplerState:sampler atIndex:index];
+	[self setVertexSamplerState:hm_clamped_sampler(sampler, lodMinClamp, lodMaxClamp) atIndex:index];
 }
 
 - (void)setFragmentSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
-	(void)lodMinClamp; (void)lodMaxClamp;
-	[self setFragmentSamplerState:sampler atIndex:index];
+	[self setFragmentSamplerState:hm_clamped_sampler(sampler, lodMinClamp, lodMaxClamp) atIndex:index];
 }
 
 - (void)setVertexTextures:(const id *)textures withRange:(NSRange)range
@@ -1402,15 +1486,17 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 - (void)setVertexSamplerStates:(const id *)samplers lodMinClamps:(const float *)lodMinClamps lodMaxClamps:(const float *)lodMaxClamps withRange:(NSRange)range
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
-	(void)lodMinClamps; (void)lodMaxClamps;
-	[self setVertexSamplerStates:samplers withRange:range];
+	for (NSUInteger i = 0; i < range.length; i++) {
+		[self setVertexSamplerState:samplers[i] lodMinClamp:lodMinClamps[i] lodMaxClamp:lodMaxClamps[i] atIndex:range.location + i];
+	}
 }
 
 - (void)setFragmentSamplerStates:(const id *)samplers lodMinClamps:(const float *)lodMinClamps lodMaxClamps:(const float *)lodMaxClamps withRange:(NSRange)range
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
-	(void)lodMinClamps; (void)lodMaxClamps;
-	[self setFragmentSamplerStates:samplers withRange:range];
+	for (NSUInteger i = 0; i < range.length; i++) {
+		[self setFragmentSamplerState:samplers[i] lodMinClamp:lodMinClamps[i] lodMaxClamp:lodMaxClamps[i] atIndex:range.location + i];
+	}
 }
 
 /* The SPI that binds a texture and its sampler in one message (QuartzCore's image passes send it): the two public
@@ -1449,21 +1535,20 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 - (void)setTriangleFillMode:(MTLTriangleFillMode)fillMode
 {
 	HMT(HMT_STATE, _commandBuffer);   /* (redfin hm-trace) */
-	if (fillMode != MTLTriangleFillModeFill) {
-		hm_print("refused: triangle fill mode %lu (1 lines); VPC/PC_POLYGON_MODE are fixed at triangles in step one; the next draw is failed\n",
-			 (unsigned long)fillMode);
-		snprintf(_refused, sizeof(_refused), "triangle fill mode %lu is not served", (unsigned long)fillMode);
-	}
+	_pass.fill_mode = (unsigned)fillMode;   /* (GPU-44; the core refuses a number past Lines) */
 }
 
-/* Clip is Metal's default and what GRAS_CL_CNTL has (near and far clip enabled); clamping is a bit nothing sets yet */
 - (void)setDepthClipMode:(MTLDepthClipMode)mode
 {
 	HMT(HMT_STATE, _commandBuffer);   /* (redfin hm-trace) */
-	if (mode != MTLDepthClipModeClip) {
-		HM_ONCE("depth clip mode %lu (clamp) was set; step one clips, and without a depth attachment the difference is not visible\n",
-			(unsigned long)mode);
-	}
+	_pass.depth_clamp = mode == MTLDepthClipModeClamp;   /* (GPU-44) */
+}
+
+/* (GPU-44) Metal's own SPI, which SpriteKit, VectorKit and VFX send for lines wider than a pixel (AGX: a float, kept) */
+- (void)setLineWidth:(float)width
+{
+	HMT(HMT_STATE, _commandBuffer);   /* (redfin hm-trace) */
+	_pass.line_width = width;
 }
 
 /* The depth test each later draw runs (nil: Metal's default, no test). A foreign object fails the next draw by name;
@@ -1597,7 +1682,12 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 		HM_ONCE("a depth store action (%lu) was set on a pass with no depth attachment; nothing to store\n", (unsigned long)action);
 		return;
 	}
-	_pass.depth_store_action = action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
+	/* (GPU-44) a resolve happens at -endEncoding, off the samples in memory; without a texture for it there is none, as the
+	 * pass descriptor's reading has it (the stand-in of one sample is drawn into the resolve texture itself) */
+	const BOOL resolves = action == MTLStoreActionMultisampleResolve || action == MTLStoreActionStoreAndMultisampleResolve;
+
+	_depthResolving = resolves && _depthResolveTo != nil;
+	_pass.depth_store_action = resolves || action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
 }
 
 - (void)setStencilStoreAction:(MTLStoreAction)action
@@ -2160,20 +2250,22 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 }
 
 /*
- * Served by construction, as in the compute encoder: each draw here is a whole pass whose tail flushes the CCU and the
- * caches (PC_CCU_FLUSH_COLOR_TS, CACHE_FLUSH_TS) and whose head invalidates them, one queue runs its command buffers
- * in commit order, and every allocation is resident for its whole life. A barrier, a fence or a residency request asks
- * for an ordering that is already the only one there is.
+ * (GPU-44) A fence orders one encoder after another: the core does that itself, whatever a pass left in the caches (the
+ * attachments, a texture or buffer a stage wrote: CommandBuffer::settleWrites). A memory barrier orders draws inside this
+ * encoder, which nothing else does: the core is told, and the next draw that reads what the ones before wrote waits.
+ * Every allocation is resident for its whole life, so a residency request asks for nothing.
  */
 - (void)updateFence:(id)fence afterStages:(MTLRenderStages)stages  { (void)fence; (void)stages; }
 - (void)waitForFence:(id)fence beforeStages:(MTLRenderStages)stages { (void)fence; (void)stages; }
 - (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before
 {
 	(void)scope; (void)after; (void)before;
+	hakios_metal_cb_memory_barrier([self hakiosCb]);
 }
 - (void)memoryBarrierWithResources:(const id *)resources count:(NSUInteger)count afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before
 {
 	(void)resources; (void)count; (void)after; (void)before;
+	hakios_metal_cb_memory_barrier([self hakiosCb]);
 }
 - (void)useResource:(id)resource usage:(MTLResourceUsage)usage { (void)resource; (void)usage; }
 - (void)useResource:(id)resource usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages { (void)resource; (void)usage; (void)stages; }
@@ -2227,12 +2319,11 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 		if (!_resolving[i] || (hakios_metal_cb_pending([self hakiosCb]) == 0 && hakios_metal_cb_error([self hakiosCb])[0] != '\0')) {   /* (ws-hm-defer) */
 			continue;
 		}
-		if (hakios_metal_cb_blit([self hakiosCb], [_resolveFrom[i] hakiosTexture], 0, 0, 0, (unsigned)[_resolveFrom[i] width],
-					 (unsigned)[_resolveFrom[i] height], [_resolveTo[i] hakiosTexture], _resolveLevel[i], 0, 0,
-					 (unsigned)[_resolveFrom[i] width], (unsigned)[_resolveFrom[i] height], 0) != 0) {
-			hm_print("refused: the resolve of colour attachment %u: %s\n", i, hakios_metal_error());
-			hakios_metal_cb_refuse([self hakiosCb], hakios_metal_error());
-		}
+		hm_resolve([self hakiosCb], _resolveFrom[i], _resolveTo[i], _resolveLevel[i], _resolveSlice[i], "colour", i);
+	}
+	if (_depthResolving && _depthResolveTo != nil &&
+	    (hakios_metal_cb_pending([self hakiosCb]) > 0 || hakios_metal_cb_error([self hakiosCb])[0] == '\0')) {
+		hm_resolve([self hakiosCb], _depthResolveFrom, _depthResolveTo, _depthResolveLevel, _depthResolveSlice, "depth", 0);
 	}
 	/* the bindings were handed to hakios-metal at each draw, which holds them until the GPU is done */
 	[_scratch release];
@@ -2317,7 +2408,7 @@ HM_REFUSES_OUT_LOUD
 	if (index < 8) [[[_descriptor colorAttachments] objectAtIndexedSubscript:index] setStoreAction:action];
 }
 - (void)setColorStoreActionOptions:(MTLStoreActionOptions)options atIndex:(NSUInteger)index { (void)options; (void)index; }
-- (void)setDepthStoreAction:(MTLStoreAction)action { (void)action; }
+- (void)setDepthStoreAction:(MTLStoreAction)action { [[_descriptor depthAttachment] setStoreAction:action]; }
 - (void)setDepthStoreActionOptions:(MTLStoreActionOptions)options { (void)options; }
 - (void)setStencilStoreAction:(MTLStoreAction)action { (void)action; }
 - (void)setStencilStoreActionOptions:(MTLStoreActionOptions)options { (void)options; }
@@ -2353,10 +2444,16 @@ HM_REFUSES_OUT_LOUD
 		    !(a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
 			continue;
 		}
-		if (hakios_metal_cb_blit(cb, [from hakiosTexture], 0, 0, 0, (unsigned)[from width], (unsigned)[from height], [to hakiosTexture],
-					 (unsigned)[c resolveLevel], 0, 0, (unsigned)[from width], (unsigned)[from height], 0) != 0) {
-			hm_print("refused: the resolve of colour attachment %lu: %s\n", (unsigned long)i, hakios_metal_error());
-			hakios_metal_cb_refuse(cb, hakios_metal_error());
+		hm_resolve(cb, from, to, (unsigned)[c resolveLevel], hm_resolve_slice(c), "colour", (unsigned)i);
+	}
+	{   /* (GPU-44) */
+		MTLRenderPassDepthAttachmentDescriptor *da = [_descriptor depthAttachment];
+		const MTLStoreAction a = [da storeAction];
+
+		if (hm_depth_resolves(da) && hakios_metal_cb_error(cb)[0] == '\0' &&
+		    (a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
+			hm_resolve(cb, (HakiosMetalTexture *)[da texture], (HakiosMetalTexture *)[da resolveTexture], (unsigned)[da resolveLevel],
+				   hm_resolve_slice(da), "depth", 0);
 		}
 	}
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */

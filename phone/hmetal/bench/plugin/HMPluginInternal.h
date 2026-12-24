@@ -183,6 +183,14 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (id)newPipelineLibraryWithFilePath:(NSString *)path error:(NSError **)error;
 @end
 
+/* (GPU-44) the capability table's answers (_MTLDevice's own), which HM_3D_CAPS=0 falls back to */
+@interface _MTLDevice (HakiosMetalCaps)
+- (BOOL)supportsBaseVertexInstanceDrawing;
+- (BOOL)supportsTextureSwizzle;
+- (BOOL)supportsTextureCubeArray;
+- (BOOL)supportsMSAADepthResolve;
+@end
+
 @interface HakiosMetalDevice : _MTLDevice {
 	io_service_t _acceleratorService;        /* the IOAcceleratorES service Metal handed us */
 	hakios_metal_device *_gpu;               /* hakios-metal's device: the kernel's HakiosGPU client */
@@ -358,6 +366,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 @interface HakiosMetalTexture (HMMsaa)
 - (NSUInteger)hmMsWanted;
 - (void)hmSetMsWanted:(NSUInteger)samples;
+- (BOOL)hakiosSwizzle:(MTLTextureSwizzleChannels)swizzle;   /* (GPU-44) */
 - (BOOL)hmAllowRenderTarget;
 @end
 
@@ -470,10 +479,14 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 @interface HakiosMetalSamplerState : _MTLSamplerState {
 	hakios_metal_sampler *_hakiosSampler;
 	uint64_t _hakiosUniqueIdentifier;   /* -[_MTLSamplerState uniqueIdentifier] is a nil-stub, and gpuResourceID is built on it */
+	HakiosMetalDevice *_hakiosDevice;   /* (GPU-44) not retained: the base class retains it */
+	MTLSamplerDescriptor *_hakiosDescriptor;
+	NSMutableDictionary *_hakiosClamped;
 }
 - (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device sampler:(hakios_metal_sampler *)sampler
 			  descriptor:(MTLSamplerDescriptor *)descriptor;
 - (hakios_metal_sampler *)hakiosSampler;
+- (HakiosMetalSamplerState *)hakiosClampedTo:(float)lodMinClamp max:(float)lodMaxClamp;   /* (GPU-44) */
 @end
 
 @interface HakiosMetalComputePipelineState : _MTLComputePipelineState {
@@ -653,7 +666,10 @@ hm_dump_cfg_on(void)
 	                                             * the parallel encoder appends in creation order; NULL otherwise */
 	HakiosMetalTexture *_colorTexture;          /* colour attachment 0, retained until the encoder goes */
 	HakiosMetalTexture *_resolveFrom[8], *_resolveTo[8];   /* each colour attachment's samples and its resolveTexture, retained */
-	unsigned _resolveLevel[8];
+	unsigned _resolveLevel[8], _resolveSlice[8];
+	HakiosMetalTexture *_depthResolveFrom, *_depthResolveTo;   /* (GPU-44) the depth attachment's the same way, nil for none */
+	unsigned _depthResolveLevel, _depthResolveSlice;
+	BOOL _depthResolving;
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
 	struct hakios_metal_render_pass _pass;      /* its hakios texture, load and store actions, clear colour */
 	HakiosMetalRenderPipelineState *_pipeline;
@@ -839,6 +855,8 @@ int
 hm_msaa_fallback(void);
 int
 hm_nonuniform_tg_on(void);
+int
+hm_3d_caps_on(void);
 int
 hm_perf_gpu_times(hakios_metal_cb *cb, double committedAt, double *start, double *end);
 int

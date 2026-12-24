@@ -1870,6 +1870,25 @@ hm_ycbcr_kind(IOSurfaceRef surface, int *matrix, int *full)
 	return view;
 }
 
+/* (GPU-44) the descriptor's own swizzle, laid over a texture just made: the memory through a descriptor of its own, as a swizzled
+ * view has it. NO with the core's sentence. */
+- (BOOL)hakiosSwizzle:(MTLTextureSwizzleChannels)swizzle
+{
+	hakios_metal_texture *swizzled;
+
+	if (swizzle.red == MTLTextureSwizzleRed && swizzle.green == MTLTextureSwizzleGreen && swizzle.blue == MTLTextureSwizzleBlue &&
+	    swizzle.alpha == MTLTextureSwizzleAlpha) {
+		return YES;
+	}
+	swizzled = hakios_metal_texture_new_swizzled(_texture, swizzle.red, swizzle.green, swizzle.blue, swizzle.alpha);
+	if (swizzled == NULL) return NO;
+	hakios_metal_texture_free(_texture);
+	_texture = swizzled;
+	_swizzled = YES;
+	_swizzle = swizzle;
+	return YES;
+}
+
 /* iOS 27 (Metal 3/4): -[_MTLTexture newTextureViewWithDescriptor:] returns nil; CoreImage/WebGPU/QuartzCore
  * reference this selector. Read MTLTextureViewDescriptor properties dynamically so older SDK headers build. */
 - (id)newTextureViewWithDescriptor:(id)descriptor
@@ -2221,11 +2240,44 @@ HM_REFUSES_OUT_LOUD
 	}
 	_hakiosSampler = sampler;
 	_hakiosUniqueIdentifier = hm_next_resource_id();
+	_hakiosDevice = device;
+	_hakiosDescriptor = [descriptor copy];
 	return self;
+}
+
+/* (GPU-44) the encoders' -set...SamplerState:lodMinClamp:lodMaxClamp:atIndex: replace the sampler's own two clamps for that
+ * binding. The hardware has them in the sampler's words (TEX_SAMP_1), so the binding gets a sampler of its own, made
+ * once a pair (in the words' 1/256 steps) and kept here: a texture streamed in level by level moves its clamp a few
+ * steps, then stays. A clamp the core refuses binds the sampler as it was made. */
+- (HakiosMetalSamplerState *)hakiosClampedTo:(float)lodMinClamp max:(float)lodMaxClamp
+{
+	const float lo = lodMinClamp > 0.0f ? MIN(lodMinClamp, 16.0f) : 0.0f, hi = lodMaxClamp > 0.0f ? MIN(lodMaxClamp, 16.0f) : 0.0f;
+	const float ownLo = MIN(MAX([_hakiosDescriptor lodMinClamp], 0.0f), 16.0f), ownHi = MIN(MAX([_hakiosDescriptor lodMaxClamp], 0.0f), 16.0f);
+	const unsigned key = (unsigned)(lo * 256.0f) << 16 | (unsigned)(hi * 256.0f);
+	HakiosMetalSamplerState *made;
+
+	if (key == ((unsigned)(ownLo * 256.0f) << 16 | (unsigned)(ownHi * 256.0f))) return self;
+	@synchronized (self) {
+		if ((made = [_hakiosClamped objectForKey:@(key)]) == nil) {
+			MTLSamplerDescriptor *d = [_hakiosDescriptor copy];
+
+			[d setLodMinClamp:lo];
+			[d setLodMaxClamp:hi >= 16.0f ? FLT_MAX : hi];
+			made = [[(id<MTLDevice>)_hakiosDevice newSamplerStateWithDescriptor:d] autorelease];
+			[d release];
+			if (made == nil) return self;
+			if (_hakiosClamped == nil) _hakiosClamped = [[NSMutableDictionary alloc] init];
+			if ([_hakiosClamped count] >= 64) [_hakiosClamped removeAllObjects];   /* (an encoder retains the one it bound) */
+			[_hakiosClamped setObject:made forKey:@(key)];
+		}
+		return [[made retain] autorelease];
+	}
 }
 
 - (void)dealloc
 {
+	[_hakiosDescriptor release];
+	[_hakiosClamped release];
 	if (_hakiosSampler != NULL) {
 		hakios_metal_sampler_free(_hakiosSampler);   /* a dispatch copied its four words; nothing in flight points at it */
 	}

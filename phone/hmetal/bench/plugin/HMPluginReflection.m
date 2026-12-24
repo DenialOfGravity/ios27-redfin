@@ -133,6 +133,21 @@
 - (NSUInteger)index { return _index; }
 - (BOOL)isUsed { return _used; }
 - (BOOL)isArgument { return NO; }
+/* (GPU-44) a binding answers MTLArgument's questions too, as Apple's MTLBindingInternal does: the reflection's older
+ * -vertexArguments, -fragmentArguments and -arguments hand out the same objects as its bindings (SceneKit builds every
+ * binding of its materials from those alone). A question of another kind of argument is answered with nothing. */
+- (BOOL)isActive { return _used; }
+- (NSUInteger)arrayLength { return 1; }
+- (NSUInteger)bufferAlignment { return 0; }
+- (NSUInteger)bufferDataSize { return 0; }
+- (MTLDataType)bufferDataType { return MTLDataTypeNone; }
+- (MTLStructType *)bufferStructType { return nil; }
+- (MTLPointerType *)bufferPointerType { return nil; }
+- (NSUInteger)threadgroupMemoryAlignment { return 0; }
+- (NSUInteger)threadgroupMemoryDataSize { return 0; }
+- (MTLTextureType)textureType { return MTLTextureType1D; }
+- (MTLDataType)textureDataType { return MTLDataTypeNone; }
+- (BOOL)isDepthTexture { return NO; }
 - (NSString *)description
 {
 	return [NSString stringWithFormat:@"<%@ %@ type %ld at %lu%s>", [self class], _name, (long)_type, (unsigned long)_index,
@@ -273,8 +288,8 @@ hm_refl_descriptor(MTLDataType type)
 - (NSArray *)tileBindings { return @[]; }
 - (NSArray *)objectBindings { return @[]; }
 - (NSArray *)meshBindings { return @[]; }
-- (NSArray *)vertexArguments { return @[]; }
-- (NSArray *)fragmentArguments { return @[]; }
+- (NSArray *)vertexArguments { return _vertex; }       /* (GPU-44) */
+- (NSArray *)fragmentArguments { return _fragment; }
 - (NSArray *)tileArguments { return @[]; }
 @end
 
@@ -287,7 +302,7 @@ hm_refl_descriptor(MTLDataType type)
 @implementation HakiosReflCompute
 - (void)dealloc { [_bindings release]; [super dealloc]; }
 - (NSArray *)bindings { return _bindings; }
-- (NSArray *)arguments { return @[]; }
+- (NSArray *)arguments { return _bindings; }   /* (GPU-44) */
 @end
 
 static MTLDataType
