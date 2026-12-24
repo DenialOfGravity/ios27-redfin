@@ -18,7 +18,7 @@ been run on iOS 27 yet and may need fixes. Update the column when you run one. U
 | 3d | `tsample` + `prof/tsample-top.py`, `pstack`, `tprobe -t` | phone + host | CPU stack samples of a busy thread; thread QoS/priority | **tsample works** (r27-80) but frames are `image+offset` only: symbolicate with `ipsw dyld a2s` against the iOS 27 shared cache (not wired into tsample-top yet); pstack/tprobe not run |
 | 3e | sweetmon collector `/api/trace/start` kind `prof` (see `tools/agent/sweetmon/e2e-test.sh`) + `sweet-prof.py` | phone + host | kernel PC sampler (`sweet_prof`), all CPUs | **works** on kernels with 81725db (rtr-0002: 4 s of backboardd at 1000 Hz, 816 samples); up to r27-82 the command server dropped every poke line (KRN-02 stub). Shared-cache frames print as `?cache 0x...` until symbolicated (`sweet-prof.py --sym`) |
 | 3f | `tools/agent/transition-bench.py` | phone + host | Lock/Home/NC/CC transitions: vsync histogram, GPU busy, CPU placement (`SWEET UI` g/p/l ms), rebal counters | **works** (GPU-07, GPU-09) |
-| 4 | `prof/abshots.sh` + `abshots-diff.py` | phone (restarts backboardd) | visual A/B of an `HM_*` switch | carried over; `pa27 shot` needs UBWC scanout off (see below) |
+| 4 | `prof/abshots.sh` + `abshots-diff.py` | phone (restarts backboardd) | visual A/B of an `HM_*` switch | carried over; `pa27 shot --panel` needs UBWC scanout off (see below) |
 | 5 | `pa27 fpsbench LABEL` + `pa27 benchsum` | phone, ~5 min | end-to-end 90 Hz pacing | **broken**: its pace trace (`kern.sweet_pace_trace 13`) panics the kernel (perf L4); use 3f |
 
 ## Rules that cost time on iOS 27
@@ -35,9 +35,9 @@ been run on iOS 27 yet and may need fixes. Update the column when you run one. U
   Power + Vol-, when USB stays down.
 - **Scripts must call `pa27`.** A bare `pa` in a script is `~/bin/pa`, the iOS 16 tool; `prof.sh`, `abshots.sh` and
   the other scripts here define `pa()` as this checkout's `tools/agent/pa`.
-- **Screenshots with UBWC.** `pa27 shot` reads garbage from a UBWC-compressed scanout. Set
-  `kern.sweet_ubwc_disp 0` **and** restart backboardd (`sweetctl kill backboardd`), shoot, then restore both
-  (display L3).
+- **Screenshots with UBWC.** With a UBWC-compressed scanout `pa27 shot` has iOS draw the screen again (`NAME-ios-*.png`): it
+  does not show what the GPU or the display engine did to the real frame. For that set `kern.sweet_ubwc_disp 0` **and**
+  restart backboardd (`sweetctl kill backboardd`), use `pa27 shot --panel`, then restore both (display L3).
 - **`HM_*` env changes** are temp overrides of `/var/local/hmetal/env` (`pa27 perf on`, `pa27 state`) and only apply
   after a render-server restart; revert them (`pa27 perf off`, `pa27 state revert`) so `state diff` stays clean.
 - **CPU placement** is not a cluster bind on iOS 27: one homogeneous pset, so judge it with the `SWEET UI` g/p/l

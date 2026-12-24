@@ -12,12 +12,12 @@ for v in $VALS; do
 	$P state set $ENV:$KEY "$v" --temp | tail -1
 	$P phone /var/local/bin/sweetctl render >/dev/null 2>&1; sleep 40; $P wake >/dev/null; sleep 3
 	$P key 3 >/dev/null; sleep 2; $P key 3 >/dev/null; sleep 2                     # home page 1
-	$P shot "$L-$KEY=$v-home" 2>&1 | grep -E '\.png' | head -1
+	$P shot "$L-$KEY=$v-home" --panel 2>&1 | grep -E '\.png' | head -1
 	$P swipe 540 2335 540 1200 150 >/dev/null; sleep 3                                  # Control Center
-	$P shot "$L-$KEY=$v-cc" 2>&1 | grep -E '\.png' | head -1
+	$P shot "$L-$KEY=$v-cc" --panel 2>&1 | grep -E '\.png' | head -1
 	$P swipe 540 2335 540 1500 120 >/dev/null; sleep 2; $P key 3 >/dev/null; sleep 2
 	for i in 1 2 3 4 5 6; do $P swipe 900 1200 180 1200 250 >/dev/null; sleep 0.8; done; sleep 2   # App Library
-	$P shot "$L-$KEY=$v-applib" 2>&1 | grep -E '\.png' | head -1
+	$P shot "$L-$KEY=$v-applib" --panel 2>&1 | grep -E '\.png' | head -1
 	$P key 3 >/dev/null; sleep 2
 done
 $P revert $ENV:HM_UBWC_DISPLAY | tail -1

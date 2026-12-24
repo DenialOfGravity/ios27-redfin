@@ -90,8 +90,10 @@ These rules bind every agent the same way: Claude, Gemini, Antigravity, Codex an
   and (3) the owner's hands-on test passed where the task needs one. Close with `pa27 checkpoint <ID> "merged:
   task/<ID> (SHA) ..." --state done`, run `pa27 end <ID>`, and remove the worktree (`git worktree remove
   ~/wt27/<ID> && git branch -d task/<ID>`).
-- **Visual checks** (task row `Visual check = yes`): turn UBWC scanout off for screenshot/pixel checks and back on
-  when done; never benchmark with it off.
+- **Visual checks** (task row `Visual check = yes`): with UBWC scanout on (the default) `pa27 shot` has iOS draw the
+  screen again: fine for what an app or the UI shows, blind to display-side faults and to damage in the frame the
+  panel really got. Display and GPU work: turn UBWC scanout off (`kern.sweet_ubwc_disp` 0 and
+  `sweetctl kill backboardd`), use `pa27 shot --panel`, and turn it back on when done; never benchmark with it off.
 - **Close out every session with what you learned.** A checkpoint with `--state done|paused|blocked` is refused unless
   the task wrote a learning (or a `--contradict`) since its last close-out. Before you stop, ask: what did I not know
   when I started that the next session would otherwise rediscover? Record it. If there truly was nothing (a docs-only

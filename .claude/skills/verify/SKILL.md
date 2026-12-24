@@ -28,7 +28,8 @@ booted since (`pa27 holder`, `pa27 log 5`).
 **2. One targeted proof (seconds to a minute).** Show the one thing the change was for, from the highest level that
 is cheap: the userland result when it is (preferred), else the driver. Examples:
 - a daemon or framework: `pa27 oslog PROC 10 --grep RE` or the process up in `pa27 sh '/var/local/bin/psx'`;
-- UI: `pa27 ui --find TEXT` (text, no image), `pa27 shot` only when pixels matter (read the `.thumb.jpg`);
+- UI: `pa27 ui --find TEXT` (text, no image), `pa27 shot` only when pixels matter (read the `.thumb.jpg`;
+  an iOS redraw, blind to display-side faults: display and GPU work uses `--panel` with UBWC scanout off);
 - kernel: the sysctl, `pa27 klog --grep RE --last 60`, or `pa27 digest klog --last 120`;
 - a crash or panic fix: reproduce the trigger once and `pa27 klog --count 'panic|CRASH'` before and after.
 Reuse what the cycle already printed (klog lines, settle output) instead of fetching it again.

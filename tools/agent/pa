@@ -125,8 +125,13 @@
 #                             itself; tasks/PWR-20.md). The screen itself still auto-locks after ~60 s without
 #                             input: pa27 wake again before anything on screen
 #   pa27 sleep                  iOS's own sleep (power key, only when it is awake), then p disp off
-#   pa27 shot [NAME]            screenshot -> logs/shots/NAME-MMDD-HHMMSS.png + .thumb.jpg (360 px, cheap to look at);
-#                             finds what the display engine scans (direct slot surface or the panel buffer) first
+#   pa27 shot [NAME] [--panel]  screenshot -> logs/shots/NAME-MMDD-HHMMSS.png + .thumb.jpg (360 px, cheap to look at).
+#                             Display compression on (kern.sweet_ubwc_disp 1, the default): iOS draws the screen again
+#                             (scap), saved as NAME-ios-*.png. Right for what is on screen (UI, text, an app), but it
+#                             CANNOT show a fault of the display side or of the frame that was really shown (tearing,
+#                             flicker, layers, compression damage). Display and GPU work: kern.sweet_ubwc_disp 0 and
+#                             sweetctl kill backboardd, pa27 shot --panel, then both again with 1.
+#                             --panel (and always with compression off) reads the panel's own memory: it finds what the display engine scans (direct slot surface or the panel buffer) first
 #                             composed: every pipe CTL0/1 stages, src rect -> dst rect, mixer blend (mdp-layers.py);
 #                             prints one line per layer (+ NAME-*.layers.txt); PA_SHOT_V1=1: VIG0 only (old)
 #   pa27 tap X Y | pa27 swipe X1 Y1 X2 Y2 [MS] | pa27 key N [MS]
@@ -784,7 +789,19 @@ pa_shot() {	# [NAME] -> logs/shots/NAME-MMDD-HHMMSS.png + .thumb.jpg + .layers.t
 	# its source rect, placed at its output rect, blended in stage order with its mixer blend op. UBWC/tiled layers
 	# are not readable raw: hatched in the PNG and named in the layer lines. PA_SHOT_V1=1: the old VIG0-only shot
 	# (also the fallback when the registers can't be read).
+	# Compressed scanout: pa_shot_ios instead, unless --panel (or PA_SHOT_V1) asks for the panel's memory.
+	local arg panel= name=
+	for arg in "$@"; do case $arg in
+		--panel) panel=1;;
+		-*) echo "pa27 shot [NAME] [--panel]"; return 2;;
+		*) name=$arg;;
+	esac; done
+	set -- ${name:+"$name"}
 	[ -n "${PA_SHOT_V1:-}" ] && { pa_shot_v1 "$@"; return; }
+	if [ -z "$panel" ]; then
+		pa_shot_ios "$@" && return 0
+		[ $? = 3 ] || echo "(shot: iOS did not give a picture; reading the panel's memory: compressed layers come out hatched)"
+	fi
 	local name=${1:-shot} d=$P/logs/shots stamp; stamp=$(date +%m%d-%H%M%S)
 	mkdir -p "$d"
 	local base=$d/$name-$stamp tmp=$d/.layers-$stamp L=$T/mdp-layers.py host plan out geo cls snapinfo= flip=
@@ -884,8 +901,33 @@ EOF
 	local st; [ -n "$settled" ] && st="latched, $i reg reads" || st="NOT SETTLED: flush pending or pipes mid-flip in $i reads, may show a frame not yet on the panel"
 	echo "${base#$P/}.png (composed: $nl layers, $na surfaces$snapinfo$flip; $st; $geo) class $cls; thumbnail ${base#$P/}.thumb.jpg"
 	sed 's/^/  /' "$base.layers.txt"
-	grep -q 'NOT READ' "$base.layers.txt" && echo "  (hatched = a layer that could not be read raw, see NOT READ above)"
+	grep -q 'NOT READ' "$base.layers.txt" && echo "  (hatched = a layer that could not be read raw, see NOT READ above; compressed ones need kern.sweet_ubwc_disp 0 and a backboardd restart)"
 	return 0
+}
+
+pa_shot_ios() {	# [NAME] -> logs/shots/NAME-ios-MMDD-HHMMSS.png + .thumb.jpg: the screen drawn again by iOS (scap). 3: compression is off
+	local name=${1:-shot} d=$P/logs/shots stamp host said base; stamp=$(date +%m%d-%H%M%S)
+	host=$(pick_host); base=$d/$name-ios-$stamp
+	mkdir -p "$d"
+	said=$(PA_SSH_TIMEOUT=20 ssh_to "$host" 'case $(/var/local/bin/sctl kern.sweet_ubwc_disp) in *" 1") ;; *) echo OFF; exit;; esac
+		/var/local/bin/scap /var/tmp/pa-scap.bgra' 2>/dev/null </dev/null)
+	[ "$said" = OFF ] && return 3
+	[[ $said =~ ^([0-9]+)x([0-9]+)\ drawn$ ]] || return 1
+	local w=${BASH_REMATCH[1]} h=${BASH_REMATCH[2]} raw=$d/.scap-$stamp.bin cls
+	run "pull /var/tmp/pa-scap.bgra $raw" >/dev/null 2>&1
+	if [ "$(stat -c %s "$raw" 2>/dev/null)" != $((w * h * 4)) ]; then rm -f "$raw"; return 1; fi
+	cls=$(python3 "$T/fb-shot.py" "$raw" "$base.png" 2 "${w}x$h:$((w * 4))")
+	rm -f "$raw"
+	[ -s "$base.png" ] || return 1
+	python3 - "$base.png" "$base.thumb.jpg" <<'EOF' 2>/dev/null
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert('RGB'); im.thumbnail((360, 780)); im.save(sys.argv[2], quality=70)
+EOF
+	echo "${base#$P/}.png (iOS redraw, ${w}x$h) class $cls; thumbnail ${base#$P/}.thumb.jpg"
+	echo "  NOTE: iOS drew the screen again for this picture. It CANNOT show display-side faults or damage in the frame the panel got"
+	echo "  (tearing, flicker, layers, compression). Display or GPU work: kern.sweet_ubwc_disp 0,"
+	echo "  sweetctl kill backboardd, pa27 shot --panel; afterwards both again with 1."
 }
 
 pa_shot_v1() {	# [NAME] (the pre-ws-int-tools-shot shot: VIG0's surface only) -> logs/shots/NAME-HHMMSS.png + .thumb.jpg, prints both paths and the fb-shot CLASS
