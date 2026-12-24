@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/PWR-25` (worktree `~/wt27/PWR-25`) |
 | Priority | - |
@@ -56,3 +56,4 @@ Maximum Capacity from a real measurement of this cell; no claim that it is a gen
 
 ## Result log
 - 2026-12-24 02:21 PWR-25/claude [r27-pwr25-6 (C5BC58B6)]: verified (userland): Battery Health shows Maximum Capacity 100 % and 'unable to determine battery health' on r27-pwr25-6 (screenshot). PerfPowerServices taken out again: its modem trace request hangs CommCenter and with it Touch ID & Passcode. Next: five repeat boots, because 2 of the first 3 boots with the switch on died before 80 s.
+- 2026-12-24 02:53 PWR-25/claude [r27-pwr25-7 (57DA9FBB)]: merged: task/PWR-25 (13ae9d8) as b549b81; r27-pwr25-7 booted verified 3 times, 0 crashes. verified (userland): Maximum Capacity 100 %, Touch ID & Passcode opens and the usage card loads with PerfPowerServices running (about 2 % CPU while settling). Open: 3 of 5 boots died before 80 s on r27-pwr25-1/-6 with PerfPowerServices and kern.sweet_batt_noauth both on, no log, cause not proven (perhaps the abm-helper hang); the owner chose to merge without more repeat boots: run pa27 crashdump if a boot dies early. Usage data in the card not seen yet. Runtime kern.sweet_batt_noauth is a temp entry at its default 1, gone at the next boot. Not a change of Apple files on the phone except our launchd.plist.
