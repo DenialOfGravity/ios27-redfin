@@ -1088,6 +1088,21 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 	}
 }
 
+/* (GPU-46) HM_UBWC_STANDIN: the picture is drawn compressed and copied into TARGET after the pass */
+- (void)hakiosDrawInto:(HakiosMetalTexture *)standin insteadOf:(HakiosMetalTexture *)target key:(uint64_t)key
+{
+	_hmStandinKey = key;
+	if (standin == nil) {
+		return;
+	}
+	_hmStandin = YES;
+	_pass.color0 = [standin hakiosTexture];
+	_resolveFrom[0] = [standin retain];
+	_resolveTo[0] = [target retain];
+	_resolving[0] = _pass.store_action != MTLStoreActionDontCare;
+	_pass.store_action = MTLStoreActionStore;
+}
+
 - (void)hakiosTakeResolves:(MTLRenderPassDescriptor *)descriptor
 {
 	for (NSUInteger i = 0; i < 8; i++) {
@@ -1716,6 +1731,10 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 		action = MTLStoreActionStore;
 		resolves = NO;
 	}
+	if (_hmStandin && index == 0) {   /* (GPU-46) stored for the copy, which happens or does not */
+		_resolving[0] = action != MTLStoreActionDontCare;
+		return;
+	}
 	_resolving[index] = resolves;
 	store = action == MTLStoreActionMultisampleResolve ? (unsigned)MTLStoreActionDontCare
 	      : action == MTLStoreActionStoreAndMultisampleResolve || action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
@@ -2130,6 +2149,7 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 		hakios_metal_cb_refuse(cb, hakios_metal_error());
 		return;
 	}
+	_hmDraws++;
 	hm_spend_clears(&_pass);   /* the fills are recorded: the pass's later draws load what they left */
 }
 
@@ -2370,6 +2390,9 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 	}
 	hm_spend_clears(&_pass);
 	hakios_metal_cb_encoder_end([self hakiosCb]);   /* (redfin memless) the draws above are this encoder's last */
+	if (_hmStandinKey != 0) {
+		[(HakiosMetalCommandQueue *)[_commandBuffer commandQueue] hakiosPassOf:_hmStandinKey hadDraws:_hmDraws];
+	}
 	/* the resolves, after the pass: each multisample attachment's samples into its resolveTexture, pixel for pixel (the
 	 * blit closes the pass first, so it reads what the draws wrote) */
 	for (unsigned i = 0; i < 8; i++) {

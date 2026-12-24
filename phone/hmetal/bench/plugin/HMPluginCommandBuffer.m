@@ -41,7 +41,82 @@ hm_completion_ivar(void)
 	return ivar;
 }
 
+/* (GPU-46) HM_UBWC_STANDIN=N (64; 0 off): a pass into a linear surface (an app's screen) that begins with a Clear or DontCare and
+ * had N draws or more the last time is drawn into a compressed picture of the same size, copied into the surface after it. A
+ * layer over the whole screen costs half as much compressed (1125x2436 BGRA8: 1.0 ms against 2.0), the copy 1.4 ms */
+static unsigned
+hm_ubwc_standin_draws(void)
+{
+	static int n = -1;
+
+	if (n < 0) {
+		const char *e = getenv("HM_UBWC_STANDIN");
+
+		n = e != NULL && e[0] != '\0' ? MAX(atoi(e), 0) : 64;
+	}
+	return (unsigned)n;
+}
+
 @implementation HakiosMetalCommandQueue
+
+/* the compressed picture to draw this pass into instead of TARGET, nil for none; KEY, when the pass is of a kind that could
+ * have one, for -hakiosPassOf:hadDraws: at its end */
+- (HakiosMetalTexture *)hakiosStandinFor:(HakiosMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key
+{
+	const unsigned least = hm_ubwc_standin_draws();
+	HakiosMetalTexture *s = nil;
+	unsigned slot;
+
+	*key = 0;
+	if (least == 0 || target == nil || [target iosurface] == NULL || pass->load_action == MTLLoadActionLoad ||
+	    [target textureType] != MTLTextureType2D || [target sampleCount] != 1 || [target mipmapLevelCount] != 1 || !hm_ubwc_format_ok([target pixelFormat]) ||
+	    hakios_metal_texture_origin([target hakiosTexture]) != 1 || [target hakiosIsTurned] || [target hakiosIsShadow]) {
+		return nil;
+	}
+	*key = (uint64_t)[target width] | (uint64_t)[target height] << 20 | (uint64_t)[target pixelFormat] << 40 | (uint64_t)(pass->depth != NULL) << 60 | 1ull << 63;
+	@synchronized (self) {
+		unsigned drawn = 0;
+
+		for (unsigned i = 0; i < 8; i++) {
+			if (_hmPassDraws[i].key == *key) drawn = _hmPassDraws[i].draws;
+		}
+		if (drawn < least) {
+			return nil;
+		}
+		for (slot = 0; slot < 2 && _hmStandinKey[slot] != *key; slot++) {}
+		if (slot == 2) {
+			MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:[target pixelFormat] width:[target width]
+												    height:[target height] mipmapped:NO];
+
+			slot = _hmStandinNext++ % 2;
+			[_hmStandin[slot] release];
+			[d setUsage:MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead];
+			[d setStorageMode:MTLStorageModePrivate];
+			_hmStandin[slot] = [_device newTextureWithDescriptor:d];
+			_hmStandinKey[slot] = *key;   /* (one that could not be made, or not compressed, is not tried each frame) */
+			if (_hmStandin[slot] != nil && hakios_metal_texture_origin([_hmStandin[slot] hakiosTexture]) != 3) {
+				[_hmStandin[slot] release];
+				_hmStandin[slot] = nil;
+			}
+			hm_print("HM_UBWC_STANDIN: passes of %u draws into a %lux%lu surface of format %lu are drawn %s\n", drawn, (unsigned long)[target width],
+				 (unsigned long)[target height], (unsigned long)[target pixelFormat], _hmStandin[slot] != nil ? "compressed and copied" : "into it (no compressed picture)");
+		}
+		s = [[_hmStandin[slot] retain] autorelease];
+	}
+	return s;
+}
+
+- (void)hakiosPassOf:(uint64_t)key hadDraws:(unsigned)draws
+{
+	@synchronized (self) {
+		unsigned i = 0;
+
+		while (i < 8 && _hmPassDraws[i].key != key) i++;
+		if (i == 8) i = _hmPassNext++ % 8;
+		_hmPassDraws[i].key = key;
+		_hmPassDraws[i].draws = draws;
+	}
+}
 
 + (void)load
 {
@@ -88,6 +163,8 @@ HM_REFUSES_OUT_LOUD
 
 - (void)dealloc
 {
+	[_hmStandin[0] release];
+	[_hmStandin[1] release];
 	if (_queue != NULL) {
 		hakios_metal_queue_free(_queue);
 	}
@@ -1153,6 +1230,12 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 		if (hm_frame_target(texture)) _hmFrame = YES;   /* (redfin hmv3) */
 
 		[encoder hakiosTakeResolves:descriptor];   /* hm_read_render_pass judged them */
+		if ([[[descriptor colorAttachments] objectAtIndexedSubscript:0] resolveTexture] == nil) {   /* (GPU-46) HM_UBWC_STANDIN */
+			uint64_t key = 0;
+			HakiosMetalTexture *standin = [_queue hakiosStandinFor:texture pass:&pass key:&key];
+
+			[encoder hakiosDrawInto:standin insteadOf:texture key:key];
+		}
 		if (hmMsSubst != 0) {   /* (ws-hm-camfix) */
 			objc_setAssociatedObject(encoder, &hm_ms_subst_key, [NSNumber numberWithUnsignedInt:hmMsSubst], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		}

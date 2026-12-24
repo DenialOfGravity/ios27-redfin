@@ -569,12 +569,19 @@ hm_dump_cfg_on(void)
 	dispatch_queue_t _deferred;              /* commits held for an event, in commit order; made on the first one */
 	long _deferring;                         /* commits on _deferred not yet made (atomic) */
 	BOOL _hmdDecided;                        /* (ws-hm-defer) HM_DEFER looked at, at the first command buffer */
+	/* (GPU-46) HM_UBWC_STANDIN: how many draws the last pass of each kind of target had, and the compressed pictures drawn into instead */
+	struct { uint64_t key; unsigned draws; } _hmPassDraws[8];
+	unsigned _hmPassNext, _hmStandinNext;
+	HakiosMetalTexture *_hmStandin[2];
+	uint64_t _hmStandinKey[2];
 }
 - (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device descriptor:(id)descriptor;
 - (hakios_metal_queue *)hakiosQueue;
 - (dispatch_queue_t)hakiosCompletionQueue;
 - (BOOL)hakiosDeferring;
 - (void)hakiosDefer:(dispatch_block_t)commit;
+- (HakiosMetalTexture *)hakiosStandinFor:(HakiosMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key;
+- (void)hakiosPassOf:(uint64_t)key hadDraws:(unsigned)draws;
 @end
 
 @interface HakiosMetalCommandBuffer : _MTLCommandBuffer {
@@ -676,6 +683,9 @@ hm_dump_cfg_on(void)
 	BOOL _depthResolving;
 	HakiosMetalTexture *_stencilResolveFrom, *_stencilResolveTo;   /* (GPU-44) and the stencil attachment's */
 	BOOL _stencilResolving;
+	uint64_t _hmStandinKey;                     /* (GPU-46) HM_UBWC_STANDIN: this kind of pass, 0 for one never served */
+	unsigned _hmDraws;                          /* and the draws it had */
+	BOOL _hmStandin;                            /* colour attachment 0 is a compressed stand-in, copied into its target at the end */
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
 	struct hakios_metal_render_pass _pass;      /* its hakios texture, load and store actions, clear colour */
 	HakiosMetalRenderPipelineState *_pipeline;
@@ -818,6 +828,8 @@ BOOL
 hm_tracing(void);
 BOOL
 hm_ubwc_memless(MTLTextureDescriptor *descriptor, MTLTextureUsage usage);
+BOOL
+hm_ubwc_format_ok(MTLPixelFormat pf);
 BOOL
 hm_ubwc_rt(MTLTextureDescriptor *descriptor, MTLTextureUsage usage);
 BOOL hm_probe_writable(void *bytes, NSUInteger length);
