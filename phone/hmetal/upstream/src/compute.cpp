@@ -125,16 +125,19 @@ bool packFactors(const uint32_t groups[3], const uint32_t local[3], uint32_t sha
     if (sharedBytes != 0) room = std::min(room, kMaxSharedBytes / packedSharedStride(sharedBytes));
     uint32_t most[3];
     for (int i = 0; i < 3; i++) most[i] = (local[i] & (local[i] - 1)) == 0 ? std::min(room, groups[i]) : 1;
-    uint64_t best = all;
+    // Neighbours in the plane read the same weights and neighbouring texels, those along z do neither: a step along z has
+    // to save a tenth of the waves. Among equals the squarest.
+    auto costOf = [](uint64_t n, uint32_t z) { return n * (9 + z); };
+    uint64_t best = all, bestCost = costOf(all, 1);
     uint32_t bestSpread = ~0u;
     for (uint32_t z = 1; z <= most[2]; z++) {
         for (uint32_t y = 1; y <= most[1] && y * z <= room; y++) {
             for (uint32_t x = 1; x <= most[0] && x * y * z <= room; x++) {
                 const uint64_t n = uint64_t((groups[0] + x - 1) / x) * ((groups[1] + y - 1) / y) * ((groups[2] + z - 1) / z);
-                // among equals the squarest in the plane and the flattest: neighbours read neighbouring texels
-                const uint32_t w = x * local[0], h = y * local[1], spread = std::max(w, h) + 64 * z;
-                if (n < best || (n == best && n < all && spread < bestSpread)) {
-                    best = n, bestSpread = spread;
+                const uint64_t cost = costOf(n, z);
+                const uint32_t spread = std::max(x * local[0], y * local[1]);
+                if (cost < bestCost || (cost == bestCost && n < all && spread < bestSpread)) {
+                    best = n, bestCost = cost, bestSpread = spread;
                     f[0] = x, f[1] = y, f[2] = z;
                 }
             }
