@@ -129,7 +129,21 @@
 extern void sweet_ufs_crash_flush(const char *reason);
 extern void sweet_log_append(const char *c, int size);
 extern void sweet_netlog_panic_flush(void);
+#endif /* For gPanicBase */
+#include <arm/caches_internal.h>
+#include <arm/misc_protos.h>
+extern volatile struct xnu_hw_shmem_dbg_command_info *hwsd_info;
+#endif
 
+#include <san/kcov.h>
+#include <san/kcov_ksancov.h>
+
+#if CONFIG_XNUPOST
+#include <tests/xnupost.h>
+#endif
+
+extern int vsnprintf(char *, size_t, const char *, va_list);
+#if defined(SWEET)
 /*
  * USR-12: the panic text into the klog ring, the ring to UFS, then what netlog has not sent yet out over USB (polled,
  * bounded waits). First panic only: a fault in here must reach the stock path below.
@@ -155,20 +169,7 @@ sweet_panic_flush(const char *fmt, va_list *args)
 		sweet_ufs_crash_flush("panic");
 	}
 }
-#endif /* For gPanicBase */
-#include <arm/caches_internal.h>
-#include <arm/misc_protos.h>
-extern volatile struct xnu_hw_shmem_dbg_command_info *hwsd_info;
 #endif
-
-#include <san/kcov.h>
-#include <san/kcov_ksancov.h>
-
-#if CONFIG_XNUPOST
-#include <tests/xnupost.h>
-#endif
-
-extern int vsnprintf(char *, size_t, const char *, va_list);
 
 #if CONFIG_CSR
 #include <sys/csr.h>
