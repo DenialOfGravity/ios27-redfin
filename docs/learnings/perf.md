@@ -237,3 +237,7 @@ Evidence: r27-gpu45-2, backboardd killed at 14:3x on 2026-12-24: pool low 121 MB
 ### L58 · 2026-12-24 15:47 · GPU-43/claude · r27-gpu43-1 (224A751F) · observed
 With the display off the GPU clock is pinned at 275 MHz (gpu_off_level, GPU-10) even at 100 % busy: 'SWEET GPU DCVS 5s: 275:4970 ..'. A compute benchmark run over ssh with the screen off therefore measures 2.3x too slow; pa27 wake first. Screen on (625 MHz), Vision's networks take 1.5 s a request on the GPU against 1.06 s on the CPU, and the time scales with the clock (2155 to 1092 ms for the longest job): the shaders, not memory, are the limit.
 Evidence: visiontest 2 on r27-gpu43-1, 2026-12-24 15:49 and 15:52, klog DCVS lines
+
+### L59 · 2026-12-24 19:05 · GPU-46/claude · r27-usb02-1 (F2870873) · observed
+Maps switches to its dark appearance after sunset, and its glass panels then make backboardd's frame twice as dear (2.1-2.6 ms GPU by day, 4-5.4 ms dark). transition-bench's median frame interval jumps from 11.5 to 33.4 ms, because by day the display server also redraws between Maps' own frames; Maps' own GPU time a frame stays at 31-36 ms. Compare Maps runs only within one appearance, and by Maps' GPU time a frame, not by the median interval.
+Evidence: logs/transition-bench.tsv rows maps-merged2 (16:45) and maps-ab1..ab4 (18:32-18:36), screenshots of both, old and new driver equal
