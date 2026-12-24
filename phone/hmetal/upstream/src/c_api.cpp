@@ -758,6 +758,25 @@ int hakios_metal_cb_blit_slice(hakios_metal_cb* cb, hakios_metal_texture* from, 
     return 0;
 }
 
+int hakios_metal_cb_resolve_stencil(hakios_metal_cb* cb, hakios_metal_texture* from, hakios_metal_texture* to) {
+    if (from == nullptr || to == nullptr) {
+        failed("a stencil resolve from or into no texture");
+        return -1;
+    }
+    std::string why;
+    auto plane = [&](hakios_metal_texture* t) {
+        std::shared_ptr<Texture> p = liveTex(t);
+        return Texture::view(p, PixelFormat::kX32Stencil8, p->samples() > 1 ? TextureType::k2DMultisample : TextureType::k2D, 0, 1, 0, 1, &why);
+    };
+    hakios_metal_texture f{plane(from)}, t{plane(to)};
+    if (f.texture == nullptr || t.texture == nullptr) {
+        failed(why);
+        return -1;
+    }
+    const unsigned w = f.texture->width(), h = f.texture->height();
+    return hakios_metal_cb_blit_slice(cb, &f, 0, 0, 0, 0, w, h, &t, 0, 0, 0, 0, w, h, 0);
+}
+
 int hakios_metal_cb_blit_rotated(hakios_metal_cb* cb, hakios_metal_texture* from, hakios_metal_texture* to, unsigned rotation) {
     if (deferring(cb) && from != nullptr && to != nullptr) {
         std::shared_ptr<Texture> f = liveTex(from), t = liveTex(to);

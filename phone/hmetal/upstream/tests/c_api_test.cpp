@@ -1136,9 +1136,12 @@ TEST(c_api_nonuniform_dispatch_threads) {
 
 TEST(c_api_memless_lazy_validates_msaa_stencil) {
     hakios_metal_device* d = hakios_metal_open_fake();
-    // 4x MSAA Depth32Float_Stencil8 (260) must be refused at creation so HM_MSAA_FALLBACK can downgrade it
-    hakios_metal_texture* bad = hakios_metal_texture_new_memoryless(d, 4 /* 2DMultisample */, 260 /* Depth32Float_Stencil8 */, 128, 128, 1, 4, 4, 0);
+    // 8 samples are refused at creation, so HM_MSAA_FALLBACK can downgrade them; 4 of Depth32Float_Stencil8 (260) are made (GPU-44)
+    hakios_metal_texture* bad = hakios_metal_texture_new_memoryless(d, 4 /* 2DMultisample */, 260 /* Depth32Float_Stencil8 */, 128, 128, 1, 8, 4, 0);
     CHECK(bad == nullptr);
+    hakios_metal_texture* ds4 = hakios_metal_texture_new_memoryless(d, 4 /* 2DMultisample */, 260 /* Depth32Float_Stencil8 */, 128, 128, 1, 4, 4, 0);
+    CHECK(ds4 != nullptr);
+    hakios_metal_texture_free(ds4);
     // 4x MSAA BGRA8Unorm_sRGB (81) is valid and stays 0 bytes until bound
     hakios_metal_texture* msCol = hakios_metal_texture_new_memoryless(d, 4 /* 2DMultisample */, 81 /* BGRA8Unorm_sRGB */, 128, 128, 1, 4, 4, 0);
     CHECK(msCol != nullptr);

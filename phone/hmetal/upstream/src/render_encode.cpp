@@ -793,6 +793,10 @@ std::pair<uint32_t, uint32_t> windowOf(const RenderPass& pass) {
         w = std::min(w, pass.depth->level(pass.depthLevel).width);
         h = std::min(h, pass.depth->level(pass.depthLevel).height);
     }
+    if (pass.stencil != nullptr && pass.stencil != pass.depth) {   // (GPU-44) a stencil texture of its own
+        w = std::min(w, pass.stencil->width());
+        h = std::min(h, pass.stencil->height());
+    }
     return {w, h};
 }
 namespace {
@@ -802,7 +806,7 @@ const Texture* firstAttachment(const RenderPass& pass) {
     for (uint32_t i = 0; i < kMaxColorOutputs; i++) {
         if (attachmentOf(pass, i).texture != nullptr) return attachmentOf(pass, i).texture;
     }
-    return pass.depth;
+    return pass.depth != nullptr ? pass.depth : pass.stencil;
 }
 
 }  // namespace
@@ -1340,7 +1344,8 @@ void depthClearStream(pm4::Stream& stream, const Texture& depth, double clearDep
 // SOLID_C0, FMT6_8_UINT through R2D_INT8, TILE6_3 as the plane is laid out), then the colour CCU and the depth CCU
 // cleaned -- the depth CCU holds stencil -- and the depth one invalidated, as depthClearStream does
 void stencilClearStream(pm4::Stream& stream, const Texture& t, uint32_t value, uint64_t table) {
-    const uint32_t W = t.width(), H = t.height();
+    // (a multisample plane whole, as fillStream fills a multisample depth)
+    const uint32_t W = t.samples() > 1 ? uint32_t(t.stencilPitch()) : t.width(), H = t.samples() > 1 ? (t.height() + 15) / 16 * 16 : t.height();
     const uint32_t blit = rb2dBlitCntlClear(FMT6_8_UINT, R2D_INT8);
     const uint64_t at = t.gpuAddress() + t.stencilOffset();
     reg(stream, REG_A6XX_RB_2D_UNKNOWN_8C01, 0);
@@ -1438,7 +1443,7 @@ bool checkTarget(const RenderPass& pass, std::string* why) {
     }
     if (pass.depth != nullptr) {
         const Texture& d = *pass.depth;
-        if (!d.info().depth) {
+        if (!d.info().depth || d.info().element != kElemFloat) {   // (a Stencil8 texture is laid out as a depth one, and is none)
             return refuse(why, std::string("a ") + d.info().name + " texture as the depth attachment: Depth32Float (252) and Depth16Unorm (250) are served");
         }
         if (d.samples() != firstAttachment(pass)->samples()) {
@@ -1485,8 +1490,28 @@ bool checkTarget(const RenderPass& pass, std::string* why) {
         }
     }
     if (pass.stencil != nullptr) {
-        if (pass.stencil != pass.depth || !pass.stencil->info().stencil) {
-            return refuse(why, "a stencil attachment that is not the depth attachment's own Depth32Float_Stencil8 texture: the S8 plane of that one texture is what is served");
+        // the S8 plane of the depth attachment's Depth32Float_Stencil8, or (GPU-44) of another texture of that format or Stencil8
+        const Texture& s = *pass.stencil;
+        if (!s.hasStencil()) {
+            return refuse(why, std::string("a ") + s.info().name + " texture as the stencil attachment: Depth32Float_Stencil8 (260) and Stencil8 (253) are served");
+        }
+        if (pass.layers() > 1 || s.levels() != 1 || (s.type() != TextureType::k2D && s.type() != TextureType::k2DMultisample)) {
+            return refuse(why, "a stencil attachment of " + n(s.levels()) + " level(s) in a pass of " + n(pass.layers()) + " layer(s): one 2D level is served");
+        }
+        if ((s.usage() & kTextureUsageRenderTarget) == 0) {
+            return refuse(why, "the stencil texture was made without render-target usage (MTLTextureUsageRenderTarget, 4)");
+        }
+        const Texture& f0 = *firstAttachment(pass);
+        if (s.samples() != f0.samples()) {
+            return refuse(why, "a stencil attachment of " + n(s.samples()) + " sample(s) beside another attachment's " + n(f0.samples()) +
+                                   ": a pass's attachments share one sample count");
+        }
+        if (pass.stencil != pass.depth && (pass.color0 != nullptr || pass.depth != nullptr)) {
+            const TextureLevel L = pass.color0 != nullptr ? pass.color0->level(pass.level) : pass.depth->level(pass.depthLevel);
+            if (s.width() < L.width || s.height() < L.height) {
+                return refuse(why, "a " + n(s.width()) + " x " + n(s.height()) + " stencil attachment beside one of " + n(L.width) + " x " + n(L.height) +
+                                       ": a smaller one leaves pixels without a stencil");
+            }
         }
         if (pass.stencilLoad != LoadAction::kLoad && pass.stencilLoad != LoadAction::kDontCare && pass.stencilLoad != LoadAction::kClear) {
             return refuse(why, "stencil load action " + n(uint32_t(pass.stencilLoad)) + ": MTLLoadAction is DontCare (0), Load (1) or Clear (2)");
@@ -2223,10 +2248,10 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // so its rows are the depth's rows -- which RB_MRT_CONTROL 0 never lets it write; memory the pass owns rather
         // than address 0, which nothing maps)
         const Attachment a = attachmentOf(pass, i);
-        const Texture* named = a.texture != nullptr ? a.texture : firstAttachment(pass) != pass.depth ? firstAttachment(pass) : nullptr;
+        const Texture* named = a.texture != nullptr ? a.texture : !firstAttachment(pass)->info().depth ? firstAttachment(pass) : nullptr;
         if (named == nullptr) {
             const FormatInfo& rgba = *formatInfo(PixelFormat::kRGBA8Unorm);
-            const Texture& d = *pass.depth;
+            const Texture& d = *firstAttachment(pass);
             mrts[i] = MrtWords{rbMrtBufInfo(rgba.fmt6, TILE6_LINEAR, rgba.swap), rbMrtPitch(uint32_t(d.bytesPerRow())), rbMrtArrayPitch(uint32_t(d.buffer()->length())),
                                uint32_t(d.gpuAddress()), uint32_t(d.gpuAddress() >> 32), 0, spFsMrtReg(rgba.fmt6, false, false), false};
             continue;
@@ -2301,7 +2326,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // its base, BASE_GMEM 0 in sysmem, the same format in GRAS_SU_DEPTH_BUFFER_INFO, the flag buffer 0 (no UBWC), no
     // stencil. A6XX's RB_DEPTH_BUFFER_INFO has no tile field: the RB reads and writes depth TILE6_3, the only layout the
     // hardware has for it (fd6_layout.c:157-164), which is how texture.cpp lays a Depth32Float texture out.
-    if (o.zsNone && pass.depth == nullptr) {
+    if (o.zsNone && pass.depth == nullptr && pass.stencil == nullptr) {
         regs(stream, REG_A6XX_RB_DEPTH_BUFFER_INFO, {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE), 0, 0, 0, 0, 0});
         reg(stream, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_NONE));
         reg(stream, REG_A6XX_RB_STENCIL_INFO, 0);
@@ -2318,15 +2343,26 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
               gmem != nullptr ? gmem->depthBase : 0u});
         reg(stream, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(depthFmt));
         regs(stream, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
-        if (pass.stencil != nullptr) {
-            // the S8 plane as a separate stencil buffer (tu6_emit_zs's D32_SFLOAT_S8_UINT branch): SEPARATE_STENCIL, its
-            // pitch and layer, its base, BASE_GMEM; A6XX's RB_STENCIL_INFO has no tile field -- stencil is TILE6_3, as laid out
-            const uint64_t sb = d.gpuAddress() + d.stencilOffset();
-            regs(stream, REG_A6XX_RB_STENCIL_INFO, {A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL, uint32_t(d.stencilPitch() >> 6), uint32_t(d.stencilPlaneBytes() >> 6),
-                                                    uint32_t(sb), uint32_t(sb >> 32), gmem != nullptr ? gmem->stencilBase : 0u});
-        } else {
-            reg(stream, REG_A6XX_RB_STENCIL_INFO, 0);
+        if (pass.stencil == nullptr) reg(stream, REG_A6XX_RB_STENCIL_INFO, 0);
+    }
+    if (pass.stencil != nullptr) {
+        // the S8 plane as a separate stencil buffer (tu6_emit_zs's D32_SFLOAT_S8_UINT branch): SEPARATE_STENCIL, its
+        // pitch and layer, its base, BASE_GMEM; A6XX's RB_STENCIL_INFO has no tile field -- stencil is TILE6_3, as laid out.
+        // (GPU-44) the depth texture's own plane or another texture's, with a depth attachment or without
+        const Texture& s = *pass.stencil;
+        const uint64_t sb = s.gpuAddress() + s.stencilOffset();
+        if (pass.depth == nullptr) {
+            // stencil alone: a depth format all the same, over the stencil's own memory (tu6_pipe2depth(S8_UINT) is DEPTH6_32, and
+            // tu6_emit_zs names the image twice). With DEPTH6_NONE the RB runs no stencil test and writes none (measured on
+            // the A620); no draw of the pass tests or writes depth (depthOn wants pass.depth)
+            regs(stream, REG_A6XX_RB_DEPTH_BUFFER_INFO,
+                 {A6XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_32), A6XX_RB_DEPTH_BUFFER_PITCH(uint32_t(s.stencilPitch())),
+                  A6XX_RB_DEPTH_BUFFER_ARRAY_PITCH(uint32_t(s.stencilPlaneBytes())), uint32_t(sb), uint32_t(sb >> 32), 0});
+            reg(stream, REG_A6XX_GRAS_SU_DEPTH_BUFFER_INFO, A6XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(DEPTH6_32));
+            regs(stream, REG_A6XX_RB_DEPTH_FLAG_BUFFER_BASE, {0, 0, 0});
         }
+        regs(stream, REG_A6XX_RB_STENCIL_INFO, {A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL, uint32_t(s.stencilPitch() >> 6), uint32_t(s.stencilPlaneBytes() >> 6),
+                                                uint32_t(sb), uint32_t(sb >> 32), gmem != nullptr ? gmem->stencilBase : 0u});
     }
     // 5. the colour target (tu6_emit_mrt, tu_cmd_buffer.cc:482-576; r3d_dst, tu_clear_blit.cc:1380-1408; fd6 emit_mrt,
     // fd6_gmem.cc:60-147): RB_MRT[0]'s six registers as one pkt4 (BUF_INFO, PITCH, ARRAY_PITCH, BASE lo/hi, BASE_GMEM;
@@ -3005,7 +3041,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // (GPU-44: alpha to coverage can behave like a discard; a stage that writes memory writes it for a hidden fragment
         // too unless it says [[early_fragment_tests]], which goes before everything: tu6_build_depth_plane_z_mode)
         const bool a2c = program.alphaToCoverage && program.samples > 1;
-        const a6xx_ztest_mode zmode = pass.depth == nullptr || (fs.pad2[0] == Stage::kZEarly && (depthOn || stencilOn)) ? A6XX_EARLY_Z
+        const a6xx_ztest_mode zmode = (pass.depth == nullptr && pass.stencil == nullptr) || (fs.pad2[0] == Stage::kZEarly && (depthOn || stencilOn)) ? A6XX_EARLY_Z
                                       : (!depthOn && !stencilOn) || ((fs.hasKill || a2c) && (draw.depth.write || stencilWrites)) || fs.depthRegid != kRegidNone ||
                                               fs.pad2[0] == Stage::kZLate
                                           ? A6XX_LATE_Z
@@ -3149,7 +3185,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         stream.packet(pm4::kWaitMemWrites, nullptr, 0);
     }
     if (whole) {
-        passTail(stream, table, o, pass.depth != nullptr);
+        passTail(stream, table, o, pass.depth != nullptr || pass.stencil != nullptr);
     }
     if (cache != nullptr) {
         // (ws-hm-drawcpu) what this draw leaves loaded, for the next
@@ -3200,7 +3236,7 @@ bool encodeBegin(pm4::Stream& stream, const RenderPass& pass, uint64_t table, ui
     return true;
 }
 
-void encodeEnd(pm4::Stream& stream, const RenderPass& pass, uint64_t table, const Options& o) { passTail(stream, table, o, pass.depth != nullptr); }
+void encodeEnd(pm4::Stream& stream, const RenderPass& pass, uint64_t table, const Options& o) { passTail(stream, table, o, pass.depth != nullptr || pass.stencil != nullptr); }
 
 void encodeTail(pm4::Stream& stream, uint64_t table, const Options& o, bool depth) { passTail(stream, table, o, depth); }
 
@@ -3913,7 +3949,7 @@ bool encodeClear(pm4::Stream& stream, const RenderPass& pass, uint64_t table, ui
     passStart(stream, windowOf(pass).first, windowOf(pass).second, table, o);
     clearAll(stream, pass, clears, table);
     zsClears(stream, pass, table);
-    passTail(stream, table, o, pass.depth != nullptr);
+    passTail(stream, table, o, pass.depth != nullptr || pass.stencil != nullptr);
     return true;
 }
 
@@ -4035,6 +4071,12 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     case FMT6_16_FLOAT: case FMT6_16_16_FLOAT: case FMT6_16_16_16_16_FLOAT: case FMT6_11_11_10_FLOAT: case FMT6_10_10_10_2_UNORM: ifmt = R2D_FLOAT16; break;
     case FMT6_32_FLOAT: case FMT6_32_32_FLOAT: case FMT6_32_32_32_32_FLOAT: ifmt = R2D_FLOAT32; break;
     case FMT6_32_UINT: case FMT6_32_32_32_32_UINT: ifmt = R2D_INT32; break;
+    case FMT6_8_UINT:
+        if (tiledDepth) {   // (GPU-44) a stencil plane, sample 0 of a multisample one
+            ifmt = R2D_INT8;
+            break;
+        }
+        [[fallthrough]];
     default: {
         const uint32_t bpp = df.bytesPerPixel;
         if (scaled || linear || src.samples() != 1 || sf.bytesPerPixel != bpp ||

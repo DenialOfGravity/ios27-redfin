@@ -189,6 +189,7 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (BOOL)supportsTextureSwizzle;
 - (BOOL)supportsTextureCubeArray;
 - (BOOL)supportsMSAADepthResolve;
+- (BOOL)supportsMSAAStencilResolve;
 - (BOOL)supportsLayeredRendering;
 - (BOOL)supportsViewportAndScissorArray;
 - (NSUInteger)maxViewportCount;
@@ -673,6 +674,8 @@ hm_dump_cfg_on(void)
 	HakiosMetalTexture *_depthResolveFrom, *_depthResolveTo;   /* (GPU-44) the depth attachment's the same way, nil for none */
 	unsigned _depthResolveLevel, _depthResolveSlice;
 	BOOL _depthResolving;
+	HakiosMetalTexture *_stencilResolveFrom, *_stencilResolveTo;   /* (GPU-44) and the stencil attachment's */
+	BOOL _stencilResolving;
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
 	struct hakios_metal_render_pass _pass;      /* its hakios texture, load and store actions, clear colour */
 	HakiosMetalRenderPipelineState *_pipeline;

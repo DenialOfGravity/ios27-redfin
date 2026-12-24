@@ -37,6 +37,7 @@ static NSString *const kSource = @""
 "fragment float4 flayer(FL v [[stage_in]]) { return float4(v.c.r, (v.layer + 1) / 8.0, 0, 1); }\n"
 "struct FP { float4 p [[position]]; float4 c; uint view [[viewport_array_index]]; };\n"
 "fragment float4 fview(FP v [[stage_in]]) { return float4(v.c.r, (v.view + 1) / 8.0, 0, 1); }\n"
+"fragment float4 stencilt(float4 p [[position]], texture2d<uint> t [[texture(0)]]) { return float4(t.read(uint2(p.xy)).r * 10 / 255.0); }\n"
 "kernel void cubedepth(depthcube<float> d [[texture(0)]], device float *o [[buffer(0)]]) {\n"
 "  constexpr sampler s(coord::normalized, filter::nearest);\n"
 "  const float3 dir[6] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };\n"
@@ -573,6 +574,80 @@ static void t_layers(void)
 	result("depth-cube", k && zp && !err && depths == 6, @"%.3f %.3f %.3f %.3f %.3f %.3f (0.500 to 0.750), %@ %@", f[0], f[1], f[2], f[3], f[4], f[5], err, ne.localizedDescription);
 }
 
+static id<MTLDepthStencilState> stencilState(MTLCompareFunction f, MTLStencilOperation op)
+{
+	MTLDepthStencilDescriptor *d = [MTLDepthStencilDescriptor new];
+	MTLStencilDescriptor *s = [MTLStencilDescriptor new];
+
+	s.stencilCompareFunction = f;
+	s.depthStencilPassOperation = op;
+	d.frontFaceStencil = d.backFaceStencil = s;
+	return [dev newDepthStencilStateWithDescriptor:d];
+}
+static void useStencil(MTLRenderPassDescriptor *d, id<MTLTexture> s, MTLLoadAction load, uint32_t clear)
+{
+	d.stencilAttachment.texture = s;
+	d.stencilAttachment.loadAction = load;
+	d.stencilAttachment.clearStencil = clear;
+	d.stencilAttachment.storeAction = MTLStoreActionStore;
+}
+/* the left half marked 5 in one pass, then green where the stencil is 5 and blue where it is not in another: with a Stencil8 texture
+ * beside a depth one, with it alone, and with a multisample Depth32Float_Stencil8 resolved first; the last resolved plane sampled too */
+static void t_stencil(void)
+{
+	static const char *const names[] = { "stencil8", "stencil-alone", "stencil-msaa" };
+
+	for (int way = 0; way < 3; way++) {
+		const BOOL ms = way == 2;
+		const MTLPixelFormat zf = way == 0 ? MTLPixelFormatDepth32Float : ms ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatInvalid;
+		const MTLPixelFormat sf = ms ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatStencil8;
+		id<MTLTexture> t = target(), v = target(), one = texture(sf, 64, 64, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView, nil);
+		id<MTLTexture> z = zf == MTLPixelFormatInvalid ? nil : ms ? samples(zf) : texture(zf, 64, 64, MTLTextureUsageRenderTarget, nil);
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
+		MTLRenderPassDescriptor *d = pass(ms ? samples(MTLPixelFormatRGBA8Unorm) : t, z);
+		void (^more)(MTLRenderPipelineDescriptor *) = ^(MTLRenderPipelineDescriptor *p) { p.stencilAttachmentPixelFormat = sf; };
+		struct U left = { { -1, -1, 0, 1 }, { 1, 0, 0, 1 }, 0.25f, { 0 } }, u = kFull;
+
+		useStencil(d, ms ? z : one, MTLLoadActionClear, 3);
+		if (ms) {
+			d.depthAttachment.storeAction = MTLStoreActionDontCare;
+			d.stencilAttachment.storeAction = MTLStoreActionMultisampleResolve;
+			d.stencilAttachment.resolveTexture = one;
+		}
+		id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
+		[e setDepthStencilState:stencilState(MTLCompareFunctionAlways, MTLStencilOperationReplace)];
+		[e setStencilReferenceValue:5];
+		draw(e, pipeline(@"vquad", @"flat", zf, ^(MTLRenderPipelineDescriptor *p) { more(p); p.rasterSampleCount = ms ? 4 : 1; }), left);
+		[e endEncoding];
+		d = pass(t, ms ? one : z);
+		useStencil(d, one, MTLLoadActionLoad, 0);
+		e = [cb renderCommandEncoderWithDescriptor:d];
+		id<MTLRenderPipelineState> p = pipeline(@"vquad", @"flat", zf, more);
+		[e setDepthStencilState:stencilState(MTLCompareFunctionEqual, MTLStencilOperationKeep)];
+		[e setStencilReferenceValue:5];
+		u.color[0] = 0, u.color[1] = 1, u.color[2] = 0, u.color[3] = 1;
+		draw(e, p, u);
+		[e setStencilReferenceValue:3];
+		u.color[1] = 0, u.color[2] = 1;
+		draw(e, p, u);
+		[e endEncoding];
+		id<MTLTexture> plane = ms ? [one newTextureViewWithPixelFormat:MTLPixelFormatX32_Stencil8] : one;
+		e = [cb renderCommandEncoderWithDescriptor:pass(v, nil)];
+		[e setFragmentTexture:plane atIndex:0];
+		draw(e, pipeline(@"vquad", @"stencilt", MTLPixelFormatInvalid, nil), kFull);
+		[e endEncoding];
+		NSString *err = finish(cb);
+		unsigned good = 0, read = 0;
+		for (int y = 0; y < 64; y++) {
+			for (int x = 0; x < 64; x++) {
+				good += pixel(t, x, y, 0) == (x < 32 ? 0xff00ff00 : 0xffff0000);
+				read += (pixel(v, x, y, 0) & 0xff) == (x < 32 ? 50 : 30);
+			}
+		}
+		result(names[way], !err && good == 4096 && read == 4096, @"%u of 4096 pixels by the test, %u sampled right, %@", good, read, err);
+	}
+}
+
 /* four viewports, one a quarter each, with scissors for the first two: instance N goes through viewport N */
 static void t_viewports(void)
 {
@@ -742,7 +817,7 @@ int main(int argc, char **argv)
 		static const struct { const char *name; void (*run)(void); } tests[] = {
 			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "zresolve", t_zresolve }, { "slices", t_slices },
 			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
-			{ "layers", t_layers }, { "viewports", t_viewports },
+			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene }, { "omni", t_omni },
 		};
 		setenv("HAKIOS_METAL_ALL", "1", 1);   /* the plug-in shows itself to the processes it lists alone */

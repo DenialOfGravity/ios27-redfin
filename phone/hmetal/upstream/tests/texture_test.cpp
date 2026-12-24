@@ -798,11 +798,34 @@ TEST(a_multisample_depth_is_tiled_at_its_samples_cpp) {
     CHECK_EQ(a->bytesPerRow(), 512u);    // 100 * 4 to 256
     CHECK_EQ(m->bytesPerRow(), 2048u);   // 100 * 16 to 1024
     CHECK_EQ(m->buffer()->length(), 32u * 2048);   // 20 rows to 32, 64 KiB
-    // a stencil plane is not served multisampled, nor a multisample depth that is stored into
+    // (GPU-44) with a stencil plane: the S8 plane past the depth one at cpp 4 (its samples), 100 * 4 to 256; two samples at cpp 2,
+    // to 256; a Stencil8 texture is that plane alone, one sample's rows to 32 and pitch to 128
+    TextureDesc ds = four;
+    ds.format = PixelFormat::kDepth32FloatStencil8;
+    auto sm = Texture::make(r.gpu, ds, &why);
+    CHECK(sm != nullptr);
+    if (sm != nullptr) {
+        CHECK_EQ(sm->bytesPerRow(), 2048u);
+        CHECK_EQ(sm->stencilOffset(), 32u * 2048);
+        CHECK_EQ(sm->stencilPitch(), 512u);
+        CHECK_EQ(sm->stencilPlaneBytes(), 32u * 512);
+        CHECK_EQ(sm->buffer()->length(), 32u * 2048 + 32u * 512);
+        auto v = Texture::view(sm, PixelFormat::kX32Stencil8, TextureType::k2DMultisample, 0, 1, 0, 1, &why);
+        CHECK(v != nullptr && v->samples() == 4 && v->gpuAddress() == sm->gpuAddress() + 32u * 2048);
+        CHECK(Texture::view(sm, PixelFormat::kX32Stencil8, TextureType::k2D, 0, 1, 0, 1, &why) == nullptr);
+    }
+    TextureDesc so = one;
+    so.format = PixelFormat::kStencil8;
+    auto s1 = Texture::make(r.gpu, so, &why);
+    CHECK(s1 != nullptr);
+    if (s1 != nullptr) {
+        CHECK_EQ(s1->bytesPerRow(), 128u);
+        CHECK_EQ(s1->stencilOffset(), 0u);
+        CHECK_EQ(s1->stencilPitch(), 128u);
+        CHECK_EQ(s1->stencilPlaneBytes(), 4096u);
+    }
+    // a multisample depth that is stored into is not
     TextureDesc bad = four;
-    bad.format = PixelFormat::kDepth32FloatStencil8;
-    CHECK(has(refusedMake(r, bad), "a multisample Depth32Float_Stencil8 texture"));
-    bad = four;
     bad.usage = kTextureUsageRenderTarget | kTextureUsageWrite;   // (read beside render target is taken, as sokol asks)
     CHECK(has(refusedMake(r, bad), "sampled too (5), not stored"));
     TextureDesc readToo = four;

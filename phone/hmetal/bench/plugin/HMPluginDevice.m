@@ -919,11 +919,12 @@ hm_print_callers(const char *what)
 - (BOOL)supportsNonUniformThreadgroupSize { return hm_nonuniform_tg_on() ? YES : NO; }
 
 /* (GPU-44) what a 3D engine (SceneKit, VFX, CoreRE, MetalKit) asks one by one and Apple's table answers NO to for profile 1. QuartzCore
- * and RenderBox ask none of them. Unaligned vertex fetch and a stencil resolve are not served, and stay the table's NO. */
+ * and RenderBox ask none of them. Unaligned vertex fetch is not served, and stays the table's NO. */
 - (BOOL)supportsBaseVertexInstanceDrawing { return hm_3d_caps_on() ? YES : [super supportsBaseVertexInstanceDrawing]; }
 - (BOOL)supportsTextureSwizzle { return hm_3d_caps_on() ? YES : [super supportsTextureSwizzle]; }
 - (BOOL)supportsTextureCubeArray { return hm_3d_caps_on() ? YES : [super supportsTextureCubeArray]; }
 - (BOOL)supportsMSAADepthResolve { return hm_3d_caps_on() ? YES : [super supportsMSAADepthResolve]; }
+- (BOOL)supportsMSAAStencilResolve { return hm_3d_caps_on() ? YES : [super supportsMSAAStencilResolve]; }
 - (BOOL)supportsLayeredRendering { return hm_3d_caps_on() ? YES : [super supportsLayeredRendering]; }
 - (BOOL)supportsViewportAndScissorArray { return hm_3d_caps_on() ? YES : [super supportsViewportAndScissorArray]; }
 - (NSUInteger)maxViewportCount { return hm_3d_caps_on() ? 16 : [super maxViewportCount]; }
@@ -1586,11 +1587,11 @@ hm_set_vertex_descriptor(hakios_metal_program *program, MTLVertexDescriptor *vd)
 		return [NSString stringWithFormat:@"a depth attachment pixel format of %lu; Depth32Float (252) and Depth32Float_Stencil8 "
 						  "(260) are the depth formats served (Depth16Unorm, 250, too unless HM_DEPTH16=0)", (unsigned long)[d depthAttachmentPixelFormat]];
 	}
-	/* the stencil is the S8 plane of a Depth32Float_Stencil8 texture, so a stencil format is that one, alone or with the
-	 * same depth format beside it */
-	if ([d stencilAttachmentPixelFormat] != MTLPixelFormatInvalid && [d stencilAttachmentPixelFormat] != MTLPixelFormatDepth32Float_Stencil8) {
-		return [NSString stringWithFormat:@"a stencil attachment pixel format of %lu; Depth32Float_Stencil8 (260) is the stencil "
-						  "format served", (unsigned long)[d stencilAttachmentPixelFormat]];
+	/* the stencil is the S8 plane of a Depth32Float_Stencil8 texture or (GPU-44) a Stencil8 one, alone or beside any depth format */
+	if ([d stencilAttachmentPixelFormat] != MTLPixelFormatInvalid && [d stencilAttachmentPixelFormat] != MTLPixelFormatDepth32Float_Stencil8 &&
+	    [d stencilAttachmentPixelFormat] != MTLPixelFormatStencil8) {
+		return [NSString stringWithFormat:@"a stencil attachment pixel format of %lu; Depth32Float_Stencil8 (260) and Stencil8 (253) "
+						  "are the stencil formats served", (unsigned long)[d stencilAttachmentPixelFormat]];
 	}
 	if ([d rasterSampleCount] != 1 && [d rasterSampleCount] != 2 && [d rasterSampleCount] != 4) {
 		return [NSString stringWithFormat:@"rasterSampleCount %lu; 1, 2 and 4 samples are served", (unsigned long)[d rasterSampleCount]];
@@ -2247,7 +2248,7 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 			"three uses one has here\n");
 		usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
 		if ([descriptor pixelFormat] == MTLPixelFormatDepth32Float || [descriptor pixelFormat] == MTLPixelFormatDepth32Float_Stencil8 ||
-		    [descriptor pixelFormat] == MTLPixelFormatDepth16Unorm) {   /* (redfin hm-int5) */
+		    [descriptor pixelFormat] == MTLPixelFormatDepth16Unorm || [descriptor pixelFormat] == MTLPixelFormatStencil8) {   /* (redfin hm-int5) */
 			usage = MTLTextureUsageRenderTarget;   /* a depth texture is tiled and is an attachment alone (hakios-metal's texture.hpp) */
 		}
 		{
@@ -3029,7 +3030,7 @@ hm_refuse_sampler(NSString *why)
 	MTLTextureUsage usage = [descriptor usage] & ~(MTLTextureUsage)(MTLTextureUsagePixelFormatView | 0x30000);
 	const MTLTextureType type = [descriptor textureType];
 	const BOOL depth = [descriptor pixelFormat] == MTLPixelFormatDepth32Float || [descriptor pixelFormat] == MTLPixelFormatDepth32Float_Stencil8 ||
-			   [descriptor pixelFormat] == MTLPixelFormatDepth16Unorm;   /* (redfin hm-int5) */
+			   [descriptor pixelFormat] == MTLPixelFormatDepth16Unorm || [descriptor pixelFormat] == MTLPixelFormatStencil8;   /* (redfin hm-int5) */
 	const unsigned layers = type == MTLTextureType2DArray || type == MTLTextureType1DArray ? (unsigned)[descriptor arrayLength] :
 				type == MTLTextureTypeCubeArray ? (unsigned)[descriptor arrayLength] * 6 : type == MTLTextureTypeCube ? 6 :
 				type == MTLTextureType3D ? (unsigned)[descriptor depth] : 1;

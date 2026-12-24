@@ -1735,7 +1735,7 @@ TEST(the_fake_refuses_a_draw_whose_fragment_output_path_is_broken) {
         Twin w;
         w.at(REG_A6XX_RB_STENCIL_CONTROL) = A6XX_RB_STENCIL_CONTROL_STENCIL_ENABLE;
         w.at(REG_A6XX_GRAS_SU_STENCIL_CNTL) = A6XX_GRAS_SU_STENCIL_CNTL_STENCIL_ENABLE;   // both, and no stencil buffer
-        CHECK(has(w.fault(), "stencil state with no separate stencil buffer beside a depth buffer"));
+        CHECK(has(w.fault(), "stencil state with no separate stencil buffer"));
     }
     {
         // a depth format with nothing behind it: GRAS_SU's copy still says none
@@ -5570,9 +5570,11 @@ TEST(a_stencil_attachment_is_the_s8_plane_and_its_test_the_draws_state) {
     auto plain = Texture::make(*r.gpu, d32, &why);
     RenderPass other = pass;
     other.depth = plain.get();
+    CHECK(Encoded(r, flatProgram(), other, d).ok);   // (GPU-44) another texture's S8 plane beside a Depth32Float
+    other.stencil = plain.get();
     Encoded e3(r, flatProgram(), other, d);
     CHECK(!e3.ok);
-    expectRefusal(e3.error, "a stencil attachment that is not the depth attachment's own Depth32Float_Stencil8 texture: the S8 plane of that one texture is what is served");
+    expectRefusal(e3.error, "a Depth32Float texture as the stencil attachment: Depth32Float_Stencil8 (260) and Stencil8 (253) are served");
     CHECK_EQ(r.fake->stats().faults, 0u);
 }
 
@@ -10374,6 +10376,51 @@ TEST(dsp15_rotated_pass_viewport_scissor_and_fs_driver_params) {
 }
 
 // (GPU-27) Per Metal spec, stencil/depth tests without the corresponding attachment act as disabled and notice once per pipeline.
+// (GPU-44) a stencil texture of its own: beside a depth texture, and with no depth attachment at all; its clear, its buffer
+// registers, the test's state, and the attachment kept and written by the command buffer
+TEST(a_stencil_texture_of_its_own_is_an_attachment) {
+    using namespace a6xx;
+    Rig r;
+    auto c = target(r, 64, 64);
+    auto z = target(r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kDepth32Float);
+    auto s = target(r, 64, 64, kTextureUsageRenderTarget, PixelFormat::kStencil8);
+    CHECK(s != nullptr);
+    if (s == nullptr) return;
+    for (const Texture* depth : {static_cast<const Texture*>(z.get()), static_cast<const Texture*>(nullptr)}) {
+        RenderPass pass;
+        pass.color0 = c.get();
+        pass.depth = depth;
+        pass.stencil = s.get();
+        pass.stencilLoad = LoadAction::kClear;
+        pass.clearStencil = 3;
+        Draw d = wholeDraw();
+        d.stencil.enabled = true;
+        d.stencil.front.pass = d.stencil.back.pass = 2;
+        Encoded e(r, flatProgram(), pass, d);
+        CHECK(e.ok);
+        if (!e.ok) { std::printf("       %s\n", e.error.c_str()); continue; }
+        CHECK_EQ(e.reg(REG_A6XX_RB_STENCIL_INFO), A6XX_RB_STENCIL_INFO_SEPARATE_STENCIL);
+        CHECK_EQ(e.reg(REG_A6XX_RB_STENCIL_INFO + 1), 2u);   // 128 bytes >> 6
+        CHECK_EQ(e.reg(REG_A6XX_RB_DEPTH_BUFFER_INFO), uint32_t(DEPTH6_32));   // alone too, over the stencil's memory
+        CHECK_EQ(e.reg(REG_A6XX_RB_DEPTH_BUFFER_INFO + 3), uint32_t((depth != nullptr ? z : s)->gpuAddress()));
+        CHECK_EQ(e.reg(REG_A6XX_RB_STENCIL_INFO + 3), uint32_t(s->gpuAddress()));
+        CHECK_EQ(e.reg(REG_A6XX_RB_STENCIL_CONTROL) & A6XX_RB_STENCIL_CONTROL_STENCIL_ENABLE, A6XX_RB_STENCIL_CONTROL_STENCIL_ENABLE);
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->draw(flatProgram(), pass, d, Bindings{}, Bindings{}));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+    }
+    // a smaller one leaves pixels without a stencil
+    auto small = target(r, 32, 32, kTextureUsageRenderTarget, PixelFormat::kStencil8);
+    RenderPass pass;
+    pass.color0 = c.get();
+    pass.stencil = small.get();
+    Encoded e(r, flatProgram(), pass, wholeDraw());
+    CHECK(!e.ok && has(e.error, "a 32 x 32 stencil attachment beside one of 64 x 64"));
+}
+
 TEST(stencil_and_depth_without_attachment_match_disabled_draws) {
     using namespace a6xx;
     Rig r;

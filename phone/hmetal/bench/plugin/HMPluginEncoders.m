@@ -1039,9 +1039,9 @@ hm_resolve_slice(MTLRenderPassAttachmentDescriptor *a)
 	return (unsigned)([[a resolveTexture] textureType] == MTLTextureType3D ? [a resolveDepthPlane] : [a resolveSlice]);
 }
 
-/* whether a depth attachment has samples of its own and a texture of this device to resolve them into */
+/* whether a depth or stencil attachment has samples of its own and a texture of this device to resolve them into */
 static BOOL
-hm_depth_resolves(MTLRenderPassDepthAttachmentDescriptor *a)
+hm_depth_resolves(MTLRenderPassAttachmentDescriptor *a)
 {
 	id from = [a texture], to = [a resolveTexture];
 
@@ -1057,6 +1057,16 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 
 	if (hakios_metal_cb_blit_slice(cb, [from hakiosTexture], 0, 0, 0, 0, w, h, [to hakiosTexture], level, slice, 0, 0, w, h, 0) != 0) {
 		hm_print("refused: the resolve of %s attachment %u: %s\n", what, index, hakios_metal_error());
+		hakios_metal_cb_refuse(cb, hakios_metal_error());
+	}
+}
+
+/* (GPU-44) the stencil's, sample 0: Metal's default stencil resolve filter, and the depth resolve's sample as well */
+static void
+hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to)
+{
+	if (hakios_metal_cb_resolve_stencil(cb, [from hakiosTexture], [to hakiosTexture]) != 0) {
+		hm_print("refused: the resolve of the stencil attachment: %s\n", hakios_metal_error());
 		hakios_metal_cb_refuse(cb, hakios_metal_error());
 	}
 }
@@ -1091,6 +1101,15 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 			HM_ONCE("depth resolve filter %lu (min or max): sample 0 is what is resolved\n", (unsigned long)[da depthResolveFilter]);
 		}
 	}
+	MTLRenderPassStencilAttachmentDescriptor *sa = [descriptor stencilAttachment];
+
+	if (hm_depth_resolves(sa)) {
+		const MTLStoreAction a = [sa storeAction];
+
+		_stencilResolveFrom = [(HakiosMetalTexture *)[sa texture] retain];
+		_stencilResolveTo = [(HakiosMetalTexture *)[sa resolveTexture] retain];
+		_stencilResolving = a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown;
+	}
 }
 
 - (void)dealloc
@@ -1101,6 +1120,8 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 	}
 	[_depthResolveFrom release];
 	[_depthResolveTo release];
+	[_stencilResolveFrom release];
+	[_stencilResolveTo release];
 	[_colorTexture release];
 	[_pipeline release];
 	for (unsigned i = 0; i < HM_MAX_BUFFERS; i++) {
@@ -1708,7 +1729,10 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 		HM_ONCE("a stencil store action (%lu) was set on a pass with no stencil attachment; nothing to store\n", (unsigned long)action);
 		return;
 	}
-	_pass.stencil_store_action = action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
+	const BOOL resolves = action == MTLStoreActionMultisampleResolve || action == MTLStoreActionStoreAndMultisampleResolve;
+
+	_stencilResolving = resolves && _stencilResolveTo != nil;
+	_pass.stencil_store_action = resolves || action == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)action;
 }
 
 - (void)setColorStoreActionOptions:(MTLStoreActionOptions)options atIndex:(NSUInteger)index
@@ -2341,6 +2365,10 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 	    (hakios_metal_cb_pending([self hakiosCb]) > 0 || hakios_metal_cb_error([self hakiosCb])[0] == '\0')) {
 		hm_resolve([self hakiosCb], _depthResolveFrom, _depthResolveTo, _depthResolveLevel, _depthResolveSlice, "depth", 0);
 	}
+	if (_stencilResolving && _stencilResolveTo != nil &&
+	    (hakios_metal_cb_pending([self hakiosCb]) > 0 || hakios_metal_cb_error([self hakiosCb])[0] == '\0')) {
+		hm_resolve_stencil([self hakiosCb], _stencilResolveFrom, _stencilResolveTo);
+	}
 	/* the bindings were handed to hakios-metal at each draw, which holds them until the GPU is done */
 	[_scratch release];
 	_scratch = nil;
@@ -2470,6 +2498,13 @@ HM_REFUSES_OUT_LOUD
 		    (a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
 			hm_resolve(cb, (HakiosMetalTexture *)[da texture], (HakiosMetalTexture *)[da resolveTexture], (unsigned)[da resolveLevel],
 				   hm_resolve_slice(da), "depth", 0);
+		}
+		MTLRenderPassStencilAttachmentDescriptor *sa = [_descriptor stencilAttachment];
+		const MTLStoreAction s = [sa storeAction];
+
+		if (hm_depth_resolves(sa) && hakios_metal_cb_error(cb)[0] == '\0' &&
+		    (s == MTLStoreActionMultisampleResolve || s == MTLStoreActionStoreAndMultisampleResolve || s == MTLStoreActionUnknown)) {
+			hm_resolve_stencil(cb, (HakiosMetalTexture *)[sa texture], (HakiosMetalTexture *)[sa resolveTexture]);
 		}
 	}
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */
