@@ -644,6 +644,20 @@ static const struct dsc27_site dsc27_d421_sites[DSC27_NSITES] = {
 	[DSC27_SHOULDBOOT] = { DSC27_SHOULDBOOT_VA, dsc27_shouldboot_expect },
 };
 
+/*
+ * PWR-25: this phone's battery has no authentication chip. MobileGestalt DeviceSupportsBatteryModuleAuthentication
+ * (D6/BMDrlb8V3WSiqL8gL+w) is computed from the device class alone, so it says yes for every iPhone; powerd and Settings
+ * then wait for ever for an authentication service and show no battery health. In those two processes the answer is no:
+ * they take iOS's own path for devices without it (health from the pack service, nothing said about a genuine battery).
+ */
+int sweet_batt_noauth = 1;
+SYSCTL_INT(_kern, OID_AUTO, sweet_batt_noauth, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_batt_noauth, 0,
+    "PWR-25: powerd and Settings are told that the device has no battery authentication (read at their start)");
+static const uint32_t mg27_battauth_d421[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd, 0x910343fd, 0xf0181568, 0xf9464108 };
+static const uint32_t mg27_battauth_se[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd, 0x910343fd, 0xf0180f28, 0xf944b508 };
+#define MG27_BATTAUTH_D421      0x1afe95cb8ULL
+#define MG27_BATTAUTH_SE        0x1aff71cb8ULL
+
 static int abm_state;                   /* 0 never tried, 1 patched, 2 already patched, 3 skipped (1071 real boot), < 0 failed step */
 static uint32_t abm_skipped;
 static int abm_pid;
@@ -715,12 +729,35 @@ abp_patch_dsc2(proc_t p, const char *who, uint64_t slide, uint64_t unslid_va,
 	return 1;
 }
 
+static void
+sweet_batt_noauth_apply(proc_t p, const char *name, uint64_t cache_start)
+{
+	uint8_t hdr[0x68];      /* dyld_cache_header up to the uuid (0x58) */
+	uint64_t map0 = 0;
+	uint32_t moff;
+
+	if (cache_start == 0 || copyin((user_addr_t)cache_start, hdr, sizeof(hdr)) || memcmp(hdr, "dyld_v1", 7) != 0) {
+		return;
+	}
+	memcpy(&moff, hdr + 0x10, sizeof(moff));
+	if (moff < 0x18 || moff > 0x1000 || copyin((user_addr_t)(cache_start + moff), &map0, sizeof(map0)) || cache_start < map0) {
+		return;
+	}
+	bool se = memcmp(hdr + 0x58, dsc27_se_uuid, sizeof(dsc27_se_uuid)) == 0;
+	abp_patch_dsc2(p, name, cache_start - map0, se ? MG27_BATTAUTH_SE : MG27_BATTAUTH_D421,
+	    se ? mg27_battauth_se : mg27_battauth_d421, dsc27_ret0_patch, "battery authentication=no");
+}
+
 void
 sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 {
 	proc_t p = (proc_t)pv;
 	char name[32];
 	proc_selfname(name, (int)sizeof(name));
+	if (sweet_batt_noauth && (strcmp(name, "powerd") == 0 || strcmp(name, "Preferences") == 0)) {
+		sweet_batt_noauth_apply(p, name, cache_start);
+		return;
+	}
 	bool is_cc = (strcmp(name, "CommCenter") == 0);
 	bool is_locd = (strcmp(name, "locationd") == 0);
 	bool is_telephony = is_cc || (strcmp(name, "CommCenterMobileHelper") == 0) || is_locd;

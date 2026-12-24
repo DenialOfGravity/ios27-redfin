@@ -155,6 +155,11 @@ AppleSmartBatteryPack::update(const SweetPackData &d)
 
 	OSDictionary *data = OSDictionary::withCapacity(16);
 	if (data) {
+		/* powerd keeps no health record for a pack without one; the gauge has none, so this names what it is */
+		if (OSString *serial = OSString::withCString("Pixel-5-battery")) {
+			data->setObject("Serial", serial);
+			serial->release();
+		}
 		put(data, "StateOfCharge", d.percent);
 		put(data, "CurrentCapacity", d.percent);
 		put(data, "MaxCapacity", 100);
