@@ -89,4 +89,4 @@ Every boot gets through the TrustZone calls: no stuck cores, no silent resets.
 - A fix would need another TrustZone or firmware image: never flash those.
 
 ## Result log
-
+- 2026-12-24 14:26 KRN-15/claude [r27-dsp22-3 (E15C548E)]: Brief written from the saved netlogs, crash bundles and the boot journal at the owner's request (2026-12-24). Nothing changed or tested yet. Next: steps 1 and 2
