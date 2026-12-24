@@ -9,21 +9,26 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [FS-07](FS-07.md) | Free space on the iOS 27 volume: old logs, the 5.9 GiB Touch ID cache, and the unused end of its partition | FS-07/claude | tier 1 of 4 | 5/5 (a full volume stops writes and blocks apps, camera and video) / 2/5 to 4/5 by step | light for logs; one boot for the Touch ID library; step 3 needs its own go-ahead | yes: a finger for the Touch ID test; approval before the second cache is deleted and before the volume is grown | nothing |
 
-## paused (1)
+## blocked (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
+| [TEL-06](TEL-06.md) | Get VoLTE and Wi-Fi calling to register (IMS): calls now fall back to 3G | unassigned | tier 2 of 4 | 4/5 (no calls where there is LTE but no 2G/3G; Wi-Fi calling does nothing) / 5/5 (guess: may need IMS bridged between the modem and CommCenter) | light for steps 1-3 (reads), medium after that | yes: SIM PIN, test calls | nothing |
+
+## paused (2)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
+| [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
 
-## todo (8)
+## todo (6)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [USR-13](USR-13.md) | Apple sign-in on iOS 27.3 (port of the iOS 16 recipe) | unassigned | tier 1 of 4 | 5/5 (iCloud, and the App Store afterwards) / 4/5 | medium: daemon restarts, one or two boots | yes: types the Apple ID, password and code on the phone themselves | FS-07 (space) |
 | [PWR-03](PWR-03.md) | Deeper Wi-Fi sleep: eliminate WCN3990 CE RX wake storms during AOSS system sleep | unassigned | tier 2 of 4 | 4/5 (cuts unplugged sleep wakeups from ~1.5/s WCN3990 CE RX bursts to multi-minute uninterrupted AOSS sleep, substantially improving unplugged standby battery life) / 3/5 | medium (unplugged AOSS sleep soak tests, WCN3990 WMI/WoWLAN/PS mode experiments, `kern.sweet_syssleep_stats` + `SWEET BATTERY` drain A/B via `pa27`) | optional (hands-on unplugged overnight/multi-hour standby soak to confirm real-world battery drain and push/network recovery on wake) | PWR-01 |
 | [PWR-24](PWR-24.md) | Wi-Fi wake-ups in system sleep: measure the firmware sleep filter and pick its default | unassigned | tier 2 of 4 | 4/5 (standby battery life on Wi-Fi) / 2/5 | light: about 15 min, screen off, nobody touching it | to leave the phone alone for the runs; later one unplugged overnight check | nothing (PWR-22 is merged) |
-| [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
-| [TEL-06](TEL-06.md) | Get VoLTE and Wi-Fi calling to register (IMS): calls now fall back to 3G | unassigned | tier 2 of 4 | 4/5 (no calls where there is LTE but no 2G/3G; Wi-Fi calling does nothing) / 5/5 (guess: may need IMS bridged between the modem and CommCenter) | light for steps 1-3 (reads), medium after that | yes: SIM PIN, test calls | nothing |
 | [DSP-18](DSP-18.md) | Per-frame timestamps to CoreAnimation: bring back frame info (Presentation_time) once it helps pacing | unassigned | tier 3 of 4 | 3/5 (CoreAnimation's frame clock phase-locked to the panel instead of free-running on the published rate; could cut 2v/3v hitches if CA's pacing stops penalising it) / 3/5 (mostly reverse engineering CA's response, then live A/B; no new kernel plumbing) | heavy (`transition-bench.py` A/B, `pa27 trace --swipe round`) | no (a hands-on feel check before turning sends on by default) | DSP-08 (done: IRQ vsync tick default on; frame-info plumbing merged in main 6fa93b8) |
 | [DSP-20](DSP-20.md) | Enable and tune `CoreBrightness` True Tone (Harmony), Night Shift, and ALS curves on Pixel 5 | unassigned | tier 3 of 4 | 3/5 (adds True Tone / ambient white-point adaptation and verifies Night Shift on top of `DSP-19`'s working brightness slider & TCS3701 Auto-Brightness) / 2/5 | light (`pa27 cycle` opt-in `FORCE_HARMONY_SUPPORT`, `oslog`, UBWC-off `pa27 shot` / visual check) | yes (hands-on visual check of Night Shift warmth and True Tone color shift under warm/cool light) | DSP-19 (done) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
