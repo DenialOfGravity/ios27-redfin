@@ -45,6 +45,7 @@
 #include "../../../bsd/dev/sweet_stall.h"      /* 1311 */
 
 extern "C" int sweet_console_muted;     /* osfmk/console/serial_console.c */
+extern "C" void sweet_bootfish_stop(void);  /* bsd/dev/sweet_bootfish.c */
 extern "C" {
 volatile int sweet_display_off;
 void sweet_wake_stage(int stage);       /* PWR-20: osfmk/arm64/sweet_power.c */
@@ -12358,6 +12359,7 @@ AppleCLCD::presentGPULayers(const uint8_t *rec, uint32_t mask)
 void
 AppleCLCD::present(const uint8_t *rec)
 {
+	sweet_bootfish_stop();          /* KRN-16: the boot fish swims in this buffer until now */
 	fPresentOut = SWEET_PO_DRAWN;
 	presentInner(rec);
 	uint32_t mask = sweet_swap_mask(rec, true);

@@ -11,6 +11,7 @@
 #if defined(SWEET)
 #include <stdint.h>
 #include <kern/misc_protos.h>
+#include <pexpert/arm64/boot.h>
 
 static volatile uint32_t *early_fb = (volatile uint32_t *)(uintptr_t)SWEET_EARLY_FB_PA;
 #define EARLY_FB early_fb
@@ -28,6 +29,15 @@ extern unsigned char iso_font[256 * 16];
 /* Initialized data must remain writable until disable, including panics. */
 static unsigned int early_row, early_col;
 static unsigned int early_started, early_disabled, early_panicking;
+
+/* KRN-16: the shim asked for a clean boot screen (kBootFlagsSweetQuiet). Panics are drawn all the same. */
+int sweet_quiet = 0;
+
+void
+sweet_early_set_quiet(uint64_t boot_flags)
+{
+	sweet_quiet = (boot_flags & kBootFlagsSweetQuiet) != 0;
+}
 
 static void
 sweet_early_clear_row(void)
@@ -90,7 +100,7 @@ sweet_early_string(const char *s)
 void
 sweet_early_mark(unsigned int stage, const char *label)
 {
-	if (early_disabled || stage > 20) {
+	if (early_disabled || sweet_quiet || stage > 20) {
 		return;
 	}
 	uint32_t color = 0xff00ff00u | ((stage & 7u) * 32u << 16);

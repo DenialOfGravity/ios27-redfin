@@ -37,6 +37,13 @@ uint64_t ticks_now(void)
 	return t;
 }
 
+uint64_t sctlr_enter, ticks_enter;
+
+uint64_t ms_now(void)
+{
+	return ticks_now() / 19200;
+}
+
 void delay_ms(unsigned ms)
 {
 	uint64_t end = ticks_now() + rsr("cntfrq_el0") / 1000 * ms;
