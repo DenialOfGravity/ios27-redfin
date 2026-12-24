@@ -1286,36 +1286,25 @@ static bool stopped_by_its_word;
 static uint32_t our_item;
 static bool smp2p_agreed, smp2p_restart_acks, smp2p_restart_acked;
 
+extern void sweet_smc(uint64_t x[8]);
+
 static int32_t
 scm(const char *what, uint64_t function, uint64_t arguments, uint64_t first, uint64_t second, uint64_t third, uint64_t *answer)
 {
-	uint64_t session = 0;
+	uint64_t x[8] = { function | SCM_64 | SCM_SIP, arguments, first, second, third, 0, 0, 0 };
 
-	function |= SCM_64 | SCM_SIP;
+	function = x[0];
 	printf("adsp: %u: about to ask TrustZone %s: smc %#llx, arguments %#llx, %#llx, %#llx\n", step, what, function, first,
 	    second, third);
 	snprintf(last_write, sizeof(last_write), "step %u asked TrustZone %#llx(%#llx, %#llx)", step, function, first, second);
-	for (int i = 0; i < 100; i++) {
-		register uint64_t x0 __asm__("x0") = i == 0 ? function : SCM_INTERRUPTED;
-		register uint64_t x1 __asm__("x1") = arguments;
-		register uint64_t x2 __asm__("x2") = first;
-		register uint64_t x3 __asm__("x3") = second;
-		register uint64_t x4 __asm__("x4") = third;
-		register uint64_t x5 __asm__("x5") = 0;
-		register uint64_t x6 __asm__("x6") = session;
-		register uint64_t x7 __asm__("x7") = 0;
-
-		__asm__ volatile ("smc #0" : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3), "+r" (x4), "+r" (x5), "+r" (x6),
-		    "+r" (x7) : : "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
-		session = x6;
-		if (x0 != SCM_INTERRUPTED) {
-			printf("adsp: %u: TrustZone returns %d, answer %#llx\n", step, (int32_t)x0, x1);
-			*answer = x1;
-			return (int32_t)x0;
-		}
+	sweet_smc(x);                           /* KRN-15: the one locked path, which never leaves a call unfinished */
+	if (x[0] == SCM_INTERRUPTED) {
+		printf("adsp: %u: TrustZone keeps saying the call was interrupted\n", step);
+		return -1;
 	}
-	printf("adsp: %u: TrustZone keeps saying the call was interrupted\n", step);
-	return -1;
+	printf("adsp: %u: TrustZone returns %d, answer %#llx\n", step, (int32_t)x[0], x[1]);
+	*answer = x[1];
+	return (int32_t)x[0];
 }
 
 static uint32_t
