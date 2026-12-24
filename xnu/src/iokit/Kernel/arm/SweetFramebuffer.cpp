@@ -1000,6 +1000,8 @@ void sweet_sensors_display(uint32_t status, uint32_t level, uint32_t hz);
  * s6e3hc2_te2_update_reg_locked() (msm/dsi/dsi_panel_switch.c, android-msm-redbull-4.19): rising/falling scan line,
  * then TE2 output on. Lines from the TCS3701's registry te2_table; the 90 Hz falling edge is delay_te2 - 1183.
  */
+static uint32_t sweet_te2_rise, sweet_te2_fall;         /* p te2 RISE FALL: instead of the registry's lines */
+
 void
 AppleCLCD::te2Update(uint32_t hz)
 {
@@ -1007,6 +1009,10 @@ AppleCLCD::te2Update(uint32_t hz)
 		return;
 	}
 	uint32_t rise = hz == 90 ? 1915 : 3100, fall = hz == 90 ? 2155 : 3340;
+	if (sweet_te2_fall != 0) {
+		rise = sweet_te2_rise;
+		fall = sweet_te2_fall;
+	}
 	const uint8_t unlock[3] = { 0xf0, 0x5a, 0x5a }, lock[3] = { 0xf0, 0xa5, 0xa5 };
 	const uint8_t edge[5] = { 0xb9, 0x00, (uint8_t)(((rise >> 8) << 4) | (fall >> 8)), (uint8_t)rise, (uint8_t)fall };
 	const uint8_t para[3] = { 0xb0, 0x2c, 0xf2 };
@@ -10654,6 +10660,8 @@ sweet_wk_tick(AppleCLCD *fb, uint64_t now)
  * Poke commands (bsd/dev/sweet_poke.c "p WORD"):
  *   p fc            INTF1's TE frame counter (and INTF frame counter) twice, 1 s apart: the panel's real rate,
  *                   with the tear-check configuration
+ *   p te2 [RISE FALL] DSP-22: the light sensor's window in scan lines (no argument: the normal one)
+ *   p dsi HH HH ... DSP-22: one DCS write to the panel (hex bytes, up to 28); diagnosis only
  *   p hz 60|90 [tc] the panel's rate now (DCS 0x53), ticks and SyncRate with it; tc: tear-check line clock too
  *   p mdp ...       0948: display-engine dump and scanout tests (above)
  *   p scanout 0|1   0976: the direct scanout off / on (needs sweetscanout 1|2|3; 1046: 2 by default); no argument: the state
@@ -10672,6 +10680,44 @@ AppleCLCD::fbCmd(const char *s, const char *end)
 {
 	if (end - s >= 2 && !strncmp(s, "cm", 2) && (end - s == 2 || s[2] == ' ')) {
 		sweet_cm_cmd(this, s + 2, end);         /* 1116 */
+		return;
+	}
+	if (end - s >= 3 && !strncmp(s, "te2", 3)) {
+		uint32_t v[2] = { 0, 0 }, k = 0;
+		for (const char *q = s + 3; q < end && k < 2; k++) {
+			while (q < end && (*q < '0' || *q > '9')) {
+				q++;
+			}
+			while (q < end && *q >= '0' && *q <= '9') {
+				v[k] = v[k] * 10 + (uint32_t)(*q++ - '0');
+			}
+		}
+		if (v[0] > 0xfff || v[1] > 0xfff) {
+			return;
+		}
+		sweet_te2_rise = v[0];
+		sweet_te2_fall = v[1];
+		te2Update(fHz);
+		IOLog("SWEET FB: te2 window %u..%u%s\n", v[0], v[1], v[1] ? "" : " (normal)");
+		return;
+	}
+	if (end - s >= 4 && !strncmp(s, "dsi ", 4)) {
+		uint8_t b[28];
+		uint32_t n = 0, d = 0, x = 0;
+		for (const char *q = s + 4; q <= end && n < sizeof(b); q++) {
+			char c = q < end ? *q : ' ';
+			uint32_t h = c >= '0' && c <= '9' ? (uint32_t)(c - '0') : c >= 'a' && c <= 'f' ? (uint32_t)(c - 'a' + 10) :
+			    c >= 'A' && c <= 'F' ? (uint32_t)(c - 'A' + 10) : 16u;
+			if (h < 16) {
+				x = x << 4 | h;
+				d++;
+			} else if (d) {
+				b[n++] = (uint8_t)x;
+				d = x = 0;
+			}
+		}
+		bool ok = n != 0 && dsiDcs(b, n);
+		IOLog("SWEET FB: dsi %u bytes, %#x..: %s\n", n, n ? b[0] : 0, ok ? "sent" : "NOT SENT");
 		return;
 	}
 	if (end - s >= 7 && !strncmp(s, "scaling", 7)) {

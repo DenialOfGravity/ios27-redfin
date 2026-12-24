@@ -344,6 +344,12 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_sensors_demand, CTLTYPE_INT | CTLFLAG_RW | CT
  */
 int sweet_als_sync = 3;
 
+/* Diagnostics: 1 = every raw light sample on the klog ("SWEET ALSR: ms.us clear"): with the TE2 window moved into the
+ * lit part of the frame (p te2 RISE FALL) the sensor is a 90 Hz photometer of the panel itself. */
+static int sweet_als_raw = 0;
+SYSCTL_INT(_kern, OID_AUTO, sweet_als_raw, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_als_raw, 0,
+    "DSP-22: 1 = log every raw ALS sample (panel photometer, with p te2)");
+
 static int
 sysctl_als_sync SYSCTL_HANDLER_ARGS
 {
@@ -1271,6 +1277,11 @@ sns_post_sample(struct sns_stream *s, uint32_t msg_id, uint64_t ts, const uint8_
 	s->last_data_ms = ss_now_ms();
 	/* Raw 19.2 MHz QTimer ticks (continuous domain); 0 lets SweetHID stamp mach_absolute_time. */
 	uint64_t orient_ts = ts ? ts : mach_continuous_time();
+	if (sweet_als_raw && s->k->motion_index == SWEET_SENSOR_ALS) {
+		long long t = (long long)(orient_ts * 10ULL / 192ULL), a = (long long)sweet_f32_to_milli(v[0]);
+		printf("SWEET ALSR: %lld.%06lld %lld %lld %lld %lld\n", t / 1000000LL, t % 1000000LL, a,
+		    (long long)sweet_f32_to_milli(v[1]), (long long)sweet_f32_to_milli(v[2]), (long long)sweet_f32_to_milli(v[3]));
+	}
 	if (s->k->motion_index == SWEET_SENSOR_ALS && !sns_als_average(orient_ts, v, nv)) {
 		return;
 	}
