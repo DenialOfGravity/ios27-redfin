@@ -24,7 +24,7 @@ fi
 CC="$LLVM/clang --target=aarch64-none-elf"
 CFLAGS="-O2 -ffreestanding -nostdlib -fno-builtin -fno-pic -fno-pie -mgeneral-regs-only -mstrict-align
 	-fno-stack-protector -fno-asynchronous-unwind-tables -Wall -Wextra ${SHIM_CFLAGS:-}"
-SRCS="start.S shim.c console.c log.c util.c mmu.c fdt.c loader.c ufs.c spmi.c sde.c showlog.c diag.c disptest.c gpuprobe.c gpufw.S smmuprobe.c ramlog.c"
+SRCS="start.S shim.c copy.c bootscreen.c console.c log.c util.c mmu.c fdt.c loader.c ufs.c spmi.c sde.c showlog.c diag.c disptest.c gpuprobe.c gpufw.S smmuprobe.c ramlog.c"
 mkdir -p out
 objs=
 for f in $SRCS; do
@@ -33,12 +33,14 @@ for f in $SRCS; do
 done
 # The image runs wherever ABL puts it with no relocation pass: only the
 # header's image_size (start.o, linked at 0) may be an absolute address.
-abs=$($LLVM/llvm-readelf -r $(echo "$objs" | sed 's| out/start.o||') | grep -c R_AARCH64_ABS64 || true)
-[ "$abs" = 0 ] || {
-	$LLVM/llvm-readelf -r $(echo "$objs" | sed 's| out/start.o||') | grep -B5 R_AARCH64_ABS64 >&2
-	echo "error: $abs absolute relocations in C objects" >&2
+# (llvm-objdump, not readelf: the Linux toolchain has no llvm-readelf and the check passed without checking.)
+rel=$($LLVM/llvm-objdump -r $(echo "$objs" | sed 's| out/start.o||'))
+[[ $rel == *R_AARCH64_* ]] || { echo "error: no relocations listed: the check does not work" >&2; exit 1; }
+if grep -q R_AARCH64_ABS64 <<<"$rel"; then
+	grep -E 'file format|R_AARCH64_ABS64' <<<"$rel" >&2
+	echo "error: absolute relocations in C objects" >&2
 	exit 1
-}
+fi
 $LLD/ld.lld -static -nostdlib -T shim.ld --build-id=none -N $objs -o out/shim.elf
 $LLVM/llvm-objcopy -O binary out/shim.elf out/Image
 # ABL copies the file; pad to image_size so .bss/stacks exist as zeroed bytes.

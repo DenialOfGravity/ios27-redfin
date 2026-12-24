@@ -10,6 +10,9 @@
 #define FB_W		1080
 #define FB_H		2340
 
+#define CON_TOP		120	/* below the camera cutout */
+#define CON_CH_H	48
+
 #define RED	0xffff0000U
 #define BLUE	0xff0000a0U
 #define WHITE	0xffffffffU
@@ -21,6 +24,8 @@ int con_init(uintptr_t base, uint32_t stride);
 void con_clear(uint32_t bg);
 void con_skip(void);
 void con_home(void);
+void con_at(int r, uint32_t bg);			/* next text row and its background */
+void con_glyph(int x, int y, int scale, char ch, uint32_t fg, uint32_t bg);
 int con_rows(void);
 unsigned con_text(const char *s, unsigned len, uint32_t fg);
 void con_str(const char *label, const char *s);

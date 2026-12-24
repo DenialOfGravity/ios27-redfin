@@ -20,6 +20,7 @@ Payload layout (little endian, all offsets from payload start):
   0x048  char  cmdline[608]   (the last 16 bytes, 0x298: u64 ring_va, total_va of
                               the kernel's console ring, for the shim's RAM log rescue)
   0x2a8  seg[nsegs] { u64 vmaddr, vmsize, file_off(in payload), file_size }
+  end-16 char  magic[8] = "SWEETEND", u64 payload size (this trailer included)
 
 --ramdisk appends IMAGE as one more segment right after the kernel and moves
 kernel_end past it, so the shim needs no changes: the image lands below the
@@ -221,6 +222,7 @@ def build(kernel_path, adt_path, cmdline, ramdisk_path=None, poke_path=None, gpu
     adt_off = len(out)
     out += adt_blob
     out += b'\0' * (-len(out) & 0xf)
+    out += struct.pack('<8sQ', b'SWEETEND', len(out) + 16)	# the shim finds the payload from the initrd's end
 
     struct.pack_into('<8sII', out, 0, b'SWEETXNU', 1, len(pieces))
     struct.pack_into('<7Q', out, 0x10, virt_base, m['entry'], adt_off, len(adt_blob), kernel_end,
