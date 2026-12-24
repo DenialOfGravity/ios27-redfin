@@ -1810,8 +1810,11 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         return false;
     }
 
-    if (vs.clipMask != 0 || vs.cullMask != 0) {
-        return refuse(why, std::string(stageName(vs)) + " writes clip or cull distances: not served");
+    if (vs.cullMask != 0) {
+        return refuse(why, std::string(stageName(vs)) + " writes cull distances: not served");
+    }
+    if (program.noPosition && !program.rasterDiscard) {
+        return refuse(why, std::string(stageName(vs)) + " writes no position: nothing to rasterize");
     }
     if (vs.writesLayer || vs.writesViewport) {
         return refuse(why, std::string(stageName(vs)) + " writes a layer or viewport index: not served");
@@ -2034,13 +2037,13 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         if (!indirect && draw.vertexCount > maxIndices) {
             return refuse(why, "a draw of " + n(draw.vertexCount) + " indices from an index buffer holding " + n(maxIndices) + " past its offset");
         }
-        if (draw.baseVertex < 0) {
-            return refuse(why, "a base vertex of " + std::to_string(draw.baseVertex) + ": a negative one is not served (VFD_INDEX_OFFSET is added unsigned)");
-        }
         if (maxIndices > 0xffffffffull) maxIndices = 0xffffffffull;
     }
     if (draw.cullMode > 2 || draw.winding > 1) {
         return refuse(why, "cull mode " + n(draw.cullMode) + ", winding " + n(draw.winding) + ": MTLCullMode is 0 to 2, MTLWinding 0 or 1");
+    }
+    if (draw.fillMode > 1) {
+        return refuse(why, "triangle fill mode " + n(draw.fillMode) + ": MTLTriangleFillMode is Fill (0) or Lines (1)");
     }
     const auto [W, H] = windowOf(pass);
     const uint8_t rot = pass.rotation;
@@ -2091,6 +2094,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         linkOf = &linkHere;
     }
     const Linkage& link = *linkOf;
+    // (GPU-44) the clip distances the link found registers for
+    const uint32_t clipMask = (link.clip0Loc != kLocNone ? vs.clipMask & 0x0fu : 0u) | (link.clip1Loc != kLocNone ? vs.clipMask & 0xf0u : 0u);
     if (link.cnt == 0 || link.cnt > kMaxStageOutputs || link.positionLoc == kLocNone || link.maxLoc == 0) {
         return refuse(why, "the link of " + std::string(stageName(vs)) + " and " + stageName(fs) + " has no position entry");
     }
@@ -2332,7 +2337,7 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
     // otherwise off as before with zeroed LRZ buffer registers)
     if (lrz != nullptr && lrz->base != 0) {
         bool tempDisable = false;
-        const bool fsDisables = fs.depthRegid != kRegidNone || (fs.k.numSsbos != 0 && (program.ssboWrites & 2)) ||
+        const bool fsDisables = fs.depthRegid != kRegidNone || draw.depthClamp || program.rasterDiscard || (fs.k.numSsbos != 0 && (program.ssboWrites & 2)) ||
                                 fs.k.numIbos != 0;
         const bool stencilWrites = stencilOn && (st.front.writeMask != 0 || st.back.writeMask != 0);
         uint8_t drawDir = 0;
@@ -2648,10 +2653,10 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             reg(vpcStream, regSpVsVpcDstReg(i), spVsVpcDstReg(loc[0], loc[1], loc[2], loc[3]));
         }
         reg(vpcStream, REG_A6XX_VPC_VS_PACK, vpcVsPack(link.maxLoc, link.positionLoc, link.psizeLoc));
-        reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(0));
-        reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(0));
-        reg(vpcStream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(0, 0));
-        reg(vpcStream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone));
+        reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
+        reg(vpcStream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
+        reg(vpcStream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(clipMask, 0));
+        reg(vpcStream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone, false, false, false, clipMask));
         reg(vpcStream, REG_A6XX_SP_VS_PRIMITIVE_CNTL, spVsPrimitiveCntl(link.cnt));
         reg(vpcStream, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl());
         reg(vpcStream, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl());
@@ -2767,10 +2772,10 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             reg(stream, regSpVsVpcDstReg(i), spVsVpcDstReg(loc[0], loc[1], loc[2], loc[3]));
         }
         reg(stream, REG_A6XX_VPC_VS_PACK, vpcVsPack(link.maxLoc, link.positionLoc, link.psizeLoc));
-        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(0));
-        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(0));
-        reg(stream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(0, 0));
-        reg(stream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone));
+        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
+        reg(stream, REG_A6XX_VPC_VS_CLIP_CNTL_V2, vpcVsClipCntl(clipMask, link.clip0Loc, link.clip1Loc));
+        reg(stream, REG_A6XX_GRAS_VS_CL_CNTL, grasVsClCntl(clipMask, 0));
+        reg(stream, REG_A6XX_PC_VS_OUT_CNTL, pcVsOutCntl(link.maxLoc, link.psizeLoc != kLocNone, false, false, false, clipMask));
         reg(stream, REG_A6XX_SP_VS_PRIMITIVE_CNTL, spVsPrimitiveCntl(link.cnt));
         reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL, vpcVsLayerCntl());
         reg(stream, REG_A6XX_VPC_VS_LAYER_CNTL_V2, vpcVsLayerCntl());
@@ -2857,8 +2862,12 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // (redfin hm-int5) the draw's depth bias (DepthBias), with a depth attachment and HM_DEPTH_BIAS (default 1)
         static const bool biasOn = [] { const char* e = getenv("HM_DEPTH_BIAS"); return e == nullptr || e[0] == 0 || atoi(e) != 0; }();
         const bool bias = biasOn && pass.depth != nullptr && draw.depthBias.any();
-        const uint32_t rk[6] = {
-            grasSuCntl(draw.cullMode == 1, draw.cullMode == 2, draw.winding == 0, 2, RECTANGULAR, bias),
+        // (GPU-44) wireframe (tu6_polygon_mode), depth clamp (tu6_emit_rast: no near and far clip, the clamp to the
+        // viewport's range that GRAS_CL_Z_CLAMP and RB_Z_CLAMP hold already), a wider line, no rasterization
+        const uint32_t halfWidth = !(draw.lineWidth > 0) || draw.lineWidth == 1 ? 2u : std::clamp(uint32_t(std::lround(std::min(draw.lineWidth, 127.0f) * 2)), 1u, 255u);
+        const a6xx_polygon_mode poly = draw.fillMode == 1 ? POLYMODE6_LINES : POLYMODE6_TRIANGLES;
+        const uint32_t rk[GroupKeys::kRastWords] = {
+            grasSuCntl(draw.cullMode == 1, draw.cullMode == 2, draw.winding == 0, halfWidth, RECTANGULAR, bias),
             bias ? fui(draw.depthBias.slope) : 0u, bias ? fui(draw.depthBias.constant) : 0u, bias ? fui(draw.depthBias.clamp) : 0u,
             ordered && gmem == nullptr   // (ws-hm-sbar) HM_FETCH_ORDER in sysmem
                 ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE)
@@ -2866,14 +2875,15 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
             : sysmemFetchFlush(fs.fbRead != 0 && gmem == nullptr, pass, draw.primitive)
                 ? A6XX_GRAS_SC_CNTL_CCUSINGLECACHELINESIZE(2) | A6XX_GRAS_SC_CNTL_SINGLE_PRIM_MODE(FLUSH_PER_OVERLAP_AND_OVERWRITE)
                 : grasScCntlSysmem(),
-            draw.indexBuffer != nullptr ? A6XX_PC_PRIMITIVE_CNTL_0_PRIMITIVE_RESTART : 0u};
-        if (!groupSame(GroupKeys::kRast, groups != nullptr ? groups->rast : nullptr, rk, 6)) {
-        reg(stream, REG_A6XX_GRAS_CL_CNTL, grasClCntl());
+            draw.indexBuffer != nullptr ? A6XX_PC_PRIMITIVE_CNTL_0_PRIMITIVE_RESTART : 0u,
+            grasClCntl(true, true, draw.depthClamp, draw.depthClamp, draw.depthClamp), uint32_t(poly) | (program.rasterDiscard ? 4u : 0u)};
+        if (!groupSame(GroupKeys::kRast, groups != nullptr ? groups->rast : nullptr, rk, GroupKeys::kRastWords)) {
+        reg(stream, REG_A6XX_GRAS_CL_CNTL, rk[6]);
         reg(stream, REG_A6XX_GRAS_SU_CNTL, rk[0]);
-        reg(stream, REG_A6XX_VPC_POLYGON_MODE, A6XX_VPC_POLYGON_MODE_MODE(POLYMODE6_TRIANGLES));
-        reg(stream, REG_A6XX_PC_POLYGON_MODE, A6XX_PC_POLYGON_MODE_MODE(POLYMODE6_TRIANGLES));
-        reg(stream, REG_A6XX_PC_RASTER_CNTL, 0);
-        reg(stream, REG_A6XX_VPC_UNKNOWN_9107, 0);
+        reg(stream, REG_A6XX_VPC_POLYGON_MODE, A6XX_VPC_POLYGON_MODE_MODE(poly));
+        reg(stream, REG_A6XX_PC_POLYGON_MODE, A6XX_PC_POLYGON_MODE_MODE(poly));
+        reg(stream, REG_A6XX_PC_RASTER_CNTL, program.rasterDiscard ? A6XX_PC_RASTER_CNTL_DISCARD : 0u);
+        reg(stream, REG_A6XX_VPC_UNKNOWN_9107, program.rasterDiscard ? A6XX_VPC_UNKNOWN_9107_RASTER_DISCARD : 0u);
         regs(stream, REG_A6XX_GRAS_SU_POINT_MINMAX, {grasSuPointMinmax(1, 0xffc0), grasSuPointSize(16)});
         regs(stream, REG_A6XX_GRAS_SU_POLY_OFFSET_SCALE, {rk[1], rk[2], rk[3]});
         reg(stream, REG_A6XX_RB_UNKNOWN_8A00, 0);
@@ -2937,18 +2947,28 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         // (redfin hm-perf) HM_GROUP_SKIP: by the words themselves (cheap to make; writing them through the deduplication is not)
         const StencilFace &stf = st.front, &stb = st.back;
         const bool stencilWrites = stencilOn && (stf.writeMask != 0 || stb.writeMask != 0);
-        const a6xx_ztest_mode zmode = pass.depth == nullptr ? A6XX_EARLY_Z
-                                      : (!depthOn && !stencilOn) || (fs.hasKill && (draw.depth.write || stencilWrites)) || fs.depthRegid != kRegidNone
+        // (GPU-44: alpha to coverage can behave like a discard; a stage that writes memory writes it for a hidden fragment
+        // too unless it says [[early_fragment_tests]], which goes before everything: tu6_build_depth_plane_z_mode)
+        const bool a2c = program.alphaToCoverage && program.samples > 1;
+        const a6xx_ztest_mode zmode = pass.depth == nullptr || (fs.pad2[0] == Stage::kZEarly && (depthOn || stencilOn)) ? A6XX_EARLY_Z
+                                      : (!depthOn && !stencilOn) || ((fs.hasKill || a2c) && (draw.depth.write || stencilWrites)) || fs.depthRegid != kRegidNone ||
+                                              fs.pad2[0] == Stage::kZLate
                                           ? A6XX_LATE_Z
                                           : A6XX_EARLY_Z;
         const uint32_t depthCntl = pass.depth == nullptr ? 0u
                                    : (depthOn ? A6XX_RB_DEPTH_CNTL_Z_TEST_ENABLE | A6XX_RB_DEPTH_CNTL_Z_READ_ENABLE : 0u) |
                                          (depthOn && draw.depth.write ? A6XX_RB_DEPTH_CNTL_Z_WRITE_ENABLE : 0u) |
+                                         (draw.depthClamp ? A6XX_RB_DEPTH_CNTL_Z_CLAMP_ENABLE : 0u) |
                                          A6XX_RB_DEPTH_CNTL_ZFUNC(adreno_compare_func(draw.depth.compare));
         uint32_t bz[48];
         uint32_t nbz = 0;
-        bz[nbz++] = A6XX_SP_BLEND_CNTL_ENABLE_BLEND(blendMask) | A6XX_SP_BLEND_CNTL_UNK8 | (dual ? A6XX_SP_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u);
-        bz[nbz++] = rbBlendCntl(true) | A6XX_RB_BLEND_CNTL_ENABLE_BLEND(blendMask) | (dual ? A6XX_RB_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u);
+        const uint32_t spBlend = A6XX_SP_BLEND_CNTL_ENABLE_BLEND(blendMask) | A6XX_SP_BLEND_CNTL_UNK8 | (dual ? A6XX_SP_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u) |
+                                 (a2c ? A6XX_SP_BLEND_CNTL_ALPHA_TO_COVERAGE : 0u);
+        const uint32_t rbBlend = rbBlendCntl(true) | A6XX_RB_BLEND_CNTL_ENABLE_BLEND(blendMask) | (dual ? A6XX_RB_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u) |
+                                 (a2c ? A6XX_RB_BLEND_CNTL_ALPHA_TO_COVERAGE : 0u) |
+                                 (program.alphaToOne && program.samples > 1 ? A6XX_RB_BLEND_CNTL_ALPHA_TO_ONE : 0u);
+        bz[nbz++] = spBlend;
+        bz[nbz++] = rbBlend;
         bz[nbz++] = numRt;
         for (uint32_t i = 0; i < numRt && i < kMaxColorOutputs; i++) bz[nbz++] = blends[i].mrtControl, bz[nbz++] = blends[i].mrtBlendControl;
         for (int i = 0; i < 4; i++) bz[nbz++] = fui(draw.blendColor[i]);
@@ -2970,10 +2990,8 @@ bool encodeDraw(pm4::Stream& stream, const Program& program, const RenderPass& p
         }
         if (!bzSame) {
         // (ENABLE_BLEND is a mask of the targets that blend, one bit each; RB_MRT_CONTROL / BLEND_CONTROL per target)
-        reg(stream, REG_A6XX_SP_BLEND_CNTL,
-            A6XX_SP_BLEND_CNTL_ENABLE_BLEND(blendMask) | A6XX_SP_BLEND_CNTL_UNK8 | (dual ? A6XX_SP_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u));
-        reg(stream, REG_A6XX_RB_BLEND_CNTL,
-            rbBlendCntl(true) | A6XX_RB_BLEND_CNTL_ENABLE_BLEND(blendMask) | (dual ? A6XX_RB_BLEND_CNTL_DUAL_COLOR_IN_ENABLE : 0u));
+        reg(stream, REG_A6XX_SP_BLEND_CNTL, spBlend);
+        reg(stream, REG_A6XX_RB_BLEND_CNTL, rbBlend);
         for (uint32_t i = 0; i < numRt; i++) {
             regs(stream, regRbMrt(REG_A6XX_RB_MRT_CONTROL, i), {blends[i].mrtControl, blends[i].mrtBlendControl});
         }
@@ -3131,7 +3149,7 @@ void encodeEnd(pm4::Stream& stream, const RenderPass& pass, uint64_t table, cons
 
 void encodeTail(pm4::Stream& stream, uint64_t table, const Options& o, bool depth) { passTail(stream, table, o, depth); }
 
-void encodeBarrier(pm4::Stream& stream, uint64_t words, bool color, bool depth) {
+void encodeBarrier(pm4::Stream& stream, uint64_t words, bool color, bool depth, bool cache) {
     const bool light = barrierLightOn();
     if (!light) stream.waitForIdle();
     if (color || depth) {
@@ -3143,6 +3161,10 @@ void encodeBarrier(pm4::Stream& stream, uint64_t words, bool color, bool depth) 
             eventTimestamp(stream, PC_CCU_FLUSH_DEPTH_TS, words + 4, 1, false);
             if (!light) waitForWord(stream, words + 4, 1);
         }
+    }
+    if (cache) {
+        eventTimestamp(stream, CACHE_FLUSH_TS, words + 8, 1, false);
+        waitForWord(stream, words + 8, 1);   // (the CP's own read follows: waited for in either mode)
     }
     event(stream, CACHE_INVALIDATE);
     stream.waitForIdle();
@@ -3494,6 +3516,7 @@ bool gmemDrawOk(const Program& program, const RenderPass& pass, const Draw& draw
             if (s->k.textures[i].kind == kTexImage) return refuse(why, "a stage that writes a texture");
         }
     }
+    if (program.rasterDiscard) return refuse(why, "a pipeline that rasterizes nothing");
     if (draw.visibilityMode != 0) return refuse(why, "a visibility result: the tiles would count each sample once a tile");
     for (const Bindings* b : {&vsBindings, &fsBindings}) {
         for (const Texture* t : b->textures) {
@@ -3856,8 +3879,13 @@ void reloadFetchEnv() {
 bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, BlitRect s, const Texture& dst, uint32_t dstLevel, BlitRect d, bool linear,
                 uint64_t table, uint8_t* tableCpu, std::string* why, const Options& o) {
     const FormatInfo &sf = src.info(), &df = dst.info();
-    if (sf.depth || df.depth) {
-        return refuse(why, std::string("a copy of a ") + (sf.depth ? sf.name : df.name) + " texture: a depth texture is tiled, the 2D copy is written for linear ones");
+    // (GPU-44) depth into depth of the same format, the engine told both are TILE6_3 (resolve_sysmem and the 2D copies of
+    // turnip do so): a resolve of the samples (sample 0, Metal's default depth resolve filter) or part of a level. The
+    // depth plane alone: a rectangle of the stencil plane is not copied, so a copy that is no resolve is refused with one
+    const bool tiledDepth = sf.depth && df.depth && src.format() == dst.format() && !linear && o.rotate2d == 0 && (src.samples() != 1 || !sf.stencil);
+    if ((sf.depth || df.depth) && !tiledDepth) {
+        return refuse(why, std::string("a copy of a ") + (sf.depth ? sf.name : df.name) + " texture: into its own format, unscaled, and with a stencil plane " +
+                               "a whole level or a resolve is what is served");
     }
     if (src.compressed() && (srcLevel != 0 || src.samples() != 1)) {
         // (redfin hmv2: a compressed render target, HM_UBWC_RT, is read by the 2D engine through its flags, r2d_src)
@@ -3874,7 +3902,10 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     if (srcLevel >= src.levels() || dstLevel >= dst.levels()) {
         return refuse(why, "a copy from mip level " + n(srcLevel) + " of " + n(src.levels()) + " into level " + n(dstLevel) + " of " + n(dst.levels()));
     }
-    const TextureLevel SL = src.level(srcLevel), DL = dst.level(dstLevel);
+    if (s.slice >= std::max(1u, src.depth()) || d.slice >= std::max(1u, dst.depth())) {
+        return refuse(why, "a copy from slice " + n(s.slice) + " of " + n(src.depth()) + " into slice " + n(d.slice) + " of " + n(dst.depth()));
+    }
+    TextureLevel SL = src.level(srcLevel), DL = dst.level(dstLevel);
     auto inside = [](const BlitRect& r, const TextureLevel& l) { return r.w != 0 && r.h != 0 && uint64_t(r.x) + r.w <= l.width && uint64_t(r.y) + r.h <= l.height; };
     if (!inside(s, SL) || !inside(d, DL)) {
         return refuse(why, "a copy of " + n(s.w) + " x " + n(s.h) + " at (" + n(s.x) + ", " + n(s.y) + ") of a " + n(SL.width) + " x " + n(SL.height) + " level into " +
@@ -3901,11 +3932,29 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     if (src.samples() != 1 && (scaled || linear)) {
         return refuse(why, "a resolve that scales or filters: a multisample source is resolved pixel for pixel");
     }
+    if (tiledDepth && scaled) {
+        return refuse(why, std::string("a scaled copy of a ") + sf.name + " texture");
+    }
     if (linear && scaled && sf.element != kElemFloat) {
         return refuse(why, std::string("a linear scale of ") + sf.name + ": an integer format is not filtered");
     }
-    if (&src == &dst && srcLevel == dstLevel && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
+    if (&src == &dst && srcLevel == dstLevel && s.slice == d.slice && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
         return refuse(why, "a copy within one level whose two rectangles overlap: the engine reads and writes the same memory in no order");
+    }
+    // (GPU-44) a block format's level is rows of blocks: copied block for block, each a texel of the block's size below
+    const uint32_t bw = sf.blockW, bh = sf.blockH;
+    if (bw > 1) {
+        auto whole = [&](const BlitRect& r, const TextureLevel& l) {
+            return r.x % bw == 0 && r.y % bh == 0 && (r.w % bw == 0 || r.x + r.w == l.width) && (r.h % bh == 0 || r.y + r.h == l.height);
+        };
+        if (!whole(s, SL) || !whole(d, DL)) {
+            return refuse(why, std::string("a copy of part of a ") + sf.name + " block: whole " + n(bw) + " x " + n(bh) + " blocks are copied");
+        }
+        for (BlitRect* r : {&s, &d}) *r = BlitRect{r->x / bw, r->y / bh, (r->w + bw - 1) / bw, (r->h + bh - 1) / bh, r->slice};
+        for (TextureLevel* l : {&SL, &DL}) {
+            l->width = (l->width + bw - 1) / bw;
+            l->height = (l->height + bh - 1) / bh;
+        }
     }
     // The formats the engine is given: the texture's own, or -- for a copy of a format whose intermediate is not worked
     // out below, pixel for pixel and unscaled -- a format of the same size that moves the bits as they are: 8-bit unorm
@@ -3925,7 +3974,7 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     case FMT6_32_UINT: case FMT6_32_32_32_32_UINT: ifmt = R2D_INT32; break;
     default: {
         const uint32_t bpp = df.bytesPerPixel;
-        if (scaled || linear || src.samples() != 1 || sf.bytesPerPixel != bpp || df.blockW != 1 || sf.blockW != 1 ||
+        if (scaled || linear || src.samples() != 1 || sf.bytesPerPixel != bpp ||
             (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8 && bpp != 16)) {
             return refuse(why, std::string("a copy of ") + df.name + ": the 2D engine's intermediate format for it is not worked out here, and the copy " +
                                    "is not one of the same size pixel for pixel that could move the bits as they are");
@@ -3952,10 +4001,11 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
     // the source rectangle then the destination one: six consecutive registers (BR inclusive in both)
     regs(stream, REG_A6XX_GRAS_2D_SRC_TL_X, {gras2dSrc(s.x), gras2dSrc(s.x + s.w - 1), gras2dSrc(s.y), gras2dSrc(s.y + s.h - 1), regXY(d.x, d.y),
                                             regXY(d.x + d.w - 1, d.y + d.h - 1)});
-    const uint64_t from = src.levelAddress(srcLevel), to = dst.levelAddress(dstLevel);
+    const uint64_t from = src.levelAddress(srcLevel) + uint64_t(s.slice) * src.sliceBytes(), to = dst.levelAddress(dstLevel) + uint64_t(d.slice) * dst.sliceBytes();
     const a3xx_msaa_samples srcSamples = src.samples() == 4 ? MSAA_FOUR : src.samples() == 2 ? MSAA_TWO : MSAA_ONE;
     const uint32_t srcInfo = sp2dSrcInfo(srcFmt, srcSwap, srgb, linear && scaled) | A6XX_SP_PS_2D_SRC_INFO_SAMPLES(srcSamples) |
-                             (srcSamples != MSAA_ONE && sf.element == kElemFloat ? A6XX_SP_PS_2D_SRC_INFO_SAMPLES_AVERAGE : 0u);
+                             (srcSamples != MSAA_ONE && sf.element == kElemFloat && !tiledDepth ? A6XX_SP_PS_2D_SRC_INFO_SAMPLES_AVERAGE : 0u) |
+                             (tiledDepth ? uint32_t(TILE6_3) << A6XX_SP_PS_2D_SRC_INFO_TILE_MODE__SHIFT : 0u);
     if (src.compressed()) {
         // (redfin hmv2) from a UBWC layout (r2d_src over a UBWC view; fdl6_view_init's TPL1_A2D_SRC_TEXTURE_INFO): TILE6_3,
         // FLAGS (bit 12), and the flag buffer's address and pitch (tu_cs_image_flag_ref)
@@ -3975,7 +4025,7 @@ bool encodeBlit(pm4::Stream& stream, const Texture& src, uint32_t srcLevel, Blit
                                                 A6XX_RB_2D_DST_PITCH(uint32_t(DL.pitch))});
         regs(stream, REG_A6XX_RB_2D_DST_FLAGS, {uint32_t(dst.flagAddress()), uint32_t(dst.flagAddress() >> 32), A6XX_RB_2D_DST_FLAGS_PITCH(dst.flagPitch())});
     } else {
-        regs(stream, REG_A6XX_RB_2D_DST_INFO, {rb2dDstInfo(dstFmt, TILE6_LINEAR, dstSwap, srgb), uint32_t(to), uint32_t(to >> 32), A6XX_RB_2D_DST_PITCH(uint32_t(DL.pitch))});
+        regs(stream, REG_A6XX_RB_2D_DST_INFO, {rb2dDstInfo(dstFmt, tiledDepth ? TILE6_3 : TILE6_LINEAR, dstSwap, srgb), uint32_t(to), uint32_t(to >> 32), A6XX_RB_2D_DST_PITCH(uint32_t(DL.pitch))});
         regs(stream, REG_A6XX_RB_2D_DST_FLAGS, {0, 0, 0});
     }
     command1(stream, CP_BLIT, cpBlit0(BLIT_OP_SCALE));

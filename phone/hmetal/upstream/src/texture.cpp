@@ -1027,6 +1027,12 @@ bool Texture::read(uint32_t level, uint32_t x, uint32_t y, uint32_t w, uint32_t 
     return true;
 }
 
+uint64_t Texture::depthLevelBytes(uint32_t l) const {
+    if (!info_->depth) return 0;
+    const TextureLevel L = level(l);
+    return depthBytes(*info_, L.width, L.height);
+}
+
 uint64_t Texture::sliceBytes() const {
     if (desc_.type != TextureType::k3D && desc_.type != TextureType::k2DArray && desc_.type != TextureType::kCube &&
         desc_.type != TextureType::k1DArray && desc_.type != TextureType::kCubeArray) {

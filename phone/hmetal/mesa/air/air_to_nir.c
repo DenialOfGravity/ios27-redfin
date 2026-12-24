@@ -3621,6 +3621,33 @@ translate_output(struct air_ctx *c, const struct air_md *node, unsigned field,
       return air_error(c, "interface: an output with no key this translator knows");
    }
 
+   /* (GPU-44) [[clip_distance]] is an array of one to eight floats (or a float):
+    * NIR's CLIP_DIST0 and CLIP_DIST1, up to four distances each, which emit_return
+    * fills and ir3 hands to the clipper by info.clip_distance_array_size. A
+    * fragment on the side of a negative distance is not drawn, in Metal as in
+    * Vulkan. Maps writes them in its route, transit line, globe and Flyover
+    * vertex functions, CoreRE in its mesh lighting ones.
+    */
+   if (location == VARYING_SLOT_CLIP_DIST0 &&
+       (t->kind == AIR_TYPE_ARRAY ? t->count >= 1 && t->count <= 8 && t->elem->kind == AIR_TYPE_FLOAT
+                                  : t->kind == AIR_TYPE_FLOAT)) {
+      const unsigned n = t->kind == AIR_TYPE_ARRAY ? (unsigned)t->count : 1;
+      nir_variable *v[2] = { NULL, NULL };
+      for (unsigned k = 0; k < DIV_ROUND_UP(n, 4); k++) {
+         v[k] = nir_variable_create(c->nir, nir_var_shader_out, glsl_vec_type(MIN2(n - 4 * k, 4)), "clip_distance");
+         v[k]->data.location = VARYING_SLOT_CLIP_DIST0 + k;
+         v[k]->data.driver_location = c->nir->num_outputs++;
+      }
+      c->nir->info.clip_distance_array_size = n;
+      c->outputs[field].location = location;
+      const struct air_md *cfc = md_key_node(node, "air.function_constant");
+      c->outputs[field].predicate = cfc && cfc->num_ops && cfc->ops[0] ? cfc->ops[0]->value : NULL;
+      c->outputs[field].var = v[0];
+      c->outputs[field].var2 = v[1];
+      c->outputs[field].clip = true;
+      return true;
+   }
+
    /* An output whose type is not a number has no varying here, and until this
     * was checked it got one anyway: an `air.clip_distance` output arrives as
     * an ARRAY of float, and air_type_scalar has no answer for an array, so the
@@ -3630,7 +3657,7 @@ translate_output(struct air_ctx *c, const struct air_md *node, unsigned field,
     *
     * The length is in the message because it decides how much work closing
     * this is, and the measured length is not the one the general case
-    * suggests: over all 86 of Resident Evil 4's modules that stop here --
+    * suggests (it was measured before the clip distances above were served): over all 86 of Resident Evil 4's modules that stop here --
     * every one a vertex shader -- the member is `[1 x float]`, an array of
     * exactly ONE, and Metal's own `air.arg_type_name` on the node says
     * `float`. So there is no module in reach that declares two clip planes,
@@ -5166,6 +5193,26 @@ emit_return(struct air_ctx *c, const struct air_inst *in)
             nir_store_var(&c->b, c->outputs[i].var, nir_imm_zero(&c->b, 4, 32), 0xf);
             continue;
          }
+         if (c->outputs[i].clip) {   /* (GPU-44) */
+            struct air_global_plan *off = foldable_global_plan(c, c->outputs[i].predicate);
+            if (off && off->known && off->bits == 0 && !(c->options && c->options->keep_false_outputs)) {
+               c->nir->info.clip_distance_array_size = 0;   /* [[function_constant]] false: no such output */
+               continue;
+            }
+            const unsigned n = c->nir->info.clip_distance_array_size;
+            nir_def *dist[8];
+            for (unsigned k = 0; k < n; k++) {
+               struct air_val *e = v->elems[i];
+               if (e && e->kind == AIR_VAL_AGG)
+                  e = k < e->num_elems ? e->elems[k] : NULL;
+               /* one never written is undefined in Metal: zero clips nothing */
+               dist[k] = e && e->kind == AIR_VAL_SSA ? nir_f2f32(&c->b, e->def) : nir_imm_float(&c->b, 0.0f);
+            }
+            nir_store_var(&c->b, c->outputs[i].var, nir_vec(&c->b, dist, MIN2(n, 4)), BITFIELD_MASK(MIN2(n, 4)));
+            if (c->outputs[i].var2)
+               nir_store_var(&c->b, c->outputs[i].var2, nir_vec(&c->b, dist + 4, n - 4), BITFIELD_MASK(n - 4));
+            continue;
+         }
          if (!v->elems[i] || v->elems[i]->kind != AIR_VAL_SSA)
             continue; /* a field left undef is a target nothing writes */
          if (!(c->options && c->options->keep_false_outputs)) {
@@ -6090,7 +6137,7 @@ translate_callee(struct air_ctx *c, const struct air_function *f,
 static bool
 call_in_place(struct air_ctx *c, const struct air_inst *in, const struct air_function *f,
               struct air_val **argv)
-{
+{   /* (GPU-44: also a one-block callee given a slot; the messages below speak of the first case) */
    const char *name = f->base.name ? f->base.name : "a function";
    if (f->num_blocks != 1)
       return air_error(c, "intrinsic: a call of %s, which returns a pointer and has %u "
@@ -6171,6 +6218,19 @@ air_call_in_module(struct air_ctx *c, const struct air_inst *in, const char *nam
    /* a pointer coming back: call_in_place */
    if (!f->is_declaration && f->num_blocks && type_has_pointer(f->fn_type->elem, 8))
       return call_in_place(c, in, f, argv);
+
+   /* (GPU-44) A local that holds a pointer (a slot), handed to a function of one
+    * block: in place too, so that the callee reads and WRITES the caller's own
+    * slot. A nir_function is given a copy (translate_callee), which loses what
+    * the callee stores, and a copy of more than AIR_MAX_SLOT_LEAVES values, or
+    * with a cell nothing has written yet, was refused outright. SceneKit's lights
+    * are exactly this: SCNShaderLightingContribution::physicallyBased(this, ...)
+    * adds to this->diffuse and this->specular, and `this` holds a reference to
+    * the surface beside two dozen numbers.
+    */
+   for (unsigned i = 0; !f->is_declaration && f->num_blocks == 1 && i < f->num_args; i++)
+      if (argv[i]->kind == AIR_VAL_PTR && argv[i]->ptr.class == AIR_PTR_SLOT)
+         return call_in_place(c, in, f, argv);
 
    nir_function *fn = translate_callee(c, f, argv, is_param);
    if (!fn)

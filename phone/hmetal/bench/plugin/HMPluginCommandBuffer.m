@@ -76,6 +76,9 @@ HM_REFUSES_OUT_LOUD
 		}
 	}
 	_device = [device retain];
+	/* what IOGPUMetalCommandQueue starts a queue with; RenderBox reads -getGPUPriority as the one to go back to (GPU-44) */
+	_gpuPriority = 1;
+	_backgroundGPUPriority = 3;
 	HM_ONCE("a command queue takes %lu command buffers at a time (maxCommandBufferCount); each one waits on the queue's "
 		"semaphore in -[_MTLCommandBuffer initWithQueue:...], and this plug-in gives the slot back when the buffer "
 		"completes%s\n", (unsigned long)[self maxCommandBufferCount],
@@ -611,7 +614,9 @@ HM_REFUSES_OUT_LOUD
 /* A colour attachment's store action as the core takes it, and its resolve. MultisampleResolve (2) resolves and keeps
  * nothing of the samples (DontCare), StoreAndMultisampleResolve (3) keeps them too (Store); Unknown (4) is a Store until
  * -setColorStoreAction: decides. The resolve itself is a copy of the samples into RESOLVE at the end of the pass
- * (-endEncoding, hakios_metal_cb_blit reading SAMPLES a pixel): a texture of one sample, the attachment's size. */
+ * (-endEncoding, hakios_metal_cb_blit_slice reading SAMPLES a pixel): a texture of one sample, its resolve level the
+ * attachment's size, any slice or plane (the core refuses one past the texture's). A resolve texture beside a store that
+ * does not resolve is not looked at, as Metal has it (GPU-44). */
 static BOOL
 hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *store, char *why, size_t size)
 {
@@ -619,11 +624,13 @@ hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *s
 	id<MTLTexture> r = [c resolveTexture], t = [c texture];
 	BOOL resolves = a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve;
 
-	if (r != nil || resolves) {
+	if (resolves || (r != nil && a == MTLStoreActionUnknown)) {
+		const NSUInteger level = [c resolveLevel];
+
 		if (r == nil || ![r isKindOfClass:[HakiosMetalTexture class]] || [r sampleCount] != 1 || [t sampleCount] < 2 ||
-		    [c resolveSlice] != 0 || [c resolveDepthPlane] != 0 || [r width] != [t width] || [r height] != [t height]) {
+		    MAX([r width] >> level, 1) != [t width] || MAX([r height] >> level, 1) != [t height]) {
 			snprintf(why, size, "colour attachment %lu asks for a resolve (store action %lu) %s; a multisample attachment resolved into a "
-				 "texture of this device of one sample, its size, one slice, is what is served", (unsigned long)i, (unsigned long)a,
+				 "texture of this device of one sample, a level of its size, is what is served", (unsigned long)i, (unsigned long)a,
 				 r == nil ? "with no resolveTexture" : "of an attachment or into a texture that does not fit");
 			return NO;
 		}
@@ -633,11 +640,46 @@ hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *s
 	return YES;
 }
 
+/* (GPU-44) a depth or stencil store action as the core takes it: the samples a resolve reads at -endEncoding are stored; a
+ * resolve with nowhere to go is the store it stands beside, or none; CustomSampleDepthStore (5) is a Store */
+static unsigned
+hm_depth_store_of(MTLStoreAction a, BOOL resolved)
+{
+	return a == MTLStoreActionDontCare || (a == MTLStoreActionMultisampleResolve && !resolved) ? (unsigned)MTLStoreActionDontCare
+												     : (unsigned)MTLStoreActionStore;
+}
+
 /* (ws-hm-camfix) HM_MSAA_FALLBACK: a pass naming a texture made single-sample in place of a multisample one is drawn with
  * one sample throughout. Each multisample colour attachment that resolves is drawn straight into its resolve target (its
  * level, slice, depth plane; the load and clear as asked; stored, the resolve dropped). SUBST: those attachments, a bit
  * each (the encoder keeps them: -setColorStoreAction: of a resolve there is a Store). Returns D itself when nothing changes. */
 static const char hm_ms_subst_key = 0;
+
+/* (GPU-44) the single-sample texture drawn into in place of T, a multisample attachment whose picture the pass throws away
+ * (VectorKit has such passes, 4 samples of colour beside a Depth32Float_Stencil8 this driver makes with one): memoryless, made
+ * once and kept with T */
+static id
+hm_msaa_discard_standin(HakiosMetalTexture *t)
+{
+	static const char key = 0;
+	id s;
+
+	@synchronized (t) {
+		s = objc_getAssociatedObject(t, &key);
+		if (s == nil) {
+			MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:[t pixelFormat] width:[t width]
+												    height:[t height] mipmapped:NO];
+
+			[d setUsage:MTLTextureUsageRenderTarget];
+			[d setStorageMode:MTLStorageModeMemoryless];
+			s = [[[(id<MTLTexture>)t device] newTextureWithDescriptor:d] autorelease];
+			if (s != nil) {
+				objc_setAssociatedObject(t, &key, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+			}
+		}
+	}
+	return s;
+}
 
 static MTLRenderPassDescriptor *
 hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
@@ -674,6 +716,20 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 		if (r == nil || ![r isKindOfClass:[HakiosMetalTexture class]] || hakios_metal_texture_samples([(HakiosMetalTexture *)r hakiosTexture]) != 1 ||
 		    !(a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
 			if (hakios_metal_texture_samples([(HakiosMetalTexture *)t hakiosTexture]) > 1) {
+				id s = a == MTLStoreActionDontCare ? hm_msaa_discard_standin(t) : nil;
+
+				if (s != nil) {
+					if (n == nil) {
+						n = [[d copy] autorelease];
+					}
+					nc = [[n colorAttachments] objectAtIndexedSubscript:i];
+					[nc setTexture:s];
+					[nc setLevel:0];
+					[nc setSlice:0];
+					[nc setDepthPlane:0];
+					[nc setResolveTexture:nil];
+					continue;
+				}
 				HM_ONCE("msaa fallback: colour attachment %lu stays multisample (no resolve target to draw into) beside a "
 					"single-sample one; the pass is refused for its sample counts\n", (unsigned long)i);
 			}
@@ -940,7 +996,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		pass->depth_level = (unsigned)[da level];   /* the core refuses one past the texture's */
 		pass->depth_slice = (unsigned)[da slice];   /* a depth 2D array's layer (a shadow cascade); the core refuses one past them */
 		pass->depth_load_action = (unsigned)[da loadAction];
-		pass->depth_store_action = [da storeAction] == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)[da storeAction];
+		pass->depth_store_action = hm_depth_store_of([da storeAction], [da resolveTexture] != nil);
 		pass->clear_depth = [da clearDepth];
 	}
 	if (stencil != nil) {
@@ -948,7 +1004,12 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 
 		pass->stencil = [(HakiosMetalTexture *)stencil hakiosTexture];
 		pass->stencil_load_action = (unsigned)[sa loadAction];
-		pass->stencil_store_action = [sa storeAction] == MTLStoreActionUnknown ? (unsigned)MTLStoreActionStore : (unsigned)[sa storeAction];
+		if ([sa resolveTexture] != nil && ([sa storeAction] == MTLStoreActionMultisampleResolve ||
+						   [sa storeAction] == MTLStoreActionStoreAndMultisampleResolve)) {
+			snprintf(why, size, "a stencil resolve (store action %lu); -supportsMSAAStencilResolve says NO", (unsigned long)[sa storeAction]);
+			return NO;
+		}
+		pass->stencil_store_action = hm_depth_store_of([sa storeAction], NO);
 		pass->clear_stencil = [sa clearStencil] & 0xff;
 	}
 	pass->rotation = t0 != nil ? [t0 hakiosDirectRotation] : 0;   /* (DSP-15) */
@@ -2438,14 +2499,15 @@ hm_sched_complete(void)
  * read the surface as soon as it is presented, and a drawable presented when its buffer was merely scheduled was
  * shown half resolved -- sokol's clear sample, a band of black rows in some frames. So it is presented when the
  * buffer has COMPLETED, which is what Metal's display waits for anyway; the drawable is kept until then */
-- (void)presentDrawable:(id)drawable
+- (void)hakiosPresent:(id)drawable selector:(SEL)sel with:(void (^)(id drawable))present
 {
 	HMT(HMT_PRESENT, self);   /* (redfin hm-trace) */
 	if (drawable == nil) {
 		return;
 	}
-	if (![drawable respondsToSelector:@selector(present)]) {
-		hm_print("refused: -presentDrawable: of a %s, which does not answer -present; nothing is presented\n", class_getName(object_getClass(drawable)));
+	if (![drawable respondsToSelector:sel]) {
+		hm_print("refused: -presentDrawable: of a %s, which does not answer -%s; nothing is presented\n", class_getName(object_getClass(drawable)),
+			 sel_getName(sel));
 		return;
 	}
 	_hmHasPresent = YES;
@@ -2455,25 +2517,37 @@ hm_sched_complete(void)
 	[drawable retain];
 	[self addCompletedHandler:^(id<MTLCommandBuffer> cb) {
 		(void)cb;
-		[drawable present];
+		present(drawable);
 		[drawable release];
 		hm_presents_seen = 1;   /* (redfin hmv3) */
 		hm_fps_note(YES, 0, 0, NULL);
 	}];
 }
 
+- (void)presentDrawable:(id)drawable
+{
+	[self hakiosPresent:drawable selector:@selector(present) with:^(id d) { [d present]; }];
+}
+
+/* (GPU-44) the drawable holds the picture back itself, from the time or the length it is given: SceneKit and RealityKit
+ * pace a scene at 30 frames a second with -afterMinimumDuration:, RenderBox times its frames with -atTime: */
 - (void)presentDrawable:(id)drawable atTime:(CFTimeInterval)time
 {
-	HMT(HMT_PRESENT, self);   /* (redfin hm-trace) */
-	(void)time;
-	[self presentDrawable:drawable];
+	[self hakiosPresent:drawable selector:@selector(presentAtTime:) with:^(id d) { [(id<MTLDrawable>)d presentAtTime:time]; }];
 }
 
 - (void)presentDrawable:(id)drawable afterMinimumDuration:(CFTimeInterval)duration
 {
-	HMT(HMT_PRESENT, self);   /* (redfin hm-trace) */
-	(void)duration;
-	[self presentDrawable:drawable];
+	[self hakiosPresent:drawable selector:@selector(presentAfterMinimumDuration:)
+		       with:^(id d) { [(id<MTLDrawable>)d presentAfterMinimumDuration:duration]; }];
+}
+
+/* (GPU-44) SPI: the base class's presents from a scheduled handler, before the GPU has drawn the picture (above) */
+- (void)presentDrawable:(id)drawable options:(NSDictionary *)options
+{
+	const SEL sel = sel_getUid("presentWithOptions:");
+
+	[self hakiosPresent:drawable selector:sel with:^(id d) { ((void (*)(id, SEL, id))objc_msgSend)(d, sel, options); }];
 }
 
 /* MTLEvent orders work across command buffers and queues (HakiosMetalEvent): a signal is applied when this buffer

@@ -918,6 +918,13 @@ hm_print_callers(const char *what)
 /* (GPU-08) Non-uniform threadgroups */
 - (BOOL)supportsNonUniformThreadgroupSize { return hm_nonuniform_tg_on() ? YES : NO; }
 
+/* (GPU-44) what a 3D engine (SceneKit, VFX, CoreRE, MetalKit) asks one by one and Apple's table answers NO to for profile 1. QuartzCore
+ * and RenderBox ask none of them. Unaligned vertex fetch and a stencil resolve are not served, and stay the table's NO. */
+- (BOOL)supportsBaseVertexInstanceDrawing { return hm_3d_caps_on() ? YES : [super supportsBaseVertexInstanceDrawing]; }
+- (BOOL)supportsTextureSwizzle { return hm_3d_caps_on() ? YES : [super supportsTextureSwizzle]; }
+- (BOOL)supportsTextureCubeArray { return hm_3d_caps_on() ? YES : [super supportsTextureCubeArray]; }
+- (BOOL)supportsMSAADepthResolve { return hm_3d_caps_on() ? YES : [super supportsMSAADepthResolve]; }
+
 /* (redfin hmv4, GPU-41, iOS 27) extended-range formats (550-555): CAMetalLayer checks supportsExtendedXR */
 - (BOOL)supportsExtendedXR { return YES; }
 
@@ -1587,16 +1594,8 @@ hm_set_vertex_descriptor(hakios_metal_program *program, MTLVertexDescriptor *vd)
 	}
 	/* the vertex descriptor is not judged here: it is handed to hakios-metal after the compile (hm_set_vertex_descriptor),
 	 * which knows which attributes the vertex function reads and refuses an unserved one at the draw, by name */
-	if ([d isAlphaToCoverageEnabled] || [d isAlphaToOneEnabled]) {
-		return @"alphaToCoverage or alphaToOne is enabled; neither is served (no MSAA, no blend state)";
-	}
-	if (![d isRasterizationEnabled]) {
-		return @"rasterizationEnabled is NO; a pipeline that rasterizes nothing has nothing to draw here (no stream-out)";
-	}
-	if ([d inputPrimitiveTopology] != MTLPrimitiveTopologyClassUnspecified && [d inputPrimitiveTopology] != MTLPrimitiveTopologyClassTriangle) {
-		return [NSString stringWithFormat:@"input primitive topology class %lu; triangles (3, or unspecified 0) are what step one draws",
-						  (unsigned long)[d inputPrimitiveTopology]];
-	}
+	/* (GPU-44) alpha to coverage, alpha to one and rasterizationEnabled are the program's (hakios_metal_program_set_raster after
+	 * the compile). The input topology class only matters to a layered pass; each draw names its own primitive type. */
 	if ([d maxVertexAmplificationCount] > 1) {
 		return [NSString stringWithFormat:@"maxVertexAmplificationCount %lu; profile 0 amplifies nothing (1)", (unsigned long)[d maxVertexAmplificationCount]];
 	}
@@ -1828,6 +1827,8 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, hakios_metal_linke
 		}
 	}
 	hakios_metal_program_set_samples(program, (unsigned)[descriptor rasterSampleCount]);   /* 1, 2 or 4: judged above */
+	hakios_metal_program_set_raster(program, [descriptor isAlphaToCoverageEnabled] ? 1 : 0, [descriptor isAlphaToOneEnabled] ? 1 : 0,
+					[descriptor isRasterizationEnabled] ? 1 : 0);   /* (GPU-44) */
 	if (!hm_set_vertex_descriptor(program, [descriptor vertexDescriptor])) {
 		NSString *why2 = [NSString stringWithFormat:@"the vertex descriptor: %s", hakios_metal_error()];
 		hakios_metal_program_free(program);
@@ -2274,13 +2275,7 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 		return hm_refuse_texture([NSString stringWithFormat:@"compression type %ld; this GPU's linear layout is not compressed "
 							    "(lossless, 0, is what every texture here is)", (long)[descriptor compressionType]]);
 	}
-	swizzle = [descriptor swizzle];
-	if (swizzle.red != MTLTextureSwizzleRed || swizzle.green != MTLTextureSwizzleGreen || swizzle.blue != MTLTextureSwizzleBlue ||
-	    swizzle.alpha != MTLTextureSwizzleAlpha) {
-		return hm_refuse_texture([NSString stringWithFormat:@"a swizzle of (%u %u %u %u); only the identity (red 2, green 3, blue 4, "
-							    "alpha 5) is served: the descriptor's own swizzle field carries the format's channel "
-							    "order", swizzle.red, swizzle.green, swizzle.blue, swizzle.alpha]);
-	}
+	swizzle = [descriptor swizzle];   /* (GPU-44) laid over the texture once it is made (a memoryless one is never sampled) */
 	/* the mip levels are the core's (texture.hpp: fdl6_layout's rule, which the TP follows): it refuses a count past the
 	 * bottom of the chain with the numbers */
 	if ([descriptor storageMode] == MTLStorageModeMemoryless && hm_memless_lazy_on() &&
@@ -2389,6 +2384,13 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 		}
 
 		if (made != nil && hmMsDown > 1) [made hmSetMsWanted:hmMsDown];   /* (ws-hm-camfix) */
+		if (made != nil && [descriptor storageMode] != MTLStorageModeMemoryless && ![made hakiosSwizzle:swizzle]) {   /* (GPU-44) */
+			NSString *said = [NSString stringWithFormat:@"a swizzle of (%u %u %u %u): %s", swizzle.red, swizzle.green, swizzle.blue,
+								    swizzle.alpha, hakios_metal_error()];
+
+			[made release];
+			return hm_refuse_texture(said);
+		}
 		return made;
 	}
 }

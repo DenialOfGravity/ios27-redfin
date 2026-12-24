@@ -287,6 +287,8 @@ struct air_ctx {
       unsigned location;      /* gl_varying_slot or gl_frag_result */
       unsigned index;         /* dual-source index */
       nir_variable *var;
+      nir_variable *var2;     /* (GPU-44) [[clip_distance]] 4 to 7, beside 0 to 3 in var */
+      bool clip;              /* var and var2 hold an array of clip distances */
       /* (redfin hm-int4) the output's air.function_constant predicate, or NULL */
       const struct air_value *predicate;
    } *outputs;

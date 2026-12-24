@@ -123,7 +123,10 @@ struct Stage {
     uint32_t depthRegid, sampleMaskRegid, stencilRefRegid;   // SP_FS_OUTPUT_CNTL0; refused when valid
     uint8_t writesPos, writesSmask, writesStencilref, dualSrcBlend, hasKill, perSamp, readsPrimid, fbRead;   // the last six refused when set (hasKill allowed: early-z is off)
     uint8_t needPixlod, needFullQuad;   // SP_FS_CTRL_REG0.PIXLODENABLE / LODPIXMASK (textures in the FS: step two)
+    // (GPU-44) pad2[0]: when a fragment's depth test runs (kZ*; compileStage sets it on every stage it hands out, so a
+    // cached one of before is no different: its byte is 0). Padding, so that the cached stages' layout stays
     uint8_t pad2[2];
+    enum : uint8_t { kZAuto = 0, kZLate = 1, kZEarly = 2 };   // LATE: it writes memory, which a hidden fragment does too; EARLY: [[early_fragment_tests]]
     uint32_t numSamplerPrefetch;        // SP_FS_PREFETCH_CNTL.COUNT, one SP_FS_PREFETCH_CMD each
     SamplerPrefetch prefetch[kMaxSamplerPrefetch];
     uint8_t prefetchEndOfQuad;          // SP_FS_PREFETCH_CNTL.ENDOFQUAD: the prefetch is the last use of helper invocations
@@ -143,6 +146,7 @@ struct Linkage {
     uint32_t psReplMode[8];   // VPC_VARYING_PS_REPL_MODE[i]: zeros (no point sprites); written as fd6 writes them, all eight
     uint32_t mrtComponents;   // SP_FS_RENDER_COMPONENTS / RB_RENDER_COMPONENTS: 0xf per colour output written
     uint32_t psizeLoc = 0xff; // VPC_VS_PACK.PSIZELOC: the VS's [[point_size]], linked after the position (0xff: none written)
+    uint32_t clip0Loc = 0xff, clip1Loc = 0xff;   // (GPU-44) VPC_VS_CLIP_CNTL's: clip distances 0 to 3 and 4 to 7, after the point size
 };
 
 // --- the vertex descriptor (MTLVertexDescriptor), in Metal's own numbers -------------------------------------------------
@@ -304,6 +308,13 @@ struct Program {
     uint32_t fsIboBase = 0;
     // MTLRenderPipelineDescriptor.rasterSampleCount: 1, or the 2 or 4 samples of the multisample attachments it draws into
     uint32_t samples = 1;
+    // (GPU-44) MTLRenderPipelineDescriptor's alphaToCoverageEnabled and alphaToOneEnabled (colour 0's alpha, with several
+    // samples a pixel; one sample has no coverage to make), and rasterizationEnabled NO: the vertices are run for what
+    // they write to memory and nothing is drawn
+    bool alphaToCoverage = false, alphaToOne = false, rasterDiscard = false;
+    // the vertex stage writes no position (a `vertex void` that stores into buffers): its position entry names r0.x, and only a
+    // pipeline that rasterizes nothing may draw with it
+    bool noPosition = false;
     // whether each stage stores to or does atomics on its device buffers (bit 0 the VS, bit 1 the FS), as the compiler
     // found in the NIR: a stage that only reads them may be replayed tile by tile (gmemDrawOk). A program not made by
     // linkProgram says all: unknown is taken as writing.
@@ -424,12 +435,15 @@ struct StencilState {
 struct Draw {
     Primitive primitive = Primitive::kTriangle;  // step one: kTriangle and kTriangleStrip (DI_PT_TRILIST / DI_PT_TRISTRIP)
     uint32_t cullMode = 0;                       // MTLCullMode: None 0, Front 1, Back 2
+    uint32_t fillMode = 0;                       // (GPU-44) MTLTriangleFillMode: Fill 0, Lines 1
+    bool depthClamp = false;                     // MTLDepthClipModeClamp: no clip at the near and far planes, the depth clamped to the viewport's range
+    float lineWidth = 1;                         // -setLineWidth: (Metal's own SPI), in pixels
     uint32_t winding = 0;                        // MTLWinding, the front face's: Clockwise 0, CounterClockwise 1 (in Metal's y-up NDC)
     uint32_t vertexStart = 0;                    // VFD_INDEX_OFFSET: added to vertex_id by VFD_ADD_OFFSET.VERTEX (the static table)
     uint32_t vertexCount = 0;                    // CP_DRAW_INDX_OFFSET's NUM_INDICES (the index count of an indexed draw); 0 refused
     uint32_t instanceCount = 1;                  // NUM_INSTANCES, 1 or more
     // an indexed draw (-drawIndexedPrimitives:...): INDEX_BUFFER's indices from INDEX_OFFSET, INDEX_TYPE an MTLIndexType
-    // (UInt16 0, UInt32 1), BASE_VERTEX added to each (VFD_INDEX_OFFSET; a negative one is refused). Primitive restart is
+    // (UInt16 0, UInt32 1), BASE_VERTEX added to each (VFD_INDEX_OFFSET, whose 32-bit sum wraps, so a negative one works as turnip's does). Primitive restart is
     // on, as Metal has it, at the type's all-ones index. VERTEX_START is not read then.
     const Buffer* indexBuffer = nullptr;
     uint64_t indexOffset = 0;
@@ -719,7 +733,8 @@ struct DrawCache {
 struct GroupKeys {
     enum : uint32_t { kRast = 1, kViewport = 2, kVfd = 4, kBlendZsa = 8, kProgramConfig = 16 };
     uint32_t known = 0;
-    uint32_t rast[6] = {};
+    static constexpr uint32_t kRastWords = 8;
+    uint32_t rast[kRastWords] = {};
     struct Vp {
         double v[6];
         uint32_t s[4], w, h;
@@ -753,7 +768,9 @@ void encodeTail(pm4::Stream& stream, uint64_t table, const Options& options, boo
 // PC_CCU_FLUSH_DEPTH_TS under DEPTH) writing 1 into WORDS (8 zeroed bytes) and waited for, CACHE_INVALIDATE, a WFI.
 // Without COLOR and DEPTH: the invalidate alone between the WFIs (what was flushed is in memory; the texture caches
 // may hold what they read of it before)
-void encodeBarrier(pm4::Stream& stream, uint64_t words, bool color, bool depth);
+// (GPU-44) CACHE: the shader cache (UCHE) written out too, for what the command processor reads from memory itself (a draw's
+// indirect arguments a shader wrote)
+void encodeBarrier(pm4::Stream& stream, uint64_t words, bool color, bool depth, bool cache = false);
 // (ws-hm-perf2) what a stream spends on keeping the GPU's caches coherent, packet by packet (HM_PROF's sync line)
 struct SyncCensus {
     uint32_t words = 0, registerWords = 0, wfis = 0, ccuColorFlushes = 0, ccuDepthFlushes = 0, cacheFlushes = 0, waits = 0,
@@ -769,6 +786,7 @@ bool encodeClear(pm4::Stream& stream, const RenderPass& pass, uint64_t table, ui
 // A rectangle of a texture's level: X, Y its top left, W x H its size in pixels
 struct BlitRect {
     uint32_t x = 0, y = 0, w = 0, h = 0;
+    uint32_t slice = 0;   // (GPU-44) an array's layer, a cube's face or a 3D texture's plane
 };
 
 // The 2D engine's copy, a pass of its own: rectangle S of SRC's mip level SL into rectangle D of DST's level DL, the two

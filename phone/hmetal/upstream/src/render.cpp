@@ -844,6 +844,7 @@ bool deadFillOn() { return cachedEnv(gEnvDeadFill, parseDeadFill) != 0; }
 uint32_t deadFillRole(const Program& program, const RenderPass& pass, const Draw& d) {
     if (pass.color0 == nullptr || pass.depth != nullptr || pass.stencil != nullptr || pass.color0->samples() != 1 || program.samples > 1) return 0;
     if (d.visibilityMode != 0 || d.indirect != nullptr || d.instanceCount != 1) return 0;
+    if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp || d.lineWidth != 1) return 0;   // (GPU-44)
     if (render::drawnAttachments(program, pass) != 1u) return 0;
     if ((program.vs.k.numSsbos != 0 && (program.ssboWrites & 1)) || (program.fs.k.numSsbos != 0 && (program.ssboWrites & 2))) return 0;
     for (const Stage* s : {&program.vs, &program.fs}) {
@@ -1290,6 +1291,7 @@ bool sideEffects(const Program& program, const Draw& d) {
             if (s->k.textures[i].kind == kTexImage) return true;
         }
     }
+    if (program.rasterDiscard || program.vs.clipMask != 0 || d.fillMode != 0 || d.depthClamp) return true;   // (GPU-44: covers other pixels than its triangles', or none)
     return d.visibilityMode != 0 || d.stencil.enabled || d.depth.write || d.indirect != nullptr;
 }
 
@@ -2012,7 +2014,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
     // full barrier too.
     const bool carried = !joins && !gmem && !dual && passStatic() && carryOk_ && stream_.size() == carryEnd_;
     if (!dirty_.empty() || (!flushed_.empty() && (carried || joins))) {
-        bool full = false, inval = false;
+        bool full = false, inval = false, cache = false;
         auto meet = [&](uint64_t lo, uint64_t hi) {
             for (const Range& r : dirty_) full = full || (lo < r.hi && r.lo < hi);
             for (const Range& r : flushed_) inval = inval || (lo < r.hi && r.lo < hi);
@@ -2027,7 +2029,10 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             }
         }
         if (memoryOf(d.indexBuffer, &lo, &hi)) meet(lo, hi);
-        if (memoryOf(d.indirect, &lo, &hi)) meet(lo, hi);
+        if (memoryOf(d.indirect, &lo, &hi)) {
+            meet(lo, hi);
+            for (const Range& r : dirty_) cache = cache || (lo < r.hi && r.lo < hi);   // (GPU-44: the CP reads them past the UCHE)
+        }
         if (!joins) {
             auto other = [&](const Texture* t, bool depth) {
                 if (!memoryOf(t, &lo, &hi)) return;
@@ -2056,7 +2061,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
             if (gmem || dual || (!carried && options.batchStart)) full = full || !dirty_.empty();
         }
         if (full) {
-            if (!barrier(true)) return false;
+            if (!barrier(true, cache)) return false;
         } else if (inval && (carried || joins)) {
             if (!barrier(false)) return false;
         }
@@ -2795,6 +2800,7 @@ bool CommandBuffer::draw(const Program& program, const RenderPass& passGiven, co
                     useBo(x.buffer->bo(), true);
                 } else {
                     use(*x.buffer, writes);
+                    if (writes) noteWrites(x.buffer);
                 }
             }
         }
@@ -2870,7 +2876,7 @@ bool CommandBuffer::blit(const Texture& src, uint32_t srcLevel, render::BlitRect
         const Texture* dstUse = &dst;
         std::shared_ptr<Texture::XrTarget> srcX, dstX;
         if (src.info().xr != 0) {
-            if (srcLevel != 0) return refuseWork(std::string("a ") + src.info().name + " blit source at mip level " + render::n(srcLevel));
+            if (srcLevel != 0 || s.slice != 0) return refuseWork(std::string("a ") + src.info().name + " blit source at mip level " + render::n(srcLevel) + ", slice " + render::n(s.slice));
             srcX = src.xrLive();
             if (srcX == nullptr) {
                 std::shared_ptr<const Texture> srcRef;
@@ -2898,7 +2904,7 @@ bool CommandBuffer::blit(const Texture& src, uint32_t srcLevel, render::BlitRect
             srcUse = src.xrRenderView(*srcX);
         }
         if (dst.info().xr != 0) {
-            if (dstLevel != 0) return refuseWork(std::string("a ") + dst.info().name + " blit destination at mip level " + render::n(dstLevel));
+            if (dstLevel != 0 || d.slice != 0) return refuseWork(std::string("a ") + dst.info().name + " blit destination at mip level " + render::n(dstLevel) + ", slice " + render::n(d.slice));
             const bool fullOverwrite = (d.x == 0 && d.y == 0 && d.w == dst.width() && d.h == dst.height());
             std::shared_ptr<const Texture> dstRef;
             bool gpuLoad = false;
@@ -3029,7 +3035,7 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
     // A copy of a level onto itself. Metal leaves it to the GPU, and an Apple GPU does it -- VectorKit (MapKit's snapshot
     // service) copies its glyph textures onto themselves, in place and shifted by part of their width. The rectangle onto
     // itself is nothing to do; overlapping ones go through a texture of their own, so the result is that of a memmove.
-    if (&src == &dst && srcLevel == dstLevel && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
+    if (&src == &dst && srcLevel == dstLevel && s.slice == d.slice && s.x < d.x + d.w && d.x < s.x + s.w && s.y < d.y + d.h && d.y < s.y + s.h) {
         const TextureLevel L = src.level(srcLevel);
         if (uint64_t(s.x) + s.w > L.width || uint64_t(s.y) + s.h > L.height || uint64_t(d.x) + d.w > L.width || uint64_t(d.y) + d.h > L.height) {
             return fail("a copy within one level whose rectangles fall outside it");
@@ -3054,7 +3060,23 @@ bool CommandBuffer::blitInto(const Texture& src, uint32_t srcLevel, render::Blit
         return fail(std::string("no memory for the copy's table: ") + why);
     }
     pm4::Stream added;
-    if (!render::encodeBlit(added, src, srcLevel, s, dst, dstLevel, d, linear, table.gpuAddress(), table.contents(), &why, options)) {
+    // (GPU-44) a depth texture's level is tiled, and the 2D copy is written for linear rows; a whole level into another of
+    // the same format and size is the same layout byte for byte, so its bytes are copied (and its stencil plane's)
+    const bool depthLevel = src.info().depth && src.format() == dst.format() && src.samples() == 1 && dst.samples() == 1 && srcLevel < src.levels() &&
+                            dstLevel < dst.levels() && s.slice < std::max(1u, src.depth()) && d.slice < std::max(1u, dst.depth()) && s.x == 0 && s.y == 0 &&
+                            d.x == 0 && d.y == 0 && s.w == d.w && s.h == d.h && s.w == src.level(srcLevel).width && s.h == src.level(srcLevel).height &&
+                            d.w == dst.level(dstLevel).width && d.h == dst.level(dstLevel).height &&
+                            (!src.info().stencil || (src.levels() == 1 && dst.levels() == 1 && s.slice == 0 && d.slice == 0));
+    if (depthLevel) {
+        const uint64_t from = src.levelAddress(srcLevel) + uint64_t(s.slice) * src.sliceBytes(), to = dst.levelAddress(dstLevel) + uint64_t(d.slice) * dst.sliceBytes();
+        render::encodeBytes(added, from, to, src.depthLevelBytes(srcLevel), table.gpuAddress(), table.contents(), options);
+        if (src.info().stencil) {
+            Piece second;
+            if (!piece(render::kTableBytes, &second, &why)) return fail(std::string("no memory for the copy's table: ") + why);
+            render::encodeBytes(added, src.gpuAddress() + src.stencilOffset(), dst.gpuAddress() + dst.stencilOffset(), src.stencilPlaneBytes(), second.gpuAddress(),
+                                second.contents(), options);
+        }
+    } else if (!render::encodeBlit(added, src, srcLevel, s, dst, dstLevel, d, linear, table.gpuAddress(), table.contents(), &why, options)) {
         return refuseWork(why);
     }
     counts_.copies++;
@@ -4030,7 +4052,25 @@ void CommandBuffer::flushDirty() {
     carryOk_ = false;
 }
 
-bool CommandBuffer::barrier(bool full) {
+void CommandBuffer::noteWrites(const Buffer* b) {
+    uint64_t lo, hi;
+    if (!memoryOf(b, &lo, &hi)) return;
+    for (const Range& r : written_) {
+        if (r.lo == lo && r.hi == hi) return;
+    }
+    written_.push_back(Range{lo, hi, false});
+}
+
+void CommandBuffer::settleWrites() {
+    for (const Range& w : written_) {
+        bool there = false;
+        for (const Range& r : dirty_) there = there || (r.lo <= w.lo && w.hi <= r.hi && !r.depth);
+        if (!there) dirty_.push_back(w);
+    }
+    written_.clear();
+}
+
+bool CommandBuffer::barrier(bool full, bool cache) {
     std::string why;
     Piece words;
     if (!piece(64, &words, &why)) {
@@ -4041,7 +4081,7 @@ bool CommandBuffer::barrier(bool full) {
     bool depth = false;
     for (const Range& r : dirty_) depth = depth || r.depth;
     const size_t before = stream_.size();
-    render::encodeBarrier(stream_, words.gpuAddress(), full, full && depth);
+    render::encodeBarrier(stream_, words.gpuAddress(), full, full && depth, cache);
     carryKeep(before);
     if (full) {
         counts_.barriers++;
@@ -4458,6 +4498,7 @@ void CommandBuffer::cullResolve() {
 // passes the classes seen most with their counts and draws
 void CommandBuffer::encoderEnd() {
     if (open_ != nullptr) open_->encoderEnded = true;
+    settleWrites();
 }
 
 void CommandBuffer::memlessLog(const OpenPass& p, uint32_t load, uint32_t store) {
@@ -4500,6 +4541,7 @@ void CommandBuffer::memlessLog(const OpenPass& p, uint32_t load, uint32_t store)
 }
 
 void CommandBuffer::closePass(bool lazy) {
+    settleWrites();   // (GPU-44) what its stages wrote: left dirty by a lazy end, flushed by the tail otherwise
     if (open_ == nullptr) {
         if (!lazy) flushDirty();
         return;

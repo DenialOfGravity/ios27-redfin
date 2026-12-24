@@ -1051,7 +1051,7 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
     // a linear image of a known format, or the one tiled image this driver makes: a depth texture (FMT6_32_FLOAT, TILE6_3)
     const uint32_t tile = fieldOf(info, A6XX_RB_2D_DST_INFO_TILE_MODE__MASK, A6XX_RB_2D_DST_INFO_TILE_MODE__SHIFT);
     // (redfin hm-int5) or a Depth16Unorm's (FMT6_16_UNORM, TILE6_3), filled as tu_clear_blit.cc clears Z16: R2D_FLOAT32
-    const bool tiled = tile == TILE6_3 && (fmt == FMT6_32_FLOAT || fmt == FMT6_8_UINT || (fmt == FMT6_16_UNORM && !copy));
+    const bool tiled = tile == TILE6_3 && (fmt == FMT6_32_FLOAT || fmt == FMT6_8_UINT || fmt == FMT6_16_UNORM);
     // ...or a UBWC one (TILE6_3 with FLAGS, RGBA8/RGBA16Float, WZYX): what a copy fills a compressed texture through, and
     // (redfin ws-hm-ubwc / GPU-14) what a Clear of a compressed render target fills
     const bool ubwc = tile == TILE6_3 && (info & A6XX_RB_2D_DST_INFO_FLAGS) != 0 &&
@@ -1246,11 +1246,26 @@ bool FakeGpu::execBlit(const uint32_t* p, uint32_t count) {
 
 bool FakeGpu::execCopy(uint32_t fmt, uint32_t bpp, uint32_t ifmt, uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint64_t base, uint64_t pitch, bool tiled) {
     using namespace a6xx;
-    if (tiled) {
-        fault("a copy into a tiled image: not modelled");
-        return false;
-    }
     const uint32_t info = reg(REG_A6XX_SP_PS_2D_SRC_INFO), size = reg(REG_A6XX_SP_PS_2D_SRC_SIZE);
+    if (tiled) {
+        // (GPU-44) depth into depth: both ends TILE6_3, one format, pixel for pixel, never averaged. The order of a tiled
+        // layout's bytes is not modelled, so the copy is judged and not carried out
+        const uint32_t ns = 1u << fieldOf(info, A6XX_SP_PS_2D_SRC_INFO_SAMPLES__MASK, A6XX_SP_PS_2D_SRC_INFO_SAMPLES__SHIFT);
+        const uint64_t spitch = uint64_t(fieldOf(reg(REG_A6XX_SP_PS_2D_SRC_PITCH), A6XX_SP_PS_2D_SRC_PITCH_PITCH__MASK, A6XX_SP_PS_2D_SRC_PITCH_PITCH__SHIFT)) << 6;
+        const uint32_t sw = size & A6XX_SP_PS_2D_SRC_SIZE_WIDTH__MASK, sh = fieldOf(size, A6XX_SP_PS_2D_SRC_SIZE_HEIGHT__MASK, A6XX_SP_PS_2D_SRC_SIZE_HEIGHT__SHIFT);
+        const uint64_t from = reg64(REG_A6XX_SP_PS_2D_SRC);
+        if ((info & A6XX_SP_PS_2D_SRC_INFO_COLOR_FORMAT__MASK) != fmt || fieldOf(info, A6XX_SP_PS_2D_SRC_INFO_TILE_MODE__MASK, A6XX_SP_PS_2D_SRC_INFO_TILE_MODE__SHIFT) != TILE6_3 ||
+            (info & (A6XX_SP_PS_2D_SRC_INFO_SAMPLES_AVERAGE | A6XX_SP_PS_2D_SRC_INFO_FILTER)) != 0 || ns > 4 || base % 4096 != 0 || from % 4096 != 0 ||
+            spitch < uint64_t(sw) * bpp * ns || at(from, (uint64_t(sh) + 15) / 16 * 16 * spitch) == nullptr || at(base, (uint64_t(y1) + 16) / 16 * 16 * pitch) == nullptr) {
+            fault("a copy into a tiled image: from a TILE6_3 one of its format, not averaged nor filtered, both in reach, is what is modelled");
+            return false;
+        }
+        stats_.tiledCopies++;
+        drawsInSubmission_++;
+        drawsWithoutCcuFlush_++;
+        drawsWithoutCacheFlush_++;
+        return true;
+    }
     const uint32_t sfmt = info & A6XX_SP_PS_2D_SRC_INFO_COLOR_FORMAT__MASK;
     // (the TP's format at the source, the colour column's at the destination: they differ for RGB10A2 alone)
     const bool sameFormat = sfmt == fmt || (sfmt == FMT6_10_10_10_2_UNORM && fmt == FMT6_10_10_10_2_UNORM_DEST);
@@ -2120,6 +2135,9 @@ bool FakeGpu::execDraw(const uint32_t* p, uint32_t count) {
         }
         d.depthCntl = depthCntl;
     }
+    d.clCntl = reg(REG_A6XX_GRAS_CL_CNTL);
+    d.vsClipCntl = reg(REG_A6XX_VPC_VS_CLIP_CNTL), d.vsClCntl = reg(REG_A6XX_GRAS_VS_CL_CNTL);
+    d.polygonMode = reg(REG_A6XX_PC_POLYGON_MODE);
     // the scissors inside the window
     auto scissor = [&](uint32_t tlReg, uint32_t* out) {
         out[0] = fieldOf(reg(tlReg), A6XX_GRAS_SC_SCREEN_SCISSOR_TL_X__MASK, A6XX_GRAS_SC_SCREEN_SCISSOR_TL_X__SHIFT);

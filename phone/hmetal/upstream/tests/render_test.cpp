@@ -457,8 +457,11 @@ TEST(render_refuses_what_the_first_draw_does_not_serve_by_name) {
             if (at != size_t(-1)) CHECK_EQ(e.stream.words()[at + 1] & 0x3fu, uint32_t(DI_PT_POINTLIST));
         }
         p = handProgram();
-        p.vs.clipMask = 1;
-        refused(r, p, pass, d, "hand_vs writes clip or cull distances: not served");
+        p.vs.cullMask = 1;
+        refused(r, p, pass, d, "hand_vs writes cull distances: not served");
+        p = handProgram();   // (GPU-44) the vertex stage run for what it stores: only when nothing is rasterized
+        p.noPosition = true;
+        refused(r, p, pass, d, "hand_vs writes no position: nothing to rasterize");
         p = handProgram();
         p.vs.writesLayer = 1;
         refused(r, p, pass, d, "hand_vs writes a layer or viewport index: not served");
@@ -4685,9 +4688,6 @@ TEST(an_indexed_or_instanced_draw_refuses_what_it_cannot_serve) {
     x.vertexCount = ib->length() / 2 + 1;
     refusedWith(attrProgram(), x, ("a draw of " + std::to_string(ib->length() / 2 + 1) + " indices from an index buffer holding " + std::to_string(ib->length() / 2) +
                                    " past its offset").c_str());
-    x = d;
-    x.baseVertex = -1;
-    refusedWith(attrProgram(), x, "a base vertex of -1: a negative one is not served (VFD_INDEX_OFFSET is added unsigned)");
     // per instance: the last instance step past the buffer
     Program inst = attrProgram();
     inst.vertexDescriptor.layouts[0] = VertexLayout{12, VertexStep::kPerInstance, 1};
@@ -8083,6 +8083,287 @@ TEST(a_clear_of_what_a_lazy_pass_left_dirty_gets_the_flush_first) {
     Rig r;
     auto a = target(r), b = target(r);
     CHECK_EQ(runPasses(r, {{a.get(), nullptr}, {b.get(), nullptr}, {a.get(), nullptr, false, LoadAction::kClear}}).counts.barriers, 1u);
+}
+
+// (GPU-44) the rasterizer state 3D engines set: wireframe, depth clamp, a wider line, alpha to coverage and to one, no
+// rasterization, a negative base vertex; and when the depth test runs for a fragment stage that writes memory
+TEST(the_clip_distances_are_linked_after_the_position_and_reach_the_clipper) {
+    // (GPU-44) [[clip_distance]] [6]: 0 to 3 in one output, 4 and 5 in another; no fragment stage reads them
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    const Draw d = wholeDraw(3, t->width(), t->height());
+    Program p = flatProgram();
+    p.vs.outputs[p.vs.numOutputs++] = StageOutput{17, 20, 0, 0};
+    p.vs.outputs[p.vs.numOutputs++] = StageOutput{18, 24, 0, 0};
+    p.vs.clipMask = 0x3f;
+    std::string why;
+    Linkage l{};
+    CHECK(render::link(p.vs, p.fs, &l, &why));
+    CHECK_EQ(uint32_t(l.clip0Loc), uint32_t(l.positionLoc + 4));
+    CHECK_EQ(uint32_t(l.clip1Loc), uint32_t(l.clip0Loc + 4));
+    CHECK_EQ(uint32_t(l.maxLoc), uint32_t(l.clip1Loc + 2));
+    CHECK_EQ(uint32_t(l.var[l.cnt - 1].compmask), 0x3u);
+    CHECK_EQ(uint32_t(l.var[l.cnt - 2].compmask), 0xfu);
+    const Encoded e(r, p, pass, d);
+    CHECK(e.ok);
+    CHECK_EQ(e.reg(REG_A6XX_VPC_VS_CLIP_CNTL), vpcVsClipCntl(0x3f, l.clip0Loc, l.clip1Loc));
+    CHECK_EQ(e.reg(REG_A6XX_VPC_VS_CLIP_CNTL_V2), vpcVsClipCntl(0x3f, l.clip0Loc, l.clip1Loc));
+    CHECK_EQ(e.reg(REG_A6XX_GRAS_VS_CL_CNTL), grasVsClCntl(0x3f, 0));
+    CHECK_EQ(e.reg(REG_A6XX_PC_VS_OUT_CNTL), pcVsOutCntl(l.maxLoc, false, false, false, false, 0x3f));
+}
+
+TEST(the_rasterizer_and_multisample_state_reach_their_registers) {
+    using namespace a6xx;
+    Rig r;
+    auto t = target(r);
+    auto z = target(r, t->width(), t->height(), kTextureUsageRenderTarget | kTextureUsageRead, PixelFormat::kDepth32Float);
+    RenderPass pass;
+    pass.color0 = t.get();
+    pass.depth = z.get();
+    Draw d = wholeDraw(3, t->width(), t->height());
+    d.depth = DepthState{1, true};
+    const Encoded plain(r, flatProgram(), pass, d);
+    CHECK(plain.ok);
+    CHECK_EQ(plain.reg(REG_A6XX_RB_DEPTH_PLANE_CNTL), uint32_t(A6XX_EARLY_Z));
+    CHECK_EQ(plain.reg(REG_A6XX_RB_DEPTH_CNTL) & A6XX_RB_DEPTH_CNTL_Z_CLAMP_ENABLE, 0u);
+    Draw x = d;
+    x.fillMode = 1;
+    x.depthClamp = true;
+    x.lineWidth = 3;
+    const Encoded e(r, flatProgram(), pass, x);
+    CHECK(e.ok);
+    CHECK_EQ(e.reg(REG_A6XX_VPC_POLYGON_MODE), uint32_t(POLYMODE6_LINES));
+    CHECK_EQ(e.reg(REG_A6XX_PC_POLYGON_MODE), uint32_t(POLYMODE6_LINES));
+    CHECK_EQ(e.reg(REG_A6XX_GRAS_CL_CNTL), grasClCntl(true, true, true, true, true));
+    CHECK_EQ(e.reg(REG_A6XX_RB_DEPTH_CNTL), plain.reg(REG_A6XX_RB_DEPTH_CNTL) | A6XX_RB_DEPTH_CNTL_Z_CLAMP_ENABLE);
+    CHECK_EQ(e.reg(REG_A6XX_GRAS_SU_CNTL), grasSuCntl(false, false, true, 6));
+    x.fillMode = 2;
+    CHECK(!Encoded(r, flatProgram(), pass, x).ok);
+    Program none = flatProgram();
+    none.rasterDiscard = true;
+    const Encoded off(r, none, pass, d);
+    CHECK_EQ(off.reg(REG_A6XX_PC_RASTER_CNTL), A6XX_PC_RASTER_CNTL_DISCARD);
+    CHECK_EQ(off.reg(REG_A6XX_VPC_UNKNOWN_9107), A6XX_VPC_UNKNOWN_9107_RASTER_DISCARD);
+    std::string why;
+    CHECK(!render::gmemDrawOk(none, pass, d, Bindings{}, Bindings{}, &why));
+    // a fragment stage that writes memory writes it for a hidden fragment as well, unless it asks for early tests
+    Program stores = flatProgram();
+    stores.fs.pad2[0] = Stage::kZLate;
+    CHECK_EQ(Encoded(r, stores, pass, d).reg(REG_A6XX_RB_DEPTH_PLANE_CNTL), uint32_t(A6XX_LATE_Z));
+    stores.fs.pad2[0] = Stage::kZEarly;
+    stores.fs.hasKill = 1;
+    CHECK_EQ(Encoded(r, stores, pass, d).reg(REG_A6XX_RB_DEPTH_PLANE_CNTL), uint32_t(A6XX_EARLY_Z));
+    // alpha to coverage and to one, with samples: the coverage can drop a sample, so the depth is written after it
+    Program ms = flatProgram();
+    ms.alphaToCoverage = ms.alphaToOne = true;
+    CHECK_EQ(Encoded(r, ms, pass, d).reg(REG_A6XX_RB_BLEND_CNTL), plain.reg(REG_A6XX_RB_BLEND_CNTL));   // (one sample: none)
+    ms.samples = 4;
+    TextureDesc md;
+    md.type = TextureType::k2DMultisample;
+    md.width = md.height = 64;
+    md.samples = 4;
+    md.usage = kTextureUsageRenderTarget | kTextureUsageRead;
+    auto mc = Texture::make(*r.gpu, md, &why);
+    md.format = PixelFormat::kDepth32Float;
+    auto mz = Texture::make(*r.gpu, md, &why);
+    CHECK(mc != nullptr && mz != nullptr);
+    if (mc == nullptr || mz == nullptr) { std::printf("       %s\n", why.c_str()); return; }
+    pass.color0 = mc.get();
+    pass.depth = mz.get();
+    d = wholeDraw(3, 64, 64);
+    d.depth = DepthState{1, true};
+    const Encoded a(r, ms, pass, d);
+    CHECK(a.ok);
+    if (!a.ok) std::printf("       %s\n", a.error.c_str());
+    CHECK_EQ(a.reg(REG_A6XX_RB_BLEND_CNTL), plain.reg(REG_A6XX_RB_BLEND_CNTL) | A6XX_RB_BLEND_CNTL_ALPHA_TO_COVERAGE | A6XX_RB_BLEND_CNTL_ALPHA_TO_ONE);
+    CHECK_EQ(a.reg(REG_A6XX_SP_BLEND_CNTL), plain.reg(REG_A6XX_SP_BLEND_CNTL) | A6XX_SP_BLEND_CNTL_ALPHA_TO_COVERAGE);
+    CHECK_EQ(a.reg(REG_A6XX_RB_DEPTH_PLANE_CNTL), uint32_t(A6XX_LATE_Z));
+}
+
+// ...and between two draws of one pass, whose unchanged register groups are left out (HM_GROUP_SKIP): the state set and
+// taken back reaches the GPU both times; none of it lets a draw count as covering its triangles
+TEST(a_rasterizer_state_change_inside_a_pass_is_written_again) {
+    using namespace a6xx;
+    NoDeadFill noDeadFill;
+    Rig r;
+    auto t = target(r);
+    RenderPass pass;
+    pass.color0 = t.get();
+    render::Options o;
+    o.gmem = false;
+    for (int n = 1; n <= 4; n++) {
+        auto cb = r.queue->commandBuffer();
+        for (int i = 0; i < n; i++) {
+            Draw d = wholeDraw(3 + 3 * i, t->width(), t->height());
+            d.fillMode = i & 1;
+            d.depthClamp = i == 2;
+            CHECK(cb->draw(flatProgram(), pass, d, Bindings{}, Bindings{}, o));
+        }
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(cb->counts().passes, 1u);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK_EQ(r.fake->stats().lastDraw.polygonMode, uint32_t((n - 1) & 1 ? POLYMODE6_LINES : POLYMODE6_TRIANGLES));
+        CHECK_EQ(r.fake->stats().lastDraw.clCntl, n == 3 ? grasClCntl(true, true, true, true, true) : grasClCntl());
+    }
+}
+
+// (GPU-44) the 2D engine's copy between slices: each layer, face or plane at its own place; a block format block for
+// block; a depth level whole, its layout's bytes and its stencil plane's
+TEST(a_copy_reaches_every_slice_a_block_formats_blocks_and_a_whole_depth_level) {
+    Rig r;
+    std::string why;
+    for (TextureType type : {TextureType::k2DArray, TextureType::kCube, TextureType::k3D}) {
+        TextureDesc td;
+        td.type = type;
+        td.width = td.height = 32;
+        td.depth = 6;
+        td.mipLevels = type == TextureType::k3D ? 1 : 3;
+        const uint32_t level = td.mipLevels - 1, side = 32u >> level;
+        auto from = Texture::make(*r.gpu, td, &why), to = Texture::make(*r.gpu, td, &why);
+        CHECK(from != nullptr && to != nullptr);
+        if (from == nullptr || to == nullptr) { std::printf("       %s\n", why.c_str()); return; }
+        std::vector<uint32_t> in(size_t(side) * side * 6), out(in.size());
+        for (size_t i = 0; i < in.size(); i++) in[i] = uint32_t(i * 2654435761u);
+        CHECK(from->replaceSlices(level, 0, 0, 0, side, side, 6, in.data(), side * 4, side * side * 4, &why));
+        auto cb = r.queue->commandBuffer();
+        for (uint32_t z = 0; z < 6; z++) CHECK(cb->blit(*from, level, render::BlitRect{0, 0, side, side, z}, *to, level, render::BlitRect{0, 0, side, side, 5 - z}, false));
+        // (one slice onto another of the same texture is no overlap)
+        CHECK(cb->blit(*to, level, render::BlitRect{0, 0, side, side, 0}, *to, level, render::BlitRect{0, 0, side, side, 1}, false));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK(to->readSlices(level, 0, 0, 0, side, side, 6, out.data(), side * 4, side * side * 4, &why));
+        const size_t n = size_t(side) * side;
+        for (uint32_t z = 0; z < 6; z++) CHECK(memcmp(&out[z * n], &in[(z == 1 ? 5 : 5 - z) * n], n * 4) == 0);
+        auto past = r.queue->commandBuffer();
+        CHECK(!past->blit(*from, level, render::BlitRect{0, 0, side, side, 6}, *to, level, render::BlitRect{0, 0, side, side, 0}, false));
+        CHECK(!past->blit(*from, level, render::BlitRect{0, 0, side, side, 0}, *to, level, render::BlitRect{0, 0, side, side, 6}, false));
+    }
+    {   // ASTC 6x6: 40 x 28 texels are 7 x 5 blocks
+        TextureDesc td;
+        td.format = PixelFormat::kASTC_6x6_LDR;
+        td.width = 40;
+        td.height = 28;
+        auto from = Texture::make(*r.gpu, td, &why), to = Texture::make(*r.gpu, td, &why);
+        CHECK(from != nullptr && to != nullptr);
+        if (from == nullptr || to == nullptr) { std::printf("       %s\n", why.c_str()); return; }
+        std::vector<uint8_t> in(7 * 5 * 16), out(in.size());
+        for (size_t i = 0; i < in.size(); i++) in[i] = uint8_t(i * 37 + 1);
+        CHECK(from->replace(0, 0, 40, 28, in.data(), 7 * 16, &why));
+        auto cb = r.queue->commandBuffer();
+        CHECK(!cb->blit(*from, 0, render::BlitRect{0, 0, 8, 6}, *to, 0, render::BlitRect{0, 0, 8, 6}, false));   // part of a block
+        cb = r.queue->commandBuffer();
+        CHECK(cb->blit(*from, 0, render::BlitRect{0, 0, 40, 28}, *to, 0, render::BlitRect{0, 0, 40, 28}, false));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK(to->read(0, 0, 40, 28, out.data(), 7 * 16, &why));
+        CHECK(memcmp(in.data(), out.data(), in.size()) == 0);
+    }
+    for (PixelFormat f : {PixelFormat::kDepth32Float, PixelFormat::kDepth32FloatStencil8}) {
+        auto from = target(r, 48, 40, kTextureUsageRenderTarget | kTextureUsageRead, f), to = target(r, 48, 40, kTextureUsageRenderTarget | kTextureUsageRead, f);
+        const uint64_t bytes = from->depthLevelBytes(0) + (f == PixelFormat::kDepth32FloatStencil8 ? from->stencilPlaneBytes() : 0);
+        auto* a = static_cast<uint8_t*>(from->buffer()->contents());
+        auto* b = static_cast<uint8_t*>(to->buffer()->contents());
+        for (uint64_t i = 0; i < bytes; i++) a[i] = uint8_t(i * 31 + 7);
+        auto cb = r.queue->commandBuffer();
+        CHECK(cb->blit(*from, 0, render::BlitRect{0, 0, 48, 40}, *to, 0, render::BlitRect{0, 0, 48, 40}, false));
+        cb->commit();
+        cb->waitUntilCompleted();
+        CHECK(cb->status() == CommandBuffer::kCompleted);
+        CHECK_EQ(r.fake->stats().faults, 0u);
+        CHECK(memcmp(a, b, bytes) == 0);
+        // part of a level through the engine's tiled mode, the depth plane alone; with samples a resolve, never averaged
+        auto part = r.queue->commandBuffer();
+        CHECK(part->blit(*from, 0, render::BlitRect{0, 0, 16, 16}, *to, 0, render::BlitRect{8, 8, 16, 16}, false) == (f == PixelFormat::kDepth32Float));
+        TextureDesc md;
+        md.type = TextureType::k2DMultisample;
+        md.format = PixelFormat::kDepth32Float;
+        md.width = 48;
+        md.height = 40;
+        md.samples = 4;
+        md.usage = kTextureUsageRenderTarget | kTextureUsageRead;
+        auto ms = Texture::make(*r.gpu, md, &why);
+        CHECK(ms != nullptr);
+        if (ms == nullptr || f != PixelFormat::kDepth32Float) continue;
+        const uint32_t before = r.fake->stats().tiledCopies;
+        CHECK(part->blit(*ms, 0, render::BlitRect{0, 0, 48, 40}, *to, 0, render::BlitRect{0, 0, 48, 40}, false));
+        CHECK(!r.queue->commandBuffer()->blit(*from, 0, render::BlitRect{0, 0, 48, 40}, *to, 0, render::BlitRect{0, 0, 24, 20}, false));
+        part->commit();
+        part->waitUntilCompleted();
+        CHECK(part->status() == CommandBuffer::kCompleted);
+        if (part->status() != CommandBuffer::kCompleted) std::printf("       %s | %s\n", part->error().c_str(), r.fake->stats().lastFault.c_str());
+        CHECK_EQ(r.fake->stats().tiledCopies - before, 2u);
+    }
+}
+
+// (GPU-44) a buffer a draw's stage writes: a later encoder's draw that reads it gets the barrier, whether the pass between
+// them ended lazily or the two encoders' draws merged into one pass; inside one encoder only across a memory barrier, as
+// Metal has it; and a pass that reads something else gets none
+TEST(a_buffer_a_draws_stage_wrote_is_waited_for_by_a_later_encoders_read) {
+    NoDeadFill noDeadFill;
+    enum Between { kNothing, kBarrier, kEncoder, kPass };
+    struct Case { Between between; bool same, writes; uint32_t want; };
+    const Case cases[] = {
+        {kNothing, true, true, 0}, {kBarrier, true, true, 1}, {kEncoder, true, true, 1}, {kPass, true, true, 1},
+        {kBarrier, false, true, 0}, {kEncoder, false, true, 0}, {kPass, false, true, 0}, {kEncoder, true, false, 0}, {kPass, true, false, 0},
+    };
+    for (int modes = 0; modes < 2; modes++) {
+        PassModes m(1, 1, modes);
+        for (const Case& c : cases) {
+            Rig r;
+            auto a = target(r), b = target(r);
+            const float xy[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, -1}, {1, 1}, {-1, 1}};
+            auto pos = bufferWith(r, xy, sizeof xy), other = bufferWith(r, xy, sizeof xy);
+            Program p{kernels::tri_dpos_vs_air, kernels::tri_flat_fs_air, Linkage{}, "tri_dpos"};
+            p.vs.k.bufferWriteMask = 1;
+            Bindings w, x;
+            w.buffers = {Binding{pos.get(), 0}};
+            x.buffers = {Binding{c.same ? pos.get() : other.get(), 0}};
+            RenderPass pass;
+            pass.color0 = a.get();
+            pass.load = LoadAction::kLoad;
+            auto cb = r.queue->commandBuffer();
+            render::Options o;
+            o.gmem = false;
+            p.ssboWrites = c.writes ? 1 : 0;
+            CHECK(cb->draw(p, pass, wholeDraw(6), w, Bindings{}, o));
+            if (c.between == kBarrier) cb->memoryBarrier();
+            if (c.between == kEncoder || c.between == kPass) cb->encoderEnd();
+            if (c.between == kPass) pass.color0 = b.get();
+            p.ssboWrites = 0;
+            CHECK(cb->draw(p, pass, wholeDraw(3), x, Bindings{}, o));
+            cb->encoderEnd();
+            cb->commit();
+            cb->waitUntilCompleted();
+            CHECK(cb->status() == CommandBuffer::kCompleted);
+            CHECK_EQ(r.fake->stats().faults, 0u);
+            CHECK_EQ(cb->counts().passes, c.between == kPass ? 2u : 1u);
+            if (cb->counts().barriers != c.want) std::printf("       case %d: between %d same %d writes %d\n", int(&c - cases), c.between, c.same, c.writes);
+            CHECK_EQ(cb->counts().barriers, c.want);
+        }
+    }
+}
+
+// ...and arguments of an indirect draw a stage wrote are read by the command processor from memory: the barrier writes
+// the shader cache out as well
+TEST(a_barrier_for_indirect_arguments_flushes_the_shader_cache) {
+    pm4::Stream plain, args;
+    render::encodeBarrier(plain, 0x1000, true, false);
+    render::encodeBarrier(args, 0x1000, true, false, true);
+    render::SyncCensus cp, ca;
+    render::census(plain.words(), &cp);
+    render::census(args.words(), &ca);
+    CHECK_EQ(cp.cacheFlushes, 0u);
+    CHECK_EQ(ca.cacheFlushes, 1u);
+    CHECK_EQ(ca.waits, cp.waits + 1);
 }
 
 // ...and pass B into another target that does not read A: nothing between them, one tail at the end of the buffer (the

@@ -355,6 +355,7 @@ public:
     // a depth format's planes: the depth plane's bytes (its layer), and for Depth32Float_Stencil8 the S8 plane after it,
     // TILE6_3 as the depth one: fdl6_tile_alignment for cpp 1 (pitch to 128 bytes, rows to 32), 4096-aligned
     uint64_t depthPlaneBytes() const;
+    uint64_t depthLevelBytes(uint32_t l) const;   // (GPU-44) level L's own tiled layout, 0 for a colour format
     uint64_t stencilOffset() const;
     uint64_t stencilPitch() const;
     uint64_t stencilPlaneBytes() const;
