@@ -13,7 +13,7 @@
  *   temperature  the battery thermistor (sweet_battery_temperature()).
  *   cycles     what Android's gauge last stored, and from there on the charge we see going in.
  *   capacity   the percentage uses what Android's gauge learned. Our own measurement (charge moved between two rested
- *              voltages or a full charge, 40 % apart) is published once there is one, for battery health.
+ *              voltages or a full charge, 40 % apart) replaces it for battery health once there is one.
  * The battery-pack service iOS's battery clients look for (PWR-23) gets its values from here: SweetBatteryPack.cpp.
  */
 #if defined(ARM64_BOARD_CONFIG_SWEET)
@@ -97,6 +97,8 @@ private:
 	int fAnchorSoc;
 	int64_t fAnchorUah;
 	unsigned fMeasuredCapMah;
+	unsigned fLearnedCapMah;        /* what Android's gauge learned, 0 = nothing in the SDAM (not the design value) */
+	unsigned healthMah(void) const { return fMeasuredCapMah ? fMeasuredCapMah : fLearnedCapMah; }
 
 	void putNumber(const char *key, UInt32 value);
 	void putBool(const char *key, bool value);
@@ -208,8 +210,8 @@ SweetBattery::publish(int percent, unsigned mv, int ma, int instantMa, bool exte
 	putBool("AppleRawExternalConnected", external);
 	putNumber("AppleRawCurrentCapacity", rawMah);
 	putNumber("AppleRawMaxCapacity", fNominalCapMah);
-	if (fMeasuredCapMah) {
-		putNumber("NominalChargeCapacity", fMeasuredCapMah);    /* "measured" to iOS: not Android's old value */
+	if (healthMah()) {
+		putNumber("NominalChargeCapacity", healthMah());
 	}
 	putNumber("DesignCapacity", kCapacityMah);
 	putNumber("InstantAmperage", (UInt32)instantMa);
@@ -278,7 +280,7 @@ SweetBattery::publish(int percent, unsigned mv, int ma, int instantMa, bool exte
 		legacy->release();
 	}
 	if (fPack && measured) {
-		const SweetPackData data = { percent, (int)mv, ma, instantMa, fTempC10, rawMah, kCapacityMah, fMeasuredCapMah,
+		const SweetPackData data = { percent, (int)mv, ma, instantMa, fTempC10, rawMah, kCapacityMah, healthMah(),
 			fHealthKnown ? (int)fCycleCount : -1, full, fTempReal };
 		fPack->update(data);
 	}
@@ -430,7 +432,7 @@ SweetBattery::readSdamHealth(void)
 	/* 0xb168: learned capacity, mAh */
 	unsigned learned = b[16] | ((unsigned)b[17] << 8);
 	if (learned >= 2000 && learned <= 4500) {
-		fNominalCapMah = learned;
+		fNominalCapMah = fLearnedCapMah = learned;
 	}
 	/*
 	 * 0xb158..0xb167: 8 buckets, one per 12.5 % of charge. google_bms.c counts each rise of 1 % in its bucket, and

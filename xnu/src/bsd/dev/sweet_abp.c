@@ -505,7 +505,8 @@ sweet_abp_init(void)
  *
  * iPhone12,3 (D421AP) ships Intel ICE19 (ARI) in libTelephonyUtilDynamic's hardcoded model table,
  * while keeping full Qualcomm QMI support in libBasebandManager.dylib, libBasebandCommandDriversQMI.dylib,
- * and libCommCenterMCommandDrivers.dylib. For CommCenter, CommCenterMobileHelper, and locationd:
+ * and libCommCenterMCommandDrivers.dylib. For CommCenter, CommCenterMobileHelper, abm-helper
+ * (PWR-25: without it, it waits for an Intel modem server for ever and CommCenter's trace property requests hang), and locationd:
  *   1. _TelephonyRadiosGetRadio       (0x1a7e84964) -> mov w0, #5; ret     (Mav17)
  *   2. _TelephonyRadiosGetRadioVendor (0x1a7e849ac) -> mov w0, #1; ret     (Qualcomm / Maverick)
  * Leave _TelephonyRadiosGetProduct unpatched (native D421AP): patching it to D22AP (0x40) makes iOS 27.3
@@ -644,6 +645,46 @@ static const struct dsc27_site dsc27_d421_sites[DSC27_NSITES] = {
 	[DSC27_SHOULDBOOT] = { DSC27_SHOULDBOOT_VA, dsc27_shouldboot_expect },
 };
 
+/*
+ * PWR-25: this phone's battery has no authentication chip. MobileGestalt DeviceSupportsBatteryModuleAuthentication
+ * (D6/BMDrlb8V3WSiqL8gL+w) is computed from the device class alone, so it says yes for every iPhone; powerd and Settings
+ * then wait for ever for an authentication service and show no battery health. In those two processes the answer is no:
+ * they take iOS's own path for devices without it (health from the pack service, nothing said about a genuine battery).
+ */
+TUNABLE_WRITEABLE(int, sweet_batt_noauth, "sweetbattnoauth", 1);
+SYSCTL_INT(_kern, OID_AUTO, sweet_batt_noauth, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_batt_noauth, 0,
+    "PWR-25: powerd and Settings are told that the device has no battery authentication (read at their start)");
+static const uint32_t mg27_battauth_d421[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd, 0x910343fd, 0xf0181568, 0xf9464108 };
+static const uint32_t mg27_battauth_se[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd, 0x910343fd, 0xf0180f28, 0xf944b508 };
+#define MG27_BATTAUTH_D421      0x1afe95cb8ULL
+#define MG27_BATTAUTH_SE        0x1aff71cb8ULL
+/*
+ * The same key's row in libMobileGestalt's table (__AUTH_CONST, 0x48 bytes): +0x08 the function above, +0x38 flags (u16),
+ * +0x3a slot in com.apple.MobileGestalt.plist CacheData (s16, 185), +0x3c type (u32, 11 = bool). A valid slot is answered
+ * from the file and the function is never called; slot -1 is "not cached" (sub_1aff3ccdc refuses > 0x2cf).
+ */
+#define MG27_BATTAUTH_ROW_D421  0x1e5469738ULL
+#define MG27_BATTAUTH_ROW_SE    0x1e5537bc0ULL
+/*
+ * Settings shows no battery health at all, only a spinner, while its "performance management state" is 0. On this model
+ * that state is +[CPMSAgent isCPMSSupported] (ApplePPM, which this phone does not have); thermalmonitord posts none. In
+ * Settings alone the answer is yes. It is used there for this gate and for which help page the links open; the text it
+ * would add under Peak Performance does not show, because powerd says it cannot rate this pack (service state 5: no
+ * WeightedRa, and we do not make one up).
+ */
+/*
+ * powerd (24C69, main Mach-O): "is this a model whose battery Apple recalibrates" (the iPhone 11 programme, by model
+ * alone). While that runs, powerd hides the capacity it computed behind the value from the start of the programme; here
+ * there is none and Settings shows 0 %. It never ends without data only Apple's gauge has. A Pixel 5 is not in it.
+ */
+#define POWERD27_RECALIBRATES   0xd0e0ULL
+static const uint32_t powerd27_recalibrates[6] = { 0xd503237f, 0xa9be6ffc, 0xa9017bfd, 0x910043fd, 0xd11183ff, 0xd0000528 };
+#define CPMS27_SUPPORTED_D421   0x25fccbe70ULL
+#define CPMS27_SUPPORTED_SE     0x25fe77e70ULL
+static const uint32_t cpms27_supported_d421[6] = { 0xd2800002, 0x140fd257, 0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd };
+static const uint32_t cpms27_supported_se[6] = { 0xd2800002, 0x14091c4b, 0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd };
+static const uint32_t dsc27_ret1_words[2] = { 0x52800020, 0xd65f03c0 }; /* mov w0, #1; ret */
+
 static int abm_state;                   /* 0 never tried, 1 patched, 2 already patched, 3 skipped (1071 real boot), < 0 failed step */
 static uint32_t abm_skipped;
 static int abm_pid;
@@ -715,15 +756,79 @@ abp_patch_dsc2(proc_t p, const char *who, uint64_t slide, uint64_t unslid_va,
 	return 1;
 }
 
+/* This process only: take the key's cache slot away, so that the (patched) function answers. */
+static void
+sweet_batt_noauth_uncache(const char *name, uint64_t row)
+{
+	static const uint32_t expect[2] = { 0x00b90019, 0x0000000b };
+	const uint32_t uncached = 0xffff0019;
+	uint64_t at = row + 0x38;
+	uint32_t w[2] = { 0, 0 };
+	int pid = proc_selfpid();
+
+	if (copyin((user_addr_t)at, w, sizeof(w)) || w[0] != expect[0] || w[1] != expect[1]) {
+		if (w[0] != uncached) {
+			printf("SWEET ABP: %s pid %d: battery authentication row differs (%08x %08x): refused\n", name, pid, w[0], w[1]);
+		}
+		return;
+	}
+	vm_map_t map = current_map();
+	uint64_t pmask = (uint64_t)vm_map_page_mask(map);
+	uint64_t pg = at & ~pmask;
+	kern_return_t kr = vm_map_protect(map, pg, pg + pmask + 1, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+	if (kr != KERN_SUCCESS) {
+		printf("SWEET ABP: %s pid %d: battery authentication row not writable (%d)\n", name, pid, kr);
+		return;
+	}
+	int ce = copyout(&uncached, (user_addr_t)at, sizeof(uncached));
+	kr = vm_map_protect(map, pg, pg + pmask + 1, FALSE, VM_PROT_READ);
+	printf("SWEET ABP: %s pid %d: battery authentication slot off (write %d, protect %d)\n", name, pid, ce, kr);
+}
+
+static void
+sweet_batt_noauth_apply(proc_t p, const char *name, uint64_t cache_start)
+{
+	uint8_t hdr[0x68];      /* dyld_cache_header up to the uuid (0x58) */
+	uint64_t map0 = 0;
+	uint32_t moff;
+
+	if (cache_start == 0 || copyin((user_addr_t)cache_start, hdr, sizeof(hdr)) || memcmp(hdr, "dyld_v1", 7) != 0) {
+		return;
+	}
+	memcpy(&moff, hdr + 0x10, sizeof(moff));
+	if (moff < 0x18 || moff > 0x1000 || copyin((user_addr_t)(cache_start + moff), &map0, sizeof(map0)) || cache_start < map0) {
+		return;
+	}
+	bool se = memcmp(hdr + 0x58, dsc27_se_uuid, sizeof(dsc27_se_uuid)) == 0;
+	if (abp_patch_dsc2(p, name, cache_start - map0, se ? MG27_BATTAUTH_SE : MG27_BATTAUTH_D421,
+	    se ? mg27_battauth_se : mg27_battauth_d421, dsc27_ret0_patch, "battery authentication=no") > 0) {
+		sweet_batt_noauth_uncache(name, cache_start - map0 + (se ? MG27_BATTAUTH_ROW_SE : MG27_BATTAUTH_ROW_D421));
+	}
+	if (strcmp(name, "Preferences") == 0) {
+		abp_patch_dsc2(p, name, cache_start - map0, se ? CPMS27_SUPPORTED_SE : CPMS27_SUPPORTED_D421,
+		    se ? cpms27_supported_se : cpms27_supported_d421, dsc27_ret1_words, "battery page on");
+	} else {
+		uint64_t mh = sweet_current_task_main_macho();
+		if (mh != 0) {
+			abp_patch_dsc2(p, name, mh, POWERD27_RECALIBRATES, powerd27_recalibrates, dsc27_ret0_patch, "recalibration=no");
+		}
+	}
+}
+
 void
 sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 {
 	proc_t p = (proc_t)pv;
 	char name[32];
 	proc_selfname(name, (int)sizeof(name));
+	if (sweet_batt_noauth && (strcmp(name, "powerd") == 0 || strcmp(name, "Preferences") == 0)) {
+		sweet_batt_noauth_apply(p, name, cache_start);
+		return;
+	}
 	bool is_cc = (strcmp(name, "CommCenter") == 0);
 	bool is_locd = (strcmp(name, "locationd") == 0);
-	bool is_telephony = is_cc || (strcmp(name, "CommCenterMobileHelper") == 0) || is_locd;
+	bool is_telephony = is_cc || (strcmp(name, "CommCenterMobileHelper") == 0) || is_locd ||
+	    (strcmp(name, "abm-helper") == 0);
 	if (!is_telephony) {
 		return;
 	}

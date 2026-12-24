@@ -6,7 +6,7 @@
 struct SweetPackData {
 	int percent, mv, ma, instantMa, tempC10;
 	unsigned remainingMah, designMah;
-	unsigned measuredMah;           /* our own capacity measurement, 0 = none yet */
+	unsigned measuredMah;           /* capacity measured by us or else by Android, 0 = none */
 	int cycles;                     /* -1 = not known */
 	bool full;
 	bool tempReal;

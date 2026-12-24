@@ -422,7 +422,6 @@ for sec in sections:
 drop_labels = {
     'com.apple.fairplayd.H2',
     'com.apple.cameracaptured',
-    'com.apple.PerfPowerServices',
     'com.apple.ScreenTimeAgent',
     'com.apple.syncdefaultsd',
 }

@@ -194,6 +194,15 @@ owner = "0:0"
 restart = "reboot"
 
 [[file]]
+path = "/var/local/dsc-alt/launchd.plist"
+source = "pwr25/alt-new.plist"
+sha256 = "635f111899c14e894d591f36e0fdb297f695c3e78e83306b042dfca2e4691f8e"
+mode = "644"
+owner = "0:0"
+restart = "reboot"
+note = "the list launchd uses with sweetdsc (SYS-05); PWR-25: with PerfPowerServices and powerlogHelperd"
+
+[[file]]
 path = "/var/local/bin/dash"
 source = "builds/ios27-userland/task_USR-05-50f65b6ec0/var/local/bin/dash"
 sha256 = "65fcd654d27ca3f961ab5195d871686c7fcf2e4043e722b0631b2f39bf9e89da"
