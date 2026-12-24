@@ -6,31 +6,80 @@
 | Owner | unassigned |
 | Branch | `task/GPU-44` (worktree `~/wt27/GPU-44`) |
 | Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
-| Owner needed | no |
+| Value / complexity | 5/5 / 4/5 |
+| Phone use | light |
+| Owner needed | yes: a look at the UI and Maps before the merge |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task GPU-44` shows them) |
+| Related | GPU-32, GPU-33, GPU-42, GPU-43 |
+| Learnings | `hmetal`, `surface`, `perf` (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task GPU-44` shows them) |
 | Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
 | Kernel changes | commits on `task/GPU-44` in `xnu/src` |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Owner, 2026-12-24: decompile Apple's Metal driver, the GPU kernel code and whatever talks to the GPU driver from userland and the
+UI; find tricks HakiosMetal still misses, wrong implementations and bugs; lay the groundwork for 3D.
 
 ## Goal
 
-## Steps
+The decompilations are saved and described (`~/redfin27-work/re/README.md`), the bugs found are fixed with tests, and what 3D still
+needs is listed in order.
 
-1. 
+## What was wrong (fixed on the branch)
+
+| Bug | Effect | Test |
+|---|---|---|
+| A fragment stage that writes memory ran with early depth | hidden fragments' writes were lost | `hm3dtest early` |
+| Buffer writes by a stage or kernel were not waited for in lazy passes; render memory barriers did nothing | the next pass could read old data | host tests, `storage` |
+| Copies and resolves ignored slice, plane and 3D depth | wrong layer written in arrays, cubes, volumes, shadow cascades | `slices`, `msaa` |
+| Depth resolve, fill mode, depth clamp, alpha to coverage/one, line width, LOD clamps, texture swizzle were dropped | wrong 3D pictures, no message | `zresolve`, `lines`, `clamp`, `msaa`, `lod`, `swizzle` |
+| No reflection arguments | SceneKit could build no pipeline | `reflection`, `scene` |
+| `[[clip_distance]]` refused | 17 Maps vertex functions (route, transit, globe, Flyover) did not compile | `clipdist` |
+| rasterizationEnabled NO and vertex-only pipelines refused | no compute-by-vertex | `noraster` |
+| A callee's writes to a struct holding a pointer were lost or refused | SceneKit's lights | `scene` |
+| Capability getters said no to what the driver does | engines took fallback paths | `caps` (`HM_3D_CAPS=0` puts the old answers back) |
+| A queue's default priorities were 0/0, not Apple's 1/3 | RenderBox read a wrong default | reading only |
+
+`phone/tools/hm3dtest.m` loads a driver build into its own process and draws offscreen, so nothing of the system changes.
+
+## Shader coverage (host, `ir3sweep` over 20 Apple libraries)
+
+SceneKit 316/337, VFX 566/601, VectorKit 322/340, CoreRE 382/450, CoreRE-mxi 34/36, 3DGS 71/80, MetalFX 69/90, Portrait 116/127,
+HDRProcessing 191/192, SpriteKit 19/19, CoreImage 60/60, RenderBox 44/82 (the sweep gives no function constants).
+What refuses the rest: visible function tables (91, all CoreImage's uber shader), `air.render_target` without a target (37), kernel
+`stage_in` (35), function constant inputs (26), imageblock and tile (29), textures in structs of argument buffers (27), argument
+buffers inside argument buffers (12).
+
+## What 3D still needs, in order
+
+1. Several viewports and scissors, `[[render_target_array_index]]`, `[[viewport_array_index]]`, layered passes: cube shadow maps and
+   reflections in one pass (SceneKit, CoreRE, VectorKit, VFX send viewport arrays). The core's Stage already carries writesLayer and
+   writesViewport; the draw refuses them.
+2. A separate stencil texture (Stencil8, X32_Stencil8) and stencil resolve.
+3. Kernel `stage_in` with `stageInputDescriptor`, and argument buffers inside argument buffers: CoreRE's deformers and mesh path.
+4. Sample id and mask, per-sample shading, centroid, primitive id, `get_num_samples`, texture atomics.
+5. Visible function tables: CoreImage's uber shader, VFX lighting.
+6. Indirect command buffers, counter sample buffers, rasterization rate maps.
+7. Tessellation. Tile and mesh pipelines last: only offered to a device that says it has them, and ours does not.
+
+Known risks left: a callee of more than one block still gets a copy of a struct that holds a pointer, so its writes are lost without a
+message; writes through pointers inside argument buffers are not in the hazard list; block-format uploads to array layers go by CPU at
+encode time; a vertex stride over 4095 is refused.
+
+## Tricks of Apple's driver not taken
+
+- Joining back-to-back compute encoders (`tryCoalescingPreviousComputeCommandEncoderWithConfig:`). Worth measuring in RenderBox and CoreImage.
+- GPU priority per queue: the kernel has two rings (backboardd on ring 0, GPU-13 and GPU-19); an app queue's priority is not passed on.
+- Unwiring idle GPU memory and per-app restart counts in the kernel (IOGPUFamily).
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- The decompilations and their notes are in `~/redfin27-work/re/`.
+- `hm3dtest` passes on the build to be merged (verified (driver)), and the UI, Maps and a VFX wallpaper look as before
+  (verified (userland)); the owner has looked (human-verified).
 
 ## Stop and report if
 
-## Result log
+- The UI or an app looks different with the new driver: try `HM_3D_CAPS=0` first and report which part.
 
+## Result log
