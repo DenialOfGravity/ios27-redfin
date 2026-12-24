@@ -199,3 +199,7 @@ Evidence: PWR-25 2026-12-24: revert printed 'new path, not in the manifest: move
 ### L49 · 2026-12-24 03:41 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
 A property added to tools/mkadt.py never reaches an image: pa27 mkimage and cycle take the device tree out of the BASE image and only apply the [adt] keys of state/redfin.toml (mkimage.py apply_adt_edits). A new property needs a key there. pa27 runs main's mkimage.py: to try a changed one, run the worktree's tools/agent/mkimage.py with REPO set to the worktree.
 Evidence: tools/agent/mkimage.py apply_adt_edits; r27-usr12-1 README 'ADT edit /chosen/osenvironment=32 NULs'
+
+### L50 · 2026-12-24 03:49 · USR-12/claude · r27-usr12-1 (95D1EDF7) · observed
+A panic on purpose: only debug.panic_test 4 works. debug.xnu_spinlock_panic_test just leaves two CPUs spinning (the lock timeout does not fire on this kernel) until a reboot. sctl cannot set either, as it reads first and both handlers refuse a read (EINVAL, ERANGE): write the int with sysctlbyname and no old buffer. Since r27-usr12-1 the first panic's text goes into the klog ring (SWEET PANIC: ...), to UFS, then over USB to the PC's netlog, where it may appear twice; registers and backtrace printed later by stock code are not in it.
+Evidence: netlog-20261224-032258 03:47:17 'SWEET PANIC: xnu_vs_xnu_panic_test'; next boot kern.sweet_lastlog 'ufs crash #23 (panic) uptime 1521.463'
