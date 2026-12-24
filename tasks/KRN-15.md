@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | KRN-15/claude |
 | Branch | `task/KRN-15` (worktree `~/wt27/KRN-15`) |
 | Priority | tier 1 of 4 |
 | Value / complexity | 5/5 (about one boot in ten hangs cores or dies, so test boots need repeats and good images look broken) / 3/5 |
@@ -90,3 +90,4 @@ Every boot gets through the TrustZone calls: no stuck cores, no silent resets.
 
 ## Result log
 - 2026-12-24 14:26 KRN-15/claude [r27-dsp22-3 (E15C548E)]: Brief written from the saved netlogs, crash bundles and the boot journal at the owner's request (2026-12-24). Nothing changed or tested yet. Next: steps 1 and 2
+- 2026-12-24 14:50 KRN-15/claude [r27-gpu45-2 (5F66393F)]: Learnings read: stability L2 L6, tooling L6 L20 L50, no ios16 entry on SCM. Done on the branch (7913a28, image r27-krn15-1, not booted yet): sweet_adsp.c uses sweet_smc; sweet_smc holds one mutex over a call with its resumes, no resume limit, warns each second; kern.sweet_tz counts calls, waits and the longest call; sweetlog flushed each second for the first 120 s and the previous boot's last 64 KiB kept (kern.sweet_prevlog, _text), because RAM (alt_ramoops, mirror) is lost on every way through fastboot (kern.sweet_canary). The PON line (kern.sweet_pon) already exists and reads the same on every boot seen, so it cannot tell a B reset. Script: tools/agent/prof/boot-count.sh. Next: wait for the GPU-43/GPU-45 session to free the phone, then first boot, Touch ID/GPU-wake waits on the lock, 30 boots

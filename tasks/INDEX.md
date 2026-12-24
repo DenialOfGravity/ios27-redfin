@@ -3,10 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
+## doing (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
+| [KRN-15](KRN-15.md) | Boots that hang or reset at about 50 s: TrustZone calls from the audio, modem, GPU and fingerprint drivers collide | KRN-15/claude | tier 1 of 4 | 5/5 (about one boot in ten hangs cores or dies, so test boots need repeats and good images look broken) / 3/5 | heavy: repeated RAM boots | no (a boot that dies may need Power + Vol-) | nothing |
 | [GPU-43](GPU-43.md) | Apple's image-recognition networks (Vision/Espresso) give wrong results on the GPU, and a second request faults it | GPU-43/claude | tier 3 of 4 | 3/5 (photo search, subject lift and other on-device image recognition give right answers on the GPU; no GPU reset from a second request) / 4/5 | light: a test tool and a temporary driver, no reboot expected | no | nothing |
 
 ## paused (1)
@@ -15,11 +16,10 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
 
-## todo (8)
+## todo (7)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
-| [KRN-15](KRN-15.md) | Boots that hang or reset at about 50 s: TrustZone calls from the audio, modem, GPU and fingerprint drivers collide | unassigned | tier 1 of 4 | 5/5 (about one boot in ten hangs cores or dies, so test boots need repeats and good images look broken) / 3/5 | heavy: repeated RAM boots | no (a boot that dies may need Power + Vol-) | nothing |
 | [GPU-45](GPU-45.md) | The GPU pool's compositor reserve refuses small buffers with 56 to 131 MB still free (dropped widget and icon draws, still wallpaper) | unassigned | tier 2 of 4 | 3/5 (icons, widgets, Spotlight and the live wallpaper draw completely after a render-server restart and when memory is short) / 2/5 | light: one boot, one render-server restart | no | nothing |
 | [PWR-03](PWR-03.md) | Deeper Wi-Fi sleep: eliminate WCN3990 CE RX wake storms during AOSS system sleep | unassigned | tier 2 of 4 | 4/5 (cuts unplugged sleep wakeups from ~1.5/s WCN3990 CE RX bursts to multi-minute uninterrupted AOSS sleep, substantially improving unplugged standby battery life) / 3/5 | medium (unplugged AOSS sleep soak tests, WCN3990 WMI/WoWLAN/PS mode experiments, `kern.sweet_syssleep_stats` + `SWEET BATTERY` drain A/B via `pa27`) | optional (hands-on unplugged overnight/multi-hour standby soak to confirm real-world battery drain and push/network recovery on wake) | PWR-01 |
 | [PWR-24](PWR-24.md) | Wi-Fi wake-ups in system sleep: measure the firmware sleep filter and pick its default | unassigned | tier 2 of 4 | 4/5 (standby battery life on Wi-Fi) / 2/5 | light: about 15 min, screen off, nobody touching it | to leave the phone alone for the runs; later one unplugged overnight check | nothing (PWR-22 is merged) |
