@@ -38,6 +38,8 @@ static NSString *const kSource = @""
 "struct FP { float4 p [[position]]; float4 c; uint view [[viewport_array_index]]; };\n"
 "fragment float4 fview(FP v [[stage_in]]) { return float4(v.c.r, (v.view + 1) / 8.0, 0, 1); }\n"
 "fragment float4 stencilt(float4 p [[position]], texture2d<uint> t [[texture(0)]]) { return float4(t.read(uint2(p.xy)).r * 10 / 255.0); }\n"
+"struct SI { float3 p [[attribute(0)]]; float4 c [[attribute(1)]]; };\n"
+"kernel void deform(SI v [[stage_in]], uint i [[thread_position_in_grid]], device float4 *o [[buffer(0)]]) { o[2 * i] = float4(v.p, 1); o[2 * i + 1] = v.c; }\n"
 "kernel void cubedepth(depthcube<float> d [[texture(0)]], device float *o [[buffer(0)]]) {\n"
 "  constexpr sampler s(coord::normalized, filter::nearest);\n"
 "  const float3 dir[6] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };\n"
@@ -574,6 +576,115 @@ static void t_layers(void)
 	result("depth-cube", k && zp && !err && depths == 6, @"%.3f %.3f %.3f %.3f %.3f %.3f (0.500 to 0.750), %@ %@", f[0], f[1], f[2], f[3], f[4], f[5], err, ne.localizedDescription);
 }
 
+/* a kernel's [[stage_in]]: a float3 and a normalized uchar4 out of one buffer, 16 bytes a vertex from byte 16 on; in order, then by an
+ * index buffer that turns the order round */
+static void t_stagein(void)
+{
+	enum { N = 256 };
+	id<MTLBuffer> v = [dev newBufferWithLength:16 * (N + 1) options:0], ix = [dev newBufferWithLength:2 * N options:0], o = [dev newBufferWithLength:32 * N options:0];
+	unsigned good[2] = { 0, 0 };
+	NSString *err = nil;
+
+	for (int i = 0; i < N; i++) {
+		float *p = (float *)((char *)v.contents + 16 * (i + 1));
+		p[0] = i, p[1] = 2 * i, p[2] = -i;
+		((uint32_t *)p)[3] = 0xff000000u | (uint32_t)i << 8 | (uint32_t)(255 - i);
+		((uint16_t *)ix.contents)[i] = (uint16_t)(N - 1 - i);
+	}
+	for (int indexed = 0; indexed < 2; indexed++) {
+		MTLComputePipelineDescriptor *d = [MTLComputePipelineDescriptor new];
+		MTLStageInputOutputDescriptor *si = [MTLStageInputOutputDescriptor stageInputOutputDescriptor];
+		NSError *ne = nil;
+
+		si.attributes[0].format = MTLAttributeFormatFloat3;
+		si.attributes[0].bufferIndex = 3;
+		si.attributes[1].format = MTLAttributeFormatUChar4Normalized;
+		si.attributes[1].offset = 12;
+		si.attributes[1].bufferIndex = 3;
+		si.layouts[3].stride = 16;
+		si.layouts[3].stepFunction = indexed ? MTLStepFunctionThreadPositionInGridXIndexed : MTLStepFunctionThreadPositionInGridX;
+		si.indexType = MTLIndexTypeUInt16;
+		si.indexBufferIndex = 5;
+		d.computeFunction = [lib newFunctionWithName:@"deform"];
+		d.stageInputDescriptor = si;
+		id<MTLComputePipelineState> k = [dev newComputePipelineStateWithDescriptor:d options:0 reflection:nil error:&ne];
+		if (!k) {
+			err = ne.localizedDescription;
+			break;
+		}
+		id<MTLCommandBuffer> cb = [queue commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		[e setComputePipelineState:k];
+		[e setBuffer:v offset:16 atIndex:3];
+		[e setBuffer:ix offset:0 atIndex:5];
+		[e setBuffer:o offset:0 atIndex:0];
+		[e setStageInRegion:MTLRegionMake1D(0, N)];
+		[e dispatchThreads:MTLSizeMake(N, 1, 1) threadsPerThreadgroup:MTLSizeMake(16, 1, 1)];
+		[e endEncoding];
+		err = finish(cb) ?: err;
+		for (int i = 0; i < N; i++) {
+			const float *r = (float *)((char *)o.contents + 32 * i);
+			const int n = indexed ? N - 1 - i : i;
+			good[indexed] += r[0] == n && r[1] == 2 * n && r[2] == -n && r[3] == 1 && fabsf(r[4] * 255 - (255 - n)) < 0.01f &&
+					 fabsf(r[5] * 255 - n) < 0.01f && r[6] == 0 && r[7] == 1;
+		}
+	}
+	result("stage-in", !err && good[0] == N && good[1] == N, @"%u and %u (indexed) of %d vertices right, %@", good[0], good[1], N, err);
+}
+
+/* SceneKit's deformers run as kernels: a square whose morph target is itself moved to the right must be drawn there */
+static void t_morph(void)
+{
+	SCNVector3 a[4], b[4];
+	const uint16_t tri[6] = { 0, 1, 2, 2, 1, 3 };
+	int at[2] = { 0, 0 }, seen[2] = { 0, 0 };
+	NSString *err = nil;
+
+	for (int i = 0; i < 4; i++) {
+		a[i] = SCNVector3Make(-1.5f + (i & 1), -0.5f + (i >> 1), 0);
+		b[i] = SCNVector3Make(a[i].x + 2, a[i].y, 0);
+	}
+	for (int morphed = 0; morphed < 2; morphed++) {
+		SCNGeometryElement *el = [SCNGeometryElement geometryElementWithData:[NSData dataWithBytes:tri length:sizeof(tri)]
+								       primitiveType:SCNGeometryPrimitiveTypeTriangles primitiveCount:2 bytesPerIndex:2];
+		SCNGeometry *g = [SCNGeometry geometryWithSources:@[ [SCNGeometrySource geometrySourceWithVertices:a count:4] ] elements:@[ el ]];
+		SCNGeometry *m = [SCNGeometry geometryWithSources:@[ [SCNGeometrySource geometrySourceWithVertices:b count:4] ] elements:@[ el ]];
+		SCNScene *scene = [SCNScene scene];
+		SCNNode *n = [SCNNode nodeWithGeometry:g], *cam = [SCNNode node];
+		CGFloat red[] = { 1, 0, 0, 1 };
+		CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+
+		g.firstMaterial = [SCNMaterial material];
+		g.firstMaterial.diffuse.contents = (__bridge_transfer id)CGColorCreate(cs, red);
+		g.firstMaterial.lightingModelName = SCNLightingModelConstant;
+		g.firstMaterial.doubleSided = YES;
+		n.morpher = [SCNMorpher new];
+		n.morpher.targets = @[ m ];
+		[n.morpher setWeight:morphed forTargetAtIndex:0];
+		cam.camera = [SCNCamera camera];
+		cam.position = SCNVector3Make(0, 0, 5);
+		[scene.rootNode addChildNode:n];
+		[scene.rootNode addChildNode:cam];
+		SCNRenderer *r = [SCNRenderer rendererWithDevice:dev options:nil];
+		r.scene = scene;
+		r.pointOfView = cam;
+		id<MTLTexture> t = target();
+		for (int f = 0; f < 2; f++) {
+			id<MTLCommandBuffer> cb = [queue commandBuffer];
+			[r renderAtTime:f viewport:CGRectMake(0, 0, 64, 64) commandBuffer:cb passDescriptor:pass(t, nil)];
+			err = finish(cb) ?: err;
+		}
+		for (int y = 0; y < 64; y++) {
+			for (int x = 0; x < 64; x++) {
+				if ((pixel(t, x, y, 0) & 0xff) > 128) seen[morphed]++, at[morphed] += x;
+			}
+		}
+		if (seen[morphed]) at[morphed] /= seen[morphed];
+	}
+	result("scenekit-morph", !err && seen[0] > 40 && seen[1] > 40 && at[0] < 30 && at[1] > 34, @"%d pixels about x %d, morphed %d about x %d, %@", seen[0], at[0],
+	       seen[1], at[1], err);
+}
+
 static id<MTLDepthStencilState> stencilState(MTLCompareFunction f, MTLStencilOperation op)
 {
 	MTLDepthStencilDescriptor *d = [MTLDepthStencilDescriptor new];
@@ -817,7 +928,7 @@ int main(int argc, char **argv)
 		static const struct { const char *name; void (*run)(void); } tests[] = {
 			{ "caps", t_caps }, { "lines", t_lines }, { "clamp", t_clamp }, { "msaa", t_msaa }, { "zresolve", t_zresolve }, { "slices", t_slices },
 			{ "swizzle", t_swizzle }, { "lod", t_lod }, { "storage", t_storage }, { "early", t_early }, { "noraster", t_noraster }, { "clipdist", t_clipdist }, { "discard", t_discard },
-			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil },
+			{ "layers", t_layers }, { "viewports", t_viewports }, { "stencil", t_stencil }, { "stage-in", t_stagein }, { "morph", t_morph },
 			{ "indirect", t_indirect }, { "reflection", t_reflection }, { "scene", t_scene }, { "omni", t_omni },
 		};
 		setenv("HAKIOS_METAL_ALL", "1", 1);   /* the plug-in shows itself to the processes it lists alone */

@@ -36,6 +36,7 @@
 #include "util/ralloc.h"
 #include "hakios-metal/a6xx.hpp"
 #include "hakios-metal/render.hpp"
+#include "hakios-metal/hakios_metal.h"   // HAKIOS_METAL_STAGE_IN_*
 #include "hakios-metal/trace.hpp"   // (redfin hm-trace)
 #include "hakios-metal/perf.hpp"    // (ws-hm-perf)
 #endif
@@ -816,6 +817,30 @@ FrontEndMemo* feMemoFind(uint64_t hash, size_t size, const FeConstKey& constants
     return nullptr;
 }
 
+// (GPU-44) the stageInputDescriptor among a pipeline's constants (hakios_metal.h: HAKIOS_METAL_STAGE_IN_*); false when there is none
+bool stageInOf(const FunctionConstants& supplied, air_stage_in* si) {
+    *si = air_stage_in{};
+    bool any = false;
+    for (const FunctionConstant& f : supplied) {
+        const uint32_t n = f.index & 0xffffu;
+        switch (f.index & 0xffff0000u) {
+        case HAKIOS_METAL_STAGE_IN_ATTRIBUTE:
+            if (si->num_attributes < 31) si->attributes[si->num_attributes++] = air_stage_in_attribute{n, unsigned(f.bits), unsigned(f.more[0]), unsigned(f.more[1])};
+            break;
+        case HAKIOS_METAL_STAGE_IN_LAYOUT:
+            if (si->num_layouts < 31) si->layouts[si->num_layouts++] = air_stage_in_layout{n, unsigned(f.bits), unsigned(f.more[0]), unsigned(f.more[1])};
+            break;
+        case HAKIOS_METAL_STAGE_IN_INDEX:
+            si->index_type = unsigned(f.bits);
+            si->index_buffer_index = unsigned(f.more[0]);
+            break;
+        default: continue;
+        }
+        any = true;
+    }
+    return any;
+}
+
 bool translate(const void* bitcode, size_t size, Translation& t, std::string* why, const FunctionConstants& supplied, const KnownBuffer* known = nullptr,
                bool memoWanted = false, FrontEndMemo** memoOut = nullptr) {
     t.mem = ralloc_context(nullptr);
@@ -834,6 +859,8 @@ bool translate(const void* bitcode, size_t size, Translation& t, std::string* wh
     options.constants = constants;
     options.num_constants = numConstants;
     options.keep_false_outputs = !fcOutputFoldOn();   // (redfin hm-int4) HM_FC_OUTPUT_FOLD=0
+    air_stage_in stageIn;
+    options.stage_in = stageInOf(supplied, &stageIn) ? &stageIn : nullptr;
     std::vector<air_stitch_function> linked;
     for (const LinkedFunction& l : tLinked)
         linked.push_back(air_stitch_function{l.name.c_str(), l.bitcode.data(), l.bitcode.size()});

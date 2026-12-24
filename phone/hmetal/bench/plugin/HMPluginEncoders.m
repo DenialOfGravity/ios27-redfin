@@ -748,6 +748,23 @@ hm_clamped_sampler(id sampler, float lodMinClamp, float lodMaxClamp)
  * length ends, a layout the front end does not make, so a real length there fails the encoder's dispatches rather than
  * have the kernel read memory nobody gave it. (The compositor sends this for its display-dimming kernel.)
  */
+/* (GPU-44) the region of the grid a kernel's [[stage_in]] is read for: the kernel fetches by its thread's position (air_to_nir.c), so
+ * a region from 0, which covers the grid that is dispatched, is what happens anyway */
+- (void)setStageInRegion:(MTLRegion)region
+{
+	if (region.origin.x != 0 || region.origin.y != 0 || region.origin.z != 0) {
+		HM_ONCE("a stage-in region at (%lu, %lu, %lu): the attributes are read from the grid's own start\n", (unsigned long)region.origin.x,
+			(unsigned long)region.origin.y, (unsigned long)region.origin.z);
+	}
+}
+
+- (void)setStageInRegionWithIndirectBuffer:(id<MTLBuffer>)buffer indirectBufferOffset:(NSUInteger)offset
+{
+	(void)buffer;
+	(void)offset;
+	HM_ONCE("a stage-in region out of a buffer: the attributes are read for the grid that is dispatched\n");
+}
+
 - (void)setThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */

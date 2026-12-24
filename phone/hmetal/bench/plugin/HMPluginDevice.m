@@ -1371,6 +1371,39 @@ hm_function_constants_declared(id function, hakios_metal_constant *out, unsigned
 	return nil;
 }
 
+/* (GPU-44) a compute pipeline's stageInputDescriptor as the core takes it, after its COUNT constants: which buffer, offset and format
+ * each [[stage_in]] attribute of the kernel is read from (hakios_metal.h) */
+static unsigned
+hm_stage_in(id descriptor, hakios_metal_constant *out, unsigned count, unsigned max)
+{
+	MTLStageInputOutputDescriptor *si = [descriptor respondsToSelector:@selector(stageInputDescriptor)] ? [descriptor stageInputDescriptor] : nil;
+	unsigned used = 0;
+
+	if (si == nil) {
+		return count;
+	}
+	for (unsigned i = 0; i < 31 && count < max; i++) {
+		MTLAttributeDescriptor *a = [[si attributes] objectAtIndexedSubscript:i];
+
+		if (a == nil || [a format] == MTLAttributeFormatInvalid || [a bufferIndex] >= 31) {
+			continue;
+		}
+		out[count++] = (hakios_metal_constant) { HAKIOS_METAL_STAGE_IN_ATTRIBUTE + i, [a format], { [a offset], [a bufferIndex], 0 } };
+		used |= 1u << [a bufferIndex];
+	}
+	for (unsigned i = 0; i < 31 && count < max; i++) {
+		MTLBufferLayoutDescriptor *l = (used >> i) & 1 ? [[si layouts] objectAtIndexedSubscript:i] : nil;
+
+		if (l != nil) {
+			out[count++] = (hakios_metal_constant) { HAKIOS_METAL_STAGE_IN_LAYOUT + i, [l stride], { [l stepFunction], [l stepRate], 0 } };
+		}
+	}
+	if (used != 0 && count < max) {
+		out[count++] = (hakios_metal_constant) { HAKIOS_METAL_STAGE_IN_INDEX, [si indexType], { [si indexBufferIndex], 0, 0 } };
+	}
+	return count;
+}
+
 - (id)hakiosPipelineForFunction:(id)function descriptor:(id)descriptor error:(NSError **)error
 {
 	SEL bitcode = sel_getUid("bitcodeData");
@@ -1393,8 +1426,8 @@ hm_function_constants_declared(id function, hakios_metal_constant *out, unsigned
 		return [self hakiosRefuse:error what:"a compute pipeline" why:@"the function has no bitcode"];
 	}
 	{
-		hakios_metal_constant constants[64];
-		unsigned count = hm_function_constants(function, constants, 64);
+		hakios_metal_constant constants[128];
+		unsigned count = hm_stage_in(descriptor, constants, hm_function_constants(function, constants, 64), 128);
 
 		kernel = hakios_metal_kernel_compile_bitcode_constants([air bytes], [air length], constants, count);
 		if (kernel != NULL) {

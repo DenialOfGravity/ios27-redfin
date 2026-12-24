@@ -199,6 +199,13 @@ typedef struct hakios_metal_constant {
     uint64_t bits;
     uint64_t more[3];   /* bits 64 to 255 of a vector wider than 64 bits (float3/float4/long2), else 0 */
 } hakios_metal_constant;
+/* (GPU-44) A compute pipeline's stageInputDescriptor goes with its constants, in indexes no module can declare: where a kernel's
+ * [[stage_in]] attributes come from is, as a constant is, what the pipeline adds to the function, and is part of the same keys.
+ * ATTRIBUTE + [[attribute(n)]]: BITS its MTLAttributeFormat, MORE its offset and buffer index. LAYOUT + buffer index: BITS the
+ * stride, MORE the MTLStepFunction and step rate. INDEX: BITS the MTLIndexType, MORE[0] the index buffer's index. */
+#define HAKIOS_METAL_STAGE_IN_ATTRIBUTE 0xfff00000u
+#define HAKIOS_METAL_STAGE_IN_LAYOUT 0xfff10000u
+#define HAKIOS_METAL_STAGE_IN_INDEX 0xfff20000u
 hakios_metal_kernel *hakios_metal_kernel_compile_bitcode_constants(const void *bitcode, size_t size,
     const hakios_metal_constant *constants, unsigned count);
 void hakios_metal_kernel_free(hakios_metal_kernel *kernel);
