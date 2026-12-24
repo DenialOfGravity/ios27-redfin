@@ -353,7 +353,11 @@ hm_boot_arg_set(const char *what)
  * Celosia scene, AegirPoster, CollectionsPoster, etc.), SBRendererService (aborts without Metal),
  * and core first-party apps. metal_procs=, metal_all=1, and metal_not= boot-args can still override. */
 #define HM_POSTERS "PosterBoard,AegirPoster,MercuryPosterExtension,CollectionsPoster,EmojiPosterExtension,GradientPosterExtension,GradientBackgroundPosterExtension,PhotosPosterProvider,PhotosClockPoster,PhotosMemoriesPoster,ClockPosterExtension,ExtragalacticPoster,WeatherPoster,WeatherFace,KaleidoscopePoster,UnityPoster,Unity2025Poster"
-#define HM_SHOWN   "iconservicesagent,Weather,Maps," HM_POSTERS ",SBRendererService,WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator"
+/* (GPU-43) services that ask for Metal and work on black pictures without it (Core Image then has no context, and says
+ * nothing). Not chronod (98 MB) and routined (40 MB hard): their memory limits are too tight for a compiler; not
+ * cameracaptured and Camera: untested. */
+#define HM_SERVICES "mediaanalysisd,photoanalysisd,deferredmediad,mediaplaybackd,assetsd"
+#define HM_SHOWN   "iconservicesagent,Weather,Maps," HM_POSTERS ",SBRendererService,WidgetRenderer_Default,SpringBoard,Spotlight,Preferences,faceunlockd,com.apple.WebKit.GPU,MediaRemoteUI,Games,Health,FitnessWidget,MobileCal,MobileSMS,MobileSafari,MobileMail,MobileNotes,MobileTimer,MobilePhone,Music,AppStore,Photos,Files,Calculator," HM_SERVICES
 
 static bool
 hm_listed(const char *list, const char *name)
@@ -370,13 +374,18 @@ hm_listed(const char *list, const char *name)
 }
 
 static bool
-hm_owner_app(void)
+hm_app(void)
 {
 	char path[1024];
 	uint32_t size = sizeof(path);
 
-	return _NSGetExecutablePath(path, &size) == 0 && strstr(path, "/containers/Bundle/Application/") != NULL &&
-	       strstr(path, ".appex/") == NULL;
+	if (_NSGetExecutablePath(path, &size) != 0 || strstr(path, ".appex/") != NULL) {
+		return false;
+	}
+	/* (GPU-43) Apple's own apps too (Home, News, TV; the screenshot editor), but the untested Camera */
+	return strstr(path, "/containers/Bundle/Application/") != NULL ||
+	       ((strncmp(path, "/Applications/", 14) == 0 || strstr(path, "/var/staged_system_apps/") != NULL) &&
+	       strstr(path, "/Camera.app/") == NULL);
 }
 
 static bool
@@ -407,12 +416,12 @@ hm_shown(const char *name)
 	if ((at = strstr(args, "metal_procs=")) != NULL && hm_listed(at + 12, name)) {
 		return true;
 	}
-	return strstr(args, "metal_apps=0") == NULL && hm_owner_app();
+	return strstr(args, "metal_apps=0") == NULL && hm_app();
 }
 
 - (instancetype)initWithAcceleratorPort:(io_service_t)port
 {
-	/* (hakios) Show Metal to backboardd, poster extensions, SBRendererService, and user-installed apps
+	/* (hakios) Show Metal to backboardd, poster extensions, SBRendererService, HM_SERVICES and apps
 	 * (HM_SHOWN / metal_procs= / metal_all=1; metal_not= overrides except backboardd). */
 	{
 		static int shown = -1;
