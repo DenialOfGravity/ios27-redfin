@@ -229,8 +229,19 @@ sweet_usb_probe(void)
 	}
 	/* DWC3 registers need the GDSC, the master clock and the config-NoC path. */
 	clocks_on = (gdscr & (1u << 31)) && !(cbcr[0] & CBCR_CLK_OFF) && !(cbcr[3] & CBCR_CLK_OFF);
-	if (enabled >= 3 && clocks_on) {
-		printf("SWEET USB: sweetusb=%d: collapsing GDSC, gating clocks & resetting QMP PHY to test cold-boot path\n", enabled);
+	/*
+	 * USB-02: on a start from the flashed slot ABL leaves the power domain and clocks on but never sets the
+	 * controller or its PHYs up (no event buffer, no events), and endpoint commands then time out. Switch it off
+	 * and go through the cold-boot path, the same way as the sweetusb=3 test.
+	 */
+	bool untouched = false;
+	if (clocks_on && enabled >= 2) {
+		vm_offset_t regs = ml_io_map(DWC3_PA, DWC3_SIZE);
+		untouched = regs != 0 && usb_rd(regs, 0xc400) == 0 && usb_rd(regs, 0xc404) == 0 && usb_rd(regs, 0xc708) == 0;
+	}
+	if ((enabled >= 3 || untouched) && clocks_on) {
+		printf("SWEET USB: %s: collapsing GDSC, gating clocks & resetting QMP PHY for the cold-boot path\n",
+		    untouched ? "ABL did not set the controller up" : "sweetusb=3");
 		usb_wr(gcc, GCC_USB3_PRIM_PHY_PIPE_CBCR, usb_rd(gcc, GCC_USB3_PRIM_PHY_PIPE_CBCR) & ~1u);
 		usb_wr(gcc, GCC_USB3_DP_PHY_PRIM_BCR, 1u);
 		usb_wr(gcc, GCC_USB3_PHY_PRIM_BCR, 1u);
@@ -244,7 +255,7 @@ sweet_usb_probe(void)
 		for (int i = 0; i < 1000 && (usb_rd(gcc, GCC_USB30_PRIM_GDSCR) & (1u << 31)); i++) {
 			delay(10);
 		}
-		printf("SWEET USB: sweetusb=%d: GDSC now 0x%08x\n", enabled, usb_rd(gcc, GCC_USB30_PRIM_GDSCR));
+		printf("SWEET USB: GDSC now 0x%08x\n", usb_rd(gcc, GCC_USB30_PRIM_GDSCR));
 		clocks_on = false;
 	}
 	if (!clocks_on) {
