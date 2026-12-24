@@ -207,3 +207,7 @@ Evidence: netlog-20261224-032258 03:47:17 'SWEET PANIC: xnu_vs_xnu_panic_test'; 
 ### L51 · 2026-12-24 04:22 · GPU-42/claude · r27-gpu42-1 (693077A8) · observed
 scapburst SECONDS [OUTDIR] (phone/tools) finds one-frame flashes that a single screenshot misses: about 60-70 CARenderServerRenderDisplay pictures a second with UBWC scanout on, reports areas that differ from both neighbours while these agree. Only trust it on a still screen (lock and wake with pa27 key 0 100): moving icons and text in swipes count as flashes too
 Evidence: GPU-42 runs b2 (swipes: 68 false hits) and b3/c1/c2 on r27-usr12-1 and r27-gpu42-1
+
+### L52 · 2026-12-24 14:59 · KRN-15/claude · r27-krn15-2 (502B0704) · observed
+pa27 to-fastboot falls back to sweetctl reboot over Wi-Fi when USB is down, and that stalls in the kernel right after 'vfs_unmountall(system) start / unmount(0) /' (launchd has already quiesced, sshd is gone, ping answers). The kernel command server (udp 5141) still runs in that state, so once the USB gadget is configured again a second pa27 to-fastboot goes over USB, syncs in 50 ms and resets by PSCI: no Power+Vol- needed. In scripts: wait for a ping on 192.168.7.2 (kern.sweet_usb_reattach 1) before to-fastboot. Refines L6.
+Evidence: netlog-20261224-145512.txt lines 5840-5900: stall at klog 155.541, USB reboot at 335.746 landed in fastboot; r27-krn15-2
