@@ -3806,7 +3806,7 @@ static uint64_t pid_fence_seq;
  * one per kern.sweet_bg_gpu_pace_ms (default 33: <= 30 Hz); each wait is capped at 50 ms. When backboardd is idle the
  * poster runs unpaced (its own animation on a still Lock Screen). 0 = off. Counters: kern.sweet_bg_gpu_pace_stats.
  */
-static int sweet_bg_gpu_pace_ms = 200;
+static int sweet_bg_gpu_pace_ms = 33;   /* GPU-42: 200 (GPU-22) showed the wallpaper's light after a wake in jumps */
 SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_pace_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_pace_ms, 0,
     "SWEET GPU: GPU-07/GPU-22 min ms between background-renderer (poster/widget) submits while backboardd is drawing (0 off)");
 static int sweet_bg_gpu_yield = 3;
