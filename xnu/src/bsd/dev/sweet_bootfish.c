@@ -10,6 +10,7 @@
 #include <kern/debug.h>
 #include <kern/locks.h>
 #include <kern/startup.h>
+#include <kern/sched_prim.h>
 #include <kern/thread.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/arm64/boot.h>
@@ -20,6 +21,7 @@
 
 extern int sweet_quiet;
 extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
+extern kern_return_t thread_terminate(thread_t thread);
 void sweet_bootfish_stop(void);
 
 static LCK_GRP_DECLARE(bootfish_grp, "sweet_bootfish");
