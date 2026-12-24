@@ -77,7 +77,7 @@ def git(*a, cwd=REPO):
 
 
 def keep_sources():
-    blob = [read(f'{PF}/agent/cycle-base.txt'), read(f'{PF}/agent/last-boot.txt'), read(f'{PF}/state/booted.json'), read(f'{PF}/state/flashed-boot.json'), read(f'{PF}/attic/trackers-2026-11-30/KNOWN-GOOD.txt', 150),
+    blob = [read(f'{PF}/agent/cycle-base.txt'), read(f'{PF}/agent/last-boot.txt'), read(f'{PF}/state/booted.json'), read(f'{PF}/state/flashed-boot.json'), read(f'{PF}/state/autoflash.json'), read(f'{PF}/attic/trackers-2026-11-30/KNOWN-GOOD.txt', 150),
             read(f'{PF}/state/temp-overrides.json')]
     ref = os.environ.get('STATE_MANIFEST') or 'git:main:state/redfin.toml'
     if ref.startswith('git:'):
