@@ -41,3 +41,4 @@ Small buffers are served down to a lower floor. Large ones keep the whole reserv
 - backboardd or SpringBoard runs out of pool memory with the lower floors.
 
 ## Result log
+- 2026-12-24 14:50 GPU-45/claude [r27-gpu45-2 (5F66393F)]: small-buffer floors work on r27-gpu45-2: pool low 121 MB, 0 refusals after a render-server restart (driver), both home pages complete (userland, scap). Next: merge
