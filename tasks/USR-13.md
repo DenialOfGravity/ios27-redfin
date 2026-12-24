@@ -1,0 +1,48 @@
+# USR-13: Apple sign-in on iOS 27.3 (port of the iOS 16 recipe)
+
+| | |
+|---|---|
+| State | todo |
+| Owner | unassigned |
+| Branch | `task/USR-13` (worktree `~/wt27/USR-13`) |
+| Priority | tier 1 of 4 |
+| Value / complexity | 5/5 (iCloud, and the App Store afterwards) / 4/5 |
+| Phone use | medium: daemon restarts, one or two boots |
+| Owner needed | yes: types the Apple ID, password and code on the phone themselves |
+| Depends on | FS-07 (space) |
+| Related | FS-07, SYS-05 |
+| Learnings | `userland`, `macho`, `launchd` |
+| Visual check | no |
+| Kernel changes | only if a daemon needs something the kernel should present |
+
+## Scope and permission
+
+- The owner allowed changes to iOS userland for Apple sign-in and the App Store (chat, 2026-12-24): "yes, you can exception the
+  kernel only rule for the sign in and app store". Keep them few, list each in the checkpoint with its undo.
+- The owner has a spare Apple ID for the tests. They type it on the phone; it never goes into chat, logs, tasks or git.
+- Not in scope: decrypting store apps (FairPlay). The App Store itself is a later task.
+
+## What iOS 16 did
+
+`accountsd` and `appstored` started through small wrappers that insert `libmescal.dylib`. It replaces the store's request
+signing (Mescal), which needs hardware we do not have, by a call to a local service, `sapd`, on 127.0.0.1:8099. It also
+stores keychain items with a weaker accessibility class on a phone without a passcode. Source: `phone/store/` of the public
+`ios-redfin` repository. The installed files are in `$P/ios16/signin`, copied with `pa27 twrp-hfs`; they contain Apple
+code, never commit them.
+
+## Known for iOS 27.3
+
+- All 14 private methods the shim replaces in AppleMediaServices, StoreServices and AccountsDaemon exist in 24C69 with the same
+  selectors (`ipsw class-dump` of the iPhone12,3 cache). Checked by name only: argument types and behaviour are not checked.
+- `ACAccount ams_setStorefront:` and the two NSHTTPURLResponse hooks were not checked.
+- `accountsd` is a thin launcher, the work is in AccountsDaemon (`userland` L22). `akd` does the Apple ID handshake and was
+  idle without FairPlay lookups (`userland` L29); whether it can complete a sign-in here is unknown.
+- iOS 27 processes do not load plain arm64 libraries: rebuild the shim, do not reuse the iOS 16 file (`macho` L1).
+
+## Plan
+
+1. No changes: the owner tries to sign in with the stock daemons while we log `akd`, `accountsd`, `Preferences`. Note the
+   first step that fails. It may not be the one iOS 16 needed.
+2. Fix only what fails, kernel first. Mescal belongs to the store: plain iCloud sign-in may not need it.
+3. If store signing is needed: rebuild `sapd` and a shim with only the signing hooks, load it into `accountsd`.
+4. Owner's test: sign in, still signed in after a restart, sign out.
