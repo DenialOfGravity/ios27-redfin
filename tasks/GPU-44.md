@@ -53,7 +53,7 @@ buffers inside argument buffers (12).
 
 ## What 3D still needs, in order
 
-Done on `task/GPU-43` (test tool on the phone, 28 tests): 1, 2, 5, and kernel `stage_in` of 3. Next: 6, the rest of 3, and 9.
+Done and merged with GPU-43 (test tool on the phone, 28 tests): 1, 2, 5, and kernel `stage_in` of 3. The rest is GPU-46.
 
 1. Several viewports and scissors, `[[render_target_array_index]]`, `[[viewport_array_index]]`, layered passes: cube shadow maps and
    reflections in one pass (SceneKit, CoreRE, VectorKit, VFX send viewport arrays). The core's Stage already carries writesLayer and
