@@ -27,11 +27,14 @@ Private camera work lives in `$PF/private/camera` and private store/FairPlay wor
 Both run from `.claude/settings.json`; neither needs `core.hooksPath`.
 
 - `agent-bash-guard.py` (AGT-04, AGT-08; PreToolUse on Bash/Edit/Write/NotebookEdit) blocks what an AGENTS.md hard rule
-  forbids and a regex can recognise: `~/bin/pa` or a bare `pa` (the iOS 16 tool), `git --no-verify` /
-  `-c core.hooksPath`, raw `fastboot` flash of firmware or the boot slot, erase/format, relock; git commands that drop
-  uncommitted work or unmerged branches (`reset --hard|--merge|--keep`, `checkout -- PATH|.|-f`, `restore` without
-  `--staged`, `clean` without `-n`, `stash drop|clear`, `worktree remove --force`, `branch -D`); deleting or moving
-  the `xnu-12377.121.6-base` tag; recursive `rm` in `~/ios27-redfin-data`, `~/redfin27-work`, `~/wt27` or `$PF`/`$P`;
+  forbids and a command's text shows. It reads the command like a shell does (quotes, heredocs, `$(...)`, `bash -c`,
+  words in front such as `timeout 60` or `if`), so text inside quotes or for a file is not taken for a command. Blocked:
+  `~/bin/pa` or a bare `pa` (the iOS 16 tool); `git --no-verify`, `commit -n`, another `core.hooksPath`; raw `fastboot`
+  that writes, erases or (un)locks, `usbipd attach|bind`, `scp`/`rsync` with the phone; git commands that drop
+  uncommitted work or unmerged branches (`reset --hard|--merge|--keep`, `checkout` of files or `-f`, `switch -f`,
+  `restore` without `--staged`, `clean` without `-n`, `stash drop|clear`, `worktree remove --force`, `branch -D`),
+  forced pushes and deletions on GitHub; deleting or moving the `xnu-12377.121.6-base` tag; recursive `rm` or
+  `find -delete` in `~/ios27-redfin-data` (except your own `scratch-NAME`), `~/redfin27-work`, `~/wt27`, `~/ios27-redfin`;
   and writes to the guardrail files (`tools/hooks/*`, `.claude/settings*.json`, `tools/agent/secret-scan.py`,
   `.git/hooks/*`) by Edit/Write or by `sed -i`, redirection, `tee`, `cp`/`mv`/`rm`/`ln`/`chmod`, `git checkout`.
   The owner unlocks the guardrail files for one session by starting the agent with `REDFIN_GUARD_EDIT=1` (an `export`
