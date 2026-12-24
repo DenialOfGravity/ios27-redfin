@@ -78,3 +78,6 @@ Ideas, cheapest first, none tested:
 2. Fix only what fails, kernel first. Mescal belongs to the store: plain iCloud sign-in may not need it.
 3. If store signing is needed: rebuild `sapd` and a shim with only the signing hooks, load it into `accountsd`.
 4. Owner's test: sign in, still signed in after a restart, sign out.
+
+## Result log
+- 2026-12-24 20:47 USR-13/claude [r27-usr13-1 (822D6C0B)]: Learnings read: userland L22 L29 L56, macho L1. RAM-booted r27-usr13-1 (822D6C0B, verified): kern.sweet_iotrace shows adid looking for com_apple_driver_FairPlayIOKit at start and getting nothing; no other kernel request of adid fails. Server answers 503 now (rate limit): no more forced retries tonight. No userland change. Also seen: SecKeyCreateRandomKey fails because SweetKeyStore answers 0xe00002c7 to SEP key creation (akd BAA, identityservicesd). next: on the PC, which selectors adid calls on that driver and what it does without it; TWRP: appleid-construct and the iOS 16 kernel
