@@ -539,6 +539,9 @@ static void t_maptiles(void)
 		draw(e, grid, (struct U){ { -1, -1, 1, 1 }, { .9f, .7f, .8f, .6f }, .5f, { 0 } });
 		[e setDepthStencilState:depthState(MTLCompareFunctionAlways, NO)];
 		[e setRenderPipelineState:tile];
+		/* (every seventh frame's tiles face away: not drawn at all) */
+		[e setCullMode:n % 2 ? MTLCullModeBack : n % 3 ? MTLCullModeFront : MTLCullModeNone];
+		[e setFrontFacingWinding:(n % 2) != (n % 7 == 6) ? MTLWindingClockwise : MTLWindingCounterClockwise];
 		for (unsigned i = 0; i < 4; i++) {
 			const float W = 0.00385f, a = W * 2 * size / w, b = -W * 2 * size / h;
 			struct { float m[16], a, pad[3]; } view = { { a, 0, 0, 0, 0, b, 0, 0, 0, 0, -.001f, -.000977f, 0, 0, .002f, W } };
@@ -550,6 +553,7 @@ static void t_maptiles(void)
 			[e setVertexBytes:&fill length:sizeof fill atIndex:3];
 			[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
 		}
+		[e setCullMode:MTLCullModeNone];
 		for (unsigned i = 0; i < 12; i++) draw(e, clear, (struct U){ { i / 6.0f - 1, -.2f, i / 6.0f - .9f, .3f }, { 1, i / 12.0f, 0, 1 }, .4f, { 0 } });
 		[e endEncoding];
 		err = finish(cb);

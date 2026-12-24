@@ -1090,8 +1090,8 @@ using GeoSrc = GeoSrcT<2048>;
 // opaque fill under each tile's shapes is. Its position: attribute 0's xy scaled and moved (buffer 3, bytes 96 and 88), through
 // the tile's matrix (buffer 3, the columns 0, 1 and 3) and the view's (buffer 1) with 2 z - 1 for z. The variant that bends the
 // tile over the globe reads its patch from buffer 2 and is not served, nor is a tile seen at an angle. BOX and true when the
-// quad is a rectangle in pixels, exact to well under kRasterSlack
-bool vkTileGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[4]) {
+// quad is a rectangle in pixels, exact to well under kRasterSlack; FACING: 1 clockwise as seen, 2 counterclockwise, 0 one of each
+bool vkTileGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[4], int* facing) {
     if (d.primitive != Primitive::kTriangle || d.vertexCount != 6 || d.instanceCount != 1 || d.indirect != nullptr || d.indexBuffer != nullptr) return false;
     if (!p.readsKnown || p.cbReadEnd[0][2] != 0 || p.cbReadEnd[0][1] < 64 || p.cbReadEnd[0][3] < 104 || vs.buffers.size() < 4) return false;
     const VertexAttribute& a = p.vertexDescriptor.attributes[0];
@@ -1143,12 +1143,14 @@ bool vkTileGeometry(const Program& p, const Draw& d, const Bindings& vs, double 
         id[k] = (right ? 1u : 0u) | (low ? 2u : 0u);
     }
     const unsigned ma = (1u << id[0]) | (1u << id[1]) | (1u << id[2]), mb = (1u << id[3]) | (1u << id[4]) | (1u << id[5]);
+    auto clockwise = [&](int i) { return (x[i + 1] - x[i]) * (y[i + 2] - y[i]) > (x[i + 2] - x[i]) * (y[i + 1] - y[i]); };   // (y down the screen)
+    *facing = clockwise(0) != clockwise(3) ? 0 : clockwise(0) ? 1 : 2;
     return __builtin_popcount(ma) == 3 && __builtin_popcount(mb) == 3 && (ma | mb) == 15 && ((ma & mb) == 6 || (ma & mb) == 9);
 }
 
 // CoreAnimation's fixed_vert_lph_spc geometry in pixels: the box of its vertices (X0 Y0 X1 Y1, not rounded), and
 // whether they are exactly one rectangle drawn once (RECT). False when not known.
-bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[4], bool* rect, const char** failWhy = nullptr, bool boundsOnly = false) {
+bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[4], bool* rect, const char** failWhy = nullptr, bool boundsOnly = false, int* facing = nullptr) {
     auto nope = [&](const char* w) {
         if (failWhy != nullptr) *failWhy = w;
         return false;
@@ -1200,7 +1202,9 @@ bool caGeometry(const Program& p, const Draw& d, const Bindings& vs, double box[
         return true;
     }
     if (p.vs.k.name != nullptr && p.vs.k.name[0] == 'P' && strcmp(p.vs.k.name, "PolygonFill::polygonFill_vertex") == 0) {   // (GPU-46)
-        if (!vkTileGeometry(p, d, vs, box)) return nope("vk_tile");
+        int f = 0;
+        if (!vkTileGeometry(p, d, vs, box, &f)) return nope("vk_tile");
+        if (facing != nullptr) *facing = f;
         *rect = true;
         return true;
     }
@@ -1391,7 +1395,10 @@ bool keepsDepthStencil(const Draw& d) {
 // when color0 is blended or fetched.
 uint32_t opaqueWrites(const Program& program, const RenderPass& pass) {
     const uint32_t w = render::drawnAttachments(program, pass);
-    if (w == 0 || program.samples > 1 || program.fs.hasKill || program.fs.writesSmask ||
+    // (GPU-46: a program made for several samples in a pass of one -- HM_MSAA_FALLBACK, Maps -- covers whole pixels as one of one
+    // sample does, unless its alpha says which)
+    const bool several = program.samples > 1 && (program.alphaToCoverage || pass.color0 == nullptr || pass.color0->samples() > 1);
+    if (w == 0 || several || program.fs.hasKill || program.fs.writesSmask ||
         program.fs.sampleMaskRegid != a6xx::kRegidNone) {
         return 0;
     }
@@ -1487,7 +1494,8 @@ PassCullNote cullNote(const Program& program, const RenderPass& pass, const Draw
     }
     double box[4];
     bool rect = false;
-    const bool geo = areaOk && pass.rotation == 0 && caGeometry(program, d, vs, box, &rect);
+    int facing = 0;
+    const bool geo = areaOk && pass.rotation == 0 && caGeometry(program, d, vs, box, &rect, nullptr, false, &facing);
     n.geomKnown = geo && areaOk;
     if (geo && areaOk) {
         // the vertices' box rounded outward, within the area: (GPU-03) the pixels whose centres may lie inside it (single
@@ -1501,8 +1509,11 @@ PassCullNote cullNote(const Program& program, const RenderPass& pass, const Draw
         if (n.r[0] >= n.r[2] || n.r[1] >= n.r[3]) n.r[0] = n.r[1] = n.r[2] = n.r[3] = 0;   // (nothing drawn)
     }
     const bool fx = sideEffects(program, d) || (pass.depth != nullptr && d.depth.compare != 7);   // (GPU-46: a cover the depth test may hide)
-    n.victim = areaOk && !writesElsewhere(program, d) && keepsDepthStencil(d) && n.writes != 0 && program.samples == 1;
-    if (geo && rect && areaOk && !fx && d.cullMode == 0) {
+    n.victim = areaOk && !writesElsewhere(program, d) && keepsDepthStencil(d) && n.writes != 0 && (program.samples == 1 || (pass.color0 != nullptr && pass.color0->samples() == 1));
+    // (GPU-46) drawn whatever its cull mode: MTLWinding's front (0 clockwise) faces the eye and backs are culled, or the reverse
+    const bool front = facing != 0 && (facing == 1) == (d.winding == 0);
+    const bool drawn = d.cullMode == 0 || (facing != 0 && front == (d.cullMode == 2));
+    if (geo && rect && areaOk && !fx && drawn) {
         const uint32_t over = opaqueWrites(program, pass) & ~uint32_t(n.reads | n.readsFull);
         if (over != 0) {
             // the pixels whose centres lie inside the rectangle for certain: rounded inward, within the area
