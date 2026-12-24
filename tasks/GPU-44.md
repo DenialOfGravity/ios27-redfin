@@ -38,6 +38,7 @@ needs is listed in order.
 | rasterizationEnabled NO and vertex-only pipelines refused | no compute-by-vertex | `noraster` |
 | A callee's writes to a struct holding a pointer were lost or refused | SceneKit's lights | `scene` |
 | Capability getters said no to what the driver does | engines took fallback paths | `caps` (`HM_3D_CAPS=0` puts the old answers back) |
+| A 4-sample pass that discards its colour, beside a depth made with one sample, was refused | some 800 lost draws on three Maps screens | `discard` |
 | A queue's default priorities were 0/0, not Apple's 1/3 | RenderBox read a wrong default | reading only |
 
 `phone/tools/hm3dtest.m` loads a driver build into its own process and draws offscreen, so nothing of the system changes.
@@ -58,9 +59,10 @@ buffers inside argument buffers (12).
 2. A separate stencil texture (Stencil8, X32_Stencil8) and stencil resolve.
 3. Kernel `stage_in` with `stageInputDescriptor`, and argument buffers inside argument buffers: CoreRE's deformers and mesh path.
 4. Sample id and mask, per-sample shading, centroid, primitive id, `get_num_samples`, texture atomics.
-5. Visible function tables: CoreImage's uber shader, VFX lighting.
-6. Indirect command buffers, counter sample buffers, rasterization rate maps.
-7. Tessellation. Tile and mesh pipelines last: only offered to a device that says it has them, and ours does not.
+5. A multisample Depth32Float_Stencil8 layout: Maps draws its map with one sample today (HM_MSAA_FALLBACK).
+6. Visible function tables: CoreImage's uber shader, VFX lighting.
+7. Indirect command buffers, counter sample buffers, rasterization rate maps.
+8. Tessellation. Tile and mesh pipelines last: only offered to a device that says it has them, and ours does not.
 
 Known risks left: a callee of more than one block still gets a copy of a struct that holds a pointer, so its writes are lost without a
 message; writes through pointers inside argument buffers are not in the hazard list; block-format uploads to array layers go by CPU at
