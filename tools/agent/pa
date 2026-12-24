@@ -37,6 +37,7 @@
 #                             --manifest also writes that manifest's [flashed] section (commit + merge it)
 #   pa27 approve flash-boot NAME   the OWNER, typing in a terminal: allow one pa27 flash-boot NAME within 30 min
 #   pa27 start ID --resume      take over a task whose session died: its checkpoints, worktree state, phone actions
+#                             (start also makes the worktree ~/wt27/ID on task/ID when it is missing; --no-worktree: not)
 #   pa27 tasks [--all]          every task: state, owner, last activity, uncommitted files; STALE = doing but 2 h quiet
 #   pa27 newtask ID TITLE       a new tasks/ID.md from the template (state todo), committed to main
 #   pa27 checkpoint ID TEXT [--state todo|doing|blocked|paused|done]   a dated line in tasks/ID.md, committed to main;
@@ -1263,9 +1264,10 @@ case $act in
 			ios16) echo "WRONG OS: iOS 16 (Darwin $_r) — use ~/bin/pa or RAM-boot iOS 27 (ufsroot=ios27)";;
 			*) echo "unknown (phone not reachable over SSH)";;
 		esac;;
-	start)	local resume= a2=()
-		for x in "$@"; do [ "$x" = --resume ] && resume=1 || a2+=("$x"); done
+	start)	local resume= nowt= a2=()
+		for x in "$@"; do case $x in --resume) resume=1;; --no-worktree) nowt=1;; *) a2+=("$x");; esac; done
 		PF="$P" P="$P" python3 -I "$T/phonelog.py" start "${a2[@]}" || return
+		[ -n "$nowt" ] || PF="$P" P="$P" python3 -I "$T/track.py" worktree "${a2[0]}" || true
 		PF="$P" P="$P" python3 -I "$T/track.py" learnings --task "${a2[0]}" 2>/dev/null || true	# HK-09
 		if [ -n "$resume" ]; then PF="$P" P="$P" python3 -I "$T/track.py" resume "${a2[0]}"; fi;;
 	end|note|log|holder|flashed|approve) PF="$P" P="$P" python3 -I "$T/phonelog.py" "$act" "$@";;

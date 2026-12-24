@@ -528,6 +528,24 @@ def cmd_newtask(a):
     print(f'tasks/{a.id}.md created (committed to main): fill in the brief, then pa27 checkpoint {a.id} ... --state doing')
 
 
+def cmd_worktree(a):
+    """`pa27 start`: the task's worktree, made if it is missing. Never fails the start, never touches an existing one."""
+    wt, branch = os.path.join(WT, a.id), f'task/{a.id}'
+    if not os.path.exists(os.path.join(REPO, 'tasks', f'{a.id}.md')):
+        return                              # not a task of ours (or a typo): nothing to make
+    if os.path.isdir(wt):
+        head = subprocess.run(['git', '-C', wt, 'rev-parse', '--abbrev-ref', 'HEAD'], capture_output=True, text=True).stdout.strip()
+        print(f'worktree: {wt} (already there, on {head or "?"})')
+        return
+    git = ['git', '-C', REPO]
+    has = subprocess.run(git + ['rev-parse', '-q', '--verify', f'refs/heads/{branch}'], capture_output=True).returncode == 0
+    r = subprocess.run(git + ['worktree', 'add', wt] + ([branch] if has else ['-b', branch, 'main']), capture_output=True, text=True)
+    if r.returncode:
+        print(f'worktree: NOT made: {(r.stderr or r.stdout).strip().splitlines()[-1][:200]}')
+    else:
+        print(f'worktree: {wt} made on {branch} ({"the existing branch" if has else "new, from main"}): cd there')
+
+
 def cmd_resume(a):
     p = task_file(a.id)
     text = open(p, errors='replace').read()
@@ -815,6 +833,7 @@ def main():
     p.set_defaults(f=cmd_checkpoint)
     p = sp.add_parser('merge-check'); p.add_argument('id'); p.add_argument('--ref'); p.set_defaults(f=cmd_merge_check)
     p = sp.add_parser('resume'); p.add_argument('id'); p.set_defaults(f=cmd_resume)
+    p = sp.add_parser('worktree'); p.add_argument('id'); p.set_defaults(f=cmd_worktree)
     p = sp.add_parser('newtask'); p.add_argument('id'); p.add_argument('title', nargs='+'); p.set_defaults(f=cmd_newtask)
     p = sp.add_parser('index'); p.set_defaults(f=cmd_index)
     p = sp.add_parser('learn'); p.add_argument('topic'); p.add_argument('text', nargs='*')
