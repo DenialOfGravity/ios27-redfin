@@ -5,3 +5,7 @@ Hints from working sessions, not verified documentation: each entry says what wa
 ### L1 · 2026-12-15 18:42 · AGT-01/antigravity · r27-55 (B371D859) · observed
 PAC-stripped iOS 27.3 arm64e processes refuse to load plain arm64 binaries or binaries with unaligned LC_SYMTAB.stroff: all custom Mach-Os/dylibs/bundles must align LC_SYMTAB.stroff to 8 bytes, tag cpusubtype=0x80000002 (CPU_SUBTYPE_ARM64E | PTRAUTH_ABI), and ad-hoc sign with ldid -Cadhoc -S.
 Evidence: GPU-01 a077d4e (HakiosMetal.bundle); USR-03 c8ab783 (phone/ios27-shims)
+
+### L2 · 2026-12-24 18:47 · FS-07/claude · r27-usb02-1 (F2870873) · inferred
+A dylib that 'ipsw dyld extract' takes out of an iOS 27.3 shared cache cannot be loaded from disk: it has no fixups, its calls go to stubs and GOT pages the whole cache shares, selector loads are folded into addresses, and method lists (flags 0xe000000f) count names AND types from the selector U+1F92F in libobjc's __OBJC_RO. To make it loadable keep the segments at their cache distances (internal references stay right), copy each shared GOT page with the same page offsets (only ADRPs change), point method names at __objc_selrefs (flags 0x8000000c), and clear the canonical bits 29-31 of protocols, imageinfo bit 3 and the method caches at class+0x18. tools/dsc-relink.py does it and compares the result with the cache.
+Evidence: task/FS-07 973ad80; libBKDM1 from the iPhone14,6 24C69 cache: 8703 pointers, 16302 calls, 1864 loads read back equal; not yet loaded on the phone
