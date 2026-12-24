@@ -232,3 +232,7 @@ Evidence: tools/agent/phone-agent.sh cycle case; mkimage.py MKIMAGE_SHIM; r27-kr
 ### L57 · 2026-12-24 16:53 · KRN-16/claude · r27-krn16-6 (E5155CE4) · observed
 If TWRP is up (Windows lists 18d1:d001 'Android Composite ADB Interface') but pa27 twrp-sh keeps saying 'no devices found' for a minute, the Windows ADB server is stale: adb.exe kill-server + start-server on the PC finds the phone at once. TWRP can then copy the boot slot before a flash: pa27 twrp-get /dev/block/by-name/boot_a FILE (100663296 bytes, sha256 equal on both sides).
 Evidence: 2026-12-24 16:48-16:50, boot_a sha256 abc5ba2f before r27-krn16-6 was flashed
+
+### L58 · 2026-12-24 17:31 · AGT-10/claude · r27-usb02-1 (F2870873) · observed
+A test that sets only PF/P in its environment still works on the real workspace: pf_env.get_pf() takes PF27/IOS27_PF (environment or ~/.config/ios27-redfin/env) first. Tests of the phone tools must set PF27, IOS27_PF, PF and P together (and PA_LOCK_DIR, REPO), and check that every path they write is inside their temp folder before the first test, as tools/agent/test_agt10.py does. logs/journal.jsonl has no backup and merge-check reads it.
+Evidence: 2026-12-24 17:23: test_agt10.py's first run deleted logs/journal.jsonl; entries marked 'recovered' were rebuilt from session logs
