@@ -511,7 +511,16 @@ private:
         const uint32_t h = nextHandle_++;
         bos_[h] = bo;
         *handle = h;
+        if (boTrace()) fprintf(stderr, "hm-bo + %u %#llx %#llx%s%s\n", h, (unsigned long long)bo.iova, (unsigned long long)bytes,
+                               bo.surface != nullptr ? " surface" : bo.imported ? " user" : "", bo.readOnly ? " ro" : "");
         return 0;
+    }
+
+    // (GPU-43) HM_BO_TRACE=1: every buffer mapped (+), closed (-) and every submission (>) with its fence, on stderr: what
+    // the kernel's "far" address in a fence-wait fault belongs to, or last belonged to. For test tools.
+    static bool boTrace() {
+        static const bool on = [] { const char* e = getenv("HM_BO_TRACE"); return e != nullptr && atoi(e) != 0; }();
+        return on;
     }
 
     int gemNew(MsmGemNew& n) {
@@ -709,6 +718,7 @@ private:
         }
         // (redfin hmv6) what it was, for a submission that names it after this (ENOENT): the last 256 closed
         closed_[handle] = Closed{bo.surfaceId, bo.bytes, bo.iova, bo.imported, nowNs()};
+        if (boTrace()) fprintf(stderr, "hm-bo - %u %#llx %#llx last fence %#x\n", handle, (unsigned long long)bo.iova, (unsigned long long)bo.bytes, bo.lastFence);
         if (closed_.size() > 256) closed_.erase(closed_.begin());
         if (bo.cpu != nullptr) unmapLocked(bo);
         NativeAdrenoAbiBoFree f{bo.handle};
@@ -875,7 +885,7 @@ private:
                 if (b->seedKnown && b->cleanSeed == seed) continue;
                 hasSeed = true;
             }
-            preFlush.push_back(PreFlushItem{uint32_t(b->handle), b->importBase, b->bytes, seed, hasSeed, b->invalGen, b->invalPending});
+            preFlush.push_back(PreFlushItem{bos[i].handle, b->importBase, b->bytes, seed, hasSeed, b->invalGen, b->invalPending});
         }
         if (!preFlush.empty()) {
             flushing_++;
@@ -970,6 +980,11 @@ private:
             }
         }
         s.fence = fence;
+        if (boTrace()) {
+            fprintf(stderr, "hm-bo > fence %#x ib %#llx+%#llx bos", fence, (unsigned long long)q.buffers[0].iova, (unsigned long long)q.buffers[0].bytes);
+            for (uint32_t i = 0; i < s.nr_bos; i++) fprintf(stderr, " %u%s", bos[i].handle, (bos[i].flags & kSubmitBoWrite) ? "w" : "");
+            fprintf(stderr, "\n");
+        }
         if (fence != 0 && fence != 0xffffffffu) {
             uint32_t& hi = highestFence_[fenceRing(fence)];
             if (fenceAfter(fence, hi)) hi = fence;
