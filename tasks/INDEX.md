@@ -3,12 +3,13 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (2)
+## doing (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [KRN-15](KRN-15.md) | Boots that hang or reset at about 50 s: TrustZone calls from the audio, modem, GPU and fingerprint drivers collide | KRN-15/claude | tier 1 of 4 | 5/5 (about one boot in ten hangs cores or dies, so test boots need repeats and good images look broken) / 3/5 | heavy: repeated RAM boots | no (a boot that dies may need Power + Vol-) | nothing |
 | [GPU-43](GPU-43.md) | Apple's image-recognition networks (Vision/Espresso) give wrong results on the GPU, and a second request faults it | GPU-43/claude | tier 3 of 4 | 3/5 (photo search, subject lift and other on-device image recognition give right answers on the GPU; no GPU reset from a second request) / 4/5 | light: a test tool and a temporary driver, no reboot expected | no | nothing |
+| [KRN-16](KRN-16.md) | Boot shim: fast payload loading, its log readable in iOS, and our own boot screen | KRN-16/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## paused (1)
 
@@ -16,7 +17,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
 
-## todo (7)
+## todo (6)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -26,7 +27,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [DSP-18](DSP-18.md) | Per-frame timestamps to CoreAnimation: bring back frame info (Presentation_time) once it helps pacing | unassigned | tier 3 of 4 | 3/5 (CoreAnimation's frame clock phase-locked to the panel instead of free-running on the published rate; could cut 2v/3v hitches if CA's pacing stops penalising it) / 3/5 (mostly reverse engineering CA's response, then live A/B; no new kernel plumbing) | heavy (`transition-bench.py` A/B, `pa27 trace --swipe round`) | no (a hands-on feel check before turning sends on by default) | DSP-08 (done: IRQ vsync tick default on; frame-info plumbing merged in main 6fa93b8) |
 | [DSP-20](DSP-20.md) | Enable and tune `CoreBrightness` True Tone (Harmony), Night Shift, and ALS curves on Pixel 5 | unassigned | tier 3 of 4 | 3/5 (adds True Tone / ambient white-point adaptation and verifies Night Shift on top of `DSP-19`'s working brightness slider & TCS3701 Auto-Brightness) / 2/5 | light (`pa27 cycle` opt-in `FORCE_HARMONY_SUPPORT`, `oslog`, UBWC-off `pa27 shot` / visual check) | yes (hands-on visual check of Night Shift warmth and True Tone color shift under warm/cool light) | DSP-19 (done) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
-| [KRN-16](KRN-16.md) | Boot shim: fast payload loading, its log readable in iOS, and our own boot screen | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (101)
 
