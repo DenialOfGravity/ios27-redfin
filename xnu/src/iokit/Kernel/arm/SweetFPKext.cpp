@@ -62,6 +62,7 @@
 #include <vm/vm_kern_xnu.h>
 #include <mach/vm_param.h>
 #include <arm/caches_internal.h>
+#include <libkern/crypto/aes.h>
 #include "sweet_fp_imports.h"
 #include "sweet_fp_fixups.h"
 
@@ -228,6 +229,130 @@ fp_iofree_type_var(void *kt, void *p, uint64_t sz)
 	}
 }
 
+/* USR-13: software IOAESAccelerator.  The Pixel 5 has no S8000 fused-AES
+ * hardware, so FairPlayIOKit's waitForService("IOAESAccelerator") inside
+ * generateSeed (sub_fffffff009535708) times out and returns 0xffffffd8 (-40),
+ * tripping the FairPlayCryptoUtilities.cpp:484 assertion.  Publish a minimal
+ * IOAESAccelerator whose slot-170 performAES (+0x550, the exact vtable offset
+ * the 24C69 kext calls) runs corecrypto AES-CBC in software.  SWEET's IOService
+ * ends at vtable slot 167 (+0x538, powerChangeDone); slots 168/169 are logging
+ * padding so performAES lands at +0x550. */
+class IOAESAccelerator : public IOService {
+	OSDeclareDefaultStructors(IOAESAccelerator);
+public:
+	virtual bool start(IOService *provider) override;
+	virtual IOReturn aes_pad168(void);
+	virtual IOReturn aes_pad169(void);
+	virtual IOReturn performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
+	    IOByteCount length, void *iv, uint32_t operation, void *keyStruct,
+	    void *arg7, uint64_t a8, uint64_t a9, uint64_t a10);
+};
+OSDefineMetaClassAndStructors(IOAESAccelerator, IOService);
+
+bool
+IOAESAccelerator::start(IOService *provider)
+{
+	IOLog("[FP-AES] IOAESAccelerator::start provider=%p\n", provider);
+	return true;
+}
+
+IOReturn
+IOAESAccelerator::aes_pad168(void)
+{
+	IOLog("[FP-AES] aes_pad168 (vtable slot 168, +0x540) fired\n");
+	return kIOReturnSuccess;
+}
+
+IOReturn
+IOAESAccelerator::aes_pad169(void)
+{
+	IOLog("[FP-AES] aes_pad169 (vtable slot 169, +0x548) fired\n");
+	return kIOReturnSuccess;
+}
+
+IOReturn
+IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
+    IOByteCount length, void *iv, uint32_t operation, void *keyStruct,
+    void *arg7, uint64_t a8, uint64_t a9, uint64_t a10)
+{
+	(void) arg7; (void) a8; (void) a9; (void) a10;
+	uint8_t *ks = (uint8_t *) keyStruct;
+	uint32_t keyBits  = ks ? *(const uint32_t *)(ks + 0x00) : 0;
+	uint32_t keyFlags = ks ? *(const uint32_t *)(ks + 0x24) : 0;
+	uint32_t field28  = ks ? *(const uint32_t *)(ks + 0x28) : 0;
+	uint32_t field2c  = ks ? *(const uint32_t *)(ks + 0x2c) : 0;
+	IOLog("[FP-AES] performAES len=%llu op=%u keyBits=%u keyFlags=%#x f28=%#x f2c=%#x "
+	    "key=%02x%02x%02x%02x%02x%02x%02x%02x iv=%02x%02x%02x%02x\n",
+	    (unsigned long long) length, operation, keyBits, keyFlags, field28, field2c,
+	    ks ? ks[4] : 0, ks ? ks[5] : 0, ks ? ks[6] : 0, ks ? ks[7] : 0,
+	    ks ? ks[8] : 0, ks ? ks[9] : 0, ks ? ks[10] : 0, ks ? ks[11] : 0,
+	    iv ? ((uint8_t *) iv)[0] : 0, iv ? ((uint8_t *) iv)[1] : 0,
+	    iv ? ((uint8_t *) iv)[2] : 0, iv ? ((uint8_t *) iv)[3] : 0);
+
+	if (src == NULL || dst == NULL || iv == NULL || length == 0 || (length & 0xf) != 0) {
+		return kIOReturnBadArgument;
+	}
+
+	/* Key selection: keyFlags & 0x7fffffff == 0 -> the caller-supplied keyBytes
+	 * at +0x04.  A non-zero key id would name a fused SEP key we do not have,
+	 * and an all-zero keyBytes falls back to the synthesised GID. */
+	uint8_t keybuf[32];
+	const uint8_t *key = ks + 0x04;
+	int keylen = (keyBits >= 128) ? (int) (keyBits / 8) : (int) keyBits;
+	if (keylen < 16) {
+		keylen = 16;
+	}
+	if (keylen > 32) {
+		keylen = 32;
+	}
+	bool nonzero = false;
+	for (int i = 0; i < keylen; i++) {
+		if (key[i]) {
+			nonzero = true;
+			break;
+		}
+	}
+	if (!nonzero) {
+		memcpy(keybuf, gFPgid, 16);
+		key = keybuf;
+		keylen = 16;
+	}
+
+	uint8_t *in = (uint8_t *) IOMalloc(length);
+	uint8_t *out = (uint8_t *) IOMalloc(length);
+	uint8_t ivc[16];
+	memcpy(ivc, iv, 16);
+	IOReturn kr = kIOReturnSuccess;
+	if (in == NULL || out == NULL) {
+		kr = kIOReturnNoResources;
+	} else {
+		src->prepare();
+		src->readBytes(0, in, length);
+		src->complete();
+		unsigned int nblk = (unsigned int) (length / 16);
+		if (operation == 1) {
+			aes_decrypt_ctx dctx[1];
+			aes_decrypt_key(key, keylen, dctx);
+			aes_decrypt_cbc(in, ivc, nblk, out, dctx);
+		} else {
+			aes_encrypt_ctx ectx[1];
+			aes_encrypt_key(key, keylen, ectx);
+			aes_encrypt_cbc(in, ivc, nblk, out, ectx);
+		}
+		dst->prepare();
+		dst->writeBytes(0, out, length);
+		dst->complete();
+	}
+	if (in) {
+		IOFree(in, length);
+	}
+	if (out) {
+		IOFree(out, length);
+	}
+	IOLog("[FP-AES] performAES -> %#x\n", kr);
+	return kr;
+}
+
 extern "C" void
 sweet_fp_load(void)
 {
@@ -324,6 +449,37 @@ sweet_fp_load(void)
 	}
 	OSReturn fp_mr = OSMetaClass::postModLoad(metaHandle);
 	IOLog("[FP-LOADER] postModLoad -> %d\n", (int)fp_mr);
+
+	/* USR-13: publish the software IOAESAccelerator before FairPlayIOKit so
+	 * generateSeed's waitForService("IOAESAccelerator") finds it (matched by
+	 * OSMetaClass name via metaCast).  serviceMatching sets IOProviderClass. */
+	{
+		IOService *aesRes = IOService::getResourceService();
+		IOAESAccelerator *aes = OSTypeAlloc(IOAESAccelerator);
+		OSDictionary *ap = OSDictionary::withCapacity(2);
+		if (aes == NULL) {
+			IOLog("[FP-LOADER] OSTypeAlloc(IOAESAccelerator) failed\n");
+		} else if (aesRes == NULL) {
+			IOLog("[FP-LOADER] no resource service for IOAESAccelerator\n");
+		} else {
+			if (ap) {
+				OSString *aesName = OSString::withCString("IOAESAccelerator");
+				if (aesName) {
+					ap->setObject("IOName", aesName);
+					aesName->release();
+				}
+			}
+			if (aes->init(ap) && aes->attach(aesRes) && aes->start(aesRes)) {
+				aes->registerService();
+				IOLog("[FP-LOADER] IOAESAccelerator registered\n");
+			} else {
+				IOLog("[FP-LOADER] IOAESAccelerator init/attach/start failed\n");
+			}
+		}
+		if (ap) {
+			ap->release();
+		}
+	}
 
 	OSDictionary *props = OSDictionary::withCapacity(2);
 	const OSSymbol *key = OSSymbol::withCString(kIOUserClientClassKey);
