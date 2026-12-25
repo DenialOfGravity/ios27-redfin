@@ -76,6 +76,10 @@ extern char fp_sym_sysctlbyname[]                __asm("_sysctlbyname");
  * OSDynamicCasts its provider to com_apple_driver_FairPlayIOKit through this
  * (vtable[7]=getMetaClass, walk [x+0x10]=superClassLink). */
 extern char fp_sym_safeMetaCast[]                __asm("__ZN15OSMetaClassBase12safeMetaCastEPKS_PK11OSMetaClass");
+/* USR-13: IOMemoryDescriptor::withAddressRange — ucSendFPMessage/SendFPMessage
+ * map adid's user FP-message buffer (userVA, len, kIODirectionInOut, task)
+ * through this; returning NULL made SendFPMessage bail with -42028. */
+extern char fp_sym_withAddressRange[]            __asm("__ZN18IOMemoryDescriptor16withAddressRangeEyyjP4task");
 }
 
 /* USR-13: typed operator new/delete wrappers (defined in SweetFPKext.cpp).  The
@@ -990,7 +994,7 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a972420ULL, FP_M, 4, 79, nullptr },
 	{ 0xfffffff00a9898a0ULL, FP_G, 0, 0, (const void *)fp_sym_IBMD_inTaskWithOptions },
 	{ 0xfffffff00a989da0ULL, FP_S, 0, 0, (const void *)fp_unimp_79 },
-	{ 0xfffffff00a99e13cULL, FP_S, 0, 0, (const void *)fp_unimp_80 },
+	{ 0xfffffff00a99e13cULL, FP_G, 0, 0, (const void *)fp_sym_withAddressRange },
 	{ 0xfffffff00a9c5cc4ULL, FP_M, 4, 185, nullptr },
 	{ 0xfffffff00a9c5d18ULL, FP_M, 4, 184, nullptr },
 	{ 0xfffffff00a9c5d20ULL, FP_M, 4, 183, nullptr },
