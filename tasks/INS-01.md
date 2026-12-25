@@ -5,32 +5,43 @@
 | State | todo |
 | Owner | unassigned |
 | Branch | `task/INS-01` (worktree `~/wt27/INS-01`) |
-| Priority | - |
-| Value / complexity | ?/5 / ?/5 |
-| Phone use | none / light / heavy |
+| Priority | tier 2 of 4 |
+| Value / complexity | 5/5 (lets end users assemble a complete flashable iOS 27.3 Pixel 5 build from their own proprietary files with zero proprietary code shipped in the repo) / 3/5 |
+| Phone use | none (host-only tooling; device pull & flash paths tested with mocks/dry-run) |
 | Owner needed | no |
 | Depends on | nothing |
-| Related | - |
-| Learnings | - (name the topics this task touches in backticks; `pa27 learnings` lists them, `pa27 learnings --task INS-01` shows them) |
-| Visual check | no (yes: screenshots / pixel checks are needed; AGENTS.md "Visual checks": UBWC scanout off while checking) |
-| Kernel changes | commits on `task/INS-01` in `xnu/src` |
+| Related | FS-02, FS-07, KRN-16, TEL-06 |
+| Learnings | `apfs`, `build`, `cellular`, `macho`, `state`, `tooling`, `userland` |
+| Visual check | no |
+| Kernel changes | none (host-only `installer/` package + docs + `.gitignore`) |
 
 ## Problem
 
-(what is wrong or missing, with the evidence)
+Assembling a bootable iOS 27.3 (`24C69`) Pixel 5 (`redfin`) system currently requires running many developer scripts by hand (`mkios27root-wsl.sh`, `pacstrip`, `gen-launchd-plist.py`, `dsc-relink.py`, `mkapfs.py`, `mkadt.py`, `mkpayload.py`, `mkbootimg`, `avbtool`, `pull-firmware.sh`, TWRP pulls) and manually placing hundreds of proprietary Apple/Google/Qualcomm files. There is no end-user installer that guides users on which proprietary files they must supply, validates dropped files/folders, builds a complete TWRP-flashable ZIP + `boot.img`, and optionally flashes the phone directly while keeping 100% of proprietary files out of git and release packages.
 
 ## Goal
 
+Create `installer/`: a clean, zero-proprietary-code `ios27-redfin` installer with both a user-friendly local Web UI (auto-opening drag-and-drop browser interface) and a full CLI sharing the same Python engine. Supports prebuilt open-source release bundles (`pack-oss`) and local repo checkouts, extracts all required proprietary inputs from the user's own iOS 27.3 IPSW(s) and Pixel 5 factory image or live ADB/TWRP pull, builds a verified APFS rootfs + AVB-signed v3 `boot.img` + TWRP-flashable ZIP, and supports optional direct PC flashing (with safe RAM-boot test and `userdata` / `ios27` partition choice).
+
 ## Steps
 
-1. 
+1. Build input catalog, smart file/folder classifier, and rootless extractors (IPSW/AEA/IM4P->ADT, Touch ID `libBKDM1`/`mesa`, Pixel 5 factory ZIP FBPK radio + ext4 `vendor.img` via `debugfs` + FAT `mcopy`, Android sparse `simg` codec).
+2. Build open-source artifact resolver & `pack-oss` packager (strictly excluding all proprietary files).
+3. Build rootless end-to-end build pipeline (rootfs staging, `pacstrip`, `launchd` patching, `mkapfs.py`, `mkadt.py`, `mkpayload.py`, `mkbootimg` + `avbtool`, TWRP flashable `.zip` with `update-binary`).
+4. Build ADB/TWRP read-only device firmware/calibration puller, direct PC flasher (TWRP stream + `fastboot`), and full CLI (`ios27-installer`).
+5. Build local HTTP/SSE Web UI with drag-and-drop, checklist, device status, live build logs, and guided flash flow.
+6. Write automated test suite, docs, and `.gitignore` protections; pass `pytest`, `validate-repo.py`, and `secret-scan.py --staged`.
 
 ## Done when
 
-(say how each item is checked: human-verified = the owner confirmed it; verified (userland) = seen working from iOS;
-verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
+- `installer/` provides both Web UI (`ios27-installer ui`) and CLI (`guide`, `check`, `scan`, `pull-device`, `build`, `flash`, `pack-oss`) with zero proprietary code in git.
+- Unit & integration tests pass cleanly (including synthetic end-to-end TWRP ZIP + `boot.img` generation, sparse image codec, FBPK/IPSW classification, Web UI HTTP/SSE API, and mocked device pull/flash).
+- `tools/validate-repo.py` and `tools/agent/secret-scan.py --staged` pass with 0 findings.
 
 ## Stop and report if
+
+- Any step would touch or flash the live development Pixel 5 (keep all phone tests strictly mocked/dry-run).
+- Any proprietary file or device identifier would be staged into git.
 
 ## Result log
 
