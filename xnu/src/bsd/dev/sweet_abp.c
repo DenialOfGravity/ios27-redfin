@@ -125,6 +125,7 @@ extern uint64_t sweet_current_task_main_macho(void);    /* 1156: current task's 
 uint32_t sweet_abp_flags;
 int sweet_cc_datacap = 0;               /* TEL-12: default 0 (off); 0x3cb48c is uncalled DataAPNSettings +0x460, not vf438 (0x100b3a82c). Opt-in via sweetccdatacap=1 / kern.sweet_cc_datacap=1 */
 static int sweet_locd_noice = 1;        /* USR-07: default 1 (on); patch locationd isIceModem (0x1882e8) -> 0 */
+static int sweet_locd_qmi = 0;          /* TEL-04: default 0 (opt-in); patch locationd isQmiModem (0x23d910) -> 1 */
 uint32_t sweet_abp_bootstage = 2;       /* AppleBasebandPCIControl "bootstage": < 2 = "boot stage down" for ABM */
 
 struct abpb_hdr {
@@ -482,6 +483,7 @@ sweet_abp_init(void)
 	PE_parse_boot_argn("sweetabpstage", &sweet_abp_bootstage, sizeof(sweet_abp_bootstage));
 	PE_parse_boot_argn("sweetccdatacap", &sweet_cc_datacap, sizeof(sweet_cc_datacap));       /* 1156 */
 	PE_parse_boot_argn("sweetlocdnoice", &sweet_locd_noice, sizeof(sweet_locd_noice));       /* USR-07 */
+	PE_parse_boot_argn("sweetlocdqmi", &sweet_locd_qmi, sizeof(sweet_locd_qmi));             /* TEL-04 */
 	if (fake) {
 		on |= ABP_BIT_FAKEBOOT;
 	}
@@ -601,6 +603,25 @@ sysctl_locd_noice SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_kern, OID_AUTO, sweet_locd_noice, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_locd_noice, "I",
     "USR-07: 1 (default) = patch locationd isIceModem (0x1882e8) -> 0 so it skips dead com.apple.commcenter.ari.rt.xpc");
+
+/*
+ * TEL-04: With isIceModem=0, patching locationd isQmiModem (0x23d910) -> 1 makes GNSS factory
+ * (0x1017b2808) instantiate CLEurekaController (CLGnssQmiDevice), which talks QMI_PDS (0x06)
+ * over com.apple.commcenter.atcs.xpc -> CommCenter -> qmux1 -> sweet_qmux.c -> sweet_loc.c.
+ */
+#define LOCD27_IS_QMI_OFF       0x23d910ULL
+static const uint32_t locd27_is_qmi_expect[6] = {
+	0xd503237f, 0xa9bf7bfd, 0x910003fd, 0x97f8572d, 0x34000060, 0x97f857c8
+};
+static int
+sysctl_locd_qmi SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	return sysctl_abp_bool(req, &sweet_locd_qmi);
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_locd_qmi, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+    sysctl_locd_qmi, "I",
+    "TEL-04: 1 = patch locationd isQmiModem (0x23d910) -> 1 to instantiate CLEurekaController (CLGnssQmiDevice)");
 
 static const uint32_t dsc27_shouldboot_expect[6] = {
 	0xf00f2488, 0x91142108, 0x08dffd08, 0x36000088, 0xf00f2488, 0x39514900 /* pacstrip: ldaprb -> ldarb */
@@ -836,6 +857,9 @@ sweet_abp_dyld_hook(void *pv, uint64_t cache_start)
 		uint64_t mh = sweet_current_task_main_macho();
 		if (mh != 0) {
 			abp_patch_dsc2(p, name, mh, LOCD27_IS_ICE_OFF, locd27_is_ice_expect, dsc27_ret0_patch, "isIceModem=0");
+			if (sweet_locd_qmi && (sweet_abp_flags & ABP_BIT_SERVICES)) {
+				abp_patch_dsc2(p, name, mh, LOCD27_IS_QMI_OFF, locd27_is_qmi_expect, dsc27_ret1_words, "isQmiModem=1");
+			}
 		} else {
 			printf("SWEET ABP: locationd pid %d: no main Mach-O base for isIceModem=0: refused\n", proc_selfpid());
 		}
