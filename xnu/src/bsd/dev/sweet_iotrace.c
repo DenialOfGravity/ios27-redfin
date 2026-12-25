@@ -112,6 +112,32 @@ sweet_sctrace_log(int code, int err, int rval0, uint64_t a0, uint64_t a1)
 	if (OSIncrementAtomic(&sft_lines) >= SFT_MAX) {
 		return;
 	}
+	/* Decode pathname / sysctl MIB for key syscalls so we see exact targets. */
+	if (code == 5 || code == 33 || code == 136 || code == 216 ||
+	    code == 338 || code == 340 || code == 398 || code == 274) {
+		char pbuf[192];
+		size_t got = 0;
+		if (a0 != 0 && copyinstr((user_addr_t)a0, pbuf, sizeof(pbuf), &got) == 0) {
+			printf("SWEET SCTRACE: %s sc=%d err=%d r0=%#x '%s' a1=%#llx\n",
+			    comm, code, err, rval0, pbuf, (unsigned long long)a1);
+			return;
+		}
+	} else if (code == 463 || code == 464 || code == 466 || code == 469) {
+		char pbuf[192];
+		size_t got = 0;
+		if (a1 != 0 && copyinstr((user_addr_t)a1, pbuf, sizeof(pbuf), &got) == 0) {
+			printf("SWEET SCTRACE: %s sc=%d err=%d r0=%#x fd=%lld '%s'\n",
+			    comm, code, err, rval0, (long long)a0, pbuf);
+			return;
+		}
+	} else if (code == 202 && a0 != 0 && a1 >= 1 && a1 <= 6) {
+		int mib[6] = { 0 };
+		if (copyin((user_addr_t)a0, mib, (size_t)a1 * sizeof(int)) == 0) {
+			printf("SWEET SCTRACE: %s sc=202(sysctl) err=%d mib=[%d,%d,%d,%d] n=%llu\n",
+			    comm, err, mib[0], mib[1], mib[2], mib[3], (unsigned long long)a1);
+			return;
+		}
+	}
 	printf("SWEET SCTRACE: %s sc=%d err=%d r0=%#x a0=%#llx a1=%#llx\n",
 	    comm, code, err, rval0, (unsigned long long)a0, (unsigned long long)a1);
 }
