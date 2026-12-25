@@ -291,8 +291,9 @@ com_apple_driver_FairPlayIOKitUserClient::externalMethod(uint32_t selector,
 		uint64_t blobPtr = 0;
 		uint32_t blobLen = 0;
 		if (args->structureInput != NULL && in_struct >= 12) {
-			memcpy(&blobPtr, args->structureInput, 8);
-			memcpy(&blobLen, args->structureInput + 8, 4);
+			const uint8_t *sib = (const uint8_t *)args->structureInput;
+			memcpy(&blobPtr, sib, 8);
+			memcpy(&blobLen, sib + 8, 4);
 		}
 		/* struct-out = echoed descriptor (what the real wrapper copies back). */
 		if (args->structureInput != NULL && in_struct >= 16) {
