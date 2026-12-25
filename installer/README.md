@@ -42,8 +42,11 @@ This starts a local server on `http://127.0.0.1:8765` and opens the installer in
 
 # 6. Copy the TWRP ZIP to your Pixel 5 in TWRP, or flash directly over USB
 ./installer/ios27-installer flash --mode push-twrp-zip --output ~/ios27-redfin-installer/out
-# Or direct USB install (asks for confirmation):
+# Or direct USB install (asks for confirmation; streams directly from the TWRP ZIP):
 ./installer/ios27-installer flash --mode flash-full --output ~/ios27-redfin-installer/out
+
+# 7. Manually clear temporary work cache anytime (builds also auto-clean by default)
+./installer/ios27-installer clean
 ```
 
 ---

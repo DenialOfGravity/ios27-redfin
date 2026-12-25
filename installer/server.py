@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from . import INSTALLER_DIR, InstallerError, REPO_ROOT, __version__
-from .builder import BuildConfig, run_build
+from .builder import BuildConfig, clean_work_dir, dir_size_bytes, run_build
 from .device import boot_twrp_ram, flash_device, probe_device, pull_from_device
 from .oss_pack import pack_oss_bundle
 from .scanner import scan_inputs
@@ -165,6 +165,28 @@ class InstallerAppState:
         self.inputs_dir.mkdir(parents=True, exist_ok=True)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.work_dir.mkdir(parents=True, exist_ok=True)
+        self._load_links()
+
+    @property
+    def _links_file(self) -> Path:
+        return self.inputs_dir / ".installer-links.json"
+
+    def _load_links(self) -> None:
+        if self._links_file.is_file():
+            try:
+                raw = json.loads(self._links_file.read_text(encoding="utf-8"))
+                self.extra_paths = [Path(p) for p in raw if isinstance(p, str) and Path(p).exists()]
+            except Exception:
+                self.extra_paths = []
+
+    def _save_links(self) -> None:
+        try:
+            self._links_file.write_text(
+                json.dumps([str(p) for p in self.extra_paths], indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
 
     def current_scan(self) -> dict[str, Any]:
         report = scan_inputs(
@@ -180,6 +202,7 @@ class InstallerAppState:
             "work_dir": str(self.work_dir),
             "extra_paths": [str(p) for p in self.extra_paths],
         }
+        report["work_cache_bytes"] = dir_size_bytes(self.work_dir)
         # Include latest build summary if present in output_dir
         summary_file = self.output_dir / "build-summary.json"
         if summary_file.is_file():
@@ -349,6 +372,7 @@ def make_handler(state: InstallerAppState):
                         raise InstallerError(f"Path does not exist: {p}")
                     if p not in state.extra_paths:
                         state.extra_paths.append(p)
+                        state._save_links()
                     self._send_json({"ok": True, "scan": state.current_scan()})
                     return
 
@@ -356,6 +380,7 @@ def make_handler(state: InstallerAppState):
                     raw_p = str(body.get("path", "")).strip()
                     p = Path(raw_p).expanduser().resolve()
                     state.extra_paths = [x for x in state.extra_paths if x.resolve() != p]
+                    state._save_links()
                     # If file lives inside inputs_dir and caller requested delete, remove safely
                     if body.get("delete_in_inputs") and str(p).startswith(str(state.inputs_dir.resolve()) + os.sep):
                         if p.is_dir():
@@ -390,6 +415,13 @@ def make_handler(state: InstallerAppState):
                     self._send_json({"ok": True, "scan": state.current_scan()})
                     return
 
+                if path == "/api/clean-work":
+                    if state.jobs.snapshot()["running"]:
+                        raise InstallerError("Cannot clean work cache while a job is running.")
+                    freed = clean_work_dir(state.work_dir)
+                    self._send_json({"ok": True, "freed_bytes": freed, "scan": state.current_scan()})
+                    return
+
                 if path == "/api/build":
                     partition = str(body.get("partition", "userdata"))
                     if partition not in ("userdata", "ios27"):
@@ -408,6 +440,8 @@ def make_handler(state: InstallerAppState):
                         enable_touchid=bool(body.get("enable_touchid", True)),
                         make_twrp_zip=bool(body.get("make_twrp_zip", True)),
                         make_sparse_img=bool(body.get("make_sparse_img", False)),
+                        keep_raw_apfs=bool(body.get("keep_raw_apfs", False)),
+                        auto_clean=bool(body.get("auto_clean", True)),
                         gzip_level=int(body.get("gzip_level", 1)),
                         extra_bootargs=extra_args,
                         extra_input_paths=list(state.extra_paths),
@@ -506,6 +540,10 @@ def make_handler(state: InstallerAppState):
     return Handler
 
 
+class _ReusableHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
 def create_server(
     host: str,
     port: int,
@@ -522,7 +560,7 @@ def create_server(
         repo_root=repo_root,
         pf27_dir=pf27_dir,
     )
-    httpd = ThreadingHTTPServer((host, port), make_handler(state))
+    httpd = _ReusableHTTPServer((host, port), make_handler(state))
     httpd.daemon_threads = True
     return httpd, state
 

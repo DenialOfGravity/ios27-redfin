@@ -19,6 +19,7 @@
       </div>
       <div class="topbar-actions">
         <span id="disk-pill" class="pill pill-muted">Checking disk…</span>
+        <button id="btn-clean-work" class="btn btn-ghost hidden" title="Delete temporary extracted build cache in work/">Clear Cache</button>
         <button id="btn-refresh" class="btn btn-secondary" title="Rescan inputs folder">Rescan</button>
         <button id="btn-oss-modal" class="btn btn-ghost" title="Create redistributable open-source release pack">Pack OSS</button>
       </div>
@@ -153,6 +154,14 @@
             <label class="check-item">
               <input id="opt-sparse" type="checkbox">
               <span>Also build Android Sparse <code>.simg</code> (for direct <code>fastboot flash</code>)</span>
+            </label>
+            <label class="check-item">
+              <input id="opt-auto-clean" type="checkbox" checked>
+              <span>Auto-clean temporary files during &amp; after build (keeps disk usage low)</span>
+            </label>
+            <label class="check-item">
+              <input id="opt-keep-apfs" type="checkbox">
+              <span>Keep raw 36+ GiB <code>.apfs.img</code> alongside TWRP ZIP (not needed for TWRP or USB flash)</span>
             </label>
           </div>
 

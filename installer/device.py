@@ -11,12 +11,14 @@ Hard safety guardrails:
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import tarfile
 import time
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -527,11 +529,21 @@ def flash_device(
             "commands": commands_executed,
         }
 
-    # Path B: TWRP direct streaming flash (streams non-zero 256 MiB chunks of rootfs_img + flashes boot_img)
-    if not rootfs_img or not rootfs_img.is_file():
-        raise InstallerError("Missing rootfs APFS image (or sparse .simg in fastboot mode) for direct flash.")
+    # Path B: TWRP direct streaming flash (from TWRP ZIP gzip chunks OR raw APFS image)
+    use_zip_stream = bool(twrp_zip and twrp_zip.is_file() and (not rootfs_img or not rootfs_img.is_file()))
+    if not use_zip_stream and (not rootfs_img or not rootfs_img.is_file()):
+        raise InstallerError(
+            "Missing TWRP ZIP, raw APFS rootfs image, or sparse .simg for direct flash."
+        )
     if not adb:
         raise InstallerError("Missing 'adb' binary on PATH.")
+    want_sz = 0
+    if use_zip_stream and twrp_zip:
+        with zipfile.ZipFile(twrp_zip, "r") as zf:
+            want_sz = int(json.loads(zf.read("manifest.json").decode("utf-8")).get("rootfs_bytes", 0))
+    elif rootfs_img:
+        want_sz = rootfs_img.stat().st_size
+
     if not dry_run:
         if not st.connected or st.mode != "twrp":
             raise InstallerError(
@@ -540,8 +552,7 @@ def flash_device(
         if not st.is_redfin:
             raise InstallerError(f"Refusing to flash non-Pixel-5 device '{st.product}'.")
         part_sz = st.partitions.get(partition_name, 0)
-        want_sz = rootfs_img.stat().st_size
-        if part_sz and part_sz < want_sz:
+        if part_sz and want_sz and part_sz < want_sz:
             raise InstallerError(
                 f"Device partition '{partition_name}' ({part_sz // (1024**2)} MiB) is smaller than rootfs ({want_sz // (1024**2)} MiB)."
             )
@@ -551,12 +562,13 @@ def flash_device(
     validate_write_partition(boot_part)
 
     if dry_run:
-        log(f"[dry-run] Would stream non-zero slices of {rootfs_img.name} -> /dev/block/by-name/{partition_name} in TWRP")
+        src_name = twrp_zip.name if (use_zip_stream and twrp_zip) else (rootfs_img.name if rootfs_img else "rootfs")
+        log(f"[dry-run] Would stream non-zero slices of {src_name} -> /dev/block/by-name/{partition_name} in TWRP")
         log(f"[dry-run] Would verify & flash {boot_img.name} -> /dev/block/by-name/{boot_part} in TWRP")
         log("[dry-run] Would run: adb reboot")
         return {
             "mode": mode,
-            "method": "twrp-stream",
+            "method": "twrp-zip-stream" if use_zip_stream else "twrp-stream",
             "partition": partition_name,
             "boot_partition": boot_part,
             "dry_run": True,
@@ -568,36 +580,68 @@ def flash_device(
         log("Unmounting /data in TWRP before flashing userdata...")
         runner([adb, *serial_args, "shell", "umount /sdcard /data/media /data 2>/dev/null || true"], 30)
 
-    # Stream rootfs in 128 MiB slices, skipping all-zero trailing slices
-    slice_mib = 128
-    slice_bytes = slice_mib * 1024 * 1024
-    rootfs_sz = rootfs_img.stat().st_size
-    total_slices = (rootfs_sz + slice_bytes - 1) // slice_bytes
     written_slices = 0
+    total_slices = 0
+    if use_zip_stream and twrp_zip:
+        with zipfile.ZipFile(twrp_zip, "r") as zf:
+            rows = [
+                ln.split("\t")
+                for ln in zf.read("rootfs/chunks.tsv").decode("utf-8").splitlines()
+                if ln.strip() and not ln.startswith("#")
+            ]
+            total_slices = len(rows)
+            for idx_str, off_mib_s, _raw_b, _gz_sha, _raw_sha, zero_only in rows:
+                if zero_only == "1":
+                    continue
+                written_slices += 1
+                gz_bytes = zf.read(f"rootfs/chunk-{idx_str}.gz")
+                log(f"  streaming compressed slice {idx_str}/{total_slices:03d} @ {off_mib_s} MiB ({len(gz_bytes) // (1024**2)} MiB gz)...")
+                p = subprocess.run(
+                    [
+                        adb,
+                        *serial_args,
+                        "exec-in",
+                        f"gzip -dc | dd of=/dev/block/by-name/{partition_name} bs=1048576 seek={off_mib_s} conv=notrunc 2>/dev/null",
+                    ],
+                    input=gz_bytes,
+                    capture_output=True,
+                    timeout=300,
+                )
+                if p.returncode != 0:
+                    raise InstallerError(
+                        f"Failed streaming compressed slice {idx_str} to {partition_name}: {p.stderr.decode(errors='replace')}"
+                    )
+    else:
+        assert rootfs_img is not None
+        # Stream raw APFS rootfs in 128 MiB slices, skipping all-zero trailing slices
+        slice_mib = 128
+        slice_bytes = slice_mib * 1024 * 1024
+        rootfs_sz = rootfs_img.stat().st_size
+        total_slices = (rootfs_sz + slice_bytes - 1) // slice_bytes
 
-    with open(rootfs_img, "rb") as rf:
-        for idx in range(total_slices):
-            off_mib = idx * slice_mib
-            buf = rf.read(slice_bytes)
-            if not buf:
-                break
-            if not any(buf):
-                continue
-            written_slices += 1
-            log(f"  streaming slice {idx + 1}/{total_slices} @ {off_mib} MiB ({len(buf) // (1024**2)} MiB)...")
-            p = subprocess.run(
-                [
-                    adb,
-                    *serial_args,
-                    "exec-in",
-                    f"dd of=/dev/block/by-name/{partition_name} bs=1048576 seek={off_mib} conv=notrunc 2>/dev/null",
-                ],
-                input=buf,
-                capture_output=True,
-                timeout=300,
-            )
-            if p.returncode != 0:
-                raise InstallerError(f"Failed streaming slice {idx} to {partition_name}: {p.stderr.decode(errors='replace')}")
+        with open(rootfs_img, "rb") as rf:
+            for idx in range(total_slices):
+                off_mib = idx * slice_mib
+                buf = rf.read(slice_bytes)
+                if not buf:
+                    break
+                if not any(buf):
+                    continue
+                written_slices += 1
+                log(f"  streaming slice {idx + 1}/{total_slices} @ {off_mib} MiB ({len(buf) // (1024**2)} MiB)...")
+                p = subprocess.run(
+                    [
+                        adb,
+                        *serial_args,
+                        "exec-in",
+                        f"dd of=/dev/block/by-name/{partition_name} bs=1048576 seek={off_mib} conv=notrunc 2>/dev/null",
+                    ],
+                    input=buf,
+                    capture_output=True,
+                    timeout=300,
+                )
+                if p.returncode != 0:
+                    raise InstallerError(f"Failed streaming slice {idx} to {partition_name}: {p.stderr.decode(errors='replace')}")
 
     # Push, verify SHA-256, and flash boot.img
     boot_sha = hashlib.sha256(boot_img.read_bytes()).hexdigest()

@@ -93,9 +93,10 @@ def _make_fake_ipsw(path: Path, products: list[str], build: str = IOS_BUILD, dev
 def _make_fake_fbpk_radio(path: Path, payload: bytes) -> Path:
     hdr_sz = struct.calcsize(FBPK_HEADER_FMT)
     ent_sz = struct.calcsize(FBPK_ENTRY_FMT)
+    assert hdr_sz == 84 and ent_sz == 56
     total_sz = hdr_sz + ent_sz + len(payload)
     hdr = struct.pack(FBPK_HEADER_FMT, FBPK_MAGIC, 1, b"SSD:g7250-test", 1, total_sz)
-    ent = struct.pack(FBPK_ENTRY_FMT, 1, b"modem", len(payload), 0, total_sz, 0x12345678)
+    ent = struct.pack(FBPK_ENTRY_FMT, 1, b"modem", len(payload), total_sz, 0x12345678)
     path.write_bytes(hdr + ent + payload)
     return path
 
@@ -116,7 +117,7 @@ def _make_fake_factory_zip(path: Path) -> Path:
     ent_sz = struct.calcsize(FBPK_ENTRY_FMT)
     radio_bytes = (
         struct.pack(FBPK_HEADER_FMT, FBPK_MAGIC, 1, b"SSD:g7250-test", 1, hdr_sz + ent_sz + len(fat_boot))
-        + struct.pack(FBPK_ENTRY_FMT, 1, b"modem", len(fat_boot), 0, hdr_sz + ent_sz + len(fat_boot), 0)
+        + struct.pack(FBPK_ENTRY_FMT, 1, b"modem", len(fat_boot), hdr_sz + ent_sz + len(fat_boot), 0)
         + bytes(fat_boot)
     )
     with zipfile.ZipFile(path, "w") as zf:
@@ -487,6 +488,20 @@ def test_device_probe_and_dry_run_flash_mocked(tmp_path: Path):
     assert r1["dry_run"] is True
     r2 = flash_device(mode="flash-full", boot_img=boot, rootfs_img=rootfs, partition_name="userdata", dry_run=True, log=lambda _: None, runner=fake_twrp_runner)
     assert r2["dry_run"] is True
+    # Dry-run flash-full works from twrp_zip alone (without keeping a 36 GiB raw rootfs.apfs.img)
+    twrp_zip = tmp_path / "test-twrp.zip"
+    build_twrp_zip(boot, rootfs, twrp_zip, partition_name="userdata", chunk_mib=1, log=lambda _: None)
+    r2b = flash_device(
+        mode="flash-full",
+        boot_img=boot,
+        twrp_zip=twrp_zip,
+        partition_name="userdata",
+        dry_run=True,
+        log=lambda _: None,
+        runner=fake_twrp_runner,
+    )
+    assert r2b["dry_run"] is True and r2b["method"] == "twrp-zip-stream"
+
     r3 = pull_from_device(tmp_path / "pulled", dry_run=True, log=lambda _: None, runner=fake_twrp_runner)
     assert r3["dry_run"] is True
 
@@ -551,6 +566,20 @@ def test_web_ui_server_api_security_and_upload(tmp_path: Path):
         assert res["bytes"] == len(pub_bytes)
         ssh_slot = next(s for s in res["scan"]["slots"] if s["id"] == "ssh_pubkey")
         assert ssh_slot["status"] == "ready"
+
+        # 7. POST /api/clean-work frees temporary files in work_dir
+        junk = tmp_path / "work" / "junk.bin"
+        junk.write_bytes(b"X" * (2 * 1024 * 1024))
+        req_clean = urllib.request.Request(
+            f"{base}/api/clean-work",
+            data=b"{}",
+            method="POST",
+            headers={"X-Installer-Token": state.token, "Content-Type": "application/json"},
+        )
+        cres = json.loads(urllib.request.urlopen(req_clean).read().decode("utf-8"))
+        assert cres["ok"] is True
+        assert cres["freed_bytes"] >= 2 * 1024 * 1024
+        assert not junk.exists()
     finally:
         httpd.shutdown()
         httpd.server_close()

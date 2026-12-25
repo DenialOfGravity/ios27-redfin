@@ -23,10 +23,11 @@ CHUNK_TYPE_FILL = 0xCAC2
 CHUNK_TYPE_DONT_CARE = 0xCAC3
 CHUNK_TYPE_CRC32 = 0xCAC4
 
-# Google Pixel FBPK header constants
+# Google Pixel FBPK v1 header constants (verified against Pixel 5 radio-redfin-g7250-*.img:
+# 84-byte pack header + 56-byte entry header = 140 bytes before raw FAT modem image)
 FBPK_MAGIC = b"FBPK"
-FBPK_HEADER_FMT = "<4sI64sII"  # magic, version, version_str, num_entries, total_size (80 B)
-FBPK_ENTRY_FMT = "<I36sIIII"  # type, name, size, unk, next_offset, crc32 (60 B)
+FBPK_HEADER_FMT = "<4sI68sII"  # magic, version, version_str[68], num_entries, total_size (84 B)
+FBPK_ENTRY_FMT = "<I36sQII"    # type, name[36], size_u64, next_offset, crc32 (56 B)
 
 ProgressFn = Callable[[int, int], None]
 
@@ -320,7 +321,7 @@ def parse_fbpk(path: str | Path) -> tuple[str, list[FbpkEntry]]:
             eh = f.read(entry_sz)
             if len(eh) < entry_sz:
                 break
-            etype, name_raw, size, _unk, next_off, crc = struct.unpack(FBPK_ENTRY_FMT, eh)
+            etype, name_raw, size, next_off, crc = struct.unpack(FBPK_ENTRY_FMT, eh)
             name = name_raw.split(b"\x00", 1)[0].decode("ascii", errors="replace")
             data_off = pos + entry_sz
             if data_off + size > file_size:
