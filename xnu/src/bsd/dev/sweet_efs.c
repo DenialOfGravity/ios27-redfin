@@ -716,6 +716,13 @@ rmtfs_handle(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 #define TFTP_VERINST            1u
 #define TFTP_RO_PREFIX          "/readonly/firmware/image/"
 #define TFTP_RW_PREFIX          "/readwrite/"
+/*
+ * TEL-06: the modem's carrier configurations (MCFG). At every boot it reads mcfg_{hw,sw}/mbn_{hw,sw}.dig here; when that
+ * digest differs from the one it stored, it reads mbn_*.txt, loads every file listed there into its own storage (rmtfs)
+ * and picks one for the SIM. Names keep their case and folders. No folder = "file not found", as before.
+ */
+#define TFTP_MBN_PREFIX         "/readonly/vendor/mbn/"
+#define TFTP_MBN_DIR            "/var/local/fw/mbn"
 #define TFTP_FW_DIR             "/var/local/fw/modem"
 #define TFTP_RW_DIR             "/var/local/fw/rw"
 #define TFTP_BUF_CAP            8196u
@@ -733,7 +740,7 @@ struct tftp_xfer {
 static struct tftp_xfer tftp_xf[SBB_TFTP_XFERS];
 static uint8_t *tftp_pkt_buf;
 static struct {
-	uint64_t rrq, wrq, tx_blks, rx_blks, tx_bytes, rx_bytes, errs;
+	uint64_t rrq, wrq, tx_blks, rx_blks, tx_bytes, rx_bytes, errs, mbn;
 } tftp_st;
 
 static inline void
@@ -860,6 +867,21 @@ tftp_open_path(const char *path, bool write, off_t *sz_out)
 		if (vnode_open(mapped, FREAD, 0, 0, &vp, ctx) != 0) {
 			return NULLVP;
 		}
+	} else if (strncmp(path, TFTP_MBN_PREFIX, strlen(TFTP_MBN_PREFIX)) == 0) {
+		if (write) {
+			return NULLVP;
+		}
+		int mw = snprintf(mapped, sizeof(mapped), TFTP_MBN_DIR "/%s", path + strlen(TFTP_MBN_PREFIX));
+		if (mw < 0 || (size_t)mw >= sizeof(mapped)) {
+			return NULLVP;
+		}
+		if (vnode_open(mapped, O_NOFOLLOW | FREAD, 0, 0, &vp, ctx) != 0) {
+			return NULLVP;
+		}
+		if (!vnode_isreg(vp)) {
+			vnode_close(vp, FREAD, ctx);
+			return NULLVP;
+		}
 	} else if (strncmp(path, TFTP_RW_PREFIX, strlen(TFTP_RW_PREFIX)) == 0) {
 		const char *rest = path + strlen(TFTP_RW_PREFIX);
 		if (rest[0] == 0) {
@@ -955,11 +977,16 @@ tftp_request(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n, bool wr
 	} else {
 		tftp_st.rrq++;
 	}
+	bool mbn = strncmp(file, TFTP_MBN_PREFIX, strlen(TFTP_MBN_PREFIX)) == 0;
+	if (mbn) {
+		tftp_st.mbn++;
+	}
+	bool say = tftp_st.rrq + tftp_st.wrq <= 40 || (mbn && tftp_st.mbn <= 300);  /* a full set is about 125 reads */
 	off_t sz = 0;
 	vnode_t vp = tftp_open_path(file, write, &sz);
 	if (vp == NULLVP) {
 		tftp_st.errs++;
-		if (tftp_st.rrq + tftp_st.wrq <= 40) {
+		if (say) {
 			EFS_SAY("tftp: %s \"%s\" -> not found\n", write ? "write" : "read", file);
 		}
 		tftp_send_error(SBB_TFTP_PORT, h->src_node, h->src_port, 1, "file not found");
@@ -1030,7 +1057,7 @@ tftp_request(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n, bool wr
 	if (x->rsize != 0 && (x->seek >= x->size || x->rsize > x->size - x->seek)) {
 		x->rsize = x->size > x->seek ? x->size - x->seek : 0;
 	}
-	if (tftp_st.rrq + tftp_st.wrq <= 40) {
+	if (say) {
 		EFS_SAY("tftp: %s \"%s\" slot %d blk %u wsize %u size %llu\n", write ? "write" : "read", file, idx, x->blksize,
 		    x->wsize, (unsigned long long)x->size);
 	}
@@ -1258,13 +1285,13 @@ sysctl_efs_stats SYSCTL_HANDLER_ARGS
 	snprintf(s, cap,
 	    "efs=%s | q %u in %llu drop %llu | pdmap q %llu pfr %llu err %llu adsp %d | "
 	    "rmtfs hyp %d opens %llu closes %llu r %llu (%llu B) w %llu (%llu B) err %llu | "
-	    "tftp rrq %llu wrq %llu tx %llu blks (%llu B) rx %llu blks (%llu B) active %u err %llu",
+	    "tftp rrq %llu wrq %llu tx %llu blks (%llu B) rx %llu blks (%llu B) active %u err %llu mbn %llu",
 	    (sweet_bb & SBB_SVC) ? "on" : "off", q_count, q_in, q_dropped,
 	    pdm_st.queries, pdm_st.pfrs, pdm_st.errs, os_atomic_load(&pdmap_adsp, relaxed),
 	    rmtfs_hyp_done ? 1 : 0, rmtfs_st.opens, rmtfs_st.closes, rmtfs_st.reads, rmtfs_st.tx_bytes,
 	    rmtfs_st.writes, rmtfs_st.rx_bytes, rmtfs_st.errs,
 	    tftp_st.rrq, tftp_st.wrq, tftp_st.tx_blks, tftp_st.tx_bytes, tftp_st.rx_blks, tftp_st.rx_bytes,
-	    active_xf, tftp_st.errs);
+	    active_xf, tftp_st.errs, tftp_st.mbn);
 	int e = SYSCTL_OUT(req, s, strlen(s) + 1);
 	kfree_data(s, cap);
 	return e;

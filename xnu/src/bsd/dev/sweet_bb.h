@@ -42,6 +42,10 @@
  * as Linux does for a closed socket, so the modem's QMI services drop that client and its LOC session).
  * The PDS relay (1122) answers whichever client says HELLO first on either device (sbb_dev_*: SBB_DEV_WLAND/AUX).
  */
+#define SBB_IMS_PORT0           0x4610u /* TEL-06: the kernel's IMS data service (sweet_ims.c) */
+#define SBB_IMS_DCM_PORT        SBB_IMS_PORT0
+#define SBB_IMS_WDS_PORT        (SBB_IMS_PORT0 + 1u)
+#define SBB_IMS_IMSA_PORT       (SBB_IMS_PORT0 + 2u)
 #define SBB_AUX_PORT0           0x4700u
 #define SBB_AUX_NPORTS          0x10u
 #define SBB_LOC_PORT            0x46fcu /* 1307: kernel QMI LOC client port */
@@ -101,6 +105,7 @@ int sbb_dev_data(unsigned dev, uint32_t src_port, uint32_t dst_port, const void 
 bool sbb_dev_open(unsigned dev);                                                                /* 1124 */
 uint32_t sbb_link_ups(void);
 void sbb_srv_register_local(uint32_t svc, uint32_t inst, uint32_t port);
+void sbb_srv_unregister_local(uint32_t svc, uint32_t inst, uint32_t port);
 int sbb_efs_reply(uint32_t src_port, uint32_t dst_node, uint32_t dst_port, const void *data, uint32_t len);
 void sbb_efs_resume_tx(uint32_t dst_port, uint32_t peer_node, uint32_t peer_port);
 
@@ -117,6 +122,13 @@ void sweet_mpss_init(void);
 void sweet_efs_init(void);
 void sweet_efs_wake(void);
 void sweet_efs_enqueue(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n);
+
+/* sweet_ims.c (TEL-06: QMI IMS DCM for the modem's own IMS) */
+void sweet_ims_init(void);
+void sweet_ims_wake(void);
+bool sweet_ims_port(uint32_t port);
+void sweet_ims_enqueue(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n);
+bool sweet_qmux_data_ready(void);        /* sweet_qmux.c: a data call may start now */
 
 /* sweet_loc.c (1307: kernel GNSS LOC + PDS bridge) */
 void sweet_loc_init(void);

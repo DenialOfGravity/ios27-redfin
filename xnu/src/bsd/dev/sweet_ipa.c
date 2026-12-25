@@ -224,6 +224,7 @@ enum { Q_IDLE, Q_SERVER, Q_GAP, Q_DRV, Q_COMPLETE, Q_DPM_FIND, Q_DPM, Q_DONE };
 static int qstep;
 
 /* data plane */
+static bool join_soon;                          /* TEL-06: sweet_ipa_prepare() asked */
 static int dp_stage;                            /* 0 idle, 1 armed (waiting to join), 2 running */
 static uint64_t dp_t0, ee1_seen;
 static uint64_t rx_buf_pa, tx_buf_pa, keep_at;
@@ -1323,7 +1324,7 @@ dp_arm(const char *why)
 	dp_t0 = sbb_ms();
 	ee1_seen = 0;
 	dp_stage = 1;
-	SAY("dp: tx ch up (p2early ev2 + ch2 reused); join in %u s%s\n", join_s,
+	SAY("dp: tx ch up (p2early ev2 + ch2 reused); join in %u s%s\n", join_soon && join_s > 2 ? 2 : join_s,
 	    use_ee1 ? " or when the modem's EE1 ch 7 has been started for 5 s" : "");
 	return 0;
 }
@@ -1865,7 +1866,7 @@ ipa_thread(__unused void *param, __unused wait_result_t wr)
 						go = "modem EE1 ch 7 started for 5 s";
 					}
 				}
-				if (!go && join_s && now - dp_t0 >= 1000ull * join_s) {
+				if (!go && join_s && now - dp_t0 >= 1000ull * (join_soon && join_s > 2 ? 2 : join_s)) {
 					go = "timeout";
 				}
 				if (go && dp_join(go)) {
@@ -1984,6 +1985,22 @@ sweet_ipa_call(uint32_t mux, int up, uint32_t gw)
 		lck_mtx_unlock(&ipa_lock);
 		ipa_wake();
 	}
+}
+
+bool
+sweet_ipa_prepare(void)
+{
+	if (dp_stage == 2) {
+		return true;
+	}
+	if (started && ipa_state == 3) {
+		lck_mtx_lock(&ipa_lock);
+		join_soon = true;
+		arm_req = dp_stage == 0;
+		lck_mtx_unlock(&ipa_lock);
+		ipa_wake();
+	}
+	return false;
 }
 
 void
