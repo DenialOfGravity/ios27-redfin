@@ -246,6 +246,8 @@ public:
 	virtual IOReturn performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	    IOByteCount length, void *iv, uint32_t operation, void *keyStruct,
 	    void *arg7, uint64_t a8, uint64_t a9, uint64_t a10);
+	virtual IOReturn aes_pad171(void);
+	virtual uint32_t getCapabilities(void);
 };
 OSDefineMetaClassAndStructors(IOAESAccelerator, IOService);
 
@@ -289,7 +291,8 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	    iv ? ((uint8_t *) iv)[0] : 0, iv ? ((uint8_t *) iv)[1] : 0,
 	    iv ? ((uint8_t *) iv)[2] : 0, iv ? ((uint8_t *) iv)[3] : 0);
 
-	if (src == NULL || dst == NULL || iv == NULL || length == 0 || (length & 0xf) != 0) {
+	if (src == NULL || dst == NULL || iv == NULL || ks == NULL ||
+	    length == 0 || (length & 0xf) != 0) {
 		return kIOReturnBadArgument;
 	}
 
@@ -326,9 +329,10 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	if (in == NULL || out == NULL) {
 		kr = kIOReturnNoResources;
 	} else {
-		src->prepare();
+		/* FairPlayIOKit already prepared this descriptor and calls complete()
+		 * itself after reading the result back (readBytes at offset 0x10), so
+		 * only readBytes/writeBytes here (no unbalanced prepare/complete). */
 		src->readBytes(0, in, length);
-		src->complete();
 		unsigned int nblk = (unsigned int) (length / 16);
 		if (operation == 1) {
 			aes_decrypt_ctx dctx[1];
@@ -339,9 +343,7 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 			aes_encrypt_key(key, keylen, ectx);
 			aes_encrypt_cbc(in, ivc, nblk, out, ectx);
 		}
-		dst->prepare();
 		dst->writeBytes(0, out, length);
-		dst->complete();
 	}
 	if (in) {
 		IOFree(in, length);
@@ -351,6 +353,25 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	}
 	IOLog("[FP-AES] performAES -> %#x\n", kr);
 	return kr;
+}
+
+IOReturn
+IOAESAccelerator::aes_pad171(void)
+{
+	IOLog("[FP-AES] aes_pad171 (vtable slot 171, +0x558) fired\n");
+	return kIOReturnSuccess;
+}
+
+/* Slot 172 (+0x560): FairPlayIOKit calls getCapabilities once (call site
+ * 0xfffffff0095365f4) before driving the accelerator.  The 24C69
+ * AppleS8000AESAccelerator returns 0x1d here (capability bits 0/2/3/4; 0x3d
+ * adds bit 5 on hw rev > 4).  fp13 left this slot 0x0, so the call jumped to
+ * pc=0x0 (lr=0xfffffff0095365f8) and panicked. */
+uint32_t
+IOAESAccelerator::getCapabilities(void)
+{
+	IOLog("[FP-AES] getCapabilities -> 0x1d\n");
+	return 0x1d;
 }
 
 extern "C" void
