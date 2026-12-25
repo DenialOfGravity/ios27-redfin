@@ -5255,6 +5255,17 @@ is_io_connect_method
 		printf("SWEET IOTRACE: %s call %s sel %u in %u/%u out %u/%u -> 0x%x\n", proc_best_name(current_proc()),
 		    client->getMetaClass()->getClassName(), selector, scalar_inputCnt, inband_inputCnt,
 		    args.scalarOutputCount, args.structureOutputSize, ret);
+		if (args.structureOutput && args.structureOutputSize >= 4) {
+			const uint32_t *w = (const uint32_t *)args.structureOutput;
+			uint32_t n = args.structureOutputSize / 4;
+			printf("SWEET IOTRACE:   out[0..7]: %08x %08x %08x %08x %08x %08x %08x %08x%s",
+			    n > 0 ? w[0] : 0, n > 1 ? w[1] : 0, n > 2 ? w[2] : 0, n > 3 ? w[3] : 0,
+			    n > 4 ? w[4] : 0, n > 5 ? w[5] : 0, n > 6 ? w[6] : 0, n > 7 ? w[7] : 0,
+			    n > 0x89 ? "" : "\n");
+			if (n > 0x89) {
+				printf(" out[+0x224]=%08x\n", w[0x89]);
+			}
+		}
 	}
 #endif /* SWEET */
 
@@ -5376,6 +5387,17 @@ is_io_connect_async_method
 		printf("SWEET IOTRACE: %s call %s sel %u in %u/%u out %u/%u -> 0x%x\n", proc_best_name(current_proc()),
 		    client->getMetaClass()->getClassName(), selector, scalar_inputCnt, inband_inputCnt,
 		    args.scalarOutputCount, args.structureOutputSize, ret);
+		if (args.structureOutput && args.structureOutputSize >= 4) {
+			const uint32_t *w = (const uint32_t *)args.structureOutput;
+			uint32_t n = args.structureOutputSize / 4;
+			printf("SWEET IOTRACE:   out[0..7]: %08x %08x %08x %08x %08x %08x %08x %08x%s",
+			    n > 0 ? w[0] : 0, n > 1 ? w[1] : 0, n > 2 ? w[2] : 0, n > 3 ? w[3] : 0,
+			    n > 4 ? w[4] : 0, n > 5 ? w[5] : 0, n > 6 ? w[6] : 0, n > 7 ? w[7] : 0,
+			    n > 0x89 ? "" : "\n");
+			if (n > 0x89) {
+				printf(" out[+0x224]=%08x\n", w[0x89]);
+			}
+		}
 	}
 #endif /* SWEET */
 
