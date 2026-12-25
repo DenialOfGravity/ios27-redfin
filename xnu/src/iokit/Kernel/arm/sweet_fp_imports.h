@@ -743,8 +743,12 @@ extern "C" uint64_t fp_unimp_88(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t 
 	return 0;
 }
 
+/* 24C69 0xfffffff007bef290 is an unnamed 64-byte zero-filled __DATA_CONST global
+ * (immediately before _clock_subsystem); provide 64 zeros instead of fp_unimp_0 code bytes. */
+static const uint8_t fp_sym_zero64[64] = { 0 };
+
 static const struct fp_imp fp_imports[] = {
-	{ 0xfffffff007bef290ULL, FP_S, 0, 0, (const void *)fp_unimp_0 },
+	{ 0xfffffff007bef290ULL, FP_G, 0, 0, (const void *)fp_sym_zero64 },
 	{ 0xfffffff007bf57c8ULL, FP_G, 0, 0, (const void *)fp_sym_page_shift },
 	{ 0xfffffff007c627a0ULL, FP_H, 4, 0, nullptr },
 	{ 0xfffffff007c8fb70ULL, FP_G, 0, 0, (const void *)fp_sym_gIOServicePlane },
