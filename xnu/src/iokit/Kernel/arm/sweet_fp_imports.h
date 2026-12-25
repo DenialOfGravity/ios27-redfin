@@ -72,6 +72,10 @@ extern char fp_sym_lck_rw_lock_shared[]          __asm("_lck_rw_lock_shared");
 extern char fp_sym_lck_rw_done[]                 __asm("_lck_rw_done");
 extern char fp_sym_ml_set_interrupts_enabled[]   __asm("_ml_set_interrupts_enabled");
 extern char fp_sym_sysctlbyname[]                __asm("_sysctlbyname");
+/* USR-13: OSMetaClassBase::safeMetaCast — FairPlayIOKitUserClient::start
+ * OSDynamicCasts its provider to com_apple_driver_FairPlayIOKit through this
+ * (vtable[7]=getMetaClass, walk [x+0x10]=superClassLink). */
+extern char fp_sym_safeMetaCast[]                __asm("__ZN15OSMetaClassBase12safeMetaCastEPKS_PK11OSMetaClass");
 }
 
 /* USR-13: typed operator new/delete wrappers (defined in SweetFPKext.cpp).  The
@@ -788,7 +792,7 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a8b5ef4ULL, FP_M, 1, 3, nullptr },
 	{ 0xfffffff00a8b5efcULL, FP_M, 1, 2, nullptr },
 	{ 0xfffffff00a8b617cULL, FP_G, 0, 0, (const void *)fp_sym_osmetaclass_ctor },
-	{ 0xfffffff00a8b6334ULL, FP_S, 0, 0, (const void *)fp_unimp_49 },
+	{ 0xfffffff00a8b6334ULL, FP_G, 0, 0, (const void *)fp_sym_safeMetaCast },
 	{ 0xfffffff00a8b6d00ULL, FP_G, 0, 0, (const void *)fp_sym_osmetaclass_dtor },
 	{ 0xfffffff00a8b769cULL, FP_G, 0, 0, (const void *)fp_sym_instance_constructed },
 	{ 0xfffffff00a8b8dccULL, FP_M, 5, 13, nullptr },
