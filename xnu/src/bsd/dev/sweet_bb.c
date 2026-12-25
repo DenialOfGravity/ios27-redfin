@@ -1065,7 +1065,8 @@ static bool
 port_kernel_reserved(uint32_t port)
 {
 	return router_port(port) || port == SWEET_SSR_MDM_PORT || ((sweet_bb & SBB_DATA) && sweet_ipa_port(port)) ||
-	    efs_port(port) || port == SBB_LOC_PORT || port == SBB_WLFW_PORT || aux_port(port) || qr_port(port);
+	    efs_port(port) || port == SBB_LOC_PORT || port == SBB_WLFW_PORT || aux_port(port) || qr_port(port) ||
+	    sweet_ims_port(port);
 }
 
 static void
@@ -1245,6 +1246,10 @@ qrtr_in(const uint8_t *d, uint32_t n)
 			sweet_wlan_qrtr_enqueue(&h, p, pl);
 			return;
 		}
+		if (sweet_ims_port(h.dst_port)) {
+			sweet_ims_enqueue(&h, p, pl);
+			return;
+		}
 		if (aux_port(h.dst_port)) {                 /* 1124: sweetlocd's ports: only its device */
 			chan_deliver(&chan_aux, &h, p, pl);
 			return;
@@ -1278,7 +1283,8 @@ qrtr_in(const uint8_t *d, uint32_t n)
 		srv_gone(h.src_node, 0xffffffffu);
 		break;
 	case SBB_QRTR_RESUME_TX:
-		if (router_port(h.dst_port) || efs_port(h.dst_port) || h.dst_port == SBB_LOC_PORT || h.dst_port == SBB_WLFW_PORT) {
+		if (router_port(h.dst_port) || efs_port(h.dst_port) || h.dst_port == SBB_LOC_PORT || h.dst_port == SBB_WLFW_PORT ||
+		    sweet_ims_port(h.dst_port)) {
 			return;                         /* the router/efs/loc do not flow-control their sends */
 		}
 		if (aux_port(h.dst_port)) {
@@ -1303,6 +1309,7 @@ qrtr_in(const uint8_t *d, uint32_t n)
 			sweet_loc_qrtr_enqueue(&h, p, pl);
 			sweet_wlan_qrtr_enqueue(&h, p, pl);
 		}
+		sweet_ims_enqueue(&h, p, pl);
 		chan_broadcast_ctrl(&h, p, pl, -1);
 		return;
 	}
@@ -1606,6 +1613,7 @@ link_reinit(uint32_t timeout_ms, const char *why)
 			}
 			sweet_loc_wake();
 			sweet_wlan_wake();
+			sweet_ims_wake();
 			return 0;
 		}
 		sleep_us(2000);
@@ -1819,6 +1827,7 @@ sbb_thread(__unused void *param, __unused wait_result_t wr)
 			}
 			sweet_loc_wake();
 			sweet_wlan_wake();
+			sweet_ims_wake();
 		}
 		if (sweet_bb & SBB_QMUX) {
 			struct sbb_pkt *p;
@@ -2830,6 +2839,21 @@ sbb_srv_register_local(uint32_t svc, uint32_t inst, uint32_t port)
 	}
 }
 
+void
+sbb_srv_unregister_local(uint32_t svc, uint32_t inst, uint32_t port)
+{
+	lck_mtx_lock(&ml_lock);
+	srv_del(svc, inst, SBB_NODE_APPS, port);
+	bool up = (gl.state == 2);
+	lck_mtx_unlock(&ml_lock);
+	uint32_t w[5] = { SBB_QRTR_DEL_SERVER, svc, inst, SBB_NODE_APPS, port };
+	struct sbb_qrtr_hdr ch = { 1, SBB_QRTR_DEL_SERVER, SBB_NODE_APPS, SBB_PORT_CTRL, 0, sizeof(w), SBB_NODE_BCAST, SBB_PORT_CTRL };
+	chan_broadcast_ctrl(&ch, (const uint8_t *)w, sizeof(w), -1);
+	if (up) {
+		(void)sbb_qrtr_send(SBB_QRTR_DEL_SERVER, SBB_PORT_CTRL, SBB_NODE_MODEM, SBB_PORT_CTRL, w, sizeof(w));
+	}
+}
+
 static int
 sbb_deliver_local(uint32_t type, uint32_t src_port, uint32_t dst_port, const void *data, uint32_t len)
 {
@@ -2973,6 +2997,9 @@ sweet_bb_init(void)
 		}
 		if (v & SBB_DATA) {
 			sweet_ipa_init();       /* 1076: kernel IPA data path (its own thread) */
+			if (v & SBB_QMUX) {
+				sweet_ims_init();       /* TEL-06: the data connection of the modem's VoLTE */
+			}
 		}
 		if (v & SBB_BOOT) {
 			sweet_mpss_init();      /* Phase 1: kernel MPSS PAS boot, SMP2P, GLINK auto-up, autonomous IPA bring-up */

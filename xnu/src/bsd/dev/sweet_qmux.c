@@ -113,6 +113,7 @@ static int repub_wait_s = 45;                   /* 1084: kern.sweet_qmi_republis
 static int act_waiting;                         /* 1084: a BSP activation indication is being deferred */
 static volatile int repub_now;                  /* 1073: kern.sweet_qmi_republish=2 written (manual shot) */
 static int plmnblip = 0, plmnblip_ms = 1500;    /* 1085: kern.sweet_qmi_plmnblip, kern.sweet_qmi_plmnblip_ms */
+static int voice_ip = 1;                        /* TEL-06: kern.sweet_voice_ip: calls over LTE are shown to iOS as voice calls */
 static int voice_auto = 1;                      /* 1074, 1450 (TEL-04): kern.sweet_voice_auto: 0 off, 1 earpiece, 2 speaker on a call */
 /*
  * 1086: kern.sweet_voice_dtmflog (default 1; log lines only): every VOICE Burst/Start/Stop DTMF (0x0028/0x0029/0x002a)
@@ -4670,6 +4671,13 @@ d_start_ok(void)
 	return sweet_ipa_ready() && (!(data_opts & DOPT_WDA_OWN) || wda_st == 2 || (wda_st == 3 && wda_tries >= D_WDA_TRIES));
 }
 
+/* TEL-06 (sweet_ims.c, its thread): the same for the kernel's own connection */
+bool
+sweet_qmux_data_ready(void)
+{
+	return d_start_ok();
+}
+
 static void
 wda_own_poll(uint64_t now)
 {
@@ -5988,6 +5996,34 @@ vauto_parse(const uint8_t *p, uint32_t n, unsigned id, const char *src)
 	}
 }
 
+/*
+ * TEL-06: a call that the modem carries over LTE has call type 2 (voice over IP) in the same two messages. CommCenter's
+ * EurekaCallCommandDriver::handleVoiceAllCallStatusIndication (iOS 27.3) takes only types 0, 7 and 9 there and skips the
+ * rest (iPhone modems leave VoLTE to iOS), so the call would never be dialled, answered or heard. Same call to iOS: type 0.
+ */
+static void
+voip_as_voice(uint8_t *p, uint32_t n, unsigned id)
+{
+	static uint8_t said_id, said_mode;
+	uint32_t l = 0;
+	uint8_t *v = __DECONST(uint8_t *, tlv_find(p, n, id, &l));
+	if (!voice_ip || !v || l < 1 || 1u + 7u * v[0] > l) {
+		return;
+	}
+	for (unsigned i = 0; i < v[0]; i++) {
+		uint8_t *k = v + 1 + 7 * i;             /* id, state, type, direction, mode, multiparty, ALS */
+		if (k[2] != 2) {
+			continue;
+		}
+		k[2] = 0;
+		if (k[0] != said_id || k[4] != said_mode || k[1] == 9) {
+			said_id = k[1] == 9 ? 0 : k[0];
+			said_mode = k[4];
+			LOG("call %u is voice over IP (mode %u, state %s): shown to iOS as a voice call\n", k[0], k[4], call_state_name(k[1]));
+		}
+	}
+}
+
 /* ---- from the link (sweetbb thread) ---- */
 
 void
@@ -6294,6 +6330,9 @@ sweet_qmux_qrtr(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 		return;
 	}
 	memcpy(b + 6, d, len);
+	if (c->svc == 0x09 && ((d[0] == 0x04 && rmsg == 0x002e) || (d[0] == 0x02 && rmsg == 0x002f))) {
+		voip_as_voice(b + 13, ml, d[0] == 0x04 ? 0x01 : 0x10);  /* TEL-06 */
+	}
 	if (d[0] == 0x02 && c->svc == 0x03 && (rmsg == 0x004d || rmsg == 0x0024 || rmsg == 0x0043) && wh_active(sbb_ms())) {
 		wh_note(sbb_ms());      /* 1087 */
 		uint32_t nl = wh_strip(rmsg, b + 13, ml);
@@ -7234,6 +7273,8 @@ sysctl_dump SYSCTL_HANDLER_ARGS
 }
 SYSCTL_INT(_kern, OID_AUTO, sweet_lte_voice, CTLFLAG_RD | CTLFLAG_LOCKED, &lte_voice, 0,
     "TEL-06: the LTE cell offers voice over LTE (-1 not reported yet)");
+SYSCTL_INT(_kern, OID_AUTO, sweet_voice_ip, CTLFLAG_RW | CTLFLAG_LOCKED, &voice_ip, 0,
+    "TEL-06: show calls over LTE (QMI call type 2) to iOS as voice calls (type 0); 0 = as the modem says");
 SYSCTL_INT(_kern, OID_AUTO, sweet_lte_voice_seen, CTLFLAG_RD | CTLFLAG_LOCKED, &lte_voice_seen, 0,
     "TEL-06: SysInfo messages that carried it");
 SYSCTL_PROC(_kern, OID_AUTO, sweet_qmux_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_dump, "I",
