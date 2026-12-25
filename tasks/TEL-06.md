@@ -1,4 +1,4 @@
-# TEL-06: Get VoLTE and Wi-Fi calling to register (IMS): calls now fall back to 3G
+# TEL-06: Get VoLTE to register (IMS): calls fell back to 3G
 
 | | |
 |---|---|
@@ -168,15 +168,15 @@ copy, written through `pa27 sh`; the original is in `vendor.img`).
 - **Human-verified** on r27-tel06-3 (service switched on by hand after iOS's data): the owner was asked for a call out, a call in and
   an SMS each way, and answered "this works".
 
-**Not tested:** mobile data or airplane mode switched while registered, losing LTE, a call that moves from LTE to 3G, mobile data
-off in Settings at boot. An emergency call with VoLTE registered cannot be tested; requests for the emergency connection are refused, so that the
-modem uses its other ways (not shown).
+- **Human-verified** on r27-tel06-5 (41B7A2FA, the service starting by itself), 2026-12-25: the owner was asked to switch mobile data
+  off and on, then airplane mode, and to make a call with sound both ways, and answered "all good". Kernel log of it: the modem gave the
+  connection back, asked again after airplane mode and was registered 0.6 s later; call with 941 voice frames each way.
 
-**Wi-Fi calling, first look (strings only, nothing tried):** the modem has its own client for the carrier's Wi-Fi gateway
-(`DS_IWLAN_S2B_*`: name lookup, tunnel). On Android `netmgrd` gives it the phone's Wi-Fi through a "reverse" data connection
-(`r_rmnet_data`, "WDS reverse ip transport", `mdmprxy`), forwards its packets, and may install the IPsec keys in the phone's
-kernel (XFRM). Here that needs a forwarder between a modem mux and Wi-Fi in the kernel, plus telling the modem that Wi-Fi is
-there. Larger than VoLTE; its own step.
+**Not tested:** losing LTE while registered, a call that moves from LTE to 3G, mobile data off in Settings at boot. An emergency
+call with VoLTE registered cannot be tested; requests for the emergency connection are refused, so that the modem uses its
+other ways (not shown).
+
+**Wi-Fi calling** is its own task: [TEL-07](TEL-07.md).
 
 **Undo:** remove the folder, put the four images and `/var/local/fw/rw` back as new files moved over the
 old ones (the running modem keeps writing to the old files), restart at once. `kern.sweet_ims 0` alone switches VoLTE off until the next start. Backup in `$PF27`: `private/tel06-rmtfs-before`
@@ -185,8 +185,8 @@ old ones (the running modem keeps writing to the old files), restart at once. `k
 ## Done when
 
 - `IMS Reg: true` in CommCenter's log, and a call on LTE logs `CS: false` and stays on LTE: verified (userland).
-- In airplane mode with Wi-Fi on, a call connects and traffic moves on an `ipsec` interface: verified (userland).
-- The owner hears both directions on one call of each kind: human-verified.
+- Wi-Fi calling: moved to TEL-07.
+- The owner hears both directions on a call: human-verified.
 - Normal 3G calls, SMS and mobile data still work.
 
 ## Stop and report if
