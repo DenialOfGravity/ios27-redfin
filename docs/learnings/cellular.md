@@ -106,3 +106,7 @@ Evidence: modem firmware strings ims_qmi_dcm_client.c, qpDcm.c; service object 0
 ### L26 · 2026-12-25 01:07 · TEL-06/claude · r27-tel06-2 (70CF3477) · observed
 The Pixel 5 modem's IMS waits for QMI service 0x302 instance 1 (IMS DCM) on the phone's side: within 1 ms of the NEW_SERVER it sends 0x23 (its fe80:: address and port 9099), 0x2e and 0x34, and 3-4 s later 0x20, TLV 0x01 starting with the APN name 'ims', which asks us to open that data connection. Refused with QMI error 0x5e it does not ask again for at least 70 s and IMSA stays at not registered. A program can stand in for a missing phone-side service without a kernel change: open /dev/qrtr, MQRTR_IOC_PORT, write a NEW_SERVER packet.
 Evidence: phone/tools/qmilisten.c on r27-tel06-1 (75 s) and r27-tel06-2 (25 s, fresh boot); message table in vendor imsdatadaemon; confirms the inferred L25
+
+### L27 · 2026-12-25 01:07 · TEL-06/claude · r27-tel06-2 (70CF3477) · observed
+Whether an LTE cell offers voice over LTE is TLV 0x21 of NAS SysInfo (0x004d answer, 0x004e indication); CommCenter's log prints those messages as <private>, so read it in the kernel (kern.sweet_lte_voice in sweet_qmux.c, taken from traffic CommCenter already has, no extra NAS client). It is 0 until the SIM has registered, so read it after the PIN is through.
+Evidence: r27-tel06-2 klog 74.435 (0) and 74.697 (1); libqmi qmi-service-nas.json 'LTE Voice Support'
