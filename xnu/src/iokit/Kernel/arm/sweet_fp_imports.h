@@ -58,6 +58,20 @@ extern char fp_sym_IOLockSleep[]              __asm("_IOLockSleep");
 extern char fp_sym_IOLockWakeup[]             __asm("_IOLockWakeup");
 extern char fp_sym_IORWLockAlloc[]            __asm("_IORWLockAlloc");
 extern char fp_sym_IORWLockFree[]             __asm("_IORWLockFree");
+/* USR-13: UserClient entitlement check + libc/lock/sysctl KPIs (were FP_S
+ * stubs; fp_unimp_83 copyClientEntitlement returning NULL made initWithTask
+ * reject adid/fairplaydeviceidentityd with "entitlement not found"). */
+extern char fp_sym_copyClientEntitlement[]       __asm("__ZN12IOUserClient21copyClientEntitlementEP4taskPKc");
+extern char fp_sym_read_random[]                 __asm("_read_random");
+extern char fp_sym_memset[]                      __asm("_memset");
+extern char fp_sym_memmove[]                     __asm("_memmove");
+extern char fp_sym_strlen[]                      __asm("_strlen");
+extern char fp_sym_stack_chk_fail[]              __asm("___stack_chk_fail");
+extern char fp_sym_lck_rw_lock_exclusive[]       __asm("_lck_rw_lock_exclusive");
+extern char fp_sym_lck_rw_lock_shared[]          __asm("_lck_rw_lock_shared");
+extern char fp_sym_lck_rw_done[]                 __asm("_lck_rw_done");
+extern char fp_sym_ml_set_interrupts_enabled[]   __asm("_ml_set_interrupts_enabled");
+extern char fp_sym_sysctlbyname[]                __asm("_sysctlbyname");
 }
 
 /* USR-13: typed operator new/delete wrappers (defined in SweetFPKext.cpp).  The
@@ -717,9 +731,9 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff007c91920ULL, FP_G, 0, 0, (const void *)fp_sym_OSString_metaClass },
 	{ 0xfffffff007c91930ULL, FP_G, 0, 0, (const void *)fp_sym_OSData_metaClass },
 	{ 0xfffffff007c91c78ULL, FP_H, 0, 0, nullptr },
-	{ 0xfffffff00a1e9540ULL, FP_S, 0, 0, (const void *)fp_unimp_1 },
+	{ 0xfffffff00a1e9540ULL, FP_G, 0, 0, (const void *)fp_sym_strlen },
 	{ 0xfffffff00a20d510ULL, FP_S, 0, 0, (const void *)fp_unimp_2 },
-	{ 0xfffffff00a220cb4ULL, FP_S, 0, 0, (const void *)fp_unimp_3 },
+	{ 0xfffffff00a220cb4ULL, FP_G, 0, 0, (const void *)fp_sym_ml_set_interrupts_enabled },
 	{ 0xfffffff00a222928ULL, FP_S, 0, 0, (const void *)fp_unimp_4 },
 	{ 0xfffffff00a22f330ULL, FP_S, 0, 0, (const void *)fp_unimp_5 },
 	{ 0xfffffff00a22f530ULL, FP_S, 0, 0, (const void *)fp_unimp_6 },
@@ -730,9 +744,9 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a233154ULL, FP_S, 0, 0, (const void *)fp_unimp_11 },
 	{ 0xfffffff00a241decULL, FP_S, 0, 0, (const void *)fp_unimp_12 },
 	{ 0xfffffff00a242930ULL, FP_S, 0, 0, (const void *)fp_unimp_13 },
-	{ 0xfffffff00a243594ULL, FP_S, 0, 0, (const void *)fp_unimp_14 },
-	{ 0xfffffff00a243d34ULL, FP_S, 0, 0, (const void *)fp_unimp_15 },
-	{ 0xfffffff00a244900ULL, FP_S, 0, 0, (const void *)fp_unimp_16 },
+	{ 0xfffffff00a243594ULL, FP_G, 0, 0, (const void *)fp_sym_lck_rw_lock_exclusive },
+	{ 0xfffffff00a243d34ULL, FP_G, 0, 0, (const void *)fp_sym_lck_rw_lock_shared },
+	{ 0xfffffff00a244900ULL, FP_G, 0, 0, (const void *)fp_sym_lck_rw_done },
 	{ 0xfffffff00a28c9b0ULL, FP_S, 0, 0, (const void *)fp_unimp_17 },
 	{ 0xfffffff00a28e9acULL, FP_S, 0, 0, (const void *)fp_unimp_18 },
 	{ 0xfffffff00a2961b4ULL, FP_S, 0, 0, (const void *)fp_unimp_19 },
@@ -748,7 +762,7 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a30a268ULL, FP_S, 0, 0, (const void *)fp_unimp_29 },
 	{ 0xfffffff00a362d20ULL, FP_S, 0, 0, (const void *)fp_unimp_30 },
 	{ 0xfffffff00a3739e8ULL, FP_S, 0, 0, (const void *)fp_unimp_31 },
-	{ 0xfffffff00a38c29cULL, FP_S, 0, 0, (const void *)fp_unimp_32 },
+	{ 0xfffffff00a38c29cULL, FP_G, 0, 0, (const void *)fp_sym_read_random },
 	{ 0xfffffff00a3ce9d4ULL, FP_S, 0, 0, (const void *)fp_unimp_33 },
 	{ 0xfffffff00a3fbdc8ULL, FP_S, 0, 0, (const void *)fp_unimp_34 },
 	{ 0xfffffff00a3ff960ULL, FP_S, 0, 0, (const void *)fp_unimp_35 },
@@ -761,7 +775,7 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a432e98ULL, FP_S, 0, 0, (const void *)fp_unimp_42 },
 	{ 0xfffffff00a432f48ULL, FP_S, 0, 0, (const void *)fp_unimp_43 },
 	{ 0xfffffff00a434358ULL, FP_S, 0, 0, (const void *)fp_unimp_44 },
-	{ 0xfffffff00a764d6cULL, FP_S, 0, 0, (const void *)fp_unimp_45 },
+	{ 0xfffffff00a764d6cULL, FP_G, 0, 0, (const void *)fp_sym_sysctlbyname },
 	{ 0xfffffff00a77fb74ULL, FP_S, 0, 0, (const void *)fp_unimp_46 },
 	{ 0xfffffff00a78bc64ULL, FP_S, 0, 0, (const void *)fp_unimp_47 },
 	{ 0xfffffff00a8b5ec0ULL, FP_M, 5, 8, nullptr },
@@ -992,13 +1006,13 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a9c8a44ULL, FP_M, 4, 13, nullptr },
 	{ 0xfffffff00a9caca4ULL, FP_G, 0, 0, (const void *)fp_sym_iouserclient_ctor },
 	{ 0xfffffff00a9cacf4ULL, FP_G, 0, 0, (const void *)fp_sym_iouserclient_dtor },
-	{ 0xfffffff00a9cb6c0ULL, FP_S, 0, 0, (const void *)fp_unimp_83 },
+	{ 0xfffffff00a9cb6c0ULL, FP_G, 0, 0, (const void *)fp_sym_copyClientEntitlement },
 	{ 0xfffffff00a9e42b0ULL, FP_M, 1, 12, nullptr },
 	{ 0xfffffff00aa54d84ULL, FP_S, 0, 0, (const void *)fp_unimp_84 },
-	{ 0xfffffff00aa70ee4ULL, FP_S, 0, 0, (const void *)fp_unimp_85 },
+	{ 0xfffffff00aa70ee4ULL, FP_G, 0, 0, (const void *)fp_sym_stack_chk_fail },
 	{ 0xfffffff00aa8590cULL, FP_M, 1, 6, nullptr },
-	{ 0xfffffff00aa89a30ULL, FP_S, 0, 0, (const void *)fp_unimp_86 },
-	{ 0xfffffff00aa89c90ULL, FP_S, 0, 0, (const void *)fp_unimp_87 },
+	{ 0xfffffff00aa89a30ULL, FP_G, 0, 0, (const void *)fp_sym_memmove },
+	{ 0xfffffff00aa89c90ULL, FP_G, 0, 0, (const void *)fp_sym_memset },
 	{ 0xfffffff00ad1e7b8ULL, FP_S, 0, 0, (const void *)fp_unimp_88 },
 	{ 0xfffffff00ad40000ULL, FP_G, 0, 0, (const void *)fp_sym_stack_chk_guard },
 	{ 0xfffffff00ada81a8ULL, FP_G, 0, 0, (const void *)fp_sym_IOUserClient_gMetaClass },
