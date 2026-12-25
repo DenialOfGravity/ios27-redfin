@@ -180,11 +180,17 @@ fp_osobject_typed_new(void *kt, uint64_t size)
 	return OSObject::operator new((size_t)size);
 }
 
+/* OSObject::operator delete is protected; reach it through a derived helper so
+ * the typed delete pairs with OSObject::operator new on KHEAP_DEFAULT. */
+struct FPOsObjDeleteHelper : public OSObject {
+	static void doDelete(void *mem, size_t size) { OSObject::operator delete(mem, size); }
+};
+
 extern "C" void
 fp_osobject_typed_delete(void *kt, void *mem, uint64_t size)
 {
 	(void)kt;
-	OSObject::operator delete(mem, (size_t)size);
+	FPOsObjDeleteHelper::doDelete(mem, (size_t)size);
 }
 
 extern "C" void
