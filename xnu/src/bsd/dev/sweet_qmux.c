@@ -3460,6 +3460,9 @@ srv_name(int s)
 }
 
 /* the modem's SysInfo TLVs (answer or indication, result TLV allowed) */
+static int lte_voice = -1;                      /* TEL-06: kern.sweet_lte_voice: -1 not reported yet, 0 no, 1 yes */
+static int lte_voice_seen;
+
 static void
 nas_srv_note(const uint8_t *p, uint32_t n)
 {
@@ -3476,6 +3479,16 @@ nas_srv_note(const uint8_t *p, uint32_t n)
 	if (best >= 0) {
 		srv_state = best;
 		srv_usable = best == 2;
+	}
+	/* TEL-06: TLV 0x21 = the serving LTE cell offers voice over LTE (libqmi "LTE Voice Support"); iOS logs it as <private> */
+	uint32_t l = 0;
+	const uint8_t *v = tlv_find(p, n, 0x21, &l);
+	if (v && l >= 1) {
+		lte_voice_seen++;
+		if (v[0] != lte_voice) {
+			LOG("NAS SysInfo: voice over LTE offered by the cell: %d (was %d)\n", v[0], lte_voice);
+			lte_voice = v[0];
+		}
 	}
 }
 
@@ -7219,6 +7232,10 @@ sysctl_dump SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
+SYSCTL_INT(_kern, OID_AUTO, sweet_lte_voice, CTLFLAG_RD | CTLFLAG_LOCKED, &lte_voice, 0,
+    "TEL-06: the LTE cell offers voice over LTE (-1 not reported yet)");
+SYSCTL_INT(_kern, OID_AUTO, sweet_lte_voice_seen, CTLFLAG_RD | CTLFLAG_LOCKED, &lte_voice_seen, 0,
+    "TEL-06: SysInfo messages that carried it");
 SYSCTL_PROC(_kern, OID_AUTO, sweet_qmux_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_dump, "I",
     "redfin 1068: write 1 = the per-(svc, msg) table to the kernel log");
 
