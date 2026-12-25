@@ -5648,6 +5648,15 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_fp_load, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_L
     NULL, 0, sysctl_sweet_fp_load, "I",
     "USR-13: runtime-load the 24C69 FairPlayIOKit kext (write 1 to load now)");
 
+/* USR-13: debug switch read by SweetFPKext.cpp's IOAESAccelerator::performAES.
+ * Global (not static) so the iokit/ loader can extern it; 0 = quiet rate-limited
+ * logging, 1 = log every performAES call. */
+int sweet_fp_debug = 0;
+
+SYSCTL_INT(_kern, OID_AUTO, sweet_fp_debug, CTLFLAG_RW | CTLFLAG_LOCKED,
+    &sweet_fp_debug, 0,
+    "USR-13: log every FairPlayIOKit performAES call (0=rate-limited first calls + errors, 1=all)");
+
 static void
 fastrpc_init(void)
 {

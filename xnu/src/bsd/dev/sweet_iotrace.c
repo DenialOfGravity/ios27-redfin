@@ -57,4 +57,58 @@ sysctl_iotrace SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_iotrace, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_iotrace, "A",
     "process whose IOKit lookups, opens and calls are logged (empty = off)");
+
+/*
+ * sweet_fstrace: log what one process looks up / opens in the filesystem (USR-13).
+ *
+ * kern.sweet_fstrace = process name (p_comm, "" = off, the default). While set, that process's
+ * namei() lookups and failed opens go to the kernel log with their results:
+ *   SWEET FSTRACE: fairplayd.H2 namei '/var/containers/...' -> -2
+ *   SWEET FSTRACE: fairplayd.H2 open '/private/var/...' -> -13
+ * At most SFT_MAX lines per setting of the sysctl.  The hooks are in
+ * bsd/vfs/vfs_lookup.c (namei) and bsd/vfs/vfs_vnops.c (vn_open_auth).
+ */
+
+#define SFT_MAX 400
+
+static char sft_name[MAXCOMLEN + 1];
+static SInt32 sft_lines;
+
+void
+sweet_fstrace_log(const char *op, const char *path, int err)
+{
+	char comm[MAXCOMLEN + 1];
+
+	if (__probable(sft_name[0] == 0)) {
+		return;
+	}
+	proc_selfname(comm, sizeof(comm));
+	if (strncmp(comm, sft_name, sizeof(comm)) != 0) {
+		return;
+	}
+	if (OSIncrementAtomic(&sft_lines) >= SFT_MAX) {
+		return;
+	}
+	printf("SWEET FSTRACE: %s %s '%s' -> %d\n", comm, op, path ? path : "(null)", err);
+}
+
+static int
+sysctl_fstrace SYSCTL_HANDLER_ARGS
+{
+#pragma unused(arg1, arg2, oidp)
+	char name[MAXCOMLEN + 1];
+	int changed = 0, error;
+
+	strlcpy(name, sft_name, sizeof(name));
+	error = sysctl_io_string(req, name, sizeof(name), 0, &changed);
+	if (error == 0 && changed) {
+		sft_name[0] = 0;
+		strlcpy(sft_name, name, sizeof(sft_name));
+		sft_lines = 0;
+		printf("SWEET FSTRACE: tracing '%s'\n", sft_name);
+	}
+	return error;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_fstrace, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_fstrace, "A",
+    "process whose filesystem lookups and failed opens are logged (empty = off)");
 #endif /* SWEET */

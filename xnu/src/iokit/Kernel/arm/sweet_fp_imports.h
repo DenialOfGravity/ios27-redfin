@@ -67,6 +67,13 @@ extern char fp_sym_memset[]                      __asm("_memset");
 extern char fp_sym_memmove[]                     __asm("_memmove");
 extern char fp_sym_strlen[]                      __asm("_strlen");
 extern char fp_sym_stack_chk_fail[]              __asm("___stack_chk_fail");
+/* USR-13: NDR_record — the kernel's 8-byte NDR_record_t (osfmk/mach/arm/ndr.h:
+ * {mig_vers,if_vers,reserved1,mig_encoding,int_rep,char_rep,float_rep,reserved2}
+ * = {0,0,0,0,1,0,0,0}).  FairPlayIOKit's MIG RPC headers read it as a __DATA
+ * global at 0xfffffff00ad1e7b8; as an FP_S stub it silently read fp_unimp_88's
+ * code bytes instead of the record.  _NDR_record confirmed in the SWEET kernel
+ * nm (D _NDR_record, osfmk/mach/arm/ndr_def.h). */
+extern char fp_sym_NDR_record[]               __asm("_NDR_record");
 extern char fp_sym_lck_rw_lock_exclusive[]       __asm("_lck_rw_lock_exclusive");
 extern char fp_sym_lck_rw_lock_shared[]          __asm("_lck_rw_lock_shared");
 extern char fp_sym_lck_rw_done[]                 __asm("_lck_rw_done");
@@ -1029,7 +1036,7 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00aa8590cULL, FP_M, 1, 6, nullptr },
 	{ 0xfffffff00aa89a30ULL, FP_G, 0, 0, (const void *)fp_sym_memmove },
 	{ 0xfffffff00aa89c90ULL, FP_G, 0, 0, (const void *)fp_sym_memset },
-	{ 0xfffffff00ad1e7b8ULL, FP_S, 0, 0, (const void *)fp_unimp_88 },
+	{ 0xfffffff00ad1e7b8ULL, FP_G, 0, 0, (const void *)fp_sym_NDR_record },
 	{ 0xfffffff00ad40000ULL, FP_G, 0, 0, (const void *)fp_sym_stack_chk_guard },
 	{ 0xfffffff00ada81a8ULL, FP_G, 0, 0, (const void *)fp_sym_IOUserClient_gMetaClass },
 	{ 0xfffffff00ada8708ULL, FP_G, 0, 0, (const void *)fp_sym_OSObject_gMetaClass },

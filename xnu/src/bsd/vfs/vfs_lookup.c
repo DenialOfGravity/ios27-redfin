@@ -100,6 +100,20 @@
 #if NAMEDRSRCFORK
 #include <sys/xattr.h>
 #endif
+
+#ifdef ARM64_BOARD_CONFIG_SWEET
+/* USR-13: sweet_fstrace (bsd/dev/sweet_iotrace.c): log the traced process's
+ * path lookups.  cn_pnbuf is valid at every namei() exit below; the NULL
+ * guard covers the compound-lookup continuation, where it may not be set. */
+extern void sweet_fstrace_log(const char *op, const char *path, int err);
+#define SWEET_FSTRACE_NAMEI(cnp, err) do { \
+	if (((cnp)->cn_flags & HASBUF) && (cnp)->cn_pnbuf != NULL) { \
+		sweet_fstrace_log("namei", (cnp)->cn_pnbuf, (err)); \
+	} \
+} while (0)
+#else
+#define SWEET_FSTRACE_NAMEI(cnp, err) do { } while (0)
+#endif
 /*
  * The minimum volfs-style pathname is 9.
  * Example:  "/.vol/1/2"
@@ -331,6 +345,7 @@ namei(struct nameidata *ndp)
 			goto continue_symlink;
 		}
 
+		SWEET_FSTRACE_NAMEI(cnp, 0);
 		return 0;
 	}
 
@@ -550,6 +565,7 @@ retry_copy:
 		error = namei_setup_at_dir(ndp, cnp, &put_usedvp);
 		if (error) {
 			if (error == EJUSTRETURN) {
+				SWEET_FSTRACE_NAMEI(cnp, 0);
 				return 0;
 			} else {
 				goto error_out;
@@ -758,6 +774,7 @@ retry_copy:
 				volfs_vp = NULLVP;
 			}
 
+			SWEET_FSTRACE_NAMEI(cnp, 0);
 			return 0;
 		}
 
@@ -830,6 +847,9 @@ error_out:
 		vnode_rele_ext(volfs_vp, O_EVTONLY, 0);
 		volfs_vp = NULLVP;
 	}
+
+	/* USR-13: sweet_fstrace — log before the buffer is freed below. */
+	SWEET_FSTRACE_NAMEI(cnp, error);
 
 	if ((cnp->cn_flags & HASBUF)) {
 		cnp->cn_flags &= ~HASBUF;

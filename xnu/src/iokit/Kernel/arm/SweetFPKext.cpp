@@ -68,6 +68,9 @@
 
 extern "C" {
 #include <sys/errno.h>
+/* USR-13: kern.sweet_fp_debug (defined in bsd/dev/sweet_adsp.c): 1 = log every
+ * performAES call, 0 (default) = quiet rate-limited logging. */
+extern int sweet_fp_debug;
 /* The owner's 16-byte PIK fixed shared key (getEncryptedSeedSegment /
  * PIKDecryptWithFixedSharedKey), staged on the phone at
  * /private/var/local/fairplay.key.  NOT hardcoded here (key bytes stay out of
@@ -286,15 +289,19 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	uint32_t field2c  = ks ? *(const uint32_t *)(ks + 0x2c) : 0;
 
 	if (src == NULL || dst == NULL || iv == NULL || ks == NULL ||
-	    length == 0 || (length & 0xf) != 0) {
+	    length == 0 || (length & 0xf) != 0 || length > 0x800000) {
 		IOLog("[FP-AES] performAES bad-arg src=%p dst=%p iv=%p ks=%p len=%llu\n",
 		    src, dst, iv, ks, (unsigned long long) length);
 		return kIOReturnBadArgument;
 	}
 
-	/* Key selection: keyFlags & 0x7fffffff == 0 -> the caller-supplied keyBytes
-	 * at +0x04.  A non-zero key id would name a fused SEP key we do not have,
-	 * and an all-zero keyBytes falls back to the synthesised GID. */
+	/* Key selection (24C69 IOCryptoAcceleratorFamily performAES):
+	 * - keyFlags 0xbb8/0xbb9 (3000/3001) or non-zero caller keyBytes -> use
+	 *   caller keyBytes at +0x04 directly.
+	 * - keyFlags 0x834..0xbb7 (incl. 0x898..0x89d = 2200..2205) with all-zero
+	 *   keyBytes -> distinct deterministic key per key id derived from gFPgid
+	 *   (keep 0x89c == gFPgid directly so adid's persisted adi.pb stays valid). */
+	uint32_t kf = keyFlags & 0x7fffffffu;
 	uint8_t keybuf[32];
 	const uint8_t *key = ks + 0x04;
 	int keylen = (keyBits >= 128) ? (int) (keyBits / 8) : (int) keyBits;
@@ -312,7 +319,21 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 		}
 	}
 	if (!nonzero) {
-		memcpy(keybuf, gFPgid, 16);
+		if (kf == 0 || kf == 0x89cu) {
+			memcpy(keybuf, gFPgid, 16);
+		} else {
+			uint8_t blk[16] = {
+				'S', 'W', 'F', 'P', 'K', 'E', 'Y', '1',
+				(uint8_t) (kf & 0xffu), (uint8_t) ((kf >> 8) & 0xffu),
+				(uint8_t) ((kf >> 16) & 0xffu), (uint8_t) ((kf >> 24) & 0xffu),
+				(uint8_t) ((~kf) & 0xffu), (uint8_t) (((~kf) >> 8) & 0xffu),
+				(uint8_t) (((~kf) >> 16) & 0xffu), (uint8_t) (((~kf) >> 24) & 0xffu),
+			};
+			uint8_t ziv[16] = { 0 };
+			aes_encrypt_ctx kctx[1];
+			aes_encrypt_key(gFPgid, 16, kctx);
+			aes_encrypt_cbc(blk, ziv, 1, keybuf, kctx);
+		}
 		key = keybuf;
 		keylen = 16;
 	}
@@ -347,9 +368,10 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	if (out) {
 		IOFree(out, length);
 	}
-	/* Rate-limit: the first few calls and any error, so steady state is quiet. */
+	/* Rate-limit: the first few calls and any error, so steady state is quiet;
+	 * kern.sweet_fp_debug=1 lifts the cap and logs every call. */
 	uint32_t callNo = ++fp_aes_calls;
-	if (callNo <= 4 || kr != kIOReturnSuccess) {
+	if (sweet_fp_debug || callNo <= 4 || kr != kIOReturnSuccess) {
 		IOLog("[FP-AES] performAES #%u len=%llu op=%u keyBits=%u keyFlags=%#x f28=%#x f2c=%#x "
 		    "key=%02x%02x%02x%02x%02x%02x%02x%02x iv=%02x%02x%02x%02x -> %#x\n",
 		    callNo, (unsigned long long) length, operation, keyBits, keyFlags, field28, field2c,
