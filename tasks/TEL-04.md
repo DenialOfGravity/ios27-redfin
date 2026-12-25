@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/TEL-04` (worktree `~/wt27/TEL-04`) |
 | Priority | tier 3 of 4 |
@@ -42,3 +42,4 @@ Port/enable the SM7250 `QMI_LOC` kernel bridge (`sweet_loc.c`) on iOS 27.3 and w
 - 2026-12-20 04:05 RE/antigravity [r27-165 (8990739E)]: decomps ready for TEL-04: ~/redfin27-work/re/{locationd,libari}/ANALYSIS.md (zword v0.2.3 full sweeps: locationd 124,422 fns with CLGnss* log anchors + ice::Client::create/start, libARI 17,212 fns with AriCmd 0x1010 handshake; 0 failed)
 - 2026-12-20 04:38 RE/antigravity [r27-166 (800BD665)]: extracted & swept Pixel 5 factory-zip GNSS/QMI_LOC vendor stack (0 failed): libloc_api_v02.so (551 fns, unstripped LocApiV02 + locClient*), libloc_core.so (755), libgnss.so (822), gnss-impl-qti.so (649), liblocation_api.so (232), libizat_core.so (641); see ~/redfin27-work/re/vendor-loc-api-v02/ANALYSIS.md
 - 2026-12-20 04:41 RE/antigravity [r27-167 (E8A82F18)]: mined libloc_api_v02.so: LocApiV02::open() calls locClientOpen(0,...) -> msg support check -> QMI_LOC_GET_SUPPORTED_FEATURE_REQ_V02; locClientRegisterEventMask ORs 0x80 (isMaster sync flag) and falls back from DELETE_GNSS_SERVICE_DATA to DELETE_ASSIST_DATA
+- 2026-12-25 10:45 TEL-04/antigravity [rtr-0003 (4C7FCC71)]: Read: userland L11-L12, cellular, ios16/cellular L3. Host RE proved locationd CLEurekaController (isQmiModem 0x10023d910, all 10 callers safe) talks QMI_PDS (0x06) over CommCenter com.apple.commcenter.atcs.xpc -> qmux1 -> sweet_loc.c with byte-identical 105 B wire ABI. Committed 6a4ba10 (opt-in kern.sweet_locd_qmi=0 + sweet_f32_to_milli prototype fix). Verified (userland) on rtr-0003 (4C7FCC71): toggling kern.sweet_locd_qmi=1 + restart transitioned locationd PDS into RunningState (@ClxGps, state, 1, Eureka, 17 PDS reqs, 12 inds, GPS_SERVICE_STATE_IND svc=1 trk=2, 0 resets/crashes, CommCenter untouched); temporary loc.on (pds=1 unlock=mi time=1) unlocked SM7250 engine lock 0x3->0x2 and restored cleanly on removal; reverted kern.sweet_locd_qmi=0. Next: outdoor/window Maps GNSS fix test with loc.on, then flip default and merge.
