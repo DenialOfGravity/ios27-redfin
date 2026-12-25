@@ -345,6 +345,7 @@ Evidence: one boot (r27-gpu43-1), 24 s of panning in Maps, driver 274b177967: me
 ### L82 · 2026-12-24 16:00 · GPU-43/claude · r27-gpu43-1 (224A751F) · inferred
 Espresso shares memory between a network's blobs only through MTLHeap: one heap per graph colour, and makeAliasable is sent only to textures whose -heap is not nil. With heap nil every blob has its own memory and a network holds the sum: Spotlight 319 MB (its cap, then refused textures) against 74 MB with the textures in the heap's memory (HM_HEAP_ALIAS). It is safe because the driver waits for idle after every dispatch and all queues feed one ring. Repeats L66 by USR-12, which carries a CONTRADICTED mark set by mistake.
 Evidence: L66's: ~/redfin27-work/re/espresso/ANALYSIS.md; klog r27-usr12-1 'v2 Spotlight closed ... peak 74 MB'; not measured again
+- confirmed 2026-12-25 11:13 by GPU-47/antigravity on rtr-0003 (4C7FCC71)
 
 ### L83 · 2026-12-24 19:05 · GPU-46/claude · r27-usb02-1 (F2870873) · observed
 On a6xx a dense mesh is cheaper in memory than in tiles: the binning pass shades every vertex once more, and each tile it reaches walks its triangles again. Maps (iOS 27.3) draws a flat city map as about 750 draws of 698000 vertices; 14 DaVinci ground draws hold 576000 of them, the rest are fills and thin roads that tiles make cheap. So a pass can want both: tiles up to the mesh, memory after it (HM_GMEM_MESH).
