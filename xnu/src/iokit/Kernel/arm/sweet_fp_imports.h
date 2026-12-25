@@ -43,6 +43,21 @@ extern char fp_sym_ioservice_ctor[]       __asm("__ZN9IOServiceC2EPK11OSMetaClas
 extern char fp_sym_ioservice_dtor[]       __asm("__ZN9IOServiceD2Ev");
 extern char fp_sym_iouserclient_ctor[]    __asm("__ZN12IOUserClientC2EPK11OSMetaClass");
 extern char fp_sym_iouserclient_dtor[]    __asm("__ZN12IOUserClientD2Ev");
+/* USR-13: IOLib/IOLocks KPIs FairPlayIOKit imports (were FP_S logging stubs;
+ * fp_unimp_60 = IOMallocTypeImpl returned NULL so svc->start() failed). */
+extern char fp_sym_IOMalloc_external[]        __asm("_IOMalloc_external");
+extern char fp_sym_IOMallocAligned_external[] __asm("_IOMallocAligned_external");
+extern char fp_sym_IOFreeAligned[]            __asm("_IOFreeAligned");
+extern char fp_sym_IOMallocData_external[]    __asm("_IOMallocData_external");
+extern char fp_sym_IOFreeData[]               __asm("_IOFreeData");
+extern char fp_sym_IOLog[]                    __asm("_IOLog");
+extern char fp_sym_IOLogv[]                   __asm("_IOLogv");
+extern char fp_sym_IOLockAlloc[]              __asm("_IOLockAlloc");
+extern char fp_sym_IOLockFree[]               __asm("_IOLockFree");
+extern char fp_sym_IOLockSleep[]              __asm("_IOLockSleep");
+extern char fp_sym_IOLockWakeup[]             __asm("_IOLockWakeup");
+extern char fp_sym_IORWLockAlloc[]            __asm("_IORWLockAlloc");
+extern char fp_sym_IORWLockFree[]             __asm("_IORWLockFree");
 }
 
 /* USR-13: typed operator new/delete wrappers (defined in SweetFPKext.cpp).  The
@@ -50,6 +65,12 @@ extern char fp_sym_iouserclient_dtor[]    __asm("__ZN12IOUserClientD2Ev");
  * __kalloc_type descriptors, which drifts from SWEET's kalloc_type_view. */
 extern "C" void *fp_osobject_typed_new(void *kt, uint64_t size);
 extern "C" void fp_osobject_typed_delete(void *kt, void *mem, uint64_t size);
+/* USR-13: IOMallocType/IOFreeType wrappers (defined in SweetFPKext.cpp) for
+ * FairPlayIOKit's uninitialized __kalloc_type views (size at kt[11]/+0x2c). */
+extern "C" void *fp_iomalloc_type(const uint32_t *kt);
+extern "C" void fp_iofree_type(const uint32_t *kt, void *p);
+extern "C" void *fp_iomalloc_type_var(void *kt, uint64_t sz);
+extern "C" void fp_iofree_type_var(void *kt, void *p, uint64_t sz);
 
 extern "C" uint64_t fp_unimp_0(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3);
 extern "C" uint64_t fp_unimp_1(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3);
@@ -777,23 +798,23 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a910410ULL, FP_M, 2, 12, nullptr },
 	{ 0xfffffff00a91166cULL, FP_M, 3, 12, nullptr },
 	{ 0xfffffff00a9185c8ULL, FP_M, 4, 12, nullptr },
-	{ 0xfffffff00a923b1cULL, FP_S, 0, 0, (const void *)fp_unimp_57 },
-	{ 0xfffffff00a923ff4ULL, FP_S, 0, 0, (const void *)fp_unimp_58 },
-	{ 0xfffffff00a92400cULL, FP_S, 0, 0, (const void *)fp_unimp_59 },
-	{ 0xfffffff00a9246e4ULL, FP_S, 0, 0, (const void *)fp_unimp_60 },
-	{ 0xfffffff00a9248f4ULL, FP_S, 0, 0, (const void *)fp_unimp_61 },
-	{ 0xfffffff00a924c20ULL, FP_S, 0, 0, (const void *)fp_unimp_62 },
-	{ 0xfffffff00a924d50ULL, FP_S, 0, 0, (const void *)fp_unimp_63 },
-	{ 0xfffffff00a924de8ULL, FP_S, 0, 0, (const void *)fp_unimp_64 },
-	{ 0xfffffff00a924dfcULL, FP_S, 0, 0, (const void *)fp_unimp_65 },
-	{ 0xfffffff00a925040ULL, FP_S, 0, 0, (const void *)fp_unimp_66 },
-	{ 0xfffffff00a925158ULL, FP_S, 0, 0, (const void *)fp_unimp_67 },
-	{ 0xfffffff00a9256a4ULL, FP_S, 0, 0, (const void *)fp_unimp_68 },
-	{ 0xfffffff00a9256b0ULL, FP_S, 0, 0, (const void *)fp_unimp_69 },
-	{ 0xfffffff00a9256fcULL, FP_S, 0, 0, (const void *)fp_unimp_70 },
-	{ 0xfffffff00a92571cULL, FP_S, 0, 0, (const void *)fp_unimp_71 },
-	{ 0xfffffff00a925a5cULL, FP_S, 0, 0, (const void *)fp_unimp_72 },
-	{ 0xfffffff00a925af0ULL, FP_S, 0, 0, (const void *)fp_unimp_73 },
+	{ 0xfffffff00a923b1cULL, FP_G, 0, 0, (const void *)fp_sym_IOMalloc_external },
+	{ 0xfffffff00a923ff4ULL, FP_G, 0, 0, (const void *)fp_sym_IOMallocAligned_external },
+	{ 0xfffffff00a92400cULL, FP_G, 0, 0, (const void *)fp_sym_IOFreeAligned },
+	{ 0xfffffff00a9246e4ULL, FP_G, 0, 0, (const void *)fp_iomalloc_type },
+	{ 0xfffffff00a9248f4ULL, FP_G, 0, 0, (const void *)fp_iofree_type },
+	{ 0xfffffff00a924c20ULL, FP_G, 0, 0, (const void *)fp_sym_IOMallocData_external },
+	{ 0xfffffff00a924d50ULL, FP_G, 0, 0, (const void *)fp_sym_IOFreeData },
+	{ 0xfffffff00a924de8ULL, FP_G, 0, 0, (const void *)fp_iomalloc_type_var },
+	{ 0xfffffff00a924dfcULL, FP_G, 0, 0, (const void *)fp_iofree_type_var },
+	{ 0xfffffff00a925040ULL, FP_G, 0, 0, (const void *)fp_sym_IOLog },
+	{ 0xfffffff00a925158ULL, FP_G, 0, 0, (const void *)fp_sym_IOLogv },
+	{ 0xfffffff00a9256a4ULL, FP_G, 0, 0, (const void *)fp_sym_IOLockAlloc },
+	{ 0xfffffff00a9256b0ULL, FP_G, 0, 0, (const void *)fp_sym_IOLockFree },
+	{ 0xfffffff00a9256fcULL, FP_G, 0, 0, (const void *)fp_sym_IOLockSleep },
+	{ 0xfffffff00a92571cULL, FP_G, 0, 0, (const void *)fp_sym_IOLockWakeup },
+	{ 0xfffffff00a925a5cULL, FP_G, 0, 0, (const void *)fp_sym_IORWLockAlloc },
+	{ 0xfffffff00a925af0ULL, FP_G, 0, 0, (const void *)fp_sym_IORWLockFree },
 	{ 0xfffffff00a92c874ULL, FP_M, 4, 73, nullptr },
 	{ 0xfffffff00a92c890ULL, FP_S, 0, 0, (const void *)fp_unimp_74 },
 	{ 0xfffffff00a92d040ULL, FP_M, 4, 72, nullptr },

@@ -193,6 +193,41 @@ fp_osobject_typed_delete(void *kt, void *mem, uint64_t size)
 	FPOsObjDeleteHelper::doDelete(mem, (size_t)size);
 }
 
+/* USR-13: IOMallocType/IOFreeType wrappers for FairPlayIOKit's uninitialized
+ * __kalloc_type views.  The 24C69 IOMallocTypeImpl tail-calls the real alloc
+ * with the size from kt[11] (+0x2c) & 0xffffff; route to SWEET's plain zeroed
+ * I/O Kit allocators so the missing kt_zv view never matters. */
+extern "C" void *
+fp_iomalloc_type(const uint32_t *kt)
+{
+	size_t sz = kt[11] & 0xffffffu;
+	return sz ? IOMallocZeroData(sz) : NULL;
+}
+
+extern "C" void
+fp_iofree_type(const uint32_t *kt, void *p)
+{
+	if (p) {
+		IOFreeData(p, kt[11] & 0xffffffu);
+	}
+}
+
+extern "C" void *
+fp_iomalloc_type_var(void *kt, uint64_t sz)
+{
+	(void)kt;
+	return sz ? IOMallocZeroData((size_t)sz) : NULL;
+}
+
+extern "C" void
+fp_iofree_type_var(void *kt, void *p, uint64_t sz)
+{
+	(void)kt;
+	if (p) {
+		IOFreeData(p, (size_t)sz);
+	}
+}
+
 extern "C" void
 sweet_fp_load(void)
 {
