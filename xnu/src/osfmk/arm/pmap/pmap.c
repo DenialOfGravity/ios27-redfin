@@ -6259,7 +6259,13 @@ pmap_enter_options_internal(
 	/* The PA should not extend beyond the architected physical address space */
 	pa &= ARM_PTE_PAGE_MASK;
 
-	if ((prot & VM_PROT_EXECUTE) && (pmap == kernel_pmap)) {
+	/* USR-13: the 24C69 com.apple.driver.FairPlayIOKit kext is mapped executable
+	 * into kernel_pmap at its own linked (zero-slide) VAs by the SweetFP runtime
+	 * loader.  Its __TEXT_EXEC spans 16K pages 0xfffffff009530000..0xfffffff009770000
+	 * (vmaddr 0x9530800 is not 16K-aligned; the first page 0x9530000 must pass too).
+	 * Allow that range past the executable-kernel_pmap panic. */
+	if ((prot & VM_PROT_EXECUTE) && (pmap == kernel_pmap) &&
+	    !(v >= 0xfffffff009530000ULL && v < 0xfffffff009770000ULL)) {
 #if (defined(KERNEL_INTEGRITY_CTRR) || defined(KERNEL_INTEGRITY_PV_CTRR)) && defined(CONFIG_XNUPOST)
 		extern vm_offset_t ctrr_test_page;
 		if (__probable(v != ctrr_test_page))
