@@ -129,7 +129,6 @@ void sweet_ims_wake(void);
 bool sweet_ims_port(uint32_t port);
 void sweet_ims_enqueue(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n);
 bool sweet_qmux_data_ready(void);        /* sweet_qmux.c: a data call may start now */
-bool sweet_qmux_data_up(void);           /* sweet_qmux.c: one of iOS's own data calls is up */
 
 /* sweet_loc.c (1307: kernel GNSS LOC + PDS bridge) */
 void sweet_loc_init(void);

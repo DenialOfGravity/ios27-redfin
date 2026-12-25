@@ -1324,7 +1324,7 @@ dp_arm(const char *why)
 	dp_t0 = sbb_ms();
 	ee1_seen = 0;
 	dp_stage = 1;
-	SAY("dp: tx ch up (p2early ev2 + ch2 reused); join in %u s%s\n", join_s,
+	SAY("dp: tx ch up (p2early ev2 + ch2 reused); join in %u s%s\n", join_soon && join_s > 2 ? 2 : join_s,
 	    use_ee1 ? " or when the modem's EE1 ch 7 has been started for 5 s" : "");
 	return 0;
 }
