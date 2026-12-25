@@ -3462,6 +3462,13 @@ is_io_registry_entry_from_path(
 
 	*registry_entry = entry;
 
+#if defined(SWEET)
+	if (sweet_iotrace_on()) {
+		printf("SWEET IOTRACE: %s fromPath '%s' -> %s\n", proc_best_name(current_proc()),
+		    path, entry ? "ok" : "NULL");
+	}
+#endif /* SWEET */
+
 	return kIOReturnSuccess;
 }
 
@@ -4076,6 +4083,13 @@ is_io_registry_entry_get_property_bin_buf(
 	}
 
 	sym->release();
+#if defined(SWEET)
+	if (sweet_iotrace_on()) {
+		printf("SWEET IOTRACE: %s getPropBin '%s' key '%s' -> %s (0x%x)\n",
+		    proc_best_name(current_proc()), entry->getName(), property_name,
+		    obj ? "ok" : "NULL", obj ? 0 : err);
+	}
+#endif /* SWEET */
 	if (!obj) {
 		return err;
 	}

@@ -92,6 +92,30 @@ sweet_fstrace_log(const char *op, const char *path, int err)
 	printf("SWEET FSTRACE: %s %s '%s' -> %d\n", comm, op, path ? path : "(null)", err);
 }
 
+void sweet_sctrace_log(int code, int err, int rval0, uint64_t a0, uint64_t a1);
+void
+sweet_sctrace_log(int code, int err, int rval0, uint64_t a0, uint64_t a1)
+{
+	char comm[MAXCOMLEN + 1];
+
+	if (__probable(sft_name[0] == 0)) {
+		return;
+	}
+	/* Skip noisy libdispatch workq/kevent syscalls so real syscalls fit SFT_MAX. */
+	if (code == 368 || code == 374 || code == 375 || code == 478) {
+		return;
+	}
+	proc_selfname(comm, sizeof(comm));
+	if (strncmp(comm, sft_name, sizeof(comm)) != 0) {
+		return;
+	}
+	if (OSIncrementAtomic(&sft_lines) >= SFT_MAX) {
+		return;
+	}
+	printf("SWEET SCTRACE: %s sc=%d err=%d r0=%#x a0=%#llx a1=%#llx\n",
+	    comm, code, err, rval0, (unsigned long long)a0, (unsigned long long)a1);
+}
+
 static int
 sysctl_fstrace SYSCTL_HANDLER_ARGS
 {
