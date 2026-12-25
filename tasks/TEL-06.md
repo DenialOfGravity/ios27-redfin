@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | blocked |
+| State | in progress |
 | Owner | unassigned |
 | Branch | `task/TEL-06` (worktree `~/wt27/TEL-06`) |
 | Priority | tier 2 of 4 |
@@ -155,14 +155,31 @@ copy, written through `pa27 sh`; the original is in `vendor.img`).
   status) and 0x34; and 3 to 4 s later **0x20 "activate" for the APN `ims`**. After the refusal it did not ask again in 70 s.
 - So the modem does want our side to open the `ims` connection. That answering it is enough to register is not shown.
 
-**Next, (e), needs a design first:** answer 0x20 for real. A prototype can be a program on the phone over `/dev/qrtr`, no restart
-between attempts: answer success, start the `ims` connection (WDS 0x0020 with profile 3, own client and mux), then send the 0x20
-indication with status and address. Read first in `imsdatadaemon`: the fields of the indication, what 0x23 is answered
-with, and whether the modem sends its SIP packets itself or through the link-local network (`DCM_MODEM_LL`). Afterwards the
-kernel version. `mcfg_hw/` stays out: SIM slot, antenna and transmit power settings; loading it needs its own yes.
+**(e) done 2026-12-25: VoLTE works.** Formats and sources: `~/redfin27-work/re/imsdatadaemon/ANALYSIS.md` (not in git).
+
+- `phone/tools/imsdcm.c` answered 0x20 for real: the modem registered within 1.5 s and stayed so for 10 minutes.
+- `xnu/src/bsd/dev/sweet_ims.c` does the same in the kernel (`kern.sweet_ims`, `kern.sweet_ims_state`): own WDS client on mux 9. The
+  packets stay inside the modem.
+- First owner call: connected, no sound. CommCenter skips calls of type 2 (voice over IP), so iOS never opened its call audio.
+  `voip_as_voice()` in `sweet_qmux.c` shows them as type 0 (`kern.sweet_voice_ip`, default 1).
+- First boot of the kernel version (r27-tel06-3): the modem asserted (`ds_rmnet_meta_sm.c:5363`) 18 s after our connection, which
+  started before the IPA data path ran. `sweet_ipa_prepare()` now starts the path first, with receive after 2 s instead of 40 s.
+  Checked on r27-tel06-4 with our connection still ahead of iOS's: no assertion.
+- **Human-verified** on r27-tel06-3 (service switched on by hand after iOS's data): the owner was asked for a call out, a call in and
+  an SMS each way, and answered "this works".
+
+**Not tested:** mobile data or airplane mode switched while registered, losing LTE, a call that moves from LTE to 3G, mobile data
+off in Settings at boot. An emergency call with VoLTE registered cannot be tested; requests for the emergency connection are refused, so that the
+modem uses its other ways (not shown).
+
+**Wi-Fi calling, first look (strings only, nothing tried):** the modem has its own client for the carrier's Wi-Fi gateway
+(`DS_IWLAN_S2B_*`: name lookup, tunnel). On Android `netmgrd` gives it the phone's Wi-Fi through a "reverse" data connection
+(`r_rmnet_data`, "WDS reverse ip transport", `mdmprxy`), forwards its packets, and may install the IPsec keys in the phone's
+kernel (XFRM). Here that needs a forwarder between a modem mux and Wi-Fi in the kernel, plus telling the modem that Wi-Fi is
+there. Larger than VoLTE; its own step.
 
 **Undo:** remove the folder, put the four images and `/var/local/fw/rw` back as new files moved over the
-old ones (the running modem keeps writing to the old files), restart at once. Backup in `$PF27`: `private/tel06-rmtfs-before`
+old ones (the running modem keeps writing to the old files), restart at once. `kern.sweet_ims 0` alone switches VoLTE off until the next start. Backup in `$PF27`: `private/tel06-rmtfs-before`
 (before any loading) or `private/tel06-rmtfs-beforeA`. Booting the flashed kernel does not undo it: the choice is in the modem's storage.
 
 ## Done when
