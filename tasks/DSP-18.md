@@ -10,12 +10,14 @@
 | Phone use | heavy (`transition-bench.py` A/B, `pa27 trace --swipe round`) |
 | Owner needed | no (a hands-on feel check before turning sends on by default) |
 | Depends on | DSP-08 (done: IRQ vsync tick default on; frame-info plumbing merged in main 6fa93b8) |
-| Related | DSP-08, DSP-07, GPU-18 |
+| Related | DSP-08, DSP-07, GPU-18, GPU-26, GPU-47, `docs/gpu-driver-audit-2026-12.md` |
 | Learnings | `display` (L10, L14, L15), `perf`, `tooling` |
 | Visual check | no |
 | Kernel changes | commits on `task/DSP-18` in `xnu/src` (`iokit/Kernel/arm/SweetFramebuffer.cpp`: `AppleCLCD::frameInfo`, IOMFB sel 73/74; `bsd/dev/sweet_fb_sysctl.c`) |
 
 ## Problem
+
+> **2026-12-25 audit note (`docs/gpu-driver-audit-2026-12.md`):** This task predates `GPU-26` (`cf01e2e`, `display` L28), which enabled `kern.sweet_frame_info = 51` and `kern.sweet_frame_info_shift_us = 2500` by default in `SweetFramebuffer.cpp:3934-3936` paired with `backboardd:CA_DISABLE_THROTTLE=1` (`OPT[216]`). However, `state/redfin.toml:644-712` drifted and omitted `CA_DISABLE_THROTTLE=1` (causing `hitch3+` / `4+v` regressions). **`GPU-47` now tracks restoring `CA_DISABLE_THROTTLE=1` in `state/redfin.toml` and re-verifying pacing** — re-check whether `DSP-18` should be closed once `GPU-47` lands.
 
 DSP-08 step 5 built per-frame timestamps for CoreAnimation, and they work mechanically. They stay **off by default**
 because CA paced animations worse with them, not because they are broken. They can come back once that is
