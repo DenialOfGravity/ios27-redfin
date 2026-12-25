@@ -33,6 +33,7 @@
 #include <pexpert/pexpert.h>
 #include <libkern/libkern.h>
 #include "sweet_bb.h"
+#include "sweet_ipa.h"
 
 extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
 extern void thread_deallocate(thread_t);
@@ -50,6 +51,7 @@ extern void thread_deallocate(thread_t);
 #define IMS_REQ_MS              10000u  /* WDS answers */
 #define IMS_START_MS            90000u  /* StartNetworkInterface: the network's answer */
 #define IMS_DATA_MS             60000u  /* wait for the IPA and the modem's data format after a boot */
+#define IMS_IOS_MS              30000u  /* of these, wait for iOS's own data call (kern.sweet_ims_wait 2) */
 
 struct ims_pkt {
 	struct ims_pkt *next;
@@ -64,6 +66,7 @@ static struct ims_pkt *ims_first, *ims_last;
 static uint32_t ims_q_count, ims_q_dropped;
 static bool ims_wake_flag, ims_ready;
 static int ims_on = 1;
+static int ims_wait = 1;        /* before our connection starts: 1 the data path runs, 2 iOS's own data call is up (30 s at most) */
 
 struct ims_peer { uint32_t node, port; };
 
@@ -594,6 +597,14 @@ ims_forget_all(void)
 	reg_state = reg_error = reg_tech = svc_voice = svc_sms = -1;
 }
 
+static bool
+may_start(uint64_t now)
+{
+	bool path = !(ims_wait & 1) || sweet_ipa_prepare();
+	bool ios = !(ims_wait & 2) || sweet_qmux_data_up() || now + IMS_DATA_MS >= c.deadline + IMS_IOS_MS;
+	return path && ios && sweet_qmux_data_ready();
+}
+
 static void
 ims_thread(__unused void *param, __unused wait_result_t wr)
 {
@@ -628,7 +639,7 @@ ims_thread(__unused void *param, __unused wait_result_t wr)
 			}
 		}
 		uint64_t now = sbb_ms();
-		if (c.st == C_WAIT_DATA && sweet_qmux_data_ready()) {
+		if (c.st == C_WAIT_DATA && may_start(now)) {
 			go(C_BIND_MUX);
 		} else if (c.st == C_STOPPING && now >= c.deadline) {
 			c.st = C_IDLE;
@@ -679,6 +690,9 @@ sysctl_ims_on SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_ims, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_ims_on, "I",
     "TEL-06: serve the modem's IMS data requests (VoLTE); 0 = withdraw the service, the modem leaves IMS");
+
+SYSCTL_INT(_kern, OID_AUTO, sweet_ims_wait, CTLFLAG_RW | CTLFLAG_LOCKED, &ims_wait, 0,
+    "TEL-06: what the modem's IMS connection waits for: 1 the IPA data path runs, 2 iOS's own data call is up (30 s at most)");
 
 static int
 sysctl_ims_state SYSCTL_HANDLER_ARGS

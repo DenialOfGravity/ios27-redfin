@@ -4678,6 +4678,17 @@ sweet_qmux_data_ready(void)
 	return d_start_ok();
 }
 
+bool
+sweet_qmux_data_up(void)
+{
+	for (unsigned m = 1; D != NULL && m < 256; m++) {
+		if (D->mx[m].up) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void
 wda_own_poll(uint64_t now)
 {
