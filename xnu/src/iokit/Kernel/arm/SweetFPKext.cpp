@@ -169,6 +169,7 @@ fp_resolve_import(const struct fp_imp *imp)
 }
 
 static bool fp_loaded = false;
+static uint32_t fp_aes_calls = 0;
 
 /* USR-13: typed operator new/delete for FairPlayIOKit's __kalloc_type imports.
  * The 24C69 variants read [kt+0x2c] from the kext's uninitialized __kalloc_type
@@ -283,16 +284,11 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	uint32_t keyFlags = ks ? *(const uint32_t *)(ks + 0x24) : 0;
 	uint32_t field28  = ks ? *(const uint32_t *)(ks + 0x28) : 0;
 	uint32_t field2c  = ks ? *(const uint32_t *)(ks + 0x2c) : 0;
-	IOLog("[FP-AES] performAES len=%llu op=%u keyBits=%u keyFlags=%#x f28=%#x f2c=%#x "
-	    "key=%02x%02x%02x%02x%02x%02x%02x%02x iv=%02x%02x%02x%02x\n",
-	    (unsigned long long) length, operation, keyBits, keyFlags, field28, field2c,
-	    ks ? ks[4] : 0, ks ? ks[5] : 0, ks ? ks[6] : 0, ks ? ks[7] : 0,
-	    ks ? ks[8] : 0, ks ? ks[9] : 0, ks ? ks[10] : 0, ks ? ks[11] : 0,
-	    iv ? ((uint8_t *) iv)[0] : 0, iv ? ((uint8_t *) iv)[1] : 0,
-	    iv ? ((uint8_t *) iv)[2] : 0, iv ? ((uint8_t *) iv)[3] : 0);
 
 	if (src == NULL || dst == NULL || iv == NULL || ks == NULL ||
 	    length == 0 || (length & 0xf) != 0) {
+		IOLog("[FP-AES] performAES bad-arg src=%p dst=%p iv=%p ks=%p len=%llu\n",
+		    src, dst, iv, ks, (unsigned long long) length);
 		return kIOReturnBadArgument;
 	}
 
@@ -351,7 +347,16 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	if (out) {
 		IOFree(out, length);
 	}
-	IOLog("[FP-AES] performAES -> %#x\n", kr);
+	/* Rate-limit: the first few calls and any error, so steady state is quiet. */
+	uint32_t callNo = ++fp_aes_calls;
+	if (callNo <= 4 || kr != kIOReturnSuccess) {
+		IOLog("[FP-AES] performAES #%u len=%llu op=%u keyBits=%u keyFlags=%#x f28=%#x f2c=%#x "
+		    "key=%02x%02x%02x%02x%02x%02x%02x%02x iv=%02x%02x%02x%02x -> %#x\n",
+		    callNo, (unsigned long long) length, operation, keyBits, keyFlags, field28, field2c,
+		    ks[4], ks[5], ks[6], ks[7], ks[8], ks[9], ks[10], ks[11],
+		    ((uint8_t *) iv)[0], ((uint8_t *) iv)[1], ((uint8_t *) iv)[2], ((uint8_t *) iv)[3],
+		    kr);
+	}
 	return kr;
 }
 
@@ -381,13 +386,18 @@ sweet_fp_load(void)
 		IOLog("[FP-LOADER] already loaded\n");
 		return;
 	}
-	fp_loaded = true;
 	uint64_t fsize = 0;
 	const uint8_t *img = redwood_adsp_fw_file("fairplay27.bin", &fsize);
 	if (img == NULL) {
 		IOLog("[FP-LOADER] no /private/var/local/fw/fairplay27.bin\n");
 		return;
 	}
+	if (IOService::getResourceService() == NULL) {
+		redwood_adsp_fw_free(img, fsize);
+		IOLog("[FP-LOADER] no IOService resource service yet\n");
+		return;
+	}
+	fp_loaded = true;
 	IOLog("[FP-LOADER] fairplay27.bin: %llu bytes at %p\n", fsize, img);
 	if (fsize < 0x2a05b8) {
 		IOLog("[FP-LOADER] image too small (%llu)\n", fsize);
@@ -526,6 +536,29 @@ sweet_fp_load(void)
 	}
 	props->release();
 	IOLog("[FP-LOADER] done\n");
+}
+
+/* USR-13: polled by fp_autoload_thread (bsd/dev/sweet_adsp.c) from cold boot.
+ * Returns 1 once FairPlayIOKit is up (or already was), 0 while /private/var or
+ * IOResources is not ready yet so the poll keeps trying.  Silent on the
+ * not-ready path so a 60 s poll does not spam the klog. */
+extern "C" int
+sweet_fp_try_load(void)
+{
+	if (fp_loaded) {
+		return 1;
+	}
+	uint64_t fsize = 0;
+	const uint8_t *img = redwood_adsp_fw_file("fairplay27.bin", &fsize);
+	bool ready = (img != NULL) && (IOService::getResourceService() != NULL);
+	if (img != NULL) {
+		redwood_adsp_fw_free(img, fsize);
+	}
+	if (!ready) {
+		return 0;
+	}
+	sweet_fp_load();
+	return fp_loaded ? 1 : 0;
 }
 
 /* The kern.sweet_fp_load sysctl lives in bsd/dev/sweet_adsp.c (iokit/ lacks

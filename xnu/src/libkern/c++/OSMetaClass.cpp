@@ -885,32 +885,17 @@ OSMetaClass::postModLoad(void * loadHandle)
 					/* Log this error here so we can include the class name.
 					 * xxx - we should look up the other kext that defines the class
 					 */
-#if defined(SWEET)
-					/* USR-13 diagnostic: on duplicate, log (name the prior owner) and
-					 * SKIP this one class instead of panicking, so the kernel still boots
-					 * far enough to stream the message. Not for merge. */
-					IOLog("SWEET DUPCLASS: batch %s class %s is a duplicate; prior kext %s\n",
-					    sStalled->kextIdentifier, (const char *)me->className,
-					    (orig->reserved && orig->reserved->kext) ?
-					    ((OSKext *)orig->reserved->kext)->getIdentifierCString() : "(none)");
-					continue;
-#elif defined(XNU_TARGET_OS_OSX)
+#if defined(XNU_TARGET_OS_OSX)
 					OSKextLog(myKext, kOSMetaClassLogSpec,
-					    "OSMetaClass: Kext %s class %s is a duplicate;"
-					    "kext %s already has a class by that name.",
-					    sStalled->kextIdentifier, (const char *)me->className,
-					    ((OSKext *)orig->reserved->kext)->getIdentifierCString());
-					result = kOSMetaClassDuplicateClass;
-					break;
 #else
 					panic(
+#endif /* defined(XNU_TARGET_OS_OSX) */
 					    "OSMetaClass: Kext %s class %s is a duplicate;"
 					    "kext %s already has a class by that name.",
 					    sStalled->kextIdentifier, (const char *)me->className,
 					    ((OSKext *)orig->reserved->kext)->getIdentifierCString());
 					result = kOSMetaClassDuplicateClass;
 					break;
-#endif /* defined(SWEET) */
 				}
 				unsigned int depth = 1;
 				while ((me = me->superClassLink)) {

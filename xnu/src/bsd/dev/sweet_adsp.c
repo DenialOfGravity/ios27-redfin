@@ -6482,12 +6482,42 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	thread_terminate(current_thread());
 }
 
+/* USR-13: bring FairPlayIOKit + the software IOAESAccelerator up on their own as
+ * soon as /private/var/local/fw/fairplay27.bin is readable and IOResources is
+ * registered, so adid/fairplaydeviceidentityd find them from a cold boot (the
+ * kern.sweet_fp_load sysctl stays as a manual fallback).  Polls for up to 60 s;
+ * silent until it gives up so a slow /private/var mount does not spam the klog. */
+static void
+fp_autoload_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	extern int sweet_fp_try_load(void);
+	bool loaded = false;
+	unsigned tried;
+
+	for (tried = 0; tried < 120; tried++) {
+		sleep_ms(500);
+		if (sweet_fp_try_load()) {
+			loaded = true;
+			break;
+		}
+	}
+	if (!loaded) {
+		printf("fp: FairPlay not loaded after 60 s (no /private/var/local/fw/fairplay27.bin?)\n");
+	}
+	thread_terminate(current_thread());
+}
+
 /* Called while the system starts (bsd/dev/redwood_input.c), after the Wi-Fi's start has been set going. */
 void
 redwood_adsp_init(void)
 {
 	uint32_t on = 0;
 	thread_t thread;
+
+	/* USR-13: the FairPlay auto-load runs regardless of the adsp boot-arg. */
+	if (kernel_thread_start(fp_autoload_thread, NULL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	}
 
 	PE_parse_boot_argn("adsp_step", &last_step, sizeof(last_step));
 	if (last_step == 0 && (!PE_parse_boot_argn("adsp", &on, sizeof(on)) || (on != 1 && on != 2))) {
