@@ -3,11 +3,12 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (1)
+## doing (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [FS-07](FS-07.md) | Free space on the iOS 27 volume: old logs, the 5.9 GiB Touch ID cache, and the unused end of its partition | FS-07/claude | tier 1 of 4 | 5/5 (a full volume stops writes and blocks apps, camera and video) / 2/5 to 4/5 by step | light for logs; one boot for the Touch ID library; step 3 needs its own go-ahead | yes: a finger for the Touch ID test; approval before the second cache is deleted and before the volume is grown | nothing |
+| [INS-01](INS-01.md) | End-user ios27-redfin installer (Web UI + CLI) for TWRP flashable builds and direct flashing | INS-01/antigravity | tier 2 of 4 | 5/5 (lets end users assemble a complete flashable iOS 27.3 Pixel 5 build from their own proprietary files with zero proprietary code shipped in the repo) / 3/5 | none (host-only tooling; device pull & flash paths tested with mocks/dry-run) | no | nothing |
 
 ## paused (2)
 
@@ -16,7 +17,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
 
-## todo (8)
+## todo (7)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -27,7 +28,6 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [DSP-20](DSP-20.md) | Enable and tune `CoreBrightness` True Tone (Harmony), Night Shift, and ALS curves on Pixel 5 | unassigned | tier 3 of 4 | 3/5 (adds True Tone / ambient white-point adaptation and verifies Night Shift on top of `DSP-19`'s working brightness slider & TCS3701 Auto-Brightness) / 2/5 | light (`pa27 cycle` opt-in `FORCE_HARMONY_SUPPORT`, `oslog`, UBWC-off `pa27 shot` / visual check) | yes (hands-on visual check of Night Shift warmth and True Tone color shift under warm/cool light) | DSP-19 (done) |
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 | [TEL-07](TEL-07.md) | Wi-Fi calling: give the modem's own IMS the phone's Wi-Fi | unassigned | tier 3 of 4 | 3/5 (calls where there is Wi-Fi but no mobile signal) / 5/5 (guess: a packet forwarder between the modem and Wi-Fi, IPsec perhaps) | light for steps 1-3, medium after that | yes: SIM PIN, airplane mode with Wi-Fi on, test calls | TEL-06 (VoLTE, merged 2026-12-25) |
-| [INS-01](INS-01.md) | End-user ios27-redfin installer (Web UI + CLI) for TWRP flashable builds and direct flashing | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (108)
 

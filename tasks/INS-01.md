@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | INS-01/antigravity |
 | Branch | `task/INS-01` (worktree `~/wt27/INS-01`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 5/5 (lets end users assemble a complete flashable iOS 27.3 Pixel 5 build from their own proprietary files with zero proprietary code shipped in the repo) / 3/5 |
@@ -44,4 +44,4 @@ Create `installer/`: a clean, zero-proprietary-code `ios27-redfin` installer wit
 - Any proprietary file or device identifier would be staged into git.
 
 ## Result log
-
+- 2026-12-25 02:09 INS-01/antigravity [r27-sys04-2 (269C6FC5)]: starting: worktree ~/wt27/INS-01 created. Learnings read: cellular L1/L6/L20/L23, macho L2/L3, state L3/L7, tooling L15/L54/L57, userland L31/L41/L54/L55. Building host-only installer/ (Web UI + CLI) for TWRP flashable ZIP and direct PC flashing with zero proprietary files.
