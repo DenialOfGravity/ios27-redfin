@@ -75,6 +75,12 @@ uint8_t sweet_fp_pik_key[16];
 const uint8_t *redwood_adsp_fw_file(const char *name, uint64_t *size);
 void redwood_adsp_fw_free(const uint8_t *data, uint64_t size);
 pmap_paddr_t kvtophys(vm_offset_t va);
+/* vm/pmap.h hides pmap_enter_options_addr + pmap_mapping_type_t behind
+ * MACH_KERNEL_PRIVATE (not defined in iokit/); pmap_mapping_type_t is a
+ * uint8_t-backed enum, so declare the KPI directly here. */
+kern_return_t pmap_enter_options_addr(pmap_t pmap, vm_map_address_t v,
+    pmap_paddr_t pa, vm_prot_t prot, vm_prot_t fault_type, unsigned int flags,
+    boolean_t wired, unsigned int options, void *arg, uint8_t mapping_type);
 }
 
 /* Parse sweetfpkey=<32 hex> from the boot-args into sweet_fp_pik_key. */
@@ -204,7 +210,7 @@ sweet_fp_load(void)
 		for (uint64_t off = 0; off < map_size; off += 0x4000) {
 			pmap_paddr_t pa = kvtophys(buf + off);
 			kr = pmap_enter_options_addr(kernel_pmap, page_base + off, pa, seg->prot,
-			    VM_PROT_NONE, 0, TRUE, 0, NULL, (pmap_mapping_type_t)0);
+			    VM_PROT_NONE, 0, TRUE, 0, NULL, 0);
 			if (kr != KERN_SUCCESS) {
 				IOLog("[FP-LOADER] pmap_enter_options_addr(%#llx) = %#x\n",
 				    (unsigned long long)(page_base + off), kr);
