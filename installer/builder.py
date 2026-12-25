@@ -60,12 +60,53 @@ class BuildConfig:
     enable_touchid: bool = True  # auto-downgraded to False if Touch ID IPSW/files not provided
     make_twrp_zip: bool = True
     make_sparse_img: bool = False  # optional rootfs.simg for direct fastboot flash
+    keep_raw_apfs: bool = False    # keep 36+ GiB raw .apfs.img alongside TWRP ZIP
+    auto_clean: bool = True        # delete work/ temporary files after a successful build
     gzip_level: int = 1
     extra_bootargs: list[str] = field(default_factory=list)
     extra_input_paths: list[Path] = field(default_factory=list)
     repo_root: Path = REPO_ROOT
     pf27_dir: Path | None = None
     keep_stage: bool = False
+
+
+def clean_work_dir(work_dir: Path, log: LogFn | None = None) -> int:
+    """Delete all temporary extracted/cached files inside work_dir. Returns bytes freed."""
+    if not work_dir.is_dir():
+        return 0
+    freed = 0
+    for item in list(work_dir.iterdir()):
+        try:
+            if item.is_dir() and not item.is_symlink():
+                for f in item.rglob("*"):
+                    if f.is_file() and not f.is_symlink():
+                        freed += f.stat().st_size
+                shutil.rmtree(item)
+            else:
+                if item.is_file() and not item.is_symlink():
+                    freed += item.stat().st_size
+                item.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if log:
+        log(f"Cleaned work directory ({freed / (1024**3):.2f} GiB freed)")
+    return freed
+
+
+def dir_size_bytes(path: Path) -> int:
+    """Return total apparent file bytes inside a directory (fast, symlink-safe)."""
+    if not path.is_dir():
+        return 0
+    total = 0
+    for dp, _dns, fns in os.walk(path):
+        for fn in fns:
+            try:
+                st = os.lstat(os.path.join(dp, fn))
+                if stat.S_ISREG(st.st_mode):
+                    total += st.st_size
+            except OSError:
+                pass
+    return total
 
 
 class _ApfsMount:
@@ -807,6 +848,14 @@ def run_build(
             _record_tree_manifest(app_src, "private/preboot/Cryptexes/App", manifest)
             _run([rsync, "-aH", "--no-owner", "--no-group", "--chmod=u+rwX", f"{app_src}/", f"{app_dst}/"], log)
 
+    # Free ~15 GiB of decrypted DMGs now that apfs-fuse is unmounted and rootfs is staged
+    if cfg.auto_clean:
+        ipsw_work_dir = cfg.work_dir / "ipsw-main"
+        if ipsw_work_dir.is_dir():
+            for dmg_f in ipsw_work_dir.glob("*.dmg*"):
+                dmg_f.unlink(missing_ok=True)
+            log("  freed temporary decrypted Apple DMGs (~15 GiB reclaimed before APFS pack)")
+
     # Strip all standalone arm64e Mach-Os
     stage("pacstrip", 52, "Rewriting standalone arm64e Mach-O binaries (pacstrip macho)...")
     _pacstrip_all_machos(rootfs_stage, pacstrip, log)
@@ -1022,6 +1071,17 @@ def run_build(
         simg_path = cfg.output_dir / f"ios27-redfin-{IOS_BUILD}-{cfg.partition_name}.simg"
         stats = raw_to_sparse(rootfs_img, simg_path)
         outputs["sparse_img"] = {"path": str(simg_path), **stats}
+
+    # Drop the huge 36+ GiB raw APFS image once packaged into TWRP ZIP (unless user opted to keep it)
+    if cfg.make_twrp_zip and not cfg.keep_raw_apfs and rootfs_img.is_file():
+        raw_gb = rootfs_img.stat().st_size / (1024**3)
+        rootfs_img.unlink(missing_ok=True)
+        outputs.pop("rootfs_img", None)
+        log(f"  removed temporary raw APFS image ({raw_gb:.1f} GiB freed; TWRP ZIP supports both TWRP & direct USB flash)")
+
+    if cfg.auto_clean:
+        stage("cleanup", 98, "Cleaning up temporary work files...")
+        clean_work_dir(cfg.work_dir, log=log)
 
     elapsed = round(time.time() - t0, 1)
     summary = {

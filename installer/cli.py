@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import InstallerError, REPO_ROOT, __version__, default_data_dir, default_pf27_dir
-from .builder import BuildConfig, run_build
+from .builder import BuildConfig, clean_work_dir, run_build
 from .catalog import INPUT_SLOTS, IOS_BUILD, IOS_VERSION, PIXEL_MODEL
 from .device import boot_twrp_ram, flash_device, probe_device, pull_from_device
 from .oss_pack import pack_oss_bundle
@@ -188,6 +188,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         enable_touchid=not args.no_touchid,
         make_twrp_zip=not args.no_twrp_zip,
         make_sparse_img=args.sparse,
+        keep_raw_apfs=args.keep_apfs,
+        auto_clean=not args.keep_work,
         gzip_level=args.gzip_level,
         extra_bootargs=args.extra_bootarg or [],
         extra_input_paths=extra,
@@ -204,7 +206,8 @@ def cmd_build(args: argparse.Namespace) -> int:
         if "twrp_zip" in outs:
             print(f"  TWRP ZIP  : {outs['twrp_zip']['path']} ({_fmt_size(outs['twrp_zip']['size_bytes'])})")
         print(f"  Boot IMG  : {outs['boot_img']['path']} ({_fmt_size(outs['boot_img']['size_bytes'])})")
-        print(f"  APFS IMG  : {outs['rootfs_img']['path']} ({_fmt_size(outs['rootfs_img']['size_bytes'])})")
+        if "rootfs_img" in outs:
+            print(f"  APFS IMG  : {outs['rootfs_img']['path']} ({_fmt_size(outs['rootfs_img']['size_bytes'])})")
         if "sparse_img" in outs:
             print(f"  Sparse IMG: {outs['sparse_img']['path']} ({_fmt_size(outs['sparse_img']['sparse_bytes'])})")
     return 0
@@ -285,6 +288,17 @@ def cmd_pack_oss(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_clean(args: argparse.Namespace) -> int:
+    data = default_data_dir()
+    work_dir = Path(args.work).expanduser().resolve() if args.work else (data / "work")
+    freed = clean_work_dir(work_dir)
+    if args.json:
+        print(json.dumps({"work_dir": str(work_dir), "freed_bytes": freed}, indent=2))
+    else:
+        print(_green(f"Cleaned temporary work cache at {work_dir} ({_fmt_size(freed)} freed)."))
+    return 0
+
+
 def cmd_ui(args: argparse.Namespace) -> int:
     from .server import serve_ui
 
@@ -344,6 +358,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-touchid", action="store_true", help="Disable Touch ID even if iPhone14,6 IPSW is present")
     sp.add_argument("--no-twrp-zip", action="store_true", help="Skip creating the TWRP flashable ZIP")
     sp.add_argument("--sparse", action="store_true", help="Also emit an Android sparse .simg for fastboot flash")
+    sp.add_argument("--keep-apfs", action="store_true", help="Keep the 36+ GiB raw .apfs.img alongside the TWRP ZIP")
+    sp.add_argument("--keep-work", action="store_true", help="Keep extracted work/ cache after build (faster rebuilds, more disk)")
     sp.add_argument("--gzip-level", type=int, default=1, choices=range(1, 10), help="Gzip level for TWRP chunks (default: 1)")
     sp.add_argument("--extra-bootarg", action="append", help="Append/override an XNU boot-arg (repeatable)")
     sp.add_argument("--pf27", help="Optional local PF27 builds directory")
@@ -378,6 +394,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-pacstrip", action="store_true", help="Omit host pacstrip binary from bundle")
     sp.add_argument("--json", action="store_true")
     sp.set_defaults(func=cmd_pack_oss)
+
+    # clean
+    sp = sub.add_parser("clean", help="Delete temporary extracted work/ cache files to reclaim disk space")
+    sp.add_argument("--work", "-w", help="Work/cache folder to clean")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_clean)
 
     # ui
     sp = sub.add_parser("ui", help="Launch the user-friendly local Web UI")

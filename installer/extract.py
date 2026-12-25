@@ -59,11 +59,13 @@ def _extract_zip_member(zf: zipfile.ZipFile, member: str, dst: Path, log: LogFn)
     return dst
 
 
-def decrypt_aea_dmg(aea_path: Path, out_dir: Path, log: LogFn) -> Path:
-    """Decrypt an Apple .dmg.aea to .dmg using blacktop/ipsw."""
+def decrypt_aea_dmg(aea_path: Path, out_dir: Path, log: LogFn, delete_aea_after: bool = True) -> Path:
+    """Decrypt an Apple .dmg.aea to .dmg using blacktop/ipsw, removing the .aea copy once done."""
     target = out_dir / aea_path.name[:-4] if aea_path.name.endswith(".aea") else out_dir / (aea_path.stem + ".dmg")
     if target.is_file() and target.stat().st_size > 1_000_000:
         log(f"  cached decrypted {target.name} ({target.stat().st_size // (1024 * 1024)} MiB)")
+        if delete_aea_after and aea_path.is_file() and aea_path.parent.resolve() == out_dir.resolve():
+            aea_path.unlink(missing_ok=True)
         return target
     ipsw_bin = find_executable(("ipsw",))
     if not ipsw_bin:
@@ -80,6 +82,10 @@ def decrypt_aea_dmg(aea_path: Path, out_dir: Path, log: LogFn) -> Path:
         if not dmg:
             raise InstallerError(f"ipsw fw aea succeeded but decrypted DMG not found for {aea_path.name}")
         target = dmg
+    # Immediately remove extracted .dmg.aea copy inside work_dir to save ~10 GiB peak storage
+    if delete_aea_after and aea_path.is_file() and aea_path.parent.resolve() == out_dir.resolve():
+        aea_path.unlink(missing_ok=True)
+        log(f"  removed temporary {aea_path.name} (decrypted {target.name} ready)")
     return target
 
 
@@ -135,15 +141,28 @@ def extract_ipsw_main(
                 or MAIN_IPSW_DEFAULTS["devicetree_im4p"]
             )
 
-            os_raw = _extract_zip_member(zf, os_member, out_dir / Path(os_member).name, log)
-            sys_raw = _extract_zip_member(zf, sys_member, out_dir / Path(sys_member).name, log)
-            app_raw = _extract_zip_member(zf, app_member, out_dir / Path(app_member).name, log)
-            dt_raw = _extract_zip_member(zf, dt_member, out_dir / Path(dt_member).name, log)
+            def _unpack_and_decrypt(member: str) -> Path:
+                raw_name = Path(member).name
+                if raw_name.endswith(".aea"):
+                    dec_target = out_dir / raw_name[:-4]
+                    if dec_target.is_file() and dec_target.stat().st_size > 1_000_000:
+                        log(f"  reusing cached decrypted {dec_target.name} ({dec_target.stat().st_size // (1024 * 1024)} MiB)")
+                        (out_dir / raw_name).unlink(missing_ok=True)
+                        return dec_target
+                extracted = _extract_zip_member(zf, member, out_dir / raw_name, log)
+                return decrypt_aea_dmg(extracted, out_dir, log, delete_aea_after=True) if extracted.name.endswith(".aea") else extracted
 
-        os_dmg = decrypt_aea_dmg(os_raw, out_dir, log) if os_raw.name.endswith(".aea") else os_raw
-        sys_dmg = decrypt_aea_dmg(sys_raw, out_dir, log) if sys_raw.name.endswith(".aea") else sys_raw
-        app_dmg = decrypt_aea_dmg(app_raw, out_dir, log) if app_raw.name.endswith(".aea") else app_raw
-        adt_path = extract_devicetree_adt(dt_raw, out_dir / "d421ap.adt", log)
+            os_dmg = _unpack_and_decrypt(os_member)
+            sys_dmg = _unpack_and_decrypt(sys_member)
+            app_dmg = _unpack_and_decrypt(app_member)
+            adt_target = out_dir / "d421ap.adt"
+            if adt_target.is_file() and adt_target.stat().st_size > 16384:
+                log(f"  reusing cached DeviceTree ADT {adt_target.name}")
+                adt_path = adt_target
+            else:
+                dt_raw = _extract_zip_member(zf, dt_member, out_dir / Path(dt_member).name, log)
+                adt_path = extract_devicetree_adt(dt_raw, adt_target, log)
+                dt_raw.unlink(missing_ok=True)
         return {
             "os_dmg": os_dmg,
             "sysos_dmg": sys_dmg,
@@ -214,11 +233,19 @@ def extract_ipsw_touchid_sources(
         sys_member = (
             manifest.get("Cryptex1,SystemOS", {}).get("Info", {}).get("Path") or TOUCHID_IPSW_DEFAULTS["sysos_aea"]
         )
-        os_raw = _extract_zip_member(zf, os_member, out_dir / Path(os_member).name, log)
-        sys_raw = _extract_zip_member(zf, sys_member, out_dir / Path(sys_member).name, log)
+        def _unpack_tid(member: str) -> Path:
+            raw_name = Path(member).name
+            if raw_name.endswith(".aea"):
+                dec_target = out_dir / raw_name[:-4]
+                if dec_target.is_file() and dec_target.stat().st_size > 1_000_000:
+                    log(f"  reusing cached decrypted {dec_target.name}")
+                    (out_dir / raw_name).unlink(missing_ok=True)
+                    return dec_target
+            extracted = _extract_zip_member(zf, member, out_dir / raw_name, log)
+            return decrypt_aea_dmg(extracted, out_dir, log, delete_aea_after=True) if extracted.name.endswith(".aea") else extracted
 
-    os_dmg = decrypt_aea_dmg(os_raw, out_dir, log) if os_raw.name.endswith(".aea") else os_raw
-    sys_dmg = decrypt_aea_dmg(sys_raw, out_dir, log) if sys_raw.name.endswith(".aea") else sys_raw
+        os_dmg = _unpack_tid(os_member)
+        sys_dmg = _unpack_tid(sys_member)
     return {"os_dmg": os_dmg, "sysos_dmg": sys_dmg}
 
 
@@ -535,5 +562,9 @@ def extract_pixel_firmware(
             f"Missing required Pixel 5 Adreno 620 boot firmware files: {', '.join(missing_gpu)}. "
             "Supply a Google Pixel 5 factory image ZIP, vendor.img, or pull firmware from your Pixel 5."
         )
+
+    # Immediately remove ~3.5 GiB of temporary extracted factory archives/images once staged
+    shutil.rmtree(px_work, ignore_errors=True)
+    log("  cleaned temporary pixel-extract workspace (~3.5 GiB freed)")
 
     return stage

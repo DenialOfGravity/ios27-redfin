@@ -76,11 +76,21 @@
     $("lbl-inputs-dir").textContent = scan.paths.inputs_dir;
     $("lbl-output-dir").textContent = scan.paths.output_dir;
 
-    // Disk pill
+    // Disk pill & Work cache cleanup button
     const disk = scan.disk;
     const dp = $("disk-pill");
     dp.textContent = `${disk.free_gb} GiB free`;
     dp.className = `pill ${disk.ok ? "pill-ok" : "pill-warn"}`;
+
+    const cw = $("btn-clean-work");
+    const cacheBytes = scan.work_cache_bytes || 0;
+    if (cacheBytes > 1024 * 1024) {
+      cw.textContent = `Clear Cache (${fmtSize(cacheBytes)})`;
+      cw.classList.remove("hidden");
+      cw.disabled = jobRunning;
+    } else {
+      cw.classList.add("hidden");
+    }
 
     // Readiness pill
     const rp = $("readiness-pill");
@@ -510,6 +520,15 @@
   });
 
   $("btn-refresh").addEventListener("click", refreshAll);
+  $("btn-clean-work").addEventListener("click", async () => {
+    try {
+      const res = await apiPost("/api/clean-work");
+      appendConsole(`Cleared temporary work cache (${fmtSize(res.freed_bytes || 0)} freed).`);
+      if (res.scan) renderScan(res.scan);
+    } catch (e) {
+      appendConsole(`Clear cache error: ${e.message}`);
+    }
+  });
   $("btn-probe-usb").addEventListener("click", async () => {
     try {
       renderDevice(await apiGet("/api/device"));
@@ -558,6 +577,8 @@
         enable_touchid: $("opt-touchid").checked,
         make_twrp_zip: $("opt-twrp-zip").checked,
         make_sparse_img: $("opt-sparse").checked,
+        auto_clean: $("opt-auto-clean").checked,
+        keep_raw_apfs: $("opt-keep-apfs").checked,
         extra_bootargs: $("opt-bootargs").value.trim(),
       });
     } catch (e) {
