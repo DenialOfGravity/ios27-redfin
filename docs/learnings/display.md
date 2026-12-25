@@ -149,3 +149,7 @@ Evidence: r27-dsp22-3 (05e7901): dark 16.5 sd 0.9, lit 36.8 sd 0.9; disc fit ove
 ### L36 · 2026-12-24 23:11 · GPU-46/claude · r27-fs07-1 (6580E14A) · inferred
 A metal object lying on redfin's screen (or against it, e.g. to cool the phone) reads as fingers: 'SWEET HID: touch N down/up' klog lines at 60-200 a minute, up to nine contacts at once, median 14 ms, all over the panel, and iOS acts on them (Maps opened a place card). Injected pa27 swipes log the same lines but one contact at a time, ~270 ms. Look at contact count and duration before suspecting the touch driver, and before trusting a UI-driven benchmark.
 Evidence: klog of r27-fs07-1 2026-12-24, touches 21:30-21:32 and 21:52-22:13; owner: a metal object was on the screen for cooling, since removed; none logged after 22:13:44
+
+### L37 · 2026-12-25 02:08 · SYS-04/claude · r27-sys04-1 (9689A817) · observed
+The SM7250 VIG scaler (QSEED3LITE) needs horizontal preload 5 and vertical 3 in QS_PRELOAD (+0x20: UV v, UV h, Y v, Y h) for output pixel 0 to sit on source pixel 0 with init phase 0. msm's default of 4 across puts every scaled or YUV picture one source pixel right (chroma two luma pixels); a 1:1 RGB blit skips the scaler and hides it. A preload step is exactly one source pixel, so a drawn sine and its phase in the output (scaleshift) shows the error to 0.02 pixel, which no eye test of a still does.
+Evidence: scaleshift on r27-sys04-1, kern.sweet_m2scaler=9+256*N, N 3..6: 420v 1:1 luma x +1.978 +0.988 +0.000 -0.988, chroma +4.10 +2.07 +0.02 -2.03; SweetM2Scaler.cpp m2_hw_run_stripe
