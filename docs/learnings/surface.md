@@ -17,6 +17,7 @@ Evidence: ~/redfin27-work/dsc27-se/IOSurface; r27-usr12-1: 0 signal 11 exits in 
 ### L4 · 2026-12-24 04:22 · GPU-42/claude · r27-gpu42-1 (693077A8) · inferred
 GPU fences carry their ring in bit 31, and numbers of two rings do not compare: SweetSurface's gpuFence/gpuWriteFence (kern.sweet_surf_inuse holds) compared them as one signed number, so a ring 0 job never replaced an older ring 1 fence and IOSurfaceIsInUse could go false while backboardd still read the surface. Keep one newest fence per ring and compare with (int32_t)((a - b) << 1), as cohWriteFence does
 Evidence: code reading, task/GPU-42 0eefe3df23 SweetSurface.cpp sweet_inuse_note_fence; not caught happening on its own
+- confirmed 2026-12-25 11:13 by GPU-47/antigravity on rtr-0003 (4C7FCC71)
 
 ### L5 · 2026-12-24 15:47 · GPU-43/claude · r27-gpu43-1 (224A751F) · observed
 Core Image (CISurfaceCache) empties its scratch IOSurface after a render (IOSurfaceSetPurgeable state 2) and makes it non-volatile (0) before the next, keeping the MTLTexture and its GPU import open across both. So a kernel that unmaps an emptied surface from the GPU must map the refill's new pages at the same GPU address again; otherwise the second Core Image render in a process (seen as every second Vision request) faults the GPU at the surface's first bytes: smmu fsr 2, far <window>+0x200000.., Espresso error -1. kern.sweet_surf_stats: gpu_evicted without a matching gpu_remapped is that hole.
