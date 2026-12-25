@@ -282,6 +282,39 @@ com_apple_driver_FairPlayIOKitUserClient::externalMethod(uint32_t selector,
 		resplen = 0xac;
 	}
 
+	if (selector == 26) {
+		/* FairPlayIOKitUserClient sel 26 (0xfffffff0095315ec) forwards the caller's
+		 * blob to the FairPlay engine's vtable+0x6e0 method, then on success echoes
+		 * the 16-byte input descriptor {blobPtr(u64), blobLen(u32)} into struct-out.
+		 * The engine writes the ADI/seed response back into the caller's blob, so do
+		 * the same: stamp GID/aid/pik into it and echo the descriptor. */
+		uint64_t blobPtr = 0;
+		uint32_t blobLen = 0;
+		if (args->structureInput != NULL && in_struct >= 12) {
+			memcpy(&blobPtr, args->structureInput, 8);
+			memcpy(&blobLen, args->structureInput + 8, 4);
+		}
+		/* struct-out = echoed descriptor (what the real wrapper copies back). */
+		if (args->structureInput != NULL && in_struct >= 16) {
+			memcpy(resp, args->structureInput, 16);
+		}
+		resplen = 16;
+		/* Write a GID/aid/pik-backed seed response into the caller's blob. */
+		if (blobPtr != 0 && blobLen >= 48) {
+			uint8_t fresp[96];
+			bzero(fresp, sizeof(fresp));
+			*(uint32_t *)(fresp + 0x00) = 0;        /* ADI status = ok */
+			*(uint32_t *)(fresp + 0x04) = 0x80;     /* seed version / len flag */
+			memcpy(fresp + 0x08, gFPgid, 16);       /* GID */
+			memcpy(fresp + 0x18, gFpaid, 16);       /* aid */
+			memcpy(fresp + 0x28, sweet_fp_pik_key, 16); /* pik */
+			uint32_t w = blobLen < sizeof(fresp) ? blobLen : (uint32_t)sizeof(fresp);
+			copyout(fresp, (user_addr_t)blobPtr, w);
+			IOLog("SWEET FP: sel 26 wrote %u B seed resp to blob %p gid=%02x%02x%02x%02x\n",
+			    w, (void *)blobPtr, gFPgid[0], gFPgid[1], gFPgid[2], gFPgid[3]);
+		}
+	}
+
 	/* Write struct output if the caller expects it. */
 	if (args->structureOutputDescriptor != NULL) {
 		IOMemoryDescriptor *mod = args->structureOutputDescriptor;
