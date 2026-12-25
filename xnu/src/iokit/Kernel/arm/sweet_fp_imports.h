@@ -31,7 +31,25 @@ extern char fp_sym_aes_encrypt_cbc[]           __asm("_aes_encrypt_cbc");
 extern char fp_sym_aes_decrypt_key[]           __asm("_aes_decrypt_key");
 extern char fp_sym_aes_decrypt_cbc[]           __asm("_aes_decrypt_cbc");
 extern char fp_sym_IBMD_inTaskWithOptions[]    __asm("__ZN24IOBufferMemoryDescriptor17inTaskWithOptionsEP4taskjmm");
+/* USR-13: IOKit ctor/dtor imports resolved to real SWEET symbols (were FP_S
+ * logging stubs; fp_unimp_48 returning 0 made ctor[0]'s "str x16,[x0]" fault
+ * on far=0 because the C++ ctor returns `this` in x0). */
+extern char fp_sym_osmetaclass_ctor[]     __asm("__ZN11OSMetaClassC2EPKcPKS_j");
+extern char fp_sym_osmetaclass_dtor[]     __asm("__ZN11OSMetaClassD2Ev");
+extern char fp_sym_instance_constructed[] __asm("__ZNK11OSMetaClass19instanceConstructedEv");
+extern char fp_sym_osobject_dtor[]        __asm("__ZN8OSObjectD2Ev");
+extern char fp_sym_osobject_ctor[]        __asm("__ZN8OSObjectC2EPK11OSMetaClass");
+extern char fp_sym_ioservice_ctor[]       __asm("__ZN9IOServiceC2EPK11OSMetaClass");
+extern char fp_sym_ioservice_dtor[]       __asm("__ZN9IOServiceD2Ev");
+extern char fp_sym_iouserclient_ctor[]    __asm("__ZN12IOUserClientC2EPK11OSMetaClass");
+extern char fp_sym_iouserclient_dtor[]    __asm("__ZN12IOUserClientD2Ev");
 }
+
+/* USR-13: typed operator new/delete wrappers (defined in SweetFPKext.cpp).  The
+ * 24C69 typed alloc reads [kt+0x2c] from FairPlayIOKit's uninitialized
+ * __kalloc_type descriptors, which drifts from SWEET's kalloc_type_view. */
+extern "C" void *fp_osobject_typed_new(void *kt, uint64_t size);
+extern "C" void fp_osobject_typed_delete(void *kt, void *mem, uint64_t size);
 
 extern "C" uint64_t fp_unimp_0(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3);
 extern "C" uint64_t fp_unimp_1(uint64_t x0, uint64_t x1, uint64_t x2, uint64_t x3);
@@ -734,10 +752,10 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a8b5ef0ULL, FP_M, 1, 4, nullptr },
 	{ 0xfffffff00a8b5ef4ULL, FP_M, 1, 3, nullptr },
 	{ 0xfffffff00a8b5efcULL, FP_M, 1, 2, nullptr },
-	{ 0xfffffff00a8b617cULL, FP_S, 0, 0, (const void *)fp_unimp_48 },
+	{ 0xfffffff00a8b617cULL, FP_G, 0, 0, (const void *)fp_sym_osmetaclass_ctor },
 	{ 0xfffffff00a8b6334ULL, FP_S, 0, 0, (const void *)fp_unimp_49 },
-	{ 0xfffffff00a8b6d00ULL, FP_S, 0, 0, (const void *)fp_unimp_50 },
-	{ 0xfffffff00a8b769cULL, FP_S, 0, 0, (const void *)fp_unimp_51 },
+	{ 0xfffffff00a8b6d00ULL, FP_G, 0, 0, (const void *)fp_sym_osmetaclass_dtor },
+	{ 0xfffffff00a8b769cULL, FP_G, 0, 0, (const void *)fp_sym_instance_constructed },
 	{ 0xfffffff00a8b8dccULL, FP_M, 5, 13, nullptr },
 	{ 0xfffffff00a8b8dd4ULL, FP_M, 5, 11, nullptr },
 	{ 0xfffffff00a8b8f2cULL, FP_M, 5, 10, nullptr },
@@ -747,10 +765,10 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a8b91a8ULL, FP_M, 5, 4, nullptr },
 	{ 0xfffffff00a8b91c8ULL, FP_M, 5, 3, nullptr },
 	{ 0xfffffff00a8b91d0ULL, FP_M, 5, 2, nullptr },
-	{ 0xfffffff00a8b972cULL, FP_S, 0, 0, (const void *)fp_unimp_52 },
-	{ 0xfffffff00a8b9810ULL, FP_S, 0, 0, (const void *)fp_unimp_53 },
-	{ 0xfffffff00a8b9874ULL, FP_S, 0, 0, (const void *)fp_unimp_54 },
-	{ 0xfffffff00a8b9924ULL, FP_S, 0, 0, (const void *)fp_unimp_55 },
+	{ 0xfffffff00a8b972cULL, FP_G, 0, 0, (const void *)fp_sym_osobject_dtor },
+	{ 0xfffffff00a8b9810ULL, FP_G, 0, 0, (const void *)fp_osobject_typed_new },
+	{ 0xfffffff00a8b9874ULL, FP_G, 0, 0, (const void *)fp_osobject_typed_delete },
+	{ 0xfffffff00a8b9924ULL, FP_G, 0, 0, (const void *)fp_sym_osobject_ctor },
 	{ 0xfffffff00a8bf8fcULL, FP_S, 0, 0, (const void *)fp_unimp_56 },
 	{ 0xfffffff00a90ef2cULL, FP_G, 0, 0, (const void *)fp_sym_aes_encrypt_key },
 	{ 0xfffffff00a90efc8ULL, FP_G, 0, 0, (const void *)fp_sym_aes_encrypt_cbc },
@@ -901,8 +919,8 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a948bf8ULL, FP_M, 4, 75, nullptr },
 	{ 0xfffffff00a948c9cULL, FP_M, 4, 74, nullptr },
 	{ 0xfffffff00a948d4cULL, FP_M, 4, 43, nullptr },
-	{ 0xfffffff00a94f4fcULL, FP_S, 0, 0, (const void *)fp_unimp_75 },
-	{ 0xfffffff00a94f54cULL, FP_S, 0, 0, (const void *)fp_unimp_76 },
+	{ 0xfffffff00a94f4fcULL, FP_G, 0, 0, (const void *)fp_sym_ioservice_ctor },
+	{ 0xfffffff00a94f54cULL, FP_G, 0, 0, (const void *)fp_sym_ioservice_dtor },
 	{ 0xfffffff00a954324ULL, FP_S, 0, 0, (const void *)fp_unimp_77 },
 	{ 0xfffffff00a955b48ULL, FP_S, 0, 0, (const void *)fp_unimp_78 },
 	{ 0xfffffff00a95aea8ULL, FP_M, 4, 144, nullptr },
@@ -951,8 +969,8 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a9c8828ULL, FP_M, 4, 21, nullptr },
 	{ 0xfffffff00a9c8954ULL, FP_M, 4, 14, nullptr },
 	{ 0xfffffff00a9c8a44ULL, FP_M, 4, 13, nullptr },
-	{ 0xfffffff00a9caca4ULL, FP_S, 0, 0, (const void *)fp_unimp_81 },
-	{ 0xfffffff00a9cacf4ULL, FP_S, 0, 0, (const void *)fp_unimp_82 },
+	{ 0xfffffff00a9caca4ULL, FP_G, 0, 0, (const void *)fp_sym_iouserclient_ctor },
+	{ 0xfffffff00a9cacf4ULL, FP_G, 0, 0, (const void *)fp_sym_iouserclient_dtor },
 	{ 0xfffffff00a9cb6c0ULL, FP_S, 0, 0, (const void *)fp_unimp_83 },
 	{ 0xfffffff00a9e42b0ULL, FP_M, 1, 12, nullptr },
 	{ 0xfffffff00aa54d84ULL, FP_S, 0, 0, (const void *)fp_unimp_84 },

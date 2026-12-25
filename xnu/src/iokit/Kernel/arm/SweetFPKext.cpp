@@ -52,6 +52,7 @@
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSSymbol.h>
 #include <libkern/c++/OSDictionary.h>
+#include <libkern/OSKextLib.h>
 #include <libkern/copyio.h>
 #include <sys/proc.h>
 #include <machine/param.h>
@@ -168,6 +169,24 @@ fp_resolve_import(const struct fp_imp *imp)
 
 static bool fp_loaded = false;
 
+/* USR-13: typed operator new/delete for FairPlayIOKit's __kalloc_type imports.
+ * The 24C69 variants read [kt+0x2c] from the kext's uninitialized __kalloc_type
+ * descriptors (struct drift vs SWEET's kalloc_type_view); route to SWEET's plain
+ * OSObject allocators instead. */
+extern "C" void *
+fp_osobject_typed_new(void *kt, uint64_t size)
+{
+	(void)kt;
+	return OSObject::operator new((size_t)size);
+}
+
+extern "C" void
+fp_osobject_typed_delete(void *kt, void *mem, uint64_t size)
+{
+	(void)kt;
+	OSObject::operator delete(mem, (size_t)size);
+}
+
 extern "C" void
 sweet_fp_load(void)
 {
@@ -252,10 +271,18 @@ sweet_fp_load(void)
 
 	typedef void (*fp_ctor_t)(void);
 	const uint64_t *mod_init = (const uint64_t *)0xfffffff007f8c870ULL;
+	/* OSMetaClass::preModLoad sets up sStalled (NULL otherwise, so the class
+	 * ctors below would not register and allocClassWithName would return NULL).
+	 * Use the kernel identifier: postModLoad looks the bundle up by this name and
+	 * rejects unknown IDs with kOSMetaClassNoKext. */
+	void *metaHandle = OSMetaClass::preModLoad(kOSKextKernelIdentifier);
+	IOLog("[FP-LOADER] preModLoad(__kernel__) = %p\n", metaHandle);
 	for (uint32_t i = 0; i < 3; i++) {
 		IOLog("[FP-LOADER] ctor[%u] = %#llx\n", i, (unsigned long long)mod_init[i]);
 		((fp_ctor_t)(uintptr_t)mod_init[i])();
 	}
+	OSReturn fp_mr = OSMetaClass::postModLoad(metaHandle);
+	IOLog("[FP-LOADER] postModLoad -> %d\n", (int)fp_mr);
 
 	OSDictionary *props = OSDictionary::withCapacity(2);
 	const OSSymbol *key = OSSymbol::withCString(kIOUserClientClassKey);
