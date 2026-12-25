@@ -56,7 +56,7 @@ Last reviewed on 25 December 2026. The [task tracker](tasks/INDEX.md) has curren
 |---|---|---|
 | **Bluetooth** | Pairing and audio playback | Audio was glitchy in the last hands-on test |
 | **Camera** | Camera hardware starts; iOS detected both cameras in a test build | Usable preview and photo capture ([SYS-04](tasks/SYS-04.md)) |
-| **Hardware video** | H.264 and HEVC decoding in a test build | Merging the decoder, and checking the encoder ([SYS-04](tasks/SYS-04.md)) |
+| **Hardware video** | iOS decodes H.264 and HEVC on the Pixel's video hardware | Decoder source in this repository; encoder check ([SYS-04](tasks/SYS-04.md)) |
 | **NFC** | The controller starts and responds | Tag reading in iOS ([SYS-06](tasks/SYS-06.md)) |
 | **Location** | Wi-Fi positioning | GPS ([TEL-04](tasks/TEL-04.md)) |
 
