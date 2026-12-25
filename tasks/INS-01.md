@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | INS-01/antigravity |
 | Branch | `task/INS-01` (worktree `~/wt27/INS-01`) |
 | Priority | tier 2 of 4 |
@@ -45,3 +45,4 @@ Create `installer/`: a clean, zero-proprietary-code `ios27-redfin` installer wit
 
 ## Result log
 - 2026-12-25 02:09 INS-01/antigravity [r27-sys04-2 (269C6FC5)]: starting: worktree ~/wt27/INS-01 created. Learnings read: cellular L1/L6/L20/L23, macho L2/L3, state L3/L7, tooling L15/L54/L57, userland L31/L41/L54/L55. Building host-only installer/ (Web UI + CLI) for TWRP flashable ZIP and direct PC flashing with zero proprietary files.
+- 2026-12-25 02:21 INS-01/antigravity [r27-sys04-2 (269C6FC5)]: merged: task/INS-01 (81d66be, merge 9c4fee3) — host-only ios27-redfin end-user installer (Web UI + CLI) under installer/. Verified (host): 11/11 pytest tests pass (sparse/FBPK codecs, IPSW/factory/OSS/device scanner, proprietary denylist, real mkadt+mkpayload+mkbootimg+avbtool 96 MiB AVB boot.img, TWRP ZIP + sh -n update-binary, device safety guards + mocked TWRP/fastboot, localhost Web UI CSRF + streaming upload), real-file read-only check on 24C69 IPSWs + Pixel 5 factory zip + pack-oss (9 MiB clean OSS tarball), validate-repo.py PASS, secret-scan.py --range origin/main..main clean (0 findings). Phone untouched; commits kept local.

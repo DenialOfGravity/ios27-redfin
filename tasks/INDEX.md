@@ -3,12 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (2)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [FS-07](FS-07.md) | Free space on the iOS 27 volume: old logs, the 5.9 GiB Touch ID cache, and the unused end of its partition | FS-07/claude | tier 1 of 4 | 5/5 (a full volume stops writes and blocks apps, camera and video) / 2/5 to 4/5 by step | light for logs; one boot for the Touch ID library; step 3 needs its own go-ahead | yes: a finger for the Touch ID test; approval before the second cache is deleted and before the volume is grown | nothing |
-| [INS-01](INS-01.md) | End-user ios27-redfin installer (Web UI + CLI) for TWRP flashable builds and direct flashing | INS-01/antigravity | tier 2 of 4 | 5/5 (lets end users assemble a complete flashable iOS 27.3 Pixel 5 build from their own proprietary files with zero proprietary code shipped in the repo) / 3/5 | none (host-only tooling; device pull & flash paths tested with mocks/dry-run) | no | nothing |
 
 ## paused (2)
 
@@ -29,7 +28,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 | [TEL-07](TEL-07.md) | Wi-Fi calling: give the modem's own IMS the phone's Wi-Fi | unassigned | tier 3 of 4 | 3/5 (calls where there is Wi-Fi but no mobile signal) / 5/5 (guess: a packet forwarder between the modem and Wi-Fi, IPsec perhaps) | light for steps 1-3, medium after that | yes: SIM PIN, airplane mode with Wi-Fi on, test calls | TEL-06 (VoLTE, merged 2026-12-25) |
 
-## done (108)
+## done (109)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -86,6 +85,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-28](GPU-28.md) | Audit WebKit/WebCore/libANGLE/WebGPU GPU & tiled-UI paths against HakiosMetal on Adreno 620 | unassigned | tier 2 of 4 | 4/5 (targets Safari/WebKit GPU stability, WebGL/Canvas correctness & speed, and tiled-UI IOSurface churn/memory pressure on Adreno 620) / 3/5 | medium (`pa27 framecap`, Safari reload/scroll/WebGL repros, `HakiosMetal.bundle` A/B, UBWC-off `pa27 shot`) | no (optional visual check on complex web pages / WebGL demos) | nothing (coordinate with `GPU-26` before editing `phone/hmetal/` or `/var/local/hmetal/env`) |
 | [GPU-29](GPU-29.md) | HakiosMetal scratch-clear/fetch audit, arcturus draw-state grouping, and spare GPU buffers | unassigned | tier 2 of 4 | 3/5 (optional follow-ups spun off from `GPU-26` after Stages 0–3, `HakiosMetal`, Clock 1 Hz, `RelbufInfo` type 7, and `CA_DISABLE_THROTTLE=1` + `FrameInfo` v2 landed on `r27-170`) / 3/5 | medium (`pa27 framecap`, `realuse-bench.py`, `sweet-trace.py --pace`, UBWC-off `pa27 shot`) | no (unless visual/feel confirmation is requested after a pixel change) | GPU-26 (merged at `779ebd3`) |
 | [GPU-45](GPU-45.md) | The GPU pool's compositor reserve refuses small buffers with 56 to 131 MB still free (dropped widget and icon draws, still wallpaper) | unassigned | tier 2 of 4 | 3/5 (icons, widgets, Spotlight and the live wallpaper draw completely after a render-server restart and when memory is short) / 2/5 | light: one boot, one render-server restart | no | nothing |
+| [INS-01](INS-01.md) | End-user ios27-redfin installer (Web UI + CLI) for TWRP flashable builds and direct flashing | INS-01/antigravity | tier 2 of 4 | 5/5 (lets end users assemble a complete flashable iOS 27.3 Pixel 5 build from their own proprietary files with zero proprietary code shipped in the repo) / 3/5 | none (host-only tooling; device pull & flash paths tested with mocks/dry-run) | no | nothing |
 | [KRN-04](KRN-04.md) | Port remaining ios-redfin core platform, power/thermal, watchdog, and diagnostic kernel modules | unassigned | tier 2 of 4 | 4/5 (prevents `watchdogd` panics, restores SM7250 cpufreq/thermals, enables stall/perf diagnostics for Phase 3 & 4) / 3/5 | light (boot + sysctl/telemetry smoke checks via `pa27`) | no | KRN-02, KRN-03 |
 | [KRN-05](KRN-05.md) | Retire sweet_krn04_stubs.c weak no-ops, restore IOSurface ledger/voice-proxy/sampler hooks, and trim XNU diff headroom | KRN-05/gemini | tier 2 of 4 | 4/5 (eliminates silent weak-stub traps like GPU-09's `pace_trace` panic, restores IOSurface jetsam accounting and cellular voice-proxy/sampler hooks, and recovers XNU rebase headroom) / 3/5 | light (RAM-boot smoke test of IOSurface footprint, `sweet_sample`, stall SPI routing, AKS sel 142, and voice call path via `pa27`) | no (unless verifying voice call audio/DTMF hands-on after `sweet_vproxy.c` port) | KRN-03, KRN-04, FS-02 |
 | [KRN-06](KRN-06.md) | iOS 27.3 userland vs xnu-12377 (Darwin 25) kernel ABI skew | unassigned | tier 2 of 4 | 5/5 (prevents subtle synchronization corruption, daemon crashes, and UI hitches caused by Darwin 25 kernel vs iOS 27.3 userland flag/struct skew) / 3/5 | light (1 boot with per-process `0x200` / skew counters + klog/sysctl readout; mostly host RE) | no | USR-07 |
