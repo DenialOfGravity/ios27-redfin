@@ -9,17 +9,12 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [FS-07](FS-07.md) | Free space on the iOS 27 volume: old logs, the 5.9 GiB Touch ID cache, and the unused end of its partition | FS-07/claude | tier 1 of 4 | 5/5 (a full volume stops writes and blocks apps, camera and video) / 2/5 to 4/5 by step | light for logs; one boot for the Touch ID library; step 3 needs its own go-ahead | yes: a finger for the Touch ID test; approval before the second cache is deleted and before the volume is grown | nothing |
 
-## blocked (1)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [TEL-06](TEL-06.md) | Get VoLTE and Wi-Fi calling to register (IMS): calls now fall back to 3G | unassigned | tier 2 of 4 | 4/5 (no calls where there is LTE but no 2G/3G; Wi-Fi calling does nothing) / 5/5 (guess: may need IMS bridged between the modem and CommCenter) | light for steps 1-3 (reads), medium after that | yes: SIM PIN, test calls | nothing |
-
-## paused (2)
+## paused (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
+| [TEL-06](TEL-06.md) | Get VoLTE and Wi-Fi calling to register (IMS): calls now fall back to 3G | unassigned | tier 2 of 4 | 4/5 (no calls where there is LTE but no 2G/3G; Wi-Fi calling does nothing) / 5/5 (guess: may need IMS bridged between the modem and CommCenter) | light for steps 1-3 (reads), medium after that | yes: SIM PIN, test calls | nothing |
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
 
 ## todo (6)
