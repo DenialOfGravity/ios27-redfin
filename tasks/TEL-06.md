@@ -140,23 +140,26 @@ copy, written through `pa27 sh`; the original is in `vendor.img`).
   for voice (`voice_domain_pref` 3) and for SMS (`sms_domain_pref` 1), so both need the owner's check.
 - PDC 0x23 and 0x27 (the earlier option (b)) are not needed.
 
-**Why it does not register** (PC reading; the cause is inferred, not shown):
+**Why it does not register** (PC reading first; tested below):
 
 - Not the data profile: the modem's profile 3 is `ims`, as the carrier file defines it (kernel's profile backup at start).
 - Main suspect: the modem firmware has a client for the IMS data connection service, QMI 0x302 ("QMI DCM client init
   successful", `ims_qmi_dcm_client.c`). On Android `imsdatadaemon` serves it (service object in the binary: 0x302, 17
   messages, 7 indications). Our side offers 0x40, 0x1000, 0xe and 0xf only (`kern.sweet_bb_state`).
-- Against it: the client may matter only in "hybrid" mode (`ims_hybrid_enable`), which the Pixel's hardware files set to 1
-  and which we did not load. Its value in this modem is not known.
-- Also open: whether the serving cell offers voice over LTE (NAS 0x004d). Read it in `sweet_qmux.c` from the answers CommCenter
-  already gets; do not open another NAS client for it, the modem hangs at the 12th.
 
-**Next:**
+**Checked 2026-12-25 on r27-tel06-1 and r27-tel06-2 (uuid in the log), driver-verified: the 0x302 suspect is right.**
 
-- (c) Kernel, no modem settings written: log the "voice over LTE" bit from SysInfo.
-- (d) Then a listener for 0x302 (`sbb_srv_register_local`) that only logs what the modem asks. A request for the `ims`
-  connection proves the suspect; then answer it, with the Android daemon's messages as the model.
-- `mcfg_hw/` stays out: SIM slot, antenna and transmit power settings. Loading it needs its own yes from the owner.
+- The cell offers voice over LTE: `kern.sweet_lte_voice` 1 as soon as the SIM registers (NAS SysInfo TLV 0x21; 0 just before).
+- `phone/tools/qmilisten.c` offers 0x302 through `/dev/qrtr` (no kernel change needed for that) and answers every request "not
+  supported". On both boots the modem sent within 1 ms: 0x23 (link address: its own fe80:: address and port 9099), 0x2e (service
+  status) and 0x34; and 3 to 4 s later **0x20 "activate" for the APN `ims`**. After the refusal it did not ask again in 70 s.
+- So the modem does want our side to open the `ims` connection. That answering it is enough to register is not shown.
+
+**Next, (e), needs a design first:** answer 0x20 for real. A prototype can be a program on the phone over `/dev/qrtr`, no restart
+between attempts: answer success, start the `ims` connection (WDS 0x0020 with profile 3, own client and mux), then send the 0x20
+indication with status and address. Read first in `imsdatadaemon`: the fields of the indication, what 0x23 is answered
+with, and whether the modem sends its SIP packets itself or through the link-local network (`DCM_MODEM_LL`). Afterwards the
+kernel version. `mcfg_hw/` stays out: SIM slot, antenna and transmit power settings; loading it needs its own yes.
 
 **Undo:** remove the folder, put the four images and `/var/local/fw/rw` back as new files moved over the
 old ones (the running modem keeps writing to the old files), restart at once. Backup in `$PF27`: `private/tel06-rmtfs-before`
