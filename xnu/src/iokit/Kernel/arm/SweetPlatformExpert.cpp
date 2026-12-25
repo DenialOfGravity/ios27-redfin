@@ -286,10 +286,10 @@ SweetPlatformExpert::start(IOService *provider)
 				d->release();
 			}
 		}
-		if (provider->getProperty(kIOPlatformSerialNumberKey) == NULL) {
+		if (provider->getProperty("IOPlatformSerialNumber") == NULL) {
 			OSString *s = OSString::withCString(kSweetSerial);
 			if (s) {
-				provider->setProperty(kIOPlatformSerialNumberKey, s);
+				provider->setProperty("IOPlatformSerialNumber", s);
 				s->release();
 			}
 		}
