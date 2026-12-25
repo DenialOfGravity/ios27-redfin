@@ -5258,12 +5258,12 @@ is_io_connect_method
 		if (args.structureOutput && args.structureOutputSize >= 4) {
 			const uint32_t *w = (const uint32_t *)args.structureOutput;
 			uint32_t n = args.structureOutputSize / 4;
-			printf("SWEET IOTRACE:   out[0..7]: %08x %08x %08x %08x %08x %08x %08x %08x%s",
+			printf("SWEET IOTRACE:   out[0..7]: %08x %08x %08x %08x %08x %08x %08x %08x\n",
 			    n > 0 ? w[0] : 0, n > 1 ? w[1] : 0, n > 2 ? w[2] : 0, n > 3 ? w[3] : 0,
-			    n > 4 ? w[4] : 0, n > 5 ? w[5] : 0, n > 6 ? w[6] : 0, n > 7 ? w[7] : 0,
-			    n > 0x89 ? "" : "\n");
+			    n > 4 ? w[4] : 0, n > 5 ? w[5] : 0, n > 6 ? w[6] : 0, n > 7 ? w[7] : 0);
 			if (n > 0x89) {
-				printf(" out[+0x224]=%08x\n", w[0x89]);
+				printf("SWEET IOTRACE:   out[8..15]: %08x %08x %08x %08x %08x %08x %08x %08x len=%#x st=%#x\n",
+				    w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15], w[0x88], w[0x89]);
 			}
 		}
 	}
@@ -5390,12 +5390,12 @@ is_io_connect_async_method
 		if (args.structureOutput && args.structureOutputSize >= 4) {
 			const uint32_t *w = (const uint32_t *)args.structureOutput;
 			uint32_t n = args.structureOutputSize / 4;
-			printf("SWEET IOTRACE:   out[0..7]: %08x %08x %08x %08x %08x %08x %08x %08x%s",
+			printf("SWEET IOTRACE:   out[0..7]: %08x %08x %08x %08x %08x %08x %08x %08x\n",
 			    n > 0 ? w[0] : 0, n > 1 ? w[1] : 0, n > 2 ? w[2] : 0, n > 3 ? w[3] : 0,
-			    n > 4 ? w[4] : 0, n > 5 ? w[5] : 0, n > 6 ? w[6] : 0, n > 7 ? w[7] : 0,
-			    n > 0x89 ? "" : "\n");
+			    n > 4 ? w[4] : 0, n > 5 ? w[5] : 0, n > 6 ? w[6] : 0, n > 7 ? w[7] : 0);
 			if (n > 0x89) {
-				printf(" out[+0x224]=%08x\n", w[0x89]);
+				printf("SWEET IOTRACE:   out[8..15]: %08x %08x %08x %08x %08x %08x %08x %08x len=%#x st=%#x\n",
+				    w[8], w[9], w[10], w[11], w[12], w[13], w[14], w[15], w[0x88], w[0x89]);
 			}
 		}
 	}

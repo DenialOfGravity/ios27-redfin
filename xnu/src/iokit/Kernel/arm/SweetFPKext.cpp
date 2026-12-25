@@ -288,16 +288,20 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	uint32_t field28  = ks ? *(const uint32_t *)(ks + 0x28) : 0;
 	uint32_t field2c  = ks ? *(const uint32_t *)(ks + 0x2c) : 0;
 
-	if (src == NULL || dst == NULL || iv == NULL || ks == NULL ||
+	if (src == NULL || dst == NULL || ks == NULL ||
 	    length == 0 || (length & 0xf) != 0 || length > 0x800000) {
 		IOLog("[FP-AES] performAES bad-arg src=%p dst=%p iv=%p ks=%p len=%llu\n",
 		    src, dst, iv, ks, (unsigned long long) length);
 		return kIOReturnBadArgument;
 	}
 
-	/* Key selection (24C69 IOCryptoAcceleratorFamily performAES):
-	 * - keyFlags 0xbb8/0xbb9 (3000/3001) or non-zero caller keyBytes -> use
-	 *   caller keyBytes at +0x04 directly.
+	/* Key selection (24C69 IOAESAccelerator 0xfffffff009958584 +
+	 * AppleS8000AESAccelerator 0xfffffff0090ea77c):
+	 * - keyFlags 0xbb8 (3000) with ks+0x28 >= 0x20: S8000 loads the 32-byte
+	 *   scrambler at ks+0x2c..+0x4b (0x30000000 FIFO cmd) alongside ks+0x04;
+	 *   derive a deterministic 128-bit key from (gFPgid, ks+0x04, ks+0x2c..+0x4b)
+	 *   so distinct scramblers never collide and enc/dec round-trip identically.
+	 * - Other non-zero caller keyBytes -> use ks+0x04 directly.
 	 * - keyFlags 0x834..0xbb7 (incl. 0x898..0x89d = 2200..2205) with all-zero
 	 *   keyBytes -> distinct deterministic key per key id derived from gFPgid
 	 *   (keep 0x89c == gFPgid directly so adid's persisted adi.pb stays valid). */
@@ -311,50 +315,95 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	if (keylen > 32) {
 		keylen = 32;
 	}
-	bool nonzero = false;
-	for (int i = 0; i < keylen; i++) {
-		if (key[i]) {
-			nonzero = true;
-			break;
+	if (kf == 0xbb8u && field28 >= 0x20u) {
+		uint8_t mix[16];
+		for (int i = 0; i < 16; i++) {
+			mix[i] = ks[0x04 + i] ^ ks[0x2c + i] ^ ks[0x3c + i];
 		}
-	}
-	if (!nonzero) {
-		if (kf == 0 || kf == 0x89cu) {
-			memcpy(keybuf, gFPgid, 16);
-		} else {
-			uint8_t blk[16] = {
-				'S', 'W', 'F', 'P', 'K', 'E', 'Y', '1',
-				(uint8_t) (kf & 0xffu), (uint8_t) ((kf >> 8) & 0xffu),
-				(uint8_t) ((kf >> 16) & 0xffu), (uint8_t) ((kf >> 24) & 0xffu),
-				(uint8_t) ((~kf) & 0xffu), (uint8_t) (((~kf) >> 8) & 0xffu),
-				(uint8_t) (((~kf) >> 16) & 0xffu), (uint8_t) (((~kf) >> 24) & 0xffu),
-			};
-			uint8_t ziv[16] = { 0 };
-			aes_encrypt_ctx kctx[1];
-			aes_encrypt_key(gFPgid, 16, kctx);
-			aes_encrypt_cbc(blk, ziv, 1, keybuf, kctx);
-		}
+		uint8_t ziv[16] = { 0 };
+		aes_encrypt_ctx kctx[1];
+		aes_encrypt_key(gFPgid, 16, kctx);
+		aes_encrypt_cbc(mix, ziv, 1, keybuf, kctx);
 		key = keybuf;
 		keylen = 16;
+	} else {
+		bool nonzero = false;
+		for (int i = 0; i < keylen; i++) {
+			if (key[i]) {
+				nonzero = true;
+				break;
+			}
+		}
+		if (!nonzero) {
+			if (kf == 0 || kf == 0x89cu) {
+				memcpy(keybuf, gFPgid, 16);
+			} else {
+				uint8_t blk[16] = {
+					'S', 'W', 'F', 'P', 'K', 'E', 'Y', '1',
+					(uint8_t) (kf & 0xffu), (uint8_t) ((kf >> 8) & 0xffu),
+					(uint8_t) ((kf >> 16) & 0xffu), (uint8_t) ((kf >> 24) & 0xffu),
+					(uint8_t) ((~kf) & 0xffu), (uint8_t) (((~kf) >> 8) & 0xffu),
+					(uint8_t) (((~kf) >> 16) & 0xffu), (uint8_t) (((~kf) >> 24) & 0xffu),
+				};
+				uint8_t ziv[16] = { 0 };
+				aes_encrypt_ctx kctx[1];
+				aes_encrypt_key(gFPgid, 16, kctx);
+				aes_encrypt_cbc(blk, ziv, 1, keybuf, kctx);
+			}
+			key = keybuf;
+			keylen = 16;
+		}
 	}
 
 	uint8_t *in = (uint8_t *) IOMalloc(length);
 	uint8_t *out = (uint8_t *) IOMalloc(length);
 	uint8_t ivc[16];
-	memcpy(ivc, iv, 16);
+	memset(ivc, 0, sizeof(ivc));
+	if (iv != NULL) {
+		memcpy(ivc, iv, 16);
+	}
 	IOReturn kr = kIOReturnSuccess;
 	if (in == NULL || out == NULL) {
 		kr = kIOReturnNoResources;
 	} else {
 		/* FairPlayIOKit already prepared this descriptor and calls complete()
 		 * itself after reading the result back (readBytes at offset 0x10), so
-		 * only readBytes/writeBytes here (no unbalanced prepare/complete). */
+		 * only readBytes/writeBytes here (no unbalanced prepare/complete).
+		 * S8000 op modes (0xfffffff0090ea77c): 0=CBC enc, 1=CBC dec,
+		 * 2=ECB enc, 3=ECB dec, 4/5=CTR. */
 		src->readBytes(0, in, length);
 		unsigned int nblk = (unsigned int) (length / 16);
 		if (operation == 1) {
 			aes_decrypt_ctx dctx[1];
 			aes_decrypt_key(key, keylen, dctx);
 			aes_decrypt_cbc(in, ivc, nblk, out, dctx);
+		} else if (operation == 2) {
+			aes_encrypt_ctx ectx[1];
+			aes_encrypt_key(key, keylen, ectx);
+			for (unsigned int b = 0; b < nblk; b++) {
+				aes_encrypt(in + b * 16, out + b * 16, ectx);
+			}
+		} else if (operation == 3) {
+			aes_decrypt_ctx dctx[1];
+			aes_decrypt_key(key, keylen, dctx);
+			for (unsigned int b = 0; b < nblk; b++) {
+				aes_decrypt(in + b * 16, out + b * 16, dctx);
+			}
+		} else if (operation == 4 || operation == 5) {
+			aes_encrypt_ctx ectx[1];
+			aes_encrypt_key(key, keylen, ectx);
+			for (unsigned int b = 0; b < nblk; b++) {
+				uint8_t ksblk[16];
+				aes_encrypt(ivc, ksblk, ectx);
+				for (int j = 0; j < 16; j++) {
+					out[b * 16 + j] = in[b * 16 + j] ^ ksblk[j];
+				}
+				for (int j = 15; j >= 0; j--) {
+					if (++ivc[j] != 0) {
+						break;
+					}
+				}
+			}
 		} else {
 			aes_encrypt_ctx ectx[1];
 			aes_encrypt_key(key, keylen, ectx);
@@ -372,12 +421,12 @@ IOAESAccelerator::performAES(IOMemoryDescriptor *src, IOMemoryDescriptor *dst,
 	 * kern.sweet_fp_debug=1 lifts the cap and logs every call. */
 	uint32_t callNo = ++fp_aes_calls;
 	if (sweet_fp_debug || callNo <= 4 || kr != kIOReturnSuccess) {
+		const uint8_t *ivp = iv ? (const uint8_t *) iv : ivc;
 		IOLog("[FP-AES] performAES #%u len=%llu op=%u keyBits=%u keyFlags=%#x f28=%#x f2c=%#x "
 		    "key=%02x%02x%02x%02x%02x%02x%02x%02x iv=%02x%02x%02x%02x -> %#x\n",
 		    callNo, (unsigned long long) length, operation, keyBits, keyFlags, field28, field2c,
 		    ks[4], ks[5], ks[6], ks[7], ks[8], ks[9], ks[10], ks[11],
-		    ((uint8_t *) iv)[0], ((uint8_t *) iv)[1], ((uint8_t *) iv)[2], ((uint8_t *) iv)[3],
-		    kr);
+		    ivp[0], ivp[1], ivp[2], ivp[3], kr);
 	}
 	return kr;
 }
