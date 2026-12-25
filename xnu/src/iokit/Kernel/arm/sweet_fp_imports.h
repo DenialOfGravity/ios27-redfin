@@ -80,6 +80,14 @@ extern char fp_sym_safeMetaCast[]                __asm("__ZN15OSMetaClassBase12s
  * map adid's user FP-message buffer (userVA, len, kIODirectionInOut, task)
  * through this; returning NULL made SendFPMessage bail with -42028. */
 extern char fp_sym_withAddressRange[]            __asm("__ZN18IOMemoryDescriptor16withAddressRangeEyyjP4task");
+/* USR-13: PRNG + mutex + IOService matching/wait KPIs hit once SendFPMessage
+ * runs the real white-box engine; waitForService("IOAESAccelerator") is the
+ * hardware fused-AES hook FairPlay calls to obtain its GID/UID keys. */
+extern char fp_sym_random[]                      __asm("_random");
+extern char fp_sym_lck_mtx_lock[]                __asm("_lck_mtx_lock");
+extern char fp_sym_lck_mtx_unlock[]              __asm("_lck_mtx_unlock");
+extern char fp_sym_serviceMatching[]             __asm("__ZN9IOService15serviceMatchingEPKcP12OSDictionary");
+extern char fp_sym_waitForService[]              __asm("__ZN9IOService14waitForServiceEP12OSDictionaryP13mach_timespec");
 }
 
 /* USR-13: typed operator new/delete wrappers (defined in SweetFPKext.cpp).  The
@@ -750,8 +758,8 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a233148ULL, FP_S, 0, 0, (const void *)fp_unimp_9 },
 	{ 0xfffffff00a233150ULL, FP_S, 0, 0, (const void *)fp_unimp_10 },
 	{ 0xfffffff00a233154ULL, FP_S, 0, 0, (const void *)fp_unimp_11 },
-	{ 0xfffffff00a241decULL, FP_S, 0, 0, (const void *)fp_unimp_12 },
-	{ 0xfffffff00a242930ULL, FP_S, 0, 0, (const void *)fp_unimp_13 },
+	{ 0xfffffff00a241decULL, FP_G, 0, 0, (const void *)fp_sym_lck_mtx_lock },
+	{ 0xfffffff00a242930ULL, FP_G, 0, 0, (const void *)fp_sym_lck_mtx_unlock },
 	{ 0xfffffff00a243594ULL, FP_G, 0, 0, (const void *)fp_sym_lck_rw_lock_exclusive },
 	{ 0xfffffff00a243d34ULL, FP_G, 0, 0, (const void *)fp_sym_lck_rw_lock_shared },
 	{ 0xfffffff00a244900ULL, FP_G, 0, 0, (const void *)fp_sym_lck_rw_done },
@@ -771,7 +779,7 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a362d20ULL, FP_S, 0, 0, (const void *)fp_unimp_30 },
 	{ 0xfffffff00a3739e8ULL, FP_S, 0, 0, (const void *)fp_unimp_31 },
 	{ 0xfffffff00a38c29cULL, FP_G, 0, 0, (const void *)fp_sym_read_random },
-	{ 0xfffffff00a3ce9d4ULL, FP_S, 0, 0, (const void *)fp_unimp_33 },
+	{ 0xfffffff00a3ce9d4ULL, FP_G, 0, 0, (const void *)fp_sym_random },
 	{ 0xfffffff00a3fbdc8ULL, FP_S, 0, 0, (const void *)fp_unimp_34 },
 	{ 0xfffffff00a3ff960ULL, FP_S, 0, 0, (const void *)fp_unimp_35 },
 	{ 0xfffffff00a404c10ULL, FP_S, 0, 0, (const void *)fp_unimp_36 },
@@ -964,8 +972,8 @@ static const struct fp_imp fp_imports[] = {
 	{ 0xfffffff00a948d4cULL, FP_M, 4, 43, nullptr },
 	{ 0xfffffff00a94f4fcULL, FP_G, 0, 0, (const void *)fp_sym_ioservice_ctor },
 	{ 0xfffffff00a94f54cULL, FP_G, 0, 0, (const void *)fp_sym_ioservice_dtor },
-	{ 0xfffffff00a954324ULL, FP_S, 0, 0, (const void *)fp_unimp_77 },
-	{ 0xfffffff00a955b48ULL, FP_S, 0, 0, (const void *)fp_unimp_78 },
+	{ 0xfffffff00a954324ULL, FP_G, 0, 0, (const void *)fp_sym_waitForService },
+	{ 0xfffffff00a955b48ULL, FP_G, 0, 0, (const void *)fp_sym_serviceMatching },
 	{ 0xfffffff00a95aea8ULL, FP_M, 4, 144, nullptr },
 	{ 0xfffffff00a96de5cULL, FP_M, 4, 146, nullptr },
 	{ 0xfffffff00a96de90ULL, FP_M, 4, 145, nullptr },
