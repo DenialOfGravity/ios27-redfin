@@ -44,7 +44,7 @@ Last reviewed on 25 December 2026. The [task tracker](tasks/INDEX.md) has curren
 | **Display and touch** | 90 Hz, touch, brightness control and Auto-Brightness |
 | **Graphics** | GPU-accelerated Metal, Liquid Glass and the 3D wallpaper |
 | **Wi-Fi** | WPA2 networks, with automatic reconnection after a restart |
-| **Cellular** | SIM PIN unlock, voice calls over 3G, SMS and mobile data |
+| **Cellular** | SIM PIN unlock, voice calls over LTE (VoLTE) and 3G, SMS and mobile data |
 | **Touch ID** | Enrolment and unlock with the rear fingerprint sensor, plus passcode |
 | **Audio and haptics** | Stereo speakers, microphone and system haptics |
 | **Sensors and torch** | Live data from the accelerometer, gyroscope, compass, barometer, proximity and light sensors; flashlight in Control Centre |
@@ -63,7 +63,7 @@ Last reviewed on 25 December 2026. The [task tracker](tasks/INDEX.md) has curren
 ### 📋 To do
 
 - **Apple Account sign-in**, which iCloud and the App Store depend on ([USR-13](tasks/USR-13.md))
-- **VoLTE and Wi-Fi calling** ([TEL-06](tasks/TEL-06.md))
+- **Wi-Fi calling** ([TEL-07](tasks/TEL-07.md))
 - **Longer standby** through fewer Wi-Fi wake-ups ([PWR-03](tasks/PWR-03.md), [PWR-24](tasks/PWR-24.md))
 - **True Tone and Night Shift** ([DSP-20](tasks/DSP-20.md))
 - **Smoother frame pacing** using per-frame display timestamps ([DSP-18](tasks/DSP-18.md))
