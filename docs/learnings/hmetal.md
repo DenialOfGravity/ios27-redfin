@@ -373,3 +373,7 @@ Evidence: GPU-46 238fa58 and tasks/GPU-46.md 2026-12-24 17:47; visiontest
 ### L91 · 2026-12-24 23:45 · GPU-46/claude · r27-fs07-1 (6580E14A) · inferred
 WebKit's GPU process (iOS 27.3) starts a WebGL canvas with antialiasing by calling replaceRegion row by row (300x150: 150 calls) on a multisample texture; HakiosMetal refuses each one, as the samples are not the CPU's to write. That is a texture being initialised, not a picture being uploaded, so the lines alone do not mean a broken page.
 Evidence: klog 2026-12-24 21:19:14 com.apple.WebKit.GPU: refused: replaceRegion of 300x1 at (0, 0..149); no page's picture was compared
+
+### L92 · 2026-12-25 10:34 · SYS-04/antigravity · r27-usr13-fp5 (5D1D5F68) · observed
+com.apple.WebKit.GPU's 'Cannot allocate memory' refusals for 9-54 MB BGRA8 textures during heavy Safari pages are caused by hitting the 320 MB per-client cap (kern.sweet_gpu_cap_mb) in SweetAcceleratorUserClient::v2PoolAllowed—not the compositor reserve (GPU-45 already merged, 164-233 MB pool free)—when CA::CG::TransparencyLayer::push (QuartzCore+0x296644 -> CA::OGL::MetalContext::create_surface_with_properties) burst-allocates offscreen surfaces in a single CA CG batch. Once fPoolBytes reaches 318-319 MB, subsequent 256 B shader and 256 KB draw-table allocations also fail and drop draws, independently of videocodecd/SweetVenus.
+Evidence: $PF27/sys04/safari-fail-20261225/klog.txt L12365-12425, L13090-13130, L14655-14711; 24C69 QuartzCore __TEXT 0x18430f000 +0x116f54/+0x296644; ~/redfin27-work/re/sys04-video/ANALYSIS.md
