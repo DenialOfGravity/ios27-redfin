@@ -88,6 +88,7 @@ See the [bring-up notes](docs/ios27-bringup.md) for the technical detail.
 | [`shim/`](shim) | Boot shim and boot screen |
 | [`phone/`](phone) | Metal driver, audio, Bluetooth, haptics and on-device tools |
 | [`devices/redfin/`](devices/redfin) | Pixel 5 hardware description and firmware extraction scripts |
+| [`installer/`](installer/README.md) | End-user installer (Web UI + CLI) to build TWRP-flashable ZIPs from your own proprietary files |
 | [`tools/`](tools) | System image builder, `pacstrip`, debugging and automation |
 | [`state/`](state/README.md) | Expected configuration of the test phone |
 | [`tasks/`](tasks/INDEX.md) | Task tracker, with one file per task |
