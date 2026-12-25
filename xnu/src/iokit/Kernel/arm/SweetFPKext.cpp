@@ -191,8 +191,17 @@ fp_copyin_blob(const void *user_ptr, uint32_t len, void *kbuf, uint32_t kbuflen,
 		return 0;
 	}
 	const uint8_t *b = (const uint8_t *)kbuf;
-	IOLog("SWEET FP: sel %u %s user=%p len=%u head=%02x%02x%02x%02x%02x%02x%02x%02x\n",
-	    selector, what, user_ptr, len, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+	/* Full hex dump of the blob so the per-selector payload can be decoded. */
+	static const char HE[] = "0123456789abcdef";
+	char hx[528];
+	uint32_t n = len < 256 ? len : 256;
+	for (uint32_t i = 0; i < n; i++) {
+		hx[i * 2]     = HE[b[i] >> 4];
+		hx[i * 2 + 1] = HE[b[i] & 15];
+	}
+	hx[n * 2] = '\0';
+	IOLog("SWEET FP: sel %u %s user=%p len=%u blob=%s\n",
+	    selector, what, user_ptr, len, hx);
 	return len;
 }
 
