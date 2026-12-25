@@ -9,14 +9,14 @@ note = "bootstrapped by state.py adopt; USR-05 resolved every source = \"unknown
 
 # What runs: image/kernel/cmdline. Never applied by state.py (no reboots): `cycle` / `boot` do that; diff checks kern.uuid and kern.bootargs.
 [boot]
-image = "r27-cpu01-3"
-base = "r27-main"
-kernel_dir = "builds/xnu/task_CPU-01-911b6f435e"
-kernel_branch = "task/CPU-01"
-kernel_sha = "911b6f435ecdc7a3fdefa9c5924ac25d17ac5468"
-kernel_uuid = "3B55405B-4517-3C86-9432-4FD196DC7814"
-cmdline_file = "cmdlines/r27-sys05-dsc3.cmdline"
-bootargs = "debug=12 serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=2 sweetgov=4060 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1 sb_idle_normal=1 sweettouchid=1 sweetdsc=3"
+image = "r27-tel06-5"
+base = "r27-fs07-1"
+kernel_dir = "builds/xnu/task_TEL-06-ccbbd3df49"
+kernel_branch = "task/TEL-06"
+kernel_sha = "ccbbd3df49270189be76c7694f65c5428efa3a44"
+kernel_uuid = "41B7A2FA-962A-3C96-AE74-97A1C3DBB2D3"
+cmdline_file = "r27-tel06-5/r27-tel06-5.cmdline"
+bootargs = "debug=12 serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27 ufsrw=1 rootrw=1 unentitled_ios_sim_launch=1 ignition_level=1 launchd_unsecure_cache=1 wdt=-1 sweetusb=2 sweetufs=15 tb24=1 sweetfb_noconsole=1 sectouch=1 sweetbl=1 flamecpufreq=2 sweetgov=4060 sweetgpufreq=4 sweetgpu=1 sweetmtl=3 sweetfbx=263 sectouchx=0xd sweetfbflip=1 sweetubwc=2 sweetbattery=1 sweethaptic=2 btbridge=1 sweetbtnub=7 adsp=2 adsp_sleep=1 sndgpio=1 sound=4 mic=1 micgain=51 sweetnfc=1 sweetbb=31 sweetabp=15 sweettorch=2 sweetcam=2 sweetcamdev=1 sb_idle_normal=1 sweettouchid=1 sweetdsc=6"
 
 [flashed]
 # The boot slot (what a power press or a reset boots): set with `pa27 flashed NAME --manifest FILE` after the
