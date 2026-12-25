@@ -5622,6 +5622,32 @@ sysctl_sweet_fastrpc_stats SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_kern, OID_AUTO, sweet_fastrpc_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_fastrpc_stats, "A", "KMV-03: in-kernel FastRPC apps_std listener stats");
 
+/* USR-13: runtime-load the real 24C69 com.apple.driver.FairPlayIOKit kext
+ * (PAC-stripped, staged at /private/var/local/fw/fairplay27.bin) into
+ * kernel_pmap.  The loader lives in iokit/Kernel/arm/SweetFPKext.cpp; the
+ * sysctl trigger is here because iokit/ lacks BSD_KERNEL_PRIVATE, so
+ * SYSCTL_PROC / SYSCTL_HANDLER_ARGS are hidden in .cpp files. */
+extern void sweet_fp_load(void);
+
+static int
+sysctl_sweet_fp_load SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = 0;
+	int changed = 0;
+	int err = sysctl_io_number(req, val, sizeof(val), &val, &changed);
+	if (err != 0 || !changed) {
+		return err;
+	}
+	if (val) {
+		sweet_fp_load();
+	}
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_fp_load, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    NULL, 0, sysctl_sweet_fp_load, "I",
+    "USR-13: runtime-load the 24C69 FairPlayIOKit kext (write 1 to load now)");
+
 static void
 fastrpc_init(void)
 {

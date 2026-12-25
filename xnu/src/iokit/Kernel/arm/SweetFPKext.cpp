@@ -57,10 +57,10 @@
 #include <machine/param.h>
 #include <pexpert/pexpert.h>
 #include <vm/pmap.h>
+#include <arm/pmap_public.h>
 #include <vm/vm_kern_xnu.h>
 #include <mach/vm_param.h>
 #include <arm/caches_internal.h>
-#include <sys/sysctl.h>
 #include "sweet_fp_imports.h"
 #include "sweet_fp_fixups.h"
 
@@ -204,7 +204,7 @@ sweet_fp_load(void)
 		for (uint64_t off = 0; off < map_size; off += 0x4000) {
 			pmap_paddr_t pa = kvtophys(buf + off);
 			kr = pmap_enter_options_addr(kernel_pmap, page_base + off, pa, seg->prot,
-			    VM_PROT_NONE, 0, TRUE, 0, NULL, PMAP_MAPPING_TYPE_INFER);
+			    VM_PROT_NONE, 0, TRUE, 0, NULL, (pmap_mapping_type_t)0);
 			if (kr != KERN_SUCCESS) {
 				IOLog("[FP-LOADER] pmap_enter_options_addr(%#llx) = %#x\n",
 				    (unsigned long long)(page_base + off), kr);
@@ -252,7 +252,7 @@ sweet_fp_load(void)
 	}
 
 	OSDictionary *props = OSDictionary::withCapacity(2);
-	OSSymbol *key = OSSymbol::withCString(kIOUserClientClassKey);
+	const OSSymbol *key = OSSymbol::withCString(kIOUserClientClassKey);
 	OSString *uc = OSString::withCString("com_apple_driver_FairPlayIOKitUserClient");
 	props->setObject(key, uc);
 	uc->release();
@@ -277,24 +277,8 @@ sweet_fp_load(void)
 	IOLog("[FP-LOADER] done\n");
 }
 
-static int
-sysctl_sweet_fp_load(SYSCTL_HANDLER_ARGS)
-{
-	int error;
-	int nval = 0;
-	int changed = 0;
-
-	error = sysctl_io_number(req, nval, sizeof(nval), &nval, &changed);
-	if (error != 0 || !changed) {
-		return error;
-	}
-	if (nval) {
-		sweet_fp_load();
-	}
-	return 0;
-}
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fp_load, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
-    NULL, 0, sysctl_sweet_fp_load, "I",
-    "USR-13: runtime-load the 24C69 FairPlayIOKit kext (write 1 to load now)");
+/* The kern.sweet_fp_load sysctl lives in bsd/dev/sweet_adsp.c (iokit/ lacks
+ * BSD_KERNEL_PRIVATE, so SYSCTL_PROC/SYSCTL_HANDLER_ARGS are hidden here);
+ * it calls sweet_fp_load() above. */
 
 #endif /* SWEET */
