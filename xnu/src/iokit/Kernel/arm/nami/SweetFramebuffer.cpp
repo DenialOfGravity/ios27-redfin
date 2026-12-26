@@ -41,7 +41,7 @@
 #endif
 #include "SweetDisplayMask.h"
 #include "SweetTrace.h"     /* 0994 */
-#include "hid/SweetMotion.h"
+#include "../hid/SweetMotion.h"
 #include "sweet_stall.h"      /* 1311 */
 
 extern "C" int sweet_console_muted;     /* osfmk/console/serial_console.c */

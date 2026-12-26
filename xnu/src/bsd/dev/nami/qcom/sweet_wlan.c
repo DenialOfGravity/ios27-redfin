@@ -39,8 +39,8 @@
 #include <vm/vm_kern_xnu.h>
 #include "sweet_bb.h"
 #include "sweet_stall.h"    /* 1311 */
-#include "../../libkern/crypto/sweet_bearssl/inc/bearssl_block.h"
-#include "../../libkern/crypto/sweet_bearssl/inc/bearssl_hash.h"
+#include "../../../../libkern/crypto/sweet_bearssl/inc/bearssl_block.h"
+#include "../../../../libkern/crypto/sweet_bearssl/inc/bearssl_hash.h"
 
 extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
 extern void thread_deallocate(thread_t);
