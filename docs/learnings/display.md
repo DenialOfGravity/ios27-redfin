@@ -166,3 +166,7 @@ Evidence: 24C69 dsc27/IOSurfaceAccelerator _prepareTransformRectangles (0x292c07
 ### L39 · 2026-12-26 12:26 · DSP-20/antigravity · r27-staged-1 (F6541C6D) · observed
 In 24C69 CoreBrightness, AABC::ALS::isFront (0x230e0aefc) and CBColorFilter::isFrontALS:/isRearALS: require Placement=1 (Front) on SweetHIDALS (0 fails isFront and trips isRearALS), AABC::open searches AppleARMBacklight parents for crgb, and _CBU_IsHarmonySupported (FORCE_HARMONY_SUPPORT) has zero callers.
 Evidence: llvm-objdump on 24C69 CoreBrightness (~/redfin27-work/re/corebrightness/ANALYSIS.md) + human-verified True Tone and Night Shift on r27-staged-1 (1d91c32)
+
+### L40 · 2026-12-26 12:26 · DSP-18/antigravity · r27-staged-1 (F6541C6D) · observed
+In 24C69 QuartzCore, IOMFBDisplay::add_timing resets its 256-sample mean_period EWMA on >6.25% error (period>>4), _CADisplayTimerAlignPhase re-arms the Mach timer on >= period>>7 (87 us at 90 Hz) jitter, [IOMFBServer+0x5d0] is immediate_render cooldown rather than a frame-rate throttle, and CA_DISABLE_THROTTLE=1 is a no-op on non-VRR D421AP (Server::supports_throttle returns 0).
+Evidence: llvm-objdump on 24C69 QuartzCore (~/redfin27-work/re/quartzcore/ANALYSIS.md) + r27-staged-1 (1d91c32)
