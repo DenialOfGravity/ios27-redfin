@@ -18,3 +18,7 @@ Evidence: builds/xnu/task_KRN-05-83b5daba0c/tail.txt (sed: can't read sweet_{tas
 ### L4 · 2026-12-23 07:58 · GPU-32/claude · r27-gpu32-3 (AF98B793) · observed
 Incremental xnu builds ignore a change of config/MASTER.arm64.sweet.MacOSX: the build reports ok but links objects compiled with the old options, or a mix that fails at link. A config change needs a clean build (XNU_CLEAN=1 in the systemd user environment before pa27 build, unset after).
 Evidence: GPU-32: first lean build still called recount_enter_user; clean build dropped it and shrank the kernel 22.7 -> 20.5 MB
+
+### L5 · 2026-12-26 16:47 · SYS-10/antigravity · r27-sys10-1 (5BE4EE67) · observed
+xnu/src/bsd/sweet_hfs (options SWEET_HFS, 78 files) is unused on iOS 27.3 APFS roots and can be omitted cleanly via XNU_CLEAN=1 (build L4); removing it shrinks kernel.development.sweet.gz from 7.2 MB to 7.0 MB and brings bsd/conf/files from 128 down to 88 modified lines under xnu-diff-audit.py.
+Evidence: task/SYS-10 62dc04f9; builds/xnu/task_SYS-10-3a8bcb725c booted verified as r27-sys10-1 (5BE4EE67, APFS root, panic 0, CRASH 0)
