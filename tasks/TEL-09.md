@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/TEL-09` (worktree `~/wt27/TEL-09`) |
 | Priority | tier 3 of 4 |
@@ -90,3 +90,4 @@ From `docs/learnings/cellular.md` L6, L7, L8 and `xnu/src/bsd/dev/sweet_qmux.c:1
 - Never commit phone numbers, IMSI, ICCID, EID, or carrier-assigned IPs.
 
 ## Result log
+- 2026-12-26 12:27 TEL-09/antigravity [r27-staged-1 (F6541C6D)]: landed Part A cellular IPv6 (sweet_qmux WDS 0x002d TLV 0x25/0x26 gw_state=3 + sweet_ipa IPv6 TX from TEL-07) on main (1d91c32). verified (userland + driver) on r27-staged-1: pdp_ip0 fe80:: up, kern.sweet_ipa_stats tx v6 5, rx v6 12, drops af 0. Remaining: Part B eSIM/DSDS (P2 + P1).
