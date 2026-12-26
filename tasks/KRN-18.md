@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-18` (worktree `~/wt27/KRN-18`) |
 | Priority | tier 2 of 4 |
@@ -75,3 +75,4 @@ Fix all 4 verified Medium kernel concurrency/port-leak/BCL/bounds defects and up
 - Calling `sweet_bcl_tick()` in the first 20 s of boot triggers false brownout throttling before PM7250B fuel-gauge/ADC settles (verify live `kern.sweet_bcl_state` `v=`/`i=` values at boot).
 
 ## Result log
+- 2026-12-26 12:27 KRN-18/antigravity [r27-staged-1 (F6541C6D)]: merged: task/KRN-18 (b2ded34) as 1d91c32 (r27-staged-1 verified 18.6 min, panic 0, CRASH 0): SweetAudio2 stopIO/fIOLock, SweetFramebuffer FRAMEINFO port leak fix, 1 s sweet_bcl_tick + bcl_lock, sweet_spmi/sweet_amfi/SweetABP/sweet_mic races, stale redwood_apple80211.c:331 comment. verified (driver): kern.sweet_bcl_throttle=1 (bcl=en:80,v:4434mV), SWEET SOUND 1942/1942 periods 0 underflows, UBWC-off panel shot clean.
