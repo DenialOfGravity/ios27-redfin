@@ -17,13 +17,12 @@
 		<key>SAP_HARDWARE_ID_HEX</key>
 		<string>021122334455</string>
 	</dict>
+	<key>RunAtLoad</key>
+	<true/>
 	<key>KeepAlive</key>
 	<dict>
-		<key>PathState</key>
-		<dict>
-			<key>/var/local/sapd/sapd-ios.real</key>
-			<true/>
-		</dict>
+		<key>SuccessfulExit</key>
+		<false/>
 	</dict>
 	<key>ThrottleInterval</key>
 	<integer>10</integer>
