@@ -116,8 +116,8 @@ sapd_session(void)
         cfg.URLCache = nil;
         cfg.HTTPCookieStorage = nil;
         cfg.HTTPMaximumConnectionsPerHost = 16;
-        cfg.timeoutIntervalForRequest = 25.0;
-        cfg.timeoutIntervalForResource = 25.0;
+        cfg.timeoutIntervalForRequest = 45.0;
+        cfg.timeoutIntervalForResource = 45.0;
         session = [NSURLSession sessionWithConfiguration:cfg];
     });
     return session;
@@ -186,7 +186,7 @@ sapd_sign_sync(NSData *data, NSError *__autoreleasing *errOut)
     pthread_cond_init(&w->cv, NULL);
     w->refs = 2;
 
-    sapd_sign_async(data, 20.0, ^(NSData *sig, NSError *err) {
+    sapd_sign_async(data, 45.0, ^(NSData *sig, NSError *err) {
         pthread_mutex_lock(&w->mu);
         result = sig;
         resultErr = err;
@@ -198,7 +198,7 @@ sapd_sign_sync(NSData *data, NSError *__autoreleasing *errOut)
 
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += 22;
+    ts.tv_sec += 47;
 
     pthread_mutex_lock(&w->mu);
     while (!w->done) {
