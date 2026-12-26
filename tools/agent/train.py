@@ -303,13 +303,23 @@ def publish_train_ref(repo: str, work_dir: str, train_name: str, head_sha: str) 
 
 
 def default_base_image(repo: str) -> str:
-    """Prefer `[boot].image` from `git:main:state/redfin.toml`, then `state/booted.json`, else `pa flashed --name`."""
+    """Pick the newest valid base image from `git:main:state/redfin.toml` (`[flashed].image` vs `[boot].image`,
+    preferring `[flashed]` on tie so newer flashed shims/cmdlines are never shadowed by a stale `[boot]` entry),
+    then `state/booted.json`, else `pa flashed --name`."""
     try:
         raw = subprocess.run(['git', '-C', repo, 'show', 'main:state/redfin.toml'], capture_output=True, check=True).stdout
         m = tomllib.loads(raw.decode())
-        bimg = (m.get('boot') or {}).get('image', '')
-        if bimg and os.path.isfile(os.path.join(PF, bimg, f'redfin-{bimg}.img')):
-            return bimg
+        cands: list[tuple[float, int, str]] = []
+        for prio, sec in ((1, 'flashed'), (0, 'boot')):
+            bimg = (m.get(sec) or {}).get('image', '')
+            if not bimg:
+                continue
+            p = os.path.join(PF, bimg, f'redfin-{bimg}.img')
+            if os.path.isfile(p):
+                cands.append((os.path.getmtime(p), prio, bimg))
+        if cands:
+            cands.sort(reverse=True)
+            return cands[0][2]
     except Exception as e:
         print(f'train.py: warning: failed to read main:state/redfin.toml ({e}); trying state/booted.json', file=sys.stderr)
     try:

@@ -29,6 +29,13 @@ xnu/out-*/
 phone/*/out/
 phone/metal/pipelines/
 tools/pacstrip/pacstrip
+installer/inputs/
+installer/work/
+installer/out/
+installer/dist/
+*-twrp.zip
+*.apfs.img
+*.simg
 images/
 stock/
 downloads/

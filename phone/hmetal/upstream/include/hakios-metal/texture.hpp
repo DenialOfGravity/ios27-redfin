@@ -281,6 +281,9 @@ struct TextureDesc {
     // laid out for the GPU alone, tiled and compressed (UBWC, Mesa's fdl6_layout): no rows a CPU can address, its bytes
     // what the GPU reads compressed. A 2D, one-level, single-sample RGBA8 texture, in a build with Mesa
     bool compressed = false;
+    // (GPU-46) made for MTLStorageModeMemoryless: nothing but the passes that draw into it reads it, so a depth plane may be
+    // kept compressed (HM_UBWC_DEPTH)
+    bool memoryless = false;
 };
 
 class Texture {
@@ -391,6 +394,11 @@ public:
     uint64_t flagAddress() const { return buffer_->gpuAddress() + ubwcOffset_; }
     uint32_t flagPitch() const { return ubwcPitch_; }
     uint32_t flagLayerSize() const { return ubwcLayerSize_; }
+    // (GPU-46) HM_UBWC_DEPTH: a memoryless depth texture whose depth plane the RB keeps compressed: the planes laid out as any
+    // depth texture's (TILE6_3 either way) and the flag buffer (flagAddress) after them. compressed() stays false: that is a
+    // colour image shaders and copies read, and nothing reads this one but the passes it is drawn in. The stencil plane has no flags
+    // (A6XX has none for a separate stencil: tu_image.cc ubwc_possible).
+    bool depthFlags() const { return !ubwc_ && ubwcLayerSize_ != 0; }
 
     // -replaceRegion:mipmapLevel:withBytes:bytesPerRow: for level 0: H rows of W pixels from BYTES, the caller's rows
     // BYTES_PER_ROW apart, into the texture's rows at (X, Y). False with *why when the region lies outside the texture

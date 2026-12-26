@@ -331,13 +331,38 @@ def apply_adt_edits(adt_bytes, mp_dir, repo_dir):
     return adt_bytes, ''
 
 
+def default_base_from_manifest():
+    """Pick the newest valid base image from state/redfin.toml ([flashed] vs [boot], preferring [flashed] on tie)."""
+    repo = os.path.expanduser(os.environ.get('REPO', '~/ios27-redfin'))
+    toml_p = os.path.join(repo, 'state', 'redfin.toml')
+    if not os.path.isfile(toml_p):
+        return 'r47a'
+    try:
+        import tomllib
+        m = tomllib.loads(open(toml_p, 'rb').read().decode())
+        cands = []
+        for prio, sec in ((1, 'flashed'), (0, 'boot')):
+            bimg = (m.get(sec) or {}).get('image', '')
+            if not bimg:
+                continue
+            p = os.path.join(P, bimg, f'redfin-{bimg}.img')
+            if os.path.isfile(p):
+                cands.append((os.path.getmtime(p), prio, bimg))
+        if cands:
+            cands.sort(reverse=True)
+            return cands[0][2]
+    except Exception:
+        pass
+    return 'r47a'
+
+
 def main():
     a = sys.argv[1:]
     if not 2 <= len(a) <= 4:
         print(__doc__)
         sys.exit(2)
     name, kdir = a[0], a[1]
-    base = a[2] if len(a) > 2 and a[2] not in ('', '-') else 'r47a'
+    base = a[2] if len(a) > 2 and a[2] not in ('', '-') else default_base_from_manifest()
     clfile = a[3] if len(a) > 3 else None
     if not NAME_RX.match(name) or not NAME_RX.match(base):
         die('NAME/BASE: lower-case letters, digits and dashes')

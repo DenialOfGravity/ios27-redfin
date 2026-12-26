@@ -1613,3 +1613,30 @@ TEST(gpu37_batched_compute_dispatches_single_flush_and_skip_program_reload) {
     CHECK_EQ(flushes, 1u);
     CHECK_EQ(shaderLoads, 1u);
 }
+
+// (GPU-46) several of a program's threadgroups in one hardware group: as few waves as there can be, never more than a wave
+// of threads or the threadgroup memory a group has, and only along an axis whose size is a power of two
+TEST(gpu46_pack_factors) {
+    struct Case { uint32_t groups[3], local[3], shared; bool packs; uint32_t f[3]; };
+    const Case cases[] = {
+        {{90, 90, 2}, {1, 1, 4}, 0, true, {4, 4, 1}},     // MPS's convolution: 16200 waves become 1058 (the last ones half full)
+        {{12, 12, 8}, {4, 4, 2}, 0, true, {2, 1, 1}},
+        {{1, 1, 45}, {4, 4, 2}, 0, false, {1, 1, 1}},     // 45 groups become 23: too few saved for a second compile
+        {{1, 1, 450}, {4, 4, 2}, 0, true, {1, 1, 2}},
+        {{100, 1, 1}, {64, 1, 1}, 0, false, {1, 1, 1}},
+        {{100, 1, 1}, {33, 1, 1}, 0, false, {1, 1, 1}},   // a full wave already, near enough
+        {{2, 2, 1}, {1, 1, 1}, 0, false, {1, 1, 1}},
+        {{90, 90, 2}, {1, 1, 4}, 8192, true, {2, 2, 1}},  // 32 KB of threadgroup memory: four groups of 8
+        {{90, 90, 2}, {1, 1, 4}, 32768, false, {1, 1, 1}},
+        {{64, 64, 1}, {3, 1, 1}, 0, true, {1, 16, 1}},    // no shift divides by 3
+    };
+    for (const Case& c : cases) {
+        uint32_t f[3] = {9, 9, 9};
+        CHECK(compute::packFactors(c.groups, c.local, c.shared, f) == c.packs);
+        CHECK(uint64_t(f[0]) * f[1] * f[2] * c.local[0] * c.local[1] * c.local[2] <= 64 || !c.packs);
+        CHECK(uint64_t(f[0]) * f[1] * f[2] * c.shared <= compute::kMaxSharedBytes);
+        const bool same = f[0] == c.f[0] && f[1] == c.f[1] && f[2] == c.f[2];
+        if (!same) std::printf("       %ux%ux%u of %ux%ux%u: %u %u %u\n", c.groups[0], c.groups[1], c.groups[2], c.local[0], c.local[1], c.local[2], f[0], f[1], f[2]);
+        CHECK(same);
+    }
+}

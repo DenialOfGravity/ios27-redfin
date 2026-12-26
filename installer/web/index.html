@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="installer-token" content="__INSTALLER_TOKEN__">
+  <title>ios27-redfin Installer</title>
+  <link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">27</div>
+        <div>
+          <h1>ios27-redfin Installer <span class="ver">v__INSTALLER_VERSION__</span></h1>
+          <p class="subtitle">Google Pixel 5 (redfin) · iOS 27.3 (24C69) · Bring-Your-Own-Proprietary-Files Builder</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="disk-pill" class="pill pill-muted">Checking disk…</span>
+        <button id="btn-clean-work" class="btn btn-ghost hidden" title="Delete temporary extracted build cache in work/">Clear Cache</button>
+        <button id="btn-refresh" class="btn btn-secondary" title="Rescan inputs folder">Rescan</button>
+        <button id="btn-oss-modal" class="btn btn-ghost" title="Create redistributable open-source release pack">Pack OSS</button>
+      </div>
+    </header>
+
+    <div class="notice-banner">
+      <strong>Zero proprietary code included:</strong> This tool never bundles Apple iOS files, Google/Qualcomm firmware, or device secrets.
+      Drop your own IPSW and Pixel 5 firmware below, or pull firmware straight from your connected Pixel 5.
+    </div>
+
+    <nav class="stepper" aria-label="Install workflow">
+      <div class="step active" id="step-1"><span class="step-num">1</span> Collect Files</div>
+      <div class="step" id="step-2"><span class="step-num">2</span> Configure</div>
+      <div class="step" id="step-3"><span class="step-num">3</span> Build Package</div>
+      <div class="step" id="step-4"><span class="step-num">4</span> Flash to Pixel 5</div>
+    </nav>
+
+    <main class="grid-main">
+      <!-- LEFT COLUMN: Dropzone + Required/Optional Checklist -->
+      <section class="col-left">
+        <div class="card">
+          <div class="card-head">
+            <h2>1. Bring Your Proprietary Files</h2>
+            <span id="readiness-pill" class="pill pill-warn">Scanning…</span>
+          </div>
+
+          <div id="dropzone" class="dropzone" tabindex="0">
+            <div class="drop-icon">⬇</div>
+            <div class="drop-title">Drag &amp; drop files or folders here</div>
+            <div class="drop-sub">
+              Accepts <code>.ipsw</code>, Google Pixel 5 <code>redfin-*-factory-*.zip</code>, <code>vendor.img</code>,
+              <code>radio-*.img</code>, <code>ios27-redfin-oss-*.tar.gz</code>, <code>twrp-*-redfin.img</code>, <code>.pub</code> keys, or folders.
+            </div>
+            <div class="drop-actions">
+              <label class="btn btn-primary" for="file-picker">Choose Files</label>
+              <input id="file-picker" type="file" multiple hidden>
+              <label class="btn btn-secondary" for="folder-picker">Choose Folder</label>
+              <input id="folder-picker" type="file" webkitdirectory directory multiple hidden>
+            </div>
+            <div id="upload-progress" class="upload-progress hidden">
+              <div class="progress-track"><div id="upload-bar" class="progress-fill"></div></div>
+              <div id="upload-label" class="muted small">Uploading…</div>
+            </div>
+          </div>
+
+          <div class="path-link-row">
+            <input id="link-path-input" type="text" placeholder="Or paste an existing local file/folder path (zero-copy, instant) — e.g. ~/Downloads/iPhone12,3...ipsw">
+            <button id="btn-link-path" class="btn btn-secondary">Link Path</button>
+          </div>
+
+          <div class="dir-bar small muted">
+            <span>Inputs: <code id="lbl-inputs-dir">…</code></span>
+            <span>Output: <code id="lbl-output-dir">…</code></span>
+            <button id="btn-edit-dirs" class="link-btn">Change folders</button>
+          </div>
+
+          <div id="warnings-box" class="warnings hidden"></div>
+
+          <div id="slots-list" class="slots-list"></div>
+
+          <div id="unrecognized-box" class="unrecognized hidden"></div>
+        </div>
+
+        <!-- Host Tools Collapsible -->
+        <details class="card collapsible">
+          <summary class="card-head">
+            <h2>Host Prerequisites &amp; Tools</h2>
+            <span id="tools-pill" class="pill pill-muted">Checking…</span>
+          </summary>
+          <div id="tools-list" class="tools-grid"></div>
+        </details>
+      </section>
+
+      <!-- RIGHT COLUMN: Device Helper, Build Options, Live Console, Flash Panel -->
+      <section class="col-right">
+        <!-- Pixel 5 USB Device Card -->
+        <div class="card">
+          <div class="card-head">
+            <h2>Pixel 5 USB Connection</h2>
+            <button id="btn-probe-usb" class="btn btn-secondary btn-sm">Detect USB</button>
+          </div>
+          <div id="device-box" class="device-box">
+            <div class="device-dot" id="device-dot"></div>
+            <div>
+              <div id="device-title" class="device-title">Checking USB…</div>
+              <div id="device-sub" class="small muted">Connect Pixel 5 in Android (USB Debugging), TWRP, or Fastboot.</div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-pull-device" class="btn btn-secondary">Pull Firmware &amp; Calibration (Read-Only)</button>
+            <button id="btn-boot-twrp" class="btn btn-ghost" title="RAM-boot TWRP over fastboot (no flash writes)">RAM-Boot TWRP</button>
+          </div>
+          <p class="small muted hint-line">
+            Tip: Pull while in <strong>TWRP</strong> to also capture your phone's unique <code>/persist</code> sensor calibration and modem EFS (IMEI) for cellular &amp; sensors.
+          </p>
+        </div>
+
+        <!-- Build Configuration & Action -->
+        <div class="card">
+          <div class="card-head">
+            <h2>2. Build Configuration</h2>
+            <span id="touchid-badge" class="pill pill-muted">Touch ID: Checking</span>
+          </div>
+
+          <div class="form-grid">
+            <label class="field">
+              <span>Target Pixel 5 Partition</span>
+              <select id="opt-partition">
+                <option value="userdata" selected>userdata (Single-Boot — Recommended, no repartitioning)</option>
+                <option value="ios27">ios27 (Dedicated Dual-Boot Partition / sda20)</option>
+              </select>
+            </label>
+
+            <label class="field">
+              <span>APFS Rootfs Size (GiB)</span>
+              <div class="range-row">
+                <input id="opt-size-gb" type="range" min="28" max="96" step="4" value="36">
+                <strong id="opt-size-label">36 GiB</strong>
+              </div>
+            </label>
+          </div>
+
+          <div class="checks-grid">
+            <label class="check-item">
+              <input id="opt-twrp-zip" type="checkbox" checked>
+              <span>Generate TWRP Flashable ZIP (<code>*-twrp.zip</code>)</span>
+            </label>
+            <label class="check-item">
+              <input id="opt-touchid" type="checkbox" checked>
+              <span>Enable Touch ID (requires <code>iPhone14,6</code> 24C69 IPSW)</span>
+            </label>
+            <label class="check-item">
+              <input id="opt-sparse" type="checkbox">
+              <span>Also build Android Sparse <code>.simg</code> (for direct <code>fastboot flash</code>)</span>
+            </label>
+            <label class="check-item">
+              <input id="opt-auto-clean" type="checkbox" checked>
+              <span>Auto-clean temporary files during &amp; after build (keeps disk usage low)</span>
+            </label>
+            <label class="check-item">
+              <input id="opt-keep-apfs" type="checkbox">
+              <span>Keep raw 36+ GiB <code>.apfs.img</code> alongside TWRP ZIP (not needed for TWRP or USB flash)</span>
+            </label>
+          </div>
+
+          <details class="advanced-box">
+            <summary class="small muted">Advanced options (SSH public key, extra boot-args)</summary>
+            <div class="advanced-inner">
+              <label class="field">
+                <span>Extra XNU Boot-Args (optional)</span>
+                <input id="opt-bootargs" type="text" placeholder="e.g. sweetfb_hz=60">
+              </label>
+              <label class="field">
+                <span>Paste SSH Public Key (optional, saved to inputs)</span>
+                <div class="path-link-row">
+                  <input id="opt-ssh-key" type="text" placeholder="ssh-ed25519 AAAA... user@host">
+                  <button id="btn-save-ssh" class="btn btn-secondary btn-sm">Save Key</button>
+                </div>
+              </label>
+            </div>
+          </details>
+
+          <button id="btn-build" class="btn btn-primary btn-lg" disabled>Build Flashable ios27-redfin Image</button>
+        </div>
+
+        <!-- Live Build Progress & Console -->
+        <div class="card">
+          <div class="card-head">
+            <h2>3. Build Progress &amp; Log</h2>
+            <span id="job-pill" class="pill pill-muted">Idle</span>
+          </div>
+          <div class="progress-track lg"><div id="job-bar" class="progress-fill"></div></div>
+          <div id="job-msg" class="small muted progress-caption">Waiting to start…</div>
+          <pre id="log-console" class="console">Ready. Drop your proprietary files on the left, then click Build.</pre>
+        </div>
+
+        <!-- Outputs & Guided Flash -->
+        <div class="card" id="flash-card">
+          <div class="card-head">
+            <h2>4. Ready to Flash</h2>
+            <span id="outputs-pill" class="pill pill-muted">No build yet</span>
+          </div>
+          <div id="outputs-list" class="outputs-list small muted">
+            Complete a build to get your TWRP-flashable ZIP and AVB-signed Pixel 5 <code>boot.img</code>.
+          </div>
+          <div class="flash-actions">
+            <button id="btn-flash-ram" class="btn btn-secondary" disabled title="Safe fastboot boot from RAM — writes nothing to flash">
+              Test RAM-Boot (Safe)
+            </button>
+            <button id="btn-flash-push" class="btn btn-secondary" disabled title="Copy TWRP ZIP to your Pixel 5 in TWRP">
+              Push TWRP ZIP to Phone
+            </button>
+            <button id="btn-flash-full" class="btn btn-danger" disabled title="Directly flash rootfs + boot slot over USB">
+              Direct Flash via USB…
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Change Directories -->
+  <div id="modal-dirs" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3>Configure Installer Folders</h3>
+      <label class="field"><span>Inputs Folder</span><input id="in-dir-inputs" type="text"></label>
+      <label class="field"><span>Output Folder</span><input id="in-dir-output" type="text"></label>
+      <label class="field"><span>Work / Cache Folder</span><input id="in-dir-work" type="text"></label>
+      <div class="modal-actions">
+        <button id="btn-dirs-cancel" class="btn btn-ghost">Cancel</button>
+        <button id="btn-dirs-save" class="btn btn-primary">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Direct Flash Safety Confirmation -->
+  <div id="modal-flash" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3>Confirm Direct USB Flash</h3>
+      <p class="small">
+        This will overwrite <strong id="flash-confirm-part">userdata</strong> and the active <strong>boot</strong> slot on your connected Google Pixel 5 (<code>redfin</code>).
+        All Android data on that partition will be erased. Bootloader, modem, and TrustZone partitions are NEVER touched.
+      </p>
+      <label class="check-item">
+        <input id="flash-dry-run" type="checkbox">
+        <span>Dry-run only (preview commands without touching the phone)</span>
+      </label>
+      <label class="field">
+        <span>Type <code id="flash-confirm-phrase">FLASH userdata</code> to unlock:</span>
+        <input id="flash-confirm-input" type="text" autocomplete="off">
+      </label>
+      <div class="modal-actions">
+        <button id="btn-flash-cancel" class="btn btn-ghost">Cancel</button>
+        <button id="btn-flash-confirm" class="btn btn-danger" disabled>Flash Pixel 5</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Maintainer Pack OSS -->
+  <div id="modal-oss" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3>Pack Clean Open-Source Release Bundle</h3>
+      <p class="small muted">
+        Bundles ONLY compiled open-source <code>ios27-redfin</code> binaries (XNU kernel, boot shim, HakiosMetal, RedwoodAudio,
+        shims, tools, and <code>pacstrip</code>) into a redistributable <code>.tar.gz</code>. Automatically rejects any proprietary file.
+      </p>
+      <label class="field">
+        <span>Archive Filename (saved to Output Folder)</span>
+        <input id="oss-filename" type="text" value="ios27-redfin-oss.tar.gz">
+      </label>
+      <div class="modal-actions">
+        <button id="btn-oss-cancel" class="btn btn-ghost">Cancel</button>
+        <button id="btn-oss-run" class="btn btn-primary">Create OSS Pack</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/assets/app.js"></script>
+</body>
+</html>

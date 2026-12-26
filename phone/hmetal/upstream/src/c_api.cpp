@@ -1076,7 +1076,7 @@ static bool prepareYcbcrBindings(const Kernel& k, Bindings* b, CommandBuffer* cb
     return true;
 }
 
-static std::shared_ptr<CompiledKernel> kernelForYcbcr(hakios_metal_kernel* k, bool nonUniform, const YcbcrLowering& yc, std::string* why) {
+static std::shared_ptr<CompiledKernel> kernelForYcbcr(hakios_metal_kernel* k, uint8_t nonUniform, const YcbcrLowering& yc, std::string* why) {
     std::lock_guard<std::mutex> lg(k->nuLock);
     for (const KernelYcVariant& v : k->ycVariants) {
         if (v.nonUniform == nonUniform && v.yc == yc) return v.kernel;
@@ -1092,7 +1092,7 @@ static std::shared_ptr<CompiledKernel> kernelForYcbcr(hakios_metal_kernel* k, bo
     return out;
 }
 
-int dispatchWith(hakios_metal_cb* cb, hakios_metal_kernel* hk, std::shared_ptr<CompiledKernel> ck, bool nonUniform, hakios_metal_buffer* const* buffers, const uint64_t* offsets, unsigned count,
+int dispatchWith(hakios_metal_cb* cb, hakios_metal_kernel* hk, std::shared_ptr<CompiledKernel> ck, uint8_t nonUniform, hakios_metal_buffer* const* buffers, const uint64_t* offsets, unsigned count,
                  hakios_metal_texture* const* textures, unsigned textureCount, hakios_metal_sampler* const* samplers, unsigned samplerCount,
                  const std::function<bool(const CompiledKernel&, const Bindings&)>& dispatch) {
     const hakios::metal::framecap::CallTimer capTimer;
@@ -1170,12 +1170,35 @@ int dispatchWith(hakios_metal_cb* cb, hakios_metal_kernel* hk, std::shared_ptr<C
 }
 }  // namespace
 
+// (GPU-46) HM_CS_PACK=1 (default): the kernel K compiled to run several of its threadgroups in one hardware group, and OPTS
+// saying how many, for GROUPS groups of THREADS each with ARGBYTES of threadgroup memory from the encoder; nullptr when they are dispatched as they are
+static std::shared_ptr<CompiledKernel> packedKernel(hakios_metal_kernel* k, const uint32_t groups[3], const uint32_t threads[3], uint32_t argBytes, compute::Options* opts) {
+    static const bool on = [] { const char* e = getenv("HM_CS_PACK"); return e == nullptr || e[0] == 0 || atoi(e) != 0; }();
+    const CompiledKernel& plain = *k->kernel;
+    if (!on || k->bitcode.empty()) return nullptr;
+    const uint32_t shared = std::max(plain.kernel.sharedSize, plain.hasThreadgroupArg ? plain.threadgroupArgBase + argBytes : 0);
+    if (!compute::packFactors(groups, threads, shared, opts->pack)) return nullptr;
+    std::lock_guard<std::mutex> lg(k->nuLock);
+    if (k->packed == nullptr && !k->packRefused) {
+        std::string why;
+        k->packed = compileAir(k->bitcode.data(), k->bitcode.size(), &why, k->constants, kKernelPacked);
+        k->packRefused = k->packed == nullptr;
+    }
+    opts->packed = k->packed != nullptr;
+    return k->packed;
+}
+
 int hakios_metal_cb_dispatch2(hakios_metal_cb* cb, hakios_metal_kernel* k, const unsigned groups[3], const unsigned threads[3],
                               hakios_metal_buffer* const* buffers, const uint64_t* offsets, unsigned count,
                               hakios_metal_texture* const* textures, unsigned textureCount,
                               hakios_metal_sampler* const* samplers, unsigned samplerCount) {
     syncAll(cb);
     const uint32_t g[3] = {groups[0], groups[1], groups[2]}, t[3] = {threads[0], threads[1], threads[2]};
+    compute::Options opts;
+    if (std::shared_ptr<CompiledKernel> packed = packedKernel(k, g, t, cb->threadgroupLength, &opts)) {
+        return dispatchWith(cb, k, packed, kKernelPacked, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
+                            [&](const CompiledKernel& active, const Bindings& b) { return cb->cb->dispatch(active.kernel, g, t, b, nullptr, opts); });
+    }
     return dispatchWith(cb, k, k->kernel, false, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
                         [&](const CompiledKernel& active, const Bindings& b) { return cb->cb->dispatch(active.kernel, g, t, b); });
 }
@@ -1195,8 +1218,19 @@ int hakios_metal_cb_dispatch_threads(hakios_metal_cb* cb, hakios_metal_kernel* k
         const unsigned g[3] = {gridThreads[0] / threads[0], gridThreads[1] / threads[1], gridThreads[2] / threads[2]};
         return hakios_metal_cb_dispatch2(cb, k, g, threads, buffers, offsets, count, textures, textureCount, samplers, samplerCount);
     }
-    std::shared_ptr<CompiledKernel> nu;
-    {
+    const uint32_t g[3] = {
+        (gridThreads[0] + threads[0] - 1u) / threads[0],
+        (gridThreads[1] + threads[1] - 1u) / threads[1],
+        (gridThreads[2] + threads[2] - 1u) / threads[2],
+    };
+    const uint32_t t[3] = {threads[0], threads[1], threads[2]};
+    compute::Options opts;
+    opts.gridThreads[0] = gridThreads[0];
+    opts.gridThreads[1] = gridThreads[1];
+    opts.gridThreads[2] = gridThreads[2];
+    std::shared_ptr<CompiledKernel> nu = packedKernel(k, g, t, cb->threadgroupLength, &opts);
+    const uint8_t variant = nu != nullptr ? kKernelPacked : kKernelNonUniform;
+    if (nu == nullptr) {
         std::lock_guard<std::mutex> lg(k->nuLock);
         if (k->nonUniform == nullptr) {
             if (k->bitcode.empty()) {
@@ -1213,17 +1247,7 @@ int hakios_metal_cb_dispatch_threads(hakios_metal_cb* cb, hakios_metal_kernel* k
         }
         nu = k->nonUniform;
     }
-    const uint32_t g[3] = {
-        (gridThreads[0] + threads[0] - 1u) / threads[0],
-        (gridThreads[1] + threads[1] - 1u) / threads[1],
-        (gridThreads[2] + threads[2] - 1u) / threads[2],
-    };
-    const uint32_t t[3] = {threads[0], threads[1], threads[2]};
-    compute::Options opts;
-    opts.gridThreads[0] = gridThreads[0];
-    opts.gridThreads[1] = gridThreads[1];
-    opts.gridThreads[2] = gridThreads[2];
-    return dispatchWith(cb, k, nu, true, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
+    return dispatchWith(cb, k, nu, variant, buffers, offsets, count, textures, textureCount, samplers, samplerCount,
                         [&](const CompiledKernel& active, const Bindings& b) { return cb->cb->dispatch(active.kernel, g, t, b, nullptr, opts); });
 }
 

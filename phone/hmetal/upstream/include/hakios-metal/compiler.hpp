@@ -306,10 +306,16 @@ bool compileManifestEntry(const void* bitcode, size_t size, std::string* why, co
 std::unique_ptr<CompiledProgram> linkProgram(std::shared_ptr<CompiledStage> vs, std::shared_ptr<CompiledStage> fs, PixelFormat color0,
                                              std::string* why);
 
+// How a kernel's threads are laid out by the dispatch it is compiled for (compileAir's NON_UNIFORM):
+//   kKernelNonUniform  (GPU-08) a grid that is no whole number of threadgroups: the threads past its edge do nothing
+//   kKernelPacked      (GPU-46) several of the program's threadgroups in one hardware group, so that small ones fill a wave
+//                      (compute::packFactors, Options::pack), over any grid. Refused for a kernel that could tell: one
+//                      with threadgroup memory, a barrier, or SIMD or quad group functions
+constexpr uint8_t kKernelPlain = 0, kKernelNonUniform = 1, kKernelPacked = 2;
 // One AIR module (the bitcode of one function, as metallib.hpp hands it out, or a .bc) compiled for this chip.
 // nullptr with *why: the front end's refusal, named by stage ("intrinsic: air.simd_sum not handled"), or ir3's, or
 // "not a compute kernel", or that no compiler is in this build.
 std::unique_ptr<CompiledKernel> compileAir(const void* bitcode, size_t size, std::string* why, const FunctionConstants& constants = {},
-                                           bool nonUniform = false, const YcbcrLowering* ycbcr = nullptr);
+                                           uint8_t nonUniform = kKernelPlain, const YcbcrLowering* ycbcr = nullptr);
 
 }  // namespace hakios::metal

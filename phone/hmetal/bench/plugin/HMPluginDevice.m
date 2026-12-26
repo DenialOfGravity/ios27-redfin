@@ -2367,8 +2367,15 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 			const MTLTextureUsage u = usage & ~(MTLTextureUsage)MTLTextureUsageShaderWrite;
 
 			snprintf(was, sizeof(was), "%s", hm_msaa_fallback() >= 2 ? "HM_MSAA_FALLBACK=2" : hakios_metal_error());
-			texture = hakios_metal_texture_new_levels(_gpu, (unsigned)MTLTextureType2D, (unsigned)[descriptor pixelFormat],
-							  (unsigned)[descriptor width], (unsigned)[descriptor height], 1, (unsigned)u);
+			if ([descriptor storageMode] == MTLStorageModeMemoryless && hm_memless_lazy_on()) {
+				/* (GPU-46) memory once a pass draws into it, a depth plane compressed (HM_UBWC_DEPTH): Maps' depth */
+				texture = hakios_metal_texture_new_memoryless(_gpu, (unsigned)MTLTextureType2D, (unsigned)[descriptor pixelFormat],
+				    (unsigned)[descriptor width], (unsigned)[descriptor height], 1, 1, (unsigned)u, 0);
+			}
+			if (texture == NULL) {
+				texture = hakios_metal_texture_new_levels(_gpu, (unsigned)MTLTextureType2D, (unsigned)[descriptor pixelFormat],
+								  (unsigned)[descriptor width], (unsigned)[descriptor height], 1, (unsigned)u);
+			}
 			if (texture == NULL && u != MTLTextureUsageRenderTarget) {
 				texture = hakios_metal_texture_new_levels(_gpu, (unsigned)MTLTextureType2D, (unsigned)[descriptor pixelFormat],
 								  (unsigned)[descriptor width], (unsigned)[descriptor height], 1,

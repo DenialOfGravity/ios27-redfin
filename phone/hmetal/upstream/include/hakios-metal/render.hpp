@@ -627,6 +627,8 @@ struct GmemPlan {
     uint32_t binW = 0, binH = 0, cols = 0, rows = 0;
     uint32_t unplanned = 0;   // (upstream c9fee7b0e) attached colour slots excluded from GMEM by likely mask
     uint32_t tiles() const { return cols * rows; }
+    // (GPU-46) the pass's samples a pixel: BPP, DEPTH_BPP and STENCIL_BPP count all of a pixel's
+    uint32_t samples = 1;
     // (redfin memless) attachments the bins leave out (gmemPlan's SKIP): memoryless ones no draw of the pass is to touch.
     // No room, never loaded, stored or cleared in the tiles; a draw that writes or fetches one is not drawn in them.
     uint32_t skip = 0;
@@ -636,6 +638,21 @@ struct GmemPlan {
 // holds every attachment's pixels (CoreAnimation's main pass draws into two screens at once). False with *why
 // otherwise (the pass then runs in sysmem, as before).
 bool gmemPlan(const RenderPass& pass, GmemPlan* plan, std::string* why, uint32_t likely = ~0u, uint32_t skip = 0);
+// (GPU-46) HM_GMEM_MSAA=1 (default): a multisample pass is drawn in tiles too, whatever its draws or its tile count: its
+// samples then live in GMEM alone, and each tile's store writes their mean straight into the resolve texture
+bool gmemMsaaOn();
+// (GPU-46) HM_GMEM_MESH=N (default 8192; 0: never): the vertices (or indices) from which one draw is a dense mesh, which ends a
+// tiled pass of one sample that has had its light draws; the pass goes on in memory (CommandBuffer::draw)
+uint32_t gmemMesh();
+// where a tile's store resolves a colour attachment's samples to (TO nullptr: it does not)
+struct TileResolve {
+    const Texture* to = nullptr;
+    uint32_t level = 0, slice = 0;
+};
+// whether the event blit can resolve FROM's samples, a whole window of W x H, into that level and slice of TO: the same
+// format, channels of 8 or 10 bits the RB averages as integers (turnip's blit_can_resolve: no float, no snorm), no sRGB
+// (Metal averages those as linear light, the event blit as they are stored), whole granules inside TO
+bool tileResolves(const Texture& from, const TileResolve& r, uint32_t w, uint32_t h);
 // PLAN's bins over the render area AREA (X0 Y0 X1 Y1 inclusive, inside the window): turnip's tiling of a render area
 // (tu_tiling_config_update_tile_layout) -- the grid's corner at the area's aligned down, the bins as wide as the plan's
 // (gmemPlan picks the width; a fetch's descriptor holds it), as tall as every attachment's room holds. A pass whose draws touch a corner of the screen is drawn in the
@@ -681,7 +698,7 @@ struct StateBlockUploader {
 };
 void encodeGmem(pm4::Stream& stream, const RenderPass& pass, const GmemPlan& plan, const std::vector<std::pair<uint64_t, uint32_t>>& bodies,
                 uint64_t table, const Options& o, uint32_t load, uint32_t store, bool fetch, uint32_t clear = 0,
-                const uint32_t (*clearWords)[4] = nullptr, uint64_t vsc = 0, const LrzState* lrz = nullptr);
+                const uint32_t (*clearWords)[4] = nullptr, uint64_t vsc = 0, const LrzState* lrz = nullptr, const TileResolve* resolves = nullptr);
 // the visibility streams' memory a binned GMEM pass needs: each pipe's draw stream and its size word, each pipe's
 // primitive stream
 constexpr uint32_t kVscDrawPitch = 0x4000, kVscPrimPitch = 0x20000;

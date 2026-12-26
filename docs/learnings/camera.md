@@ -1,0 +1,19 @@
+# Learnings: camera
+
+Hints from working sessions, not verified documentation: each entry says what was seen, on which image, how (evidence) and how sure. Check before relying on one; add `confirmed` or `CONTRADICTED` under it (`pa27 learn camera --confirm N` / `--contradict N WHY`) instead of editing it.
+
+### L1 · 2026-12-25 00:08 · SYS-04/claude · r27-fs07-1 (6580E14A) · observed
+On iOS 27.3 the capture stack runs in cameracaptured and has no camera unless a library stands in for Apple's ISP device vendor: with /var/local/lib/SweetCamera.dylib inserted (kern.sweet_exec_inject entry 'SweetCamera.dylib cameracaptured', then restart cameracaptured) AVCaptureDevice lists a back camera with 10 formats and a front one with 6; without it 0 devices. No /arm-io/isp device tree node is needed for that. pa27 state set refuses the sysctl's value because of the ';', so set and restore it in one pa27 sh call
+Evidence: camera_avtest on r27-fs07-1 (6580E14A), before and after; PF27/sys04/phone-old/camera.log
+
+### L2 · 2026-12-25 15:06 · SYS-04/antigravity · r27-sys04-5 (9F338C4F) · observed
+On D421AP (iPhone12,3), AVFCapture _AVGestaltGetDeviceFeatures hardcodes AVGQRearFacingCameraSuperWideCameraCapability=YES and AVGQRearFacingTelephotoCameraCapability=YES, so CameraUI resolves Photo BackAuto (dev=0) to BackTriple (dev=7) with defaultZoomFactor=2.0 (where 1.0=0.5x UW, 2.0=1x Wide, 4.0=2x Tele). Without a FigCaptureSynchronizedStreamsGroup, Camera.app falls back to standalone BackWide while retaining videoZoomFactor=2.0, rendering 2x cropped preview and stills. Exposing a single 3-stream superset sync group [Back, BackSuperWide, BackTelephoto] (not a 2-stream group first, since copySynchronizedStreamsGroupForStreams: matches the first group containing requestedStreams.firstObject) with non-NULL vtable->derived->version=1, 48-byte 3x4 float Extrinsics, MasterConfigurationSupportedKeys, StillImageCaptureNow, stream SynchronizedStreamsSecondaryStreamConfiguration, IntermediateTap output, and GDC output keys (GeometricDistortionCorrectionSupported + MaxScaleFactor + VideoOutputGeometricDistortionCorrectedRects) enables Back Dual/Dual Wide/Triple natively and opens Camera.app at 1x with working .5/1x/2 pills.
+Evidence: 24C69 AVFCapture/CameraUI/CMCapture RE + camprobe + live Camera.app screenshots on r27-sys04-5 (commit 8c57747)
+
+### L3 · 2026-12-25 15:06 · SYS-04/antigravity · r27-sys04-5 (9F338C4F) · observed
+On iOS 27.3 (24C69), FigCapturePreviewSinkPipeline.m:835 asserts +[FigMetalContext metalDevice] != nil when building multi-cam (Back Triple / Dual Wide) preview graphs and throws NSInvalidArgumentException ('Output can't be nil') if nil. HMPluginDevice.m hides HakiosMetal from cameracaptured unless HAKIOS_METAL_ALL is set in the environment (or metal_procs=cameracaptured); calling setenv('HAKIOS_METAL_ALL', '1', 1) in SweetCamera.dylib's constructor exposes HakiosMetal to cameracaptured so stock BWPreviewStitcherNode renders live 0.5x/1x/2x zoom cleanly.
+Evidence: oslog FigCapturePreviewSinkPipeline.m:835 + klog HakiosMetal message + live 0.5x/1x/2x verification on r27-sys04-5 (8c57747)
+
+### L4 · 2026-12-25 15:50 · SYS-04/antigravity · r27-sys04-5 (9F338C4F) · observed
+On 24C69 D421 Back Triple Video mode (1080p30), Camera.app needs Video-FullSensor-FES-30 (with FrontEndScalerOutputWidth/Height) in SupportedFormatsArray AND FigCaptureSynchronizedStreamsGroup must accept ZoomFactor and divide it by BaseZoomFactorsByPortType (UW=1.0, Wide=1.929, Tele=3.811704): BWFigVideoCaptureDevice _setSynchronizedStreamsGroupProperty:value: sends the undivided group zoom (e.g. 1.82x at 1x, 3.64x at 2x), which without sync-group handling falls onto Back Camera directly as a 1.82x crop at 1x
+Evidence: task/SYS-04 d37d6f9 + CMCapture _setSynchronizedStreamsGroupProperty:value: (0x1b13f4e24) + live Camera.app Video HD 30 screenshot sys04-video-1x-fixed-ios-1225-154711.png + IMG_0044.MOV on r27-sys04-5

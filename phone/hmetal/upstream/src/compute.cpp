@@ -116,6 +116,38 @@ uint32_t maxLocalThreads(const Kernel& k) {
     return pow2;
 }
 
+bool packFactors(const uint32_t groups[3], const uint32_t local[3], uint32_t sharedBytes, uint32_t f[3]) {
+    constexpr uint64_t kMinSaved = 32;   // hardware groups
+    f[0] = f[1] = f[2] = 1;
+    const uint64_t threads = uint64_t(local[0]) * local[1] * local[2], all = uint64_t(groups[0]) * groups[1] * groups[2];
+    if (threads == 0 || threads * 2 > kThreadsizeBase || all < kMinSaved) return false;
+    uint32_t room = uint32_t(kThreadsizeBase / threads);
+    if (sharedBytes != 0) room = std::min(room, kMaxSharedBytes / packedSharedStride(sharedBytes));
+    uint32_t most[3];
+    for (int i = 0; i < 3; i++) most[i] = (local[i] & (local[i] - 1)) == 0 ? std::min(room, groups[i]) : 1;
+    // Neighbours in the plane read the same weights and neighbouring texels, those along z do neither: a step along z has
+    // to save a tenth of the waves. Among equals the squarest.
+    auto costOf = [](uint64_t n, uint32_t z) { return n * (9 + z); };
+    uint64_t best = all, bestCost = costOf(all, 1);
+    uint32_t bestSpread = ~0u;
+    for (uint32_t z = 1; z <= most[2]; z++) {
+        for (uint32_t y = 1; y <= most[1] && y * z <= room; y++) {
+            for (uint32_t x = 1; x <= most[0] && x * y * z <= room; x++) {
+                const uint64_t n = uint64_t((groups[0] + x - 1) / x) * ((groups[1] + y - 1) / y) * ((groups[2] + z - 1) / z);
+                const uint64_t cost = costOf(n, z);
+                const uint32_t spread = std::max(x * local[0], y * local[1]);
+                if (cost < bestCost || (cost == bestCost && n < all && spread < bestSpread)) {
+                    best = n, bestCost = cost, bestSpread = spread;
+                    f[0] = x, f[1] = y, f[2] = z;
+                }
+            }
+        }
+    }
+    if (all - best >= kMinSaved) return true;
+    f[0] = f[1] = f[2] = 1;
+    return false;
+}
+
 bool encode(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], const uint32_t local[3],
             const std::vector<Binding>& buffers, const uint32_t* immediates, uint64_t program, uint64_t table,
             uint8_t* tableCpu, std::string* why, const Options& o) {
@@ -152,6 +184,21 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
             }
         }
     }
+    // (GPU-46) the hardware's groups: the program's own, or PACK of them in one (compiler.cpp lowerPackedGroups has the ids)
+    uint32_t hwLocal[3], hwGroups[3], packWord = 0;
+    for (int i = 0; i < 3; i++) {
+        const uint32_t f = o.packed ? o.pack[i] : 1;
+        if (f == 0 || f > kThreadsizeBase || (f > 1 && (local[i] & (local[i] - 1)) != 0)) {
+            return refuse(why, "packing " + n(f) + " threadgroups of " + n(local[i]) + " along " + axis[i]);
+        }
+        hwLocal[i] = local[i] * f;
+        hwGroups[i] = (groups[i] + f - 1) / f;
+        packWord |= (f - 1) << (6 * i) | (f > 1 ? log2u(local[i]) : 15u) << (18 + 4 * i);
+    }
+    // (one wave and no more: the packed kernel's barriers and threadgroup memory rest on it)
+    if (o.packed && (indirect != 0 || k.hasBarrier || k.doubleThreadsize || uint64_t(hwLocal[0]) * hwLocal[1] * hwLocal[2] > kThreadsizeBase)) {
+        return refuse(why, std::string(k.name) + ": its threadgroups cannot be packed in this dispatch");
+    }
     // --- the program ---
     if (k.instrlen == 0 || uint64_t(k.numWords) * 4 < uint64_t(k.instrlen) * 128) {
         return refuse(why, std::string(k.name) + ": " + n(k.numWords) + " words do not hold its instrlen of " + n(k.instrlen) + " units");
@@ -166,7 +213,9 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
         return refuse(why, std::string(k.name) + " wants " + n(k.pvtmemSize) + " bytes of private memory a fiber" + (k.pvtmemPerWave ? " laid out a wave" : "") +
                                ": the private memory bound has " + n(pm.perFiber) + (pm.perWave ? " laid out a wave" : "") + " at " + n(pm.address));
     }
-    const uint32_t shared = std::max(k.sharedSize, bindings.sharedBytes);
+    uint32_t shared = std::max(k.sharedSize, bindings.sharedBytes);
+    const uint32_t sharedStride = packedSharedStride(shared);
+    if (o.packed && shared <= kMaxSharedBytes) shared = sharedStride * o.pack[0] * o.pack[1] * o.pack[2];
     if (shared > kMaxSharedBytes) {
         return refuse(why, std::string(k.name) + " with " + n(shared) + " bytes of threadgroup memory: a group has " + n(kMaxSharedBytes) + " on this GPU");
     }
@@ -407,6 +456,13 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
     // struct ir3_driver_params_cs (Mesa ir3_shader.h), as Gallium's ir3_build_driver_params_cs fills it: a kernel whose
     // threadgroup size is a dispatch argument reads it from here, and reads garbage if this is left out
     uint32_t params[16] = {groups[0], groups[1], groups[2], 3, o.gridThreads[0], o.gridThreads[1], o.gridThreads[2], subgroup, local[0], local[1], local[2], log2u(subgroup), 0, 0, 0, 0};
+    if (o.packed) {
+        params[3] = sharedStride;
+        params[11] = packWord;
+        if (o.gridThreads[0] == 0) {
+            for (int i = 0; i < 3; i++) params[4 + i] = groups[i] * local[i];
+        }
+    }
     if (k.driverParamsOffsetVec4 >= 0 && uint32_t(k.driverParamsOffsetVec4) + 4 > k.constlen) {
         return refuse(why, std::string(k.name) + ": its driver params at vec4 " + n(uint32_t(k.driverParamsOffsetVec4)) + " run past its constlen of " + n(k.constlen));
     }
@@ -607,7 +663,7 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
         stream.packet(CP_SET_MARKER, &w, 1);
     }
     {
-        uint32_t v[7] = {ndrange0(3, local[0], local[1], local[2]), local[0] * groups[0], 0, local[1] * groups[1], 0, local[2] * groups[2], 0};
+        uint32_t v[7] = {ndrange0(3, hwLocal[0], hwLocal[1], hwLocal[2]), hwLocal[0] * hwGroups[0], 0, hwLocal[1] * hwGroups[1], 0, hwLocal[2] * hwGroups[2], 0};
         stream.registers(REG_A6XX_HLSQ_CS_NDRANGE_0, v, 7);
         uint32_t ones[3] = {1, 1, 1};
         stream.registers(REG_A6XX_HLSQ_CS_KERNEL_GROUP_X, ones, 3);
@@ -627,7 +683,7 @@ bool encodeAny(pm4::Stream& stream, const Kernel& k, const uint32_t groups[3], u
         uint32_t w[4] = {0, uint32_t(indirect), uint32_t(indirect >> 32), execCsIndirect3(local[0], local[1], local[2])};
         stream.packet(CP_EXEC_CS_INDIRECT, w, 4);
     } else {
-        uint32_t w[4] = {0, groups[0], groups[1], groups[2]};
+        uint32_t w[4] = {0, hwGroups[0], hwGroups[1], hwGroups[2]};
         stream.packet(CP_EXEC_CS, w, 4);
     }
     if (instrlenWorkaround) {
