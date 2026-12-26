@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | SYS-08/antigravity |
 | Branch | `task/SYS-08` (worktree `~/wt27/SYS-08`) |
 | Priority | - |
 | Value / complexity | ?/5 / ?/5 |
@@ -33,4 +33,4 @@ verified (driver) = probe/sysctl/klog only. AGENTS.md "Verification levels")
 ## Stop and report if
 
 ## Result log
-
+- 2026-12-26 13:08 SYS-08/antigravity [r27-staged-1 (F6541C6D)]: read learnings (audio L1, hid L1, display L24/L28, ios16/audio L1/L2/L4); diagnosed 160 ms ADSP queue + 682 ms idle_pause silence backlog + 98 ms cold amp wake/fade-in + 100 kHz shared SE9 I2C; committed initial kernel fixes on task/SYS-08; next: build and RAM-boot
