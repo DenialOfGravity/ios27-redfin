@@ -111,6 +111,7 @@ done
 # Optional roots (marked with a leading '?') are dumped when present without emitting an error when absent.
 MG=/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches
 ROOTS="/private/var/local=/var/local
+?/System/Library/Extensions/NamiMetal.bundle=/System/Library/Extensions/NamiMetal.bundle
 /System/Library/Extensions/HakiosMetal.bundle=/System/Library/Extensions/HakiosMetal.bundle
 ?/System/Library/Extensions/SweetMetal2.bundle=/System/Library/Extensions/SweetMetal2.bundle
 ?/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver=/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver
@@ -202,7 +203,7 @@ for fd in $FLAGDIRS; do
 done
 # Info.plist of the bundles (versions; the PC parses XML or binary plists)
 cd /
-for b in /System/Library/Extensions/HakiosMetal.bundle /System/Library/Extensions/SweetMetal2.bundle \
+for b in /System/Library/Extensions/NamiMetal.bundle /System/Library/Extensions/HakiosMetal.bundle /System/Library/Extensions/SweetMetal2.bundle \
 	/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver \
 	/Applications/SweetControl.app /private/var/local/hmetal/lib/HakiosMetal.bundle /private/var/local/hmetal/lib/SweetMetal2.bundle \
 	/private/var/local/hmetal/ca/HakiosMetal.bundle; do
