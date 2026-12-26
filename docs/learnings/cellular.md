@@ -146,3 +146,7 @@ Evidence: Host investigation agents thread 635865ef (2026-12-25 10:16) on rtr-00
 ### L36 · 2026-12-26 12:26 · TEL-07/antigravity · r27-staged-1 (F6541C6D) · observed
 On 24C69 D421AP, CommCenter QMIDataCommandDriver::updateWiFiInfo_sync is a ret no-op and EurekaCallCommandDriver treats QMI_VOICE mode=0x0c (WLAN) identically to 0x09 (LTE), so SM7250 Wi-Fi calling has zero QMI DSD/DFS collision with CommCenter and requires IPA IPv6 TX + reverse-mux 18..21 hook + dual-RAT sweet_ims (WDS 0x0020 TLV 0x34 = 0x8021).
 Evidence: 24C69 CommCenter + Pixel 5 netmgrd RE (~/redfin27-work/re/tel07-wfc/ANALYSIS.md) + r27-staged-1 (1d91c32)
+
+### L37 · 2026-12-26 12:26 · TEL-09/antigravity · r27-staged-1 (F6541C6D) · observed
+sweet_pdp.c already plumbs PF_INET6 on pdp_ip0; enabling cellular IPv6 TX/RX through IPA requires accepting IPv6 (ver==6, len>=40) in sweet_ipa.c:tx_pump() (guarding IPv4 keep-alive state on ver==4) and recognizing WDS 0x002d IPv6 TLVs 0x25/0x26 for gw_state=3 in sweet_qmux.c.
+Evidence: r27-staged-1 (1d91c32): pdp_ip0 fe80:: up, kern.sweet_ipa_stats tx pkts 76 (v6 5), rx pkts 38 (v6 12), drops af 0
