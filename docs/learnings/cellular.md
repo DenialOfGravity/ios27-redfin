@@ -142,3 +142,7 @@ Evidence: Decompiled vendor netmgrd (0x2292d8..0x22d094, 0x2ca240..0x2d4bd8, 0x2
 ### L35 · 2026-12-26 05:06 · TEL-04/antigravity · r27-usr15-1 (0AF8F1BE) · observed
 On iOS 27.3 (24C69), enabling kern.sweet_locd_qmi=1 with /private/var/local/loc.on (pds=1 unlock=mi time=1) and xtrafetch XTRA3 ephemeris brings SM7250 QMI_LOC/PDS to a full 3D GNSS fix inside locationd (24 tracked SVs across GPS/Galileo/GLONASS/BeiDou, 5 m accuracy, 1.0 s TTFF, 29 live PDS fixes, 0 errors, CommCenter untouched).
 Evidence: Host investigation agents thread 635865ef (2026-12-25 10:16) on rtr-0003 (4C7FCC71) with task/TEL-04 6a4ba10
+
+### L36 · 2026-12-26 12:26 · TEL-07/antigravity · r27-staged-1 (F6541C6D) · observed
+On 24C69 D421AP, CommCenter QMIDataCommandDriver::updateWiFiInfo_sync is a ret no-op and EurekaCallCommandDriver treats QMI_VOICE mode=0x0c (WLAN) identically to 0x09 (LTE), so SM7250 Wi-Fi calling has zero QMI DSD/DFS collision with CommCenter and requires IPA IPv6 TX + reverse-mux 18..21 hook + dual-RAT sweet_ims (WDS 0x0020 TLV 0x34 = 0x8021).
+Evidence: 24C69 CommCenter + Pixel 5 netmgrd RE (~/redfin27-work/re/tel07-wfc/ANALYSIS.md) + r27-staged-1 (1d91c32)
