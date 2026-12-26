@@ -20,12 +20,12 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
 - **HakiOS** (OOSEX GANG, <https://github.com/oosexgang/hakios-xnu-kernel>, MIT / APSL-2.0) and
   **Pixel 4a `sunfish-27`** (lopro104, <https://github.com/lopro104/hakios_kernel_google_sunfish> &
   <https://github.com/lopro104/hakios_device_google_sunfish>, MIT / APSL-2.0): `pacstrip.c`, `fips26.py`,
-  in-kernel R/W APFS VFS module (`xnu/src/bsd/miscfs/apfs/`), `xnu/src/bsd/dev/sweet_exec_inject.c`
+  in-kernel R/W APFS VFS module (`xnu/src/bsd/miscfs/apfs/`), `xnu/src/bsd/dev/nami/core/sweet_exec_inject.c`
   (adapted from `kern.exec_inject` in `hakios-xnu-kernel`, APSL-2.0), `tools/mkapfs.py` (adapted from
   `tools/apfs/mkapfs.py`, MIT), `HakiosMetal` / `graphics/arcturus` (MIT)
   core (`metal/core/`, `metal/include/`), AIR-to-NIR frontend (`metal/compiler/air/`), Mesa ir3/Darwin patches
   (`metal/compiler/*.patch`), iOS 27 Liquid Glass Metal SPI & reflection support
-  (`metal/plugin/HMPlugin*.m`, adapted from `graphics/arcturus/runtime/ArcturusEngineCA.m`, MIT),
+  (`metal/plugin/HMPlugin*.m` → `NamiMetal.bundle`, adapted from `graphics/arcturus/runtime/ArcturusEngineCA.m`, MIT),
   Darwin 26/27 bring-up techniques (`root26-darwin.sh` launchd/plist/`/private/var` skeleton patterns),
   and the APSL-2.0 ObjC runtime shims in `phone/ios27-shims/`:
   - `phone/ios27-shims/sweet_backlight_shim.c` (adapted from `components/brightness/inject_backlight.c`, APSL-2.0)

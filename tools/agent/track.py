@@ -145,11 +145,25 @@ def commit_to_main(path, message, write, also=()):
 
 
 # ------------------------------------------------------------------------------------------- tasks
+def _all_task_files():
+    out = []
+    for sub in ('', 'archive'):
+        d = os.path.join(REPO, 'tasks', sub) if sub else os.path.join(REPO, 'tasks')
+        for p in sorted(glob.glob(os.path.join(d, '*.md'))):
+            tid = os.path.basename(p)[:-3]
+            if tid in ('README', 'INDEX'):
+                continue
+            rel = f'{sub}/{tid}.md' if sub else f'{tid}.md'
+            out.append((tid, p, rel))
+    return sorted(out, key=lambda x: x[0])
+
+
 def task_file(tid):
-    p = os.path.join(REPO, 'tasks', f'{tid}.md')
-    if not os.path.isfile(p):
-        sys.exit(f'track: no tasks/{tid}.md on main')
-    return p
+    for p in (os.path.join(REPO, 'tasks', f'{tid}.md'),
+              os.path.join(REPO, 'tasks', 'archive', f'{tid}.md')):
+        if os.path.isfile(p):
+            return p
+    sys.exit(f'track: no tasks/{tid}.md (or tasks/archive/{tid}.md) on main')
 
 
 def header(text, key):
@@ -188,10 +202,7 @@ def task_activity(tid, text):
 
 def cmd_tasks(a):
     rows = []
-    for p in sorted(glob.glob(os.path.join(REPO, 'tasks', '*.md'))):
-        tid = os.path.basename(p)[:-3]
-        if tid in ('README', 'INDEX'):
-            continue
+    for tid, p, _rel in _all_task_files():
         text = open(p, errors='replace').read()
         state, owner = header(text, 'State') or '?', header(text, 'Owner') or '?'
         if state == 'done' and not a.all:
@@ -451,15 +462,12 @@ ORDER = {'doing': 0, 'blocked': 1, 'paused': 2, 'todo': 3, 'done': 4}
 def write_index():
     """tasks/INDEX.md: one table row per task, grouped by state. No times in it, so it only changes when a task does."""
     rows = []
-    for p in sorted(glob.glob(os.path.join(REPO, 'tasks', '*.md'))):
-        tid = os.path.basename(p)[:-3]
-        if tid in ('README', 'INDEX'):
-            continue
+    for tid, p, rel in _all_task_files():
         t = open(p, errors='replace').read()
         title = t.splitlines()[0].lstrip('# ').split(':', 1)[-1].strip()
         pr = header(t, 'Priority')
         rows.append((ORDER.get(header(t, 'State'), 9), pr.split(' of ')[0] if pr.startswith('tier') else 'tier ?', tid,
-                     f"| [{tid}]({tid}.md) | {title} | {header(t, 'Owner')} | {pr.split(' (')[0] or '-'} | "
+                     f"| [{tid}]({rel}) | {title} | {header(t, 'Owner')} | {pr.split(' (')[0] or '-'} | "
                      f"{header(t, 'Value / complexity') or '-'} | {header(t, 'Phone use') or '-'} | "
                      f"{header(t, 'Owner needed') or '-'} | {header(t, 'Depends on') or '-'} |", header(t, 'State')))
     out = ['# Task index', '',
@@ -522,8 +530,8 @@ def cmd_newtask(a):
     if not re.fullmatch(r'[A-Z]{2,4}-\d{2}[a-z]?', a.id):
         sys.exit('track: ID = area + number, e.g. TEL-12, PWR-07, SYS-07 (see tasks/INDEX.md for the next free one)')
     p = os.path.join(REPO, 'tasks', f'{a.id}.md')
-    if os.path.exists(p):
-        sys.exit(f'track: tasks/{a.id}.md exists')
+    if os.path.exists(p) or os.path.exists(os.path.join(REPO, 'tasks', 'archive', f'{a.id}.md')):
+        sys.exit(f'track: tasks/{a.id}.md exists (or archived)')
 
     def write():
         open(p, 'w').write(TEMPLATE.format(id=a.id, title=' '.join(a.title)))

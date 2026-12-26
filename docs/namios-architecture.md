@@ -38,7 +38,7 @@ To allow porting NamiOS to additional Qualcomm Snapdragon / Adreno devices (`bra
 
 ## 4. Phased Execution Roadmap
 
-### Phase 1 — Dead-Code Cleanup & Standalone `metal/` Breakout *(in progress)*
+### Phase 1 — Dead-Code Cleanup & Standalone `metal/` Breakout *(done — `508cb480`)*
 - Strip genuinely dead legacy code:
   - Remove `xnu/src/bsd/sweet_hfs/` (78 files) and `options SWEET_HFS` (iOS 27 runs natively on in-kernel R/W APFS; brings `bsd/conf/files` back under the 100-line hygiene target).
   - Remove dead `SweetMetal` (`sweetmtl=1`) / `SweetMetal2` (`sweetmtl=2`) / `m2shim` dispatcher (`m2shim.m`, `m2shim.plist`, `m2shim_test.c`), dead `build_metal2()` in `tools/agent/localbuild/build.sh`, and dead HakiOS upstream stubs (`upstream/src/iokit_transport.cpp`, `upstream/plugin/`).
@@ -47,19 +47,19 @@ To allow porting NamiOS to additional Qualcomm Snapdragon / Adreno devices (`bra
 - Update `tools/agent/` (`localbuild/build.sh`, `track.py`, `ctx.py`, `subsystems.toml`, `prof/`, `re/`), `tools/mkios27root-wsl.sh`, `CREDITS.md`, and `README.md`.
 - Verify: `tools/xnu-diff-audit.py --check`, `metal/` host tests (`a620` core + transport + e2e + env), `hmetal-mesa` / `metal-mesa` cross-build, `installer/` tests, and RAM-booted kernel verification on device.
 
-### Phase 2 — Portability Scaffolding & Device Packs
+### Phase 2 — Portability Scaffolding & Device Packs *(done — `2106ad9a`)*
 - Introduce `devices/redfin/device.toml` (board descriptor, memory map, ADT/firmware manifest) and decouple `installer/catalog.py` / `installer/builder.py` from hardcoded `redfin` / `d421ap` constants.
 - Graduate `tools/soc-args.py` FDT discovery into structured SoC/board config so Qualcomm drivers stop hardcoding SM7250 MMIO bases and IRQs.
 - Graduate working hardware subsystems to board defaults, shrinking the canonical boot cmdline from ~42 flags to ~6 override/debug flags.
 - Gate bring-up debug servers (`sweet_files.c`, `sweet_poke.c`, `sweet_pmem.c`, `sweet_mem.c`) behind `CONFIG_NAMI_BRINGUP_DEBUG`.
 
-### Phase 3 — Namespace, XNU Layout, `nami.*` Sysctls & `NamiMetal.bundle` Cutover
+### Phase 3 — Namespace, XNU Layout, `nami.*` Sysctls & `NamiMetal.bundle` Cutover *(done — 3A `dee6301b`, 3B `45871e9a`, 3C `497b7f51`)*
 - Reorganize `xnu/src/` into `bsd/dev/nami/{core,qcom,periph,soc}/`, `osfmk/platform/nami/`, and `iokit/Kernel/arm/nami/`, preserving `xnu-12377.121.6-base` rebaseability.
 - Switch to `MACHINE_CONFIG=NAMI` / `MASTER.arm64.nami.MacOSX` (coordinated with `KRN-20` `RELEASE` switch) and update `tools/xnu-diff-audit.py` guard classifiers.
 - Migrate sysctls to structured top-level **`nami.*`** (`nami.gpu.*`, `nami.display.*`, `nami.power.*`, …) with brief read-only fallback in `pa27`.
 - Rename IOKit classes (`Nami*`), Metal bundle (`NamiMetal.bundle`, `NamiMetalDevice`), userland daemons/tools/shims (`namictl`, `namifpcd`, `NamiFPS.dylib`, `NamiHaptics.dylib`), and installer manifests in lockstep.
 
-### Phase 4 — Polish, Owner Boot-Slot Flash & GitHub Rename
+### Phase 4 — Polish, Owner Boot-Slot Flash & GitHub Rename *(local polish complete; boot-slot flash & GitHub rename await explicit owner confirmation)*
 - Separate bench/lab harness files cleanly, archive closed tasks under `tasks/archive/`.
 - Full end-to-end verification + owner flashes first NamiOS boot-slot image; drop transitional `pa27` fallback.
 - Tag `archive/ios27-redfin-pre-namios` and rename GitHub repository `DenialOfGravity/ios27-redfin` → `DenialOfGravity/NamiOS`.

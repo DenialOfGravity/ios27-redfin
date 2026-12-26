@@ -213,8 +213,11 @@ done
 
 # sysctls and processes
 if [ -x $HELPER ]; then
-	$HELPER -S nami. -P -M backboardd,SpringBoard,audiomxd,CommCenter,PosterBoard 2>/dev/null || true
-	$HELPER -S kern.sweet_ -P -M backboardd,SpringBoard,audiomxd,CommCenter,PosterBoard
+	if sctl nami.board.codename >/dev/null 2>&1; then
+		$HELPER -S nami. -P -M backboardd,SpringBoard,audiomxd,CommCenter,PosterBoard
+	else
+		$HELPER -S kern.sweet_ -P -M backboardd,SpringBoard,audiomxd,CommCenter,PosterBoard
+	fi
 	for n in $NAMES; do
 		case $n in nami.*|kern.sweet_*) continue;; esac
 		v=$(sctl "$n" 2>/dev/null) || continue
