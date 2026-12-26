@@ -257,3 +257,7 @@ Evidence: inspected ~/redfin27-work/redfin-up1a.231105.001.b2-factory-4e5a2679.z
 ### L63 · 2026-12-26 12:26 · INS-02/antigravity · r27-staged-1 (F6541C6D) · observed
 In installer/builder.py, _record_fixed_tree_manifest() ran after _inst_dir and overwrote private/var/local/hmetal/cache mode from 01777 back to 0755, and TWRP /sbin/sh lacks pipefail so unzip | gzip | dd silently masked corrupt chunk failures unless exit codes and chunks.tsv SHA-256s are checked explicitly.
 Evidence: installer/builder.py + installer/twrp.py + pytest installer/tests/test_installer.py (15/15 passed) in 27aa76b
+
+### L64 · 2026-12-26 12:26 · AGT-11/antigravity · r27-staged-1 (F6541C6D) · observed
+tools/mcp/server.py fs_write/fs_edit/fs_manage previously bypassed _bash_guard().check_edit() and protected-dir checks and _check_safe_shell() omitted cwd_path; in tools/agent/pa, pa_framecap trap RETURN never fired on SIGINT/SIGTERM and _framecap_on_exit must save/restore exit code before cap_done.
+Evidence: tools/mcp/server.py + tools/agent/pa + pytest (61/61 passed) in e6d3786
