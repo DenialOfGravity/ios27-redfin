@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | antigravity |
 | Branch | `task/GPU-56` (worktree `~/wt27/GPU-56`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 5/5 (eliminates the ~2.5–3.5 s cold Spotlight/keyboard and ~1.8 s Messages shader-specialization stalls across every Metal process, cuts `cache-seed` hit latency ~100× from 4–7 ms/stage to <50 µs via an `mmap`ed packed bundle, prevents flat 15k-file APFS directory bloat, and fixes `HM_PREWARM`) / 3/5 |
@@ -81,3 +81,14 @@ Cut cold and warm Metal shader-loading latency across all iOS 27.3 processes so 
 ## Result log
 
 - 2026-12-26: Created from `SYS-08` live profiling on `r27-sys08-3` / `r27-sys08-4` (`perf` learning on `MTLCompilerService` sharing client coalition thread groups and spending 40–92 ms per cold `Vfx*` specialization on 53 Spotlight / 19 Messages keyboard pipelines despite 0 HakiosMetal cache misses, plus 14,862-file flat `/var/local/hmetal/cache` and 4,898-file `/var/local/hmetal/cache-seed` taking 4–7 ms/stage to read).
+- 2026-12-26 (`a29a12a7`, `4b09894d`, `r27-sys08-4` `BA6E907C`, **verified (userland)** — awaiting owner hands-on check before merge):
+  - Implemented `HMPK` v1 `mmap(MAP_SHARED)` packed seed (`cache-seed.pack`: 4,898 stages + 13 masks + 146 specialized `.fn` blobs = 20.25 MiB vs 78 MiB flat APFS, probed before writable-dir `open()`), `HM_CACHE_SHARD=1` (`01777` sticky subdirs with flat fallback), per-key `pendingBlobs` async write map (no global `cacheWritesDrain()` stalls), `HM_FN_CACHE=1` (`HMConstFunction` proxy hooking both `newFunctionWithName:constantValues:error:` and QuartzCore's `newFunctionWithDescriptor:error:`), and device-init `hm_prewarm_start_device()` + `extern volatile int hm_prewarm_active`.
+  - Host tests: `a620` 497/0, `transport a620` 18/0, `e2e a620` 249/0 (20 skipped), `hm_env_test` 0 failures, `m2shim_test` 0 failures.
+  - Same-boot `hm-cache: at 60 s` A/B on `r27-sys08-4`:
+    - `backboardd`: seed load **5,436 ms (228 stages) -> 18 ms (299 stages, 60 µs/stage, 397× faster/stage)**; `fn-cache` **31 memo + 123 disk in 8.3 ms (67 µs/fn, 99.4% hit rate)**; `MTLCompilerService` not spawned at boot (was `12.51 s` CPU).
+    - `SpringBoard`: seed load **1,686 ms -> 2 ms (61 stages, 33 µs/stage, 843× faster)**; `fn-cache` **20/20 disk in 1.1 ms (55 µs/fn, 0 misses)**.
+    - `iconservicesagent`: seed load **3,416 ms (152 stages) -> 7 ms (167 stages, 42 µs/stage, 536× faster/stage)**, `HM_FN_CACHE=1` cross-UID hit (`fa16dhipa4`), 0 jetsam kills.
+    - `Spotlight`: `HM_FN_CACHE=1` hit on Espresso compute kernel (`TARR_elementwise_add_f16_pack4`).
+    - `HM_PREWARM=1`: ran cleanly (`11,485 / 11,485` manifests present, `0 failed`, `0 unreadable`; initial catch-up compiled 133 missing stages in 13 s CPU).
+  - Visual check (`kern.sweet_ubwc_disp=0`, `pa27 shot --panel`, restored to `1` afterward): `gpu56-spotlight-1226-145906.png` (Spotlight + Liquid Glass + icons + keyboard) and `gpu56-lock-1226-150019.png` (Lock Screen + Passcode Liquid Glass buttons + 3D Celosia) crisp with 0 rendering artifacts; `panic 0`, `CRASH 0`.
+  - Learnings recorded: `hmetal L94`, `hmetal L95`. Left deployed on phone (`--temp` overrides for `HakiosMetal`, `CodeResources`, `cache-seed.pack`) for owner hands-on test.
