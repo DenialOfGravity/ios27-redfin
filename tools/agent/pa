@@ -338,8 +338,10 @@ pa_oslog() {	# PROC SECS [--grep RE] [--raw]
 	[ -n "$proc" ] && [[ $secs =~ ^[0-9]+$ ]] || { echo "pa27 oslog PROC SECS [--grep RE] [--raw] [--debug]"; return 2; }
 	shift 2; while [ $# -gt 0 ]; do case $1 in --grep) grep=$2; shift 2;; --raw) raw=1; shift;; --debug) lv=-l; shift;; *) shift;; esac; done
 	[ "$secs" -le 300 ] || { echo "oslog: SECS capped at 300"; secs=300; }
-	mkdir -p "$P/logs/oslog"; f=$P/logs/oslog/$proc-$(date +%m%d-%H%M%S).txt
-	ssh_to "$(pick_host)" "/var/local/bin/oslog -t $secs $lv $proc" > "$f" 2>&1
+	local safe_proc=${proc//[^A-Za-z0-9._-]/_}
+	local qproc="'${proc//\'/\'\\\'\'}'"
+	mkdir -p "$P/logs/oslog"; f=$P/logs/oslog/$safe_proc-$(date +%m%d-%H%M%S).txt
+	ssh_to "$(pick_host)" "/var/local/bin/oslog -t $secs $lv $qproc" > "$f" 2>&1
 	[ -s "$f" ] || { echo "oslog: no $proc lines in $secs s${lv:+ (incl. info/debug)}${lv:- (errors/defaults only; --debug adds info/debug)}"; return 0; }
 	if [ -n "$raw" ]; then python3 "$T/logdigest.py" "$f" --label "${f#$P/}" ${grep:+--grep "$grep"} --lines 40
 	else python3 "$T/logdigest.py" "$f" --label "${f#$P/}" ${grep:+--grep "$grep"}; fi
@@ -1111,8 +1113,14 @@ pa_framecap() {	# NAME [--proc backboardd] [--frames 1] [--ir3 TSV] [--swipe pag
 		if [ "${_FRAMECAP_HAD_CTR:-1}" = 0 ] && [ "${_FRAMECAP_CTR:-off}" != "off" ] && [ "${_FRAMECAP_CTR:-off}" != "none" ]; then
 			run "mon gpuperf off" >/dev/null 2>&1 || true
 		fi
+		trap - RETURN INT TERM
+		trap cap_done EXIT
 	}
+	_framecap_on_exit() { local rc=$?; _framecap_cleanup; (exit "$rc"); cap_done; }
 	trap _framecap_cleanup RETURN
+	trap _framecap_on_exit EXIT
+	trap '_framecap_cleanup; exit 130' INT
+	trap '_framecap_cleanup; exit 143' TERM
 
 	if [ "$proc" = "backboardd" ] && [ "$(disp_state)" != "on" ]; then
 		pa_wake >/dev/null || echo "warning: display not confirmed on"
@@ -1229,7 +1237,7 @@ pa_run_scoped() {
 pa_dispatch() {
 # Dual-boot OS guard: refuse mutating on-device actions if the phone is currently booted into iOS 16 (Darwin < 25).
 case $act in
-	put|revert|keep|sh|fallback|wake|sleep|tap|tap-ui|swipe|key|phone|phonew|putw|framecap|install-*)
+	put|revert|keep|sh|fallback|wake|awake|sleep|tap|tap-ui|swipe|key|phone|phonew|putw|framecap|trace|session|fpsbench|handtrace|install-*)
 		pa27_require_ios27 || return $?;;
 	disp|perf)
 		[ -n "${1:-}" ] && [ "$1" != status ] && { pa27_require_ios27 || return $?; };;
@@ -1315,7 +1323,7 @@ case $act in
 	tap) [ $# -eq 2 ] || { echo "pa27 tap X Y   (panel pixels 1080x2340)"; exit 2; }; pk "tap $1 $2";;
 	tap-ui) pa_tap_ui "$@";;
 	swipe) [ $# -ge 4 ] || { echo "pa27 swipe X1 Y1 X2 Y2 [MS]"; exit 2; }; pk "swipe $1 $2 $3 $4 ${5:-250}";;
-	key) pk "key ${1:?pa27 key N (0 power, 1 vol+, 1 vol-, 3 home)} ${2:-100}";;
+	key) pk "key ${1:?pa27 key N (0 power, 1 vol+, 2 vol-, 3 home)} ${2:-100}";;
 	benchsum) [ $# -gt 0 ] || { echo "pa27 benchsum LABEL [LABEL ...]"; exit 2; }
 		python3 -I "$T/bench-pace.py" --summary "$P/logs/bench-pace.tsv" "$@";;
 	perf) pa_perf "$@";;

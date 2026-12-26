@@ -428,12 +428,14 @@ class Runner:
         r = subprocess.run(SSH + [f'cat {remote}'], stdout=open(local + '.part', 'wb'), stderr=subprocess.PIPE, timeout=600)
         how = 'ssh'
         if r.returncode != 0 or os.path.getsize(local + '.part') != size:
-            self.log(f'pull: ssh gave {os.path.getsize(local + ".part")} of {size} bytes: file server instead')
-            how = 'files'
-            subprocess.run([sys.executable, '-I', os.path.join(os.path.expanduser(os.environ.get('REPO', '~/ios27-redfin')),
-                            'tools', 'flame-files.py'), 'get', remote, local + '.part'], timeout=900, check=False)
+            got = os.path.getsize(local + '.part')
+            flame_files = os.path.join(os.path.expanduser(os.environ.get('REPO', '~/ios27-redfin')), 'tools', 'flame-files.py')
+            if os.path.isfile(flame_files):
+                self.log(f'pull: ssh gave {got} of {size} bytes: file server instead')
+                how = 'files'
+                subprocess.run([sys.executable, '-I', flame_files, 'get', remote, local + '.part'], timeout=900, check=False)
             if os.path.getsize(local + '.part') != size:
-                raise Stop('pull failed (size mismatch)')
+                raise Stop(f'pull failed (size mismatch: got {os.path.getsize(local + ".part")} of {size} bytes)')
         os.replace(local + '.part', local)
         pt = time.time() - t
         ssh(f'rm -f {remote} {remote}.log', check=False)

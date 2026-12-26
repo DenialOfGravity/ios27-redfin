@@ -8,9 +8,9 @@ Checks:
      - Sequential numbering starting at 0001 with no duplicates or gaps.
      - Patch files are non-empty and have valid unified diff markers.
   2. Python script syntax:
-     - All tools/*.py compile cleanly via py_compile.
+     - All tools/**/*.py (incl. tools/agent, tools/hooks, tools/mcp) and installer/**/*.py compile cleanly via py_compile.
   3. Shell script syntax:
-     - All tools/*.sh, shim/*.sh, and xnu/patches/*.sh pass bash -n check.
+     - All tools/**/*.sh, tools/agent/pa, shim/*.sh, and xnu/patches/*.sh pass bash -n check.
 """
 import argparse, glob, os, py_compile, re, subprocess, sys
 
@@ -86,19 +86,33 @@ def validate_patches(verbose=False):
     return True
 
 
+def _walk_files(root_dir, *, ext=None, extra_names=()):
+    found = []
+    if not os.path.isdir(root_dir):
+        return found
+    for dirpath, dirnames, filenames in os.walk(root_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in ('__pycache__', 'vendor', '.pytest_cache'))
+        for fn in sorted(filenames):
+            if (ext and fn.endswith(ext)) or fn in extra_names:
+                found.append(os.path.join(dirpath, fn))
+    return found
+
+
 def validate_python_scripts(verbose=False):
-    tools_dir = os.path.join(REPO_ROOT, 'tools')
-    py_files = sorted(glob.glob(os.path.join(tools_dir, '*.py')))
+    py_files = sorted(
+        _walk_files(os.path.join(REPO_ROOT, 'tools'), ext='.py') +
+        _walk_files(os.path.join(REPO_ROOT, 'installer'), ext='.py')
+    )
     errors = []
 
     for path in py_files:
-        fname = os.path.basename(path)
+        rel = os.path.relpath(path, REPO_ROOT)
         try:
             py_compile.compile(path, doraise=True)
             if verbose:
-                print(f"    [OK] {fname}")
+                print(f"    [OK] {rel}")
         except py_compile.PyCompileError as e:
-            errors.append(f"{fname}: {e}")
+            errors.append(f"{rel}: {e}")
 
     if errors:
         print(red(f"[-] Python syntax validation failed with {len(errors)} error(s):"))
@@ -106,16 +120,21 @@ def validate_python_scripts(verbose=False):
             print(f"    - {err}")
         return False
 
-    print(green(f"[✓] Validated {len(py_files)} Python tools (syntax OK)"))
+    print(green(f"[✓] Validated {len(py_files)} Python scripts (syntax OK)"))
     return True
 
 
 def validate_shell_scripts(verbose=False):
     sh_files = sorted(
-        glob.glob(os.path.join(REPO_ROOT, 'tools/*.sh')) +
+        _walk_files(os.path.join(REPO_ROOT, 'tools'), ext='.sh') +
+        _walk_files(os.path.join(REPO_ROOT, 'installer'), ext='.sh') +
         glob.glob(os.path.join(REPO_ROOT, 'shim/*.sh')) +
         glob.glob(os.path.join(REPO_ROOT, 'xnu/patches/*.sh'))
     )
+    pa_path = os.path.join(REPO_ROOT, 'tools/agent/pa')
+    if os.path.isfile(pa_path):
+        sh_files.append(pa_path)
+    sh_files = sorted(set(sh_files))
     errors = []
 
     for path in sh_files:

@@ -542,6 +542,15 @@ def run_train_with_bisect(
     evicted: list[tuple[dict, dict]] = []
     surviving: list[dict] = []
     last_good_image = None
+    last_booted_tasks: list[str] = []
+    last_boot_ok = False
+
+    def _try_tracked(subset: list[dict]) -> tuple[bool, dict]:
+        nonlocal last_booted_tasks, last_boot_ok
+        ok_sub, inf_sub = _try(subset)
+        last_booted_tasks = [x['task'] for x in subset]
+        last_boot_ok = ok_sub
+        return ok_sub, inf_sub
 
     def _bisect(group: list[dict], fail_info: dict) -> None:
         nonlocal last_good_image
@@ -553,20 +562,21 @@ def run_train_with_bisect(
             evicted.append((group[0], fail_info))
             return
         first_half, second_half = _Suspect_first_split(group, fail_info.get('panic_text', ''))
-        ok1, inf1 = _try(first_half)
+        ok1, inf1 = _try_tracked(first_half)
         if ok1:
             surviving.extend(first_half)
             last_good_image = inf1.get('image')
             # Never convict a single patch in second_half without confirming it actually fails on its own
             # unless panic_text explicitly named one of its modified files or boot budget is exhausted.
+            # Reserve 1 boot so `surviving` can always be re-booted if `second_half` runs and is evicted.
             named_in_panic = any(
                 os.path.basename(f) in (fail_info.get('panic_text') or '')
                 for it in second_half for f in it.get('files', [])
             )
-            if len(second_half) == 1 and (named_in_panic or boots_used >= max_boots):
+            if len(second_half) == 1 and (named_in_panic or boots_used + 1 >= max_boots):
                 evicted.append((second_half[0], fail_info))
-            elif boots_used < max_boots:
-                ok2, inf2 = _try(second_half)
+            elif boots_used + 1 < max_boots:
+                ok2, inf2 = _try_tracked(second_half)
                 if ok2:
                     for it in second_half:
                         evicted.append((it, {'reason': 'pairwise-interaction-with-co-resident-patch', 'requeue': True}))
@@ -578,7 +588,7 @@ def run_train_with_bisect(
         else:
             _bisect(first_half, inf1)
             if boots_used < max_boots:
-                ok2, inf2 = _try(second_half)
+                ok2, inf2 = _try_tracked(second_half)
                 if ok2:
                     surviving.extend(second_half)
                     last_good_image = inf2.get('image')
@@ -587,11 +597,21 @@ def run_train_with_bisect(
 
     _bisect(selected, info)
 
-    # Ensure all surviving healthy patches are booted together if >1 survived and last boot wasn't the full surviving set
-    if len(surviving) > 1 and boots_used < max_boots:
-        ok_s, inf_s = _try(surviving)
+    # Never return ok=True while the phone is running an evicted patch or crashed to fastboot (AGT-11 / tooling L9):
+    # if surviving is non-empty and the last boot did not leave the exact surviving set running, re-boot surviving.
+    surviving_tasks = [x['task'] for x in surviving]
+    if surviving and (not last_boot_ok or last_booted_tasks != surviving_tasks):
+        ok_s, inf_s = _try_tracked(surviving)
         if ok_s:
             last_good_image = inf_s.get('image')
+        else:
+            return {
+                'ok': False,
+                'booted': [],
+                'evicted': evicted + [(it, inf_s) for it in surviving],
+                'image': None,
+                'boots_used': boots_used,
+            }
 
     return {
         'ok': len(surviving) > 0,

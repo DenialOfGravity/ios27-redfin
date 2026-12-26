@@ -1741,8 +1741,12 @@ def load_flag_with_temps(f, temp):
             continue
         hit = False
         for i, l in enumerate(lines):
+            if l.lstrip().startswith('#'):
+                continue
             toks = l.split(' ')
             for j, tok in enumerate(toks):
+                if tok.startswith('#'):
+                    break
                 if '=' in tok and tok.split('=', 1)[0] == var:
                     toks[j], hit = f"{var}={t['value']}", True
             lines[i] = ' '.join(toks)

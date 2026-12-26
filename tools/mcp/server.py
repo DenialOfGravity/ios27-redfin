@@ -643,10 +643,45 @@ def _check_safe_shell(command: str, cwd_path: Path) -> None:
         raise ValueError("command must not be empty")
     if _FORBIDDEN_FLASH_RE.search(command):
         raise ValueError("Blocked: flashing firmware partitions or locking bootloader is forbidden.")
-    why = _bash_guard().check(command)  # AGT-04: same hard rules as local Claude sessions (~/bin/pa, --no-verify, ...)
+    why = _bash_guard().check(command, str(cwd_path))  # AGT-04/AGT-11: pass cwd so relative rm -rf in pf/wt27 is caught
     if why:
         raise ValueError(f"Blocked by tools/hooks/agent-bash-guard.py: {why}")
     # pushes: tools/hooks/pre-push (core.hooksPath) refuses private camera content for every client alike
+
+
+_GUARDED_REL_PATHS = (
+    "tools/hooks",
+    ".git/hooks",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    "tools/agent/secret-scan.py",
+)
+
+
+def _check_safe_edit(target: Path) -> None:
+    """Enforce agent-bash-guard guardrail-file checks on MCP file writes/edits/moves/deletes (AGT-11)."""
+    guard = _bash_guard()
+    why = guard.check_edit(str(target))
+    if why:
+        raise ValueError(f"Blocked by tools/hooks/agent-bash-guard.py: {why}")
+    if guard._guarded(str(target)):
+        raise ValueError(f"Blocked by tools/hooks/agent-bash-guard.py: {guard.GUARD_WHY}")
+
+
+def _check_safe_manage_dir(base: Path, target: Path, *, recursive: bool = False) -> None:
+    """Block deleting or moving protected directories (.git, guardrail dirs, $PF/{logs,state}, etc.)."""
+    guard = _bash_guard()
+    if target.name == ".git" or ".git" in target.relative_to(base).parts:
+        raise ValueError("Blocked: modifying or deleting .git metadata via fs_manage is forbidden.")
+    if not guard._guard_unlocked():
+        for rel_g in _GUARDED_REL_PATHS:
+            gp = base / rel_g
+            if target == gp or target in gp.parents:
+                raise ValueError(f"Blocked by tools/hooks/agent-bash-guard.py: {guard.GUARD_WHY}")
+    if recursive or target.is_dir():
+        rel = target.relative_to(base).as_posix()
+        if guard._protected(rel, guard.State(str(base))):
+            raise ValueError(f"Blocked by tools/hooks/agent-bash-guard.py: {guard.RM_WHY}")
 
 
 @functools.lru_cache(maxsize=1)
@@ -818,7 +853,7 @@ async def oauth_login(request: Request) -> Response:
 @mcp.resource(
     "redfin27://docs/{doc}",
     name="redfin-docs",
-    description="Project documentation: 'agents', 'common', 'tools', 'boot', 'build', 'state', 'status', 'pa' or 'ctx'.",
+    description="Project documentation: 'agents', 'bringup', 'index', 'common', 'status', 'xnu', 'pa', 'ctx', 'state' or 'localbuild'.",
     mime_type="text/markdown",
 )
 def read_redfin_doc_resource(doc: str) -> str:
@@ -1006,7 +1041,7 @@ def redfin_guide() -> str:
 @mcp.tool(structured_output=False, annotations=_RO_ANNOT)
 @audited
 def redfin_doc(doc: str = "list", full: bool = False) -> str:
-    """Read core project docs ('list', 'agents', 'common', 'tools', 'boot', 'build', 'state', 'status', 'pa', 'ctx')."""
+    """Read core project docs ('list', 'agents', 'bringup', 'index', 'common', 'status', 'xnu', 'pa', 'ctx', 'state', 'localbuild')."""
     if doc == "list":
         rows = [
             f"{name}: redfin27://docs/{name} ({path})"
@@ -1371,6 +1406,7 @@ def fs_write(
         raise ValueError("path is required")
     _check_writable_root(root)
     target = _resolve_safe_path(root, path)
+    _check_safe_edit(target)
     if target.exists() and not overwrite:
         raise FileExistsError(f"File already exists and overwrite=False: {path}")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -1394,6 +1430,7 @@ def fs_edit(
         raise ValueError("target text must not be empty")
     _check_writable_root(root)
     file_path = _resolve_safe_path(root, path)
+    _check_safe_edit(file_path)
     if not file_path.is_file():
         raise FileNotFoundError(f"File not found: {path}")
 
@@ -1433,15 +1470,21 @@ def fs_manage(
     target = _resolve_safe_path(root, path)
     if target == base:
         raise ValueError(f"Cannot {action} the root directory itself.")
+    _check_safe_edit(target)
 
     if action == "move":
         if not dst:
             raise ValueError("dst is required for action='move'")
         dst_path = _resolve_safe_path(root, dst)
+        _check_safe_edit(dst_path)
+        if target.is_dir() and not target.is_symlink():
+            _check_safe_manage_dir(base, target, recursive=True)
         if not target.exists():
             raise FileNotFoundError(f"Source does not exist: {path}")
         if dst_path.exists() and not overwrite:
             raise FileExistsError(f"Destination already exists and overwrite=False: {dst}")
+        if dst_path.exists() and overwrite and dst_path.is_dir() and not dst_path.is_symlink():
+            _check_safe_manage_dir(base, dst_path, recursive=True)
         dst_path.parent.mkdir(parents=True, exist_ok=True)
         if dst_path.exists() and overwrite:
             if dst_path.is_dir() and not dst_path.is_symlink():
@@ -1454,6 +1497,7 @@ def fs_manage(
     if not target.exists() and not target.is_symlink():
         raise FileNotFoundError(f"Path does not exist: {path}")
     if target.is_dir() and not target.is_symlink():
+        _check_safe_manage_dir(base, target, recursive=recursive)
         if not recursive:
             target.rmdir()
         else:

@@ -10,9 +10,10 @@
                                                    the failures back to the agent, which then fixes them
 
 What runs, by the paths changed against main (committed on the branch, staged, unstaged or untracked):
-  any .py under tools/ or phone/  -> compiles (syntax) | .sh -> bash -n | .json under .claude/ or state/ -> parses
+  any .py under tools/, phone/ or installer/ -> compiles (syntax) | .sh -> bash -n | .json under .claude/ or state/ -> parses
   tools/hooks/agent-bash-guard.py or tools/mcp/ -> agent-bash-guard.py --test
-  tools/agent/ or tools/mcp/ or tools/hooks/ -> tools/agent/test_*.py | xnu/src/ -> tools/xnu-diff-audit.py --check
+  tools/agent/ or tools/mcp/ or tools/hooks/ -> tools/agent/test_*.py | installer/ -> pytest installer/tests
+  xnu/src/ -> tools/xnu-diff-audit.py --check
   .claude/skills/*/SKILL.md -> name and description in the front matter | anything -> tools/validate-repo.py
 All of it takes ~6 s; a tree whose state already passed is skipped (stamp in its git dir). After 3 failed Stop
 attempts on the same tree the hook lets the agent stop and says so: the failure is still there, so say so in the
@@ -83,7 +84,7 @@ def plan(paths, everything=False):
     def has(rx):
         return everything or any(re.search(rx, p) for p in paths)
     steps = []
-    py = [p for p in paths if p.endswith('.py') and re.match(r'(tools|phone)/', p)]
+    py = [p for p in paths if p.endswith('.py') and re.match(r'(tools|phone|installer)/', p)]
     sh = [p for p in paths if p.endswith('.sh') or p in ('tools/agent/pa',)]
     js = [p for p in paths if p.endswith('.json') and re.match(r'(\.claude|state)/', p)]
     sk = [p for p in paths if re.fullmatch(r'\.claude/skills/[^/]+/SKILL\.md', p)]
@@ -103,6 +104,8 @@ def plan(paths, everything=False):
         for t in sorted(os.listdir('tools/agent')) if os.path.isdir('tools/agent') else []:
             if re.fullmatch(r'test_\w+\.py', t):
                 steps.append((t, [PY, '-I', f'tools/agent/{t}']))
+    if has(r'^installer/') and os.path.isdir('installer/tests'):
+        steps.append(('installer tests', [PY, '-m', 'pytest', '-q', 'installer/tests']))
     if has(r'^xnu/src/'):
         steps.append(('xnu-diff-audit --check', [PY, '-I', 'tools/xnu-diff-audit.py', '--check']))
     if (paths or everything) and os.path.isfile('tools/validate-repo.py'):
@@ -246,6 +249,12 @@ def self_test():
         if ok or 'python syntax' not in rep:
             bad.append('syntax error not caught: ' + rep)
         os.remove(f'{t}/tools/agent/bad.py')
+        os.makedirs(f'{t}/installer', exist_ok=True)
+        open(f'{t}/installer/bad.py', 'w').write('def (:\n')
+        ok, rep, _ = check_root(t)
+        if ok or 'python syntax' not in rep:
+            bad.append('installer syntax error not caught: ' + rep)
+        os.remove(f'{t}/installer/bad.py')
         open(f'{t}/.claude/skills/v/SKILL.md', 'w').write('---\nname: v\n---\nbody\n')
         ok, rep, _ = check_root(t)
         if ok or 'front matter' not in rep:
