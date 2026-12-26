@@ -3,12 +3,11 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (2)
+## doing (1)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [FS-07](FS-07.md) | Free space on the iOS 27 volume: old logs, the 5.9 GiB Touch ID cache, and the unused end of its partition | FS-07/claude | tier 1 of 4 | 5/5 (a full volume stops writes and blocks apps, camera and video) / 2/5 to 4/5 by step | light for logs; one boot for the Touch ID library; step 3 needs its own go-ahead | yes: a finger for the Touch ID test; approval before the second cache is deleted and before the volume is grown | nothing |
-| [SYS-08](SYS-08.md) | Cut keyboard and touch sound/haptic latency (ADSP queue, amp wake/fade-in, SE9 I2C, CLPC audio/InputUI placement) | SYS-08/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## paused (10)
 
@@ -42,7 +41,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [TEL-08](TEL-08.md) | Enable hardware GNSS/GPS by default and verify live Maps fix | unassigned | tier 3 of 4 | 4/5 (makes TEL-04's verified 4-constellation GNSS/GPS active out of the box without manual opt-in) / 1/5 | light (one RAM boot + Maps GNSS fix verification + idle CPU/cellular check) | optional (outdoor/window Maps accuracy check) | TEL-04 (merged) |
 | [USR-17](USR-17.md) | Boot-stability follow-ups — early query_displays race, boot widget watchdog kills, and post-KRN-15 silent-death verification | unassigned | tier 3 of 4 | 3/5 (cleans up early-boot `chronod`/`replicatord`/`contextstored` `SIGABRT`s and widget watchdog kills so widgets load cleanly on the first try after boot, and closes the `PWR-25` <80 s silent-death question post-`KRN-15`) / 3/5 | medium (repeat RAM boots to verify post-`KRN-15` boot reliability + `pa27 trace` / `klog` profiling of t=40–130 s boot CPU/thermal/backboardd startup) | no (optional visual check that widgets populate on first try after boot) | KRN-15 (done), USR-12 (done), PWR-25 (done) |
 
-## done (119)
+## done (120)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -161,6 +160,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [PWR-22](PWR-22.md) | Unplugged sleep: stop the modem ending AP sleep every 1-15 s, and the Wi-Fi scan stall after wake | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [PWR-23](PWR-23.md) | Battery health and history: present Apple's battery-pack service from the kernel | PWR-23/claude | - | ?/5 / ?/5 | light | no | nothing |
 | [PWR-25](PWR-25.md) | Battery page: health without battery authentication (Pixel 5 has none), and PerfPowerServices for the usage graph | unassigned | - | ?/5 / ?/5 | light | no | nothing |
+| [SYS-08](SYS-08.md) | Cut keyboard and touch sound/haptic latency (ADSP queue, amp wake/fade-in, SE9 I2C, CLPC audio/InputUI placement) | SYS-08/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [TEL-05](TEL-05.md) | Bring modem online out of mode 5 (shutting-down) when CommCenter skips DMS SetOperatingMode(0) | TEL-05/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [USB-02](USB-02.md) | USB networking on a normal start from the flashed slot | USB-02/claude | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 | [USR-06](USR-06.md) | Fix Safari com.apple.WebKit.GPU SIGABRT ('a problem occurred') | USR-06/antigravity | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
