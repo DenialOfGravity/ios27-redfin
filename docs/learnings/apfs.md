@@ -47,3 +47,7 @@ Evidence: r27-cpu01-1 (7EF4C4A8): mode 2 missed 0 of 57208 pushes over 83 walks;
 ### L11 · 2026-12-26 12:26 · FS-08/antigravity · r27-staged-1 (F6541C6D) · observed
 In xnu/src/bsd/miscfs/apfs/apfs_rw.c, per-vnode n_io_lock serializes concurrent VNOP_WRITE (O_APPEND) and size-changing VNOP_SETATTR (ubc_setsize + apfs_fs_truncate) using acyclic lock order n_io_lock -> UBC -> rm_lock; n_io_lock must never be acquired in pagein, pageout, blockmap, or rw_push_cb.
 Evidence: r27-staged-1 (1d91c32): 2x200 concurrent O_APPEND produced exact 400 lines / 4000 bytes, truncate 0, 0 APFS errors
+
+### L12 · 2026-12-26 12:26 · KRN-19/antigravity · r27-staged-1 (F6541C6D) · observed
+In apfs_rw_unmount(), calling vflush() before stopping and joining rw_committer deadlocked Wi-Fi to-fastboot / sweetctl reboot because rw_commit() still called vnode_iterate/rw_push_cb during vfs_shutdown_in_progress(); stopping rw_committer first and guarding rw_commit() avoids the unmount stall.
+Evidence: xnu/src/bsd/miscfs/apfs/apfs_rw.c (1d91c32)
