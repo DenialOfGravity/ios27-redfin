@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | paused |
 | Owner | SYS-10/antigravity |
 | Branch | `task/SYS-10` (worktree `~/wt27/SYS-10`) |
 | Priority | tier 3 of 4 |
@@ -58,3 +58,4 @@ Full blueprint in [docs/namios-architecture.md](../docs/namios-architecture.md):
 - 2026-12-26: Owner approved **NamiOS** (`nami` / `Nami` / `NAMI`), in-place repo reorganize + rename, structured top-level `nami.*` sysctls, coordinated per-phase cutover, and Phase 1 kickoff. Blueprint written to `docs/namios-architecture.md`.
 - 2026-12-26 16:32 SYS-10/antigravity [r27-sys09-2 (A052FEF6)]: NamiOS blueprint locked in docs/namios-architecture.md & tasks/SYS-10.md; read build L1-L4, hmetal L1-L26/L89-L95, state L1/L6, tooling L40/L45/L47/L63 / next: Phase 1 dead code removal (SWEET_HFS, SweetMetal2/m2shim, dead HakiOS stubs) and promote phone/hmetal -> metal/
 - 2026-12-26: **Phase 1 complete & verified (driver + userland):** removed dead `xnu/src/bsd/sweet_hfs/` (78 files, `bsd/conf/files` 128 → 88 lines, `kernel.development.sweet.gz` 7.2 → 7.0 MB), retired `SweetMetal`/`SweetMetal2`/`m2shim`/`build_metal2`/dead HakiOS upstream stubs, promoted `phone/hmetal/` → standalone `metal/` (`core/`, `include/`, `plugin/`, `transport/`, `compiler/`, `tests/`, `bench/`, `tools/`). Verified `xnu-diff-audit.py --check` PASS, `metal-mesa` (`MESA=1`: 497 core + 18 transport + 249 e2e + `hm_env_test` pass, `cache-seed key ok: hm-stage-format 9 mesa 25.0.7+0e3dc9f0eacd`, `HakiosMetal` 9,836,624 B), `installer/` 15/15 + `tools/agent/test_*.py` pass, and clean-config RAM boot `r27-sys10-1` (`5BE4EE67`, `verified`, `panic 0, CRASH 0`, APFS root, 90 Hz display/Metal, Wi-Fi `en0` active). Ready for Phase 2.
+- 2026-12-26 16:48 SYS-10/antigravity [r27-sys10-1 (5BE4EE67)]: Phase 1 merged into main (508cb480): locked NamiOS blueprint (docs/namios-architecture.md), removed dead SWEET_HFS (78 files, bsd/conf/files 128->88, kernel 7.2->7.0 MB) + SweetMetal2/m2shim/build_metal2/HakiOS stubs, promoted phone/hmetal -> standalone metal/. Verified (driver + userland): xnu-diff-audit PASS, metal-mesa 497+18+249+env tests + cache-seed key ok + 9836624 B bundle, installer 15/15 + agent tests pass, r27-sys10-1 (5BE4EE67) RAM-booted verified (panic 0, CRASH 0, APFS root, 90 Hz Metal/display, Wi-Fi en0 active; shorter look as Phase 2 iterates on top; left r27-sys10-1 running on phone, undo via pa27 boot r27-sys09-2) / next: Phase 2 (devices/redfin/device.toml, FDT SoC config, board defaults, device-agnostic installer)
