@@ -32,11 +32,11 @@ int sweet_nfc_uc_call(uint32_t sel, uint32_t nin, uint64_t v);
 void sweet_nfc_uc_event(int open, uint32_t type);
 }
 
-class SweetStockholmNub : public IOService
+class NamiStockholmNub : public IOService
 {
-	OSDeclareDefaultStructors(SweetStockholmNub);
+	OSDeclareDefaultStructors(NamiStockholmNub);
 };
-OSDefineMetaClassAndStructors(SweetStockholmNub, IOService);
+OSDefineMetaClassAndStructors(NamiStockholmNub, IOService);
 
 class AppleStockholmControl : public IOService
 {
@@ -172,7 +172,7 @@ SweetNFCPublish(bool on, const char *why)
 	if (platform == NULL) {
 		return ENXIO;
 	}
-	SweetStockholmNub *nub = OSTypeAlloc(SweetStockholmNub);
+	NamiStockholmNub *nub = OSTypeAlloc(NamiStockholmNub);
 	if (nub == NULL || !nub->init()) {
 		OSSafeReleaseNULL(nub);
 		return ENOMEM;

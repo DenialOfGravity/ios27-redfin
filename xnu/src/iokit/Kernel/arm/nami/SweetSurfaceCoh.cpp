@@ -36,7 +36,7 @@ static struct {
 } coh_st;
 
 static void
-coh_flush(SweetSurface *s, volatile uint64_t *nops, volatile uint64_t *nbytes)
+coh_flush(NamiSurface *s, volatile uint64_t *nops, volatile uint64_t *nbytes)
 {
 	if (s->mapCache == kIOMapWriteCombineCache) {
 		__asm__ volatile ("dsb sy" ::: "memory");
@@ -60,7 +60,7 @@ void
 sweet_surface_coh_before(const uint32_t *ids, const uint64_t *pas, uint32_t n)
 {
 	for (uint32_t i = 0; i < n; i++) {
-		SweetSurface *s = sweet_surface_copy(ids[i]);
+		NamiSurface *s = sweet_surface_copy(ids[i]);
 		if (s == NULL) {
 			continue;
 		}
@@ -86,7 +86,7 @@ sweet_surface_coh_after(const uint32_t *ids, const uint64_t *pas, const uint8_t 
 		if (!writes[i]) {
 			continue;
 		}
-		SweetSurface *s = sweet_surface_copy(ids[i]);
+		NamiSurface *s = sweet_surface_copy(ids[i]);
 		if (s == NULL) {
 			continue;
 		}
@@ -139,7 +139,7 @@ sweet_surface_xring_wait(const uint32_t *ids, const uint64_t *pas, const uint8_t
 	}
 	uint32_t other = sweet_gpu_submit_ring() ^ 1u, fence = 0, w = 0, h = 0;
 	for (uint32_t i = 0; i < n; i++) {
-		SweetSurface *s = sweet_surface_copy(ids[i]);
+		NamiSurface *s = sweet_surface_copy(ids[i]);
 		if (s == NULL) {
 			continue;
 		}
@@ -204,7 +204,7 @@ static struct { char name[16]; uint32_t w, h, us, how; } coh_who[8];
 static uint32_t coh_who_n;
 
 static void
-coh_note(SweetSurface *s, uint32_t us, uint32_t how)
+coh_note(NamiSurface *s, uint32_t us, uint32_t how)
 {
 	uint32_t i = __atomic_fetch_add(&coh_who_n, 1, __ATOMIC_RELAXED) & 7;
 	proc_selfname(coh_who[i].name, sizeof(coh_who[i].name));
@@ -215,7 +215,7 @@ coh_note(SweetSurface *s, uint32_t us, uint32_t how)
 }
 
 void
-sweet_surface_coh_lock(SweetSurface *s, uint32_t options)
+sweet_surface_coh_lock(NamiSurface *s, uint32_t options)
 {
 	uint32_t f[2] = {
 		__atomic_load_n(&s->cohWriteFence[0], __ATOMIC_ACQUIRE),
@@ -255,7 +255,7 @@ sweet_surface_coh_lock(SweetSurface *s, uint32_t options)
 }
 
 void
-sweet_surface_coh_unlock(SweetSurface *s, bool readOnly)
+sweet_surface_coh_unlock(NamiSurface *s, bool readOnly)
 {
 	if (!readOnly) {
 		__atomic_store_n(&s->cohClean, 0, __ATOMIC_RELEASE);

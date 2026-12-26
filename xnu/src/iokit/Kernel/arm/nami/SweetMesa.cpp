@@ -10,7 +10,7 @@
  *   (+ data inline when it is <= 0x17 bytes, else queued and fetched with cmd 43 RequestMessageData by ticket).
  *
  * Here: config/identity commands get canned answers (sizes from libBKDM1's outSize checks); sensor work goes to
- * the bridge "SweetMesaBridge" (IOResources, user client type 0, root only; phone/fpc/sweetmesa_bridge.h):
+ * the bridge "NamiMesaBridge" (IOResources, user client type 0, root only; phone/fpc/sweetmesa_bridge.h):
  *   sel 0 WAIT  scalar timeout_ms -> struct smb_req {seq, cmd, len, data}     (kIOReturnTimeout)
  *   sel 1 REPLY struct smb_reply {seq, status, len, data}
  *   sel 2 EVENT struct smb_event {subtype, len, data} -> message 0xe3ff8000 + (subtype & 0xff)
@@ -469,10 +469,10 @@ static uint32_t nAcmCredOnly;
 
 class AppleMesaSEPDriver;
 class AppleBiometricServices;
-class SweetMesaBridge;
+class NamiMesaBridge;
 static AppleMesaSEPDriver *gDrv;
 static AppleBiometricServices *gAbs;
-static SweetMesaBridge *gBridge;
+static NamiMesaBridge *gBridge;
 
 static inline uint16_t
 le16(const uint8_t *p)
@@ -1058,15 +1058,15 @@ AppleBiometricServicesUserClient::message(UInt32 type, IOService *provider, void
 	return IOUserClient::message(type, provider, argument);
 }
 
-class SweetMesaBridge : public IOService
+class NamiMesaBridge : public IOService
 {
-	OSDeclareDefaultStructors(SweetMesaBridge);
+	OSDeclareDefaultStructors(NamiMesaBridge);
 };
-OSDefineMetaClassAndStructors(SweetMesaBridge, IOService);
+OSDefineMetaClassAndStructors(NamiMesaBridge, IOService);
 
-class SweetMesaBridgeUserClient : public IOUserClient
+class NamiMesaBridgeUserClient : public IOUserClient
 {
-	OSDeclareDefaultStructors(SweetMesaBridgeUserClient);
+	OSDeclareDefaultStructors(NamiMesaBridgeUserClient);
 	bool fCounted;
 public:
 	bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
@@ -1074,7 +1074,7 @@ public:
 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *dispatch,
 	    OSObject *target, void *reference) APPLE_KEXT_OVERRIDE;
 };
-OSDefineMetaClassAndStructors(SweetMesaBridgeUserClient, IOUserClient);
+OSDefineMetaClassAndStructors(NamiMesaBridgeUserClient, IOUserClient);
 
 /* ---- struct in/out helpers (inline or descriptor) ---- */
 static uint32_t
@@ -2806,9 +2806,9 @@ done:
 	return r;
 }
 
-/* ---- SweetMesaBridgeUserClient (sweetfpcd) ---- */
+/* ---- NamiMesaBridgeUserClient (sweetfpcd) ---- */
 bool
-SweetMesaBridgeUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
+NamiMesaBridgeUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
 {
 	char pn[32];
 	if (!IOUserClient::initWithTask(owningTask, securityID, type)) {
@@ -2834,12 +2834,12 @@ SweetMesaBridgeUserClient::initWithTask(task_t owningTask, void *securityID, UIn
 		thread_call_enter_delayed(gReinitTC, dl);
 	}
 	fCounted = true;
-	SAY("%s opened SweetMesaBridge\n", pn);
+	SAY("%s opened NamiMesaBridge\n", pn);
 	return true;
 }
 
 IOReturn
-SweetMesaBridgeUserClient::clientClose(void)
+NamiMesaBridgeUserClient::clientClose(void)
 {
 	if (fCounted) {
 		fCounted = false;
@@ -2854,7 +2854,7 @@ SweetMesaBridgeUserClient::clientClose(void)
 			IOLockWakeup(gM, &gEvDone, false);
 		}
 		IOLockUnlock(gM);
-		SAY("SweetMesaBridge client closed\n");
+		SAY("NamiMesaBridge client closed\n");
 	}
 	terminate();
 	return kIOReturnSuccess;
@@ -2920,10 +2920,10 @@ bridge_event(IOExternalMethodArguments *args)
 }
 
 IOReturn
-SweetMesaBridgeUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+NamiMesaBridgeUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
     __unused IOExternalMethodDispatch *dispatch, __unused OSObject *target, __unused void *reference)
 {
-	io_debug("SweetMesaBridge", selector, args);
+	io_debug("NamiMesaBridge", selector, args);
 	switch (selector) {
 	case 0: {       /* WAIT */
 		uint64_t ms = args->scalarInputCount ? args->scalarInput[0] : 0;
@@ -3053,7 +3053,7 @@ SweetMesaBridgeUserClient::externalMethod(uint32_t selector, IOExternalMethodArg
 	}
 }
 
-/* ---- KMV-02: direct in-kernel backend hooks for sweet_fpcd.c (bypasses SweetMesaBridge IOUserClient) ---- */
+/* ---- KMV-02: direct in-kernel backend hooks for sweet_fpcd.c (bypasses NamiMesaBridge IOUserClient) ---- */
 extern "C" {
 void sweet_mesa_kbackend_attach(void);
 void sweet_mesa_kbackend_detach(void);
@@ -3278,7 +3278,7 @@ mesa_publish(bool on)
 			return EBUSY;
 		}
 		AppleBiometricServices *a = gAbs;
-		SweetMesaBridge *b = gBridge;
+		NamiMesaBridge *b = gBridge;
 		AppleMesaSEPDriver *d = gDrv;
 		gAbs = NULL;
 		gBridge = NULL;
@@ -3314,14 +3314,14 @@ mesa_publish(bool on)
 	if (!start_on(d, platform, "AppleMesaSEPDriver")) {
 		return ENOMEM;
 	}
-	SweetMesaBridge *b = OSTypeAlloc(SweetMesaBridge);
+	NamiMesaBridge *b = OSTypeAlloc(NamiMesaBridge);
 	if (b == NULL || !b->init()) {
 		OSSafeReleaseNULL(b);
 		gone(d);
 		return ENOMEM;
 	}
-	b->setProperty(kIOUserClientClassKey, "SweetMesaBridgeUserClient");
-	if (!start_on(b, res, "SweetMesaBridge")) {
+	b->setProperty(kIOUserClientClassKey, "NamiMesaBridgeUserClient");
+	if (!start_on(b, res, "NamiMesaBridge")) {
 		gone(d);
 		return ENOMEM;
 	}
@@ -3350,7 +3350,7 @@ mesa_publish(bool on)
 		return ENOMEM;
 	}
 	SAY("published AppleMesaSEPDriver -> AppleBiometricServices (user client AppleBiometricServicesUserClient) "
-	    "under %s, SweetMesaBridge on IOResources; match gate %s\n", platform->getName(),
+	    "under %s, NamiMesaBridge on IOResources; match gate %s\n", platform->getName(),
 	    gMatch ? "OPEN (kern.sweet_mesa_match=1)" : "closed");
 	return 0;
 }

@@ -243,7 +243,7 @@ hm_refl_descriptor(MTLDataType type)
 
 - (id)hakiosEncoderWithDevice:(id)device
 {
-	return [[HakiosMetalArgumentEncoder alloc] initWithDevice:device ids:_ids offsets:_offsets strides:_strides lengths:_lengths
+	return [[NamiMetalArgumentEncoder alloc] initWithDevice:device ids:_ids offsets:_offsets strides:_strides lengths:_lengths
 							       data:_data count:_setCount length:_dataSize alignment:_alignment];
 }
 @end

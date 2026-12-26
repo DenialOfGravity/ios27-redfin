@@ -1,8 +1,8 @@
 /*
  * 1270 redfin (venus-iommu): the IOKit half of /dev/vmmu (bsd/dev/sweet_vmmu.c): pins the pages Venus maps.
- *   user range: IOMemoryDescriptor::withAddressRange + prepare() in the caller's task, as SweetAccelerator's
+ *   user range: IOMemoryDescriptor::withAddressRange + prepare() in the caller's task, as NamiAccelerator's
  *               NativeAdrenoMethodBoImport (read/write first, then read-only pages for reading)
- *   IOSurface:  the SweetSurface retained by id; its memory descriptor (kernel buffer, wired by the surface) is used
+ *   IOSurface:  the NamiSurface retained by id; its memory descriptor (kernel buffer, wired by the surface) is used
  *               directly, so a camera/decoder surface needs no mapping in the video daemon
 *   physical:  a range outside XNU RAM (VMMU_MAP flags bit 2), e.g. window memory hyp-assigned to a CP VM
  * sweet_vmmu_pa() = physical address of the 4 KB page at an offset (0 = none).
@@ -15,7 +15,7 @@
 
 struct SweetVmmuPin {
 	IOMemoryDescriptor *md;
-	SweetSurface *surface;
+	NamiSurface *surface;
 	uint64_t offset;        /* the surface's byte 0 in md */
 	bool prepared;
 };
@@ -78,7 +78,7 @@ sweet_vmmu_pin_phys(uint64_t pa, uint64_t len, int *err)
 extern "C" void *
 sweet_vmmu_pin_surface(uint32_t id, uint64_t *len, uint32_t info[4], int *err)
 {
-	SweetSurface *s = sweet_surface_copy(id);
+	NamiSurface *s = sweet_surface_copy(id);
 	if (s == NULL) {
 		*err = 2;       /* ENOENT */
 		return NULL;
@@ -203,7 +203,7 @@ sweet_venus_surf_acquire(uint32_t id, struct sweet_venus_surf_info *out)
 		return 22;      /* EINVAL */
 	}
 	bzero(out, sizeof(*out));
-	SweetSurface *s = sweet_surface_copy(id);
+	NamiSurface *s = sweet_surface_copy(id);
 	if (s == NULL || s->memory == NULL) {
 		OSSafeReleaseNULL(s);
 		return 2;       /* ENOENT */
@@ -233,7 +233,7 @@ sweet_venus_surf_acquire(uint32_t id, struct sweet_venus_surf_info *out)
 extern "C" void
 sweet_venus_surf_lock(void *handle, bool read_only)
 {
-	SweetSurface *s = (SweetSurface *)handle;
+	NamiSurface *s = (NamiSurface *)handle;
 	if (s == NULL) {
 		return;
 	}
@@ -243,7 +243,7 @@ sweet_venus_surf_lock(void *handle, bool read_only)
 extern "C" void
 sweet_venus_surf_unlock(void *handle, bool read_only)
 {
-	SweetSurface *s = (SweetSurface *)handle;
+	NamiSurface *s = (NamiSurface *)handle;
 	if (s == NULL) {
 		return;
 	}
@@ -259,7 +259,7 @@ sweet_venus_surf_unlock(void *handle, bool read_only)
 extern "C" void
 sweet_venus_surf_release(void *handle)
 {
-	SweetSurface *s = (SweetSurface *)handle;
+	NamiSurface *s = (NamiSurface *)handle;
 	if (s != NULL) {
 		s->release();
 	}

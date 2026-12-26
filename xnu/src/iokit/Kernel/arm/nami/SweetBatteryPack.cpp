@@ -2,11 +2,11 @@
  * PWR-23: AppleSmartBatteryPack and AppleSmartBatteryBank, the registry services in which iOS 27's battery clients
  * (powerd, powerlogd, PowerUIAgent, MobileGestalt) look for the pack behind an IOPMPowerSource:
  *
- *   SweetBattery (IOPMPowerSource, BatteryPackCount 1) > AppleSmartBatteryPack (ID 0) > AppleSmartBatteryBank (BankID 0)
+ *   NamiBattery (IOPMPowerSource, BatteryPackCount 1) > AppleSmartBatteryPack (ID 0) > AppleSmartBatteryBank (BankID 0)
  *
  * Each has a BatteryData dictionary with raw values. They are plain IOServices: only the source is a power source, so
- * iOS keeps seeing one battery. All values come from SweetBattery, and only what is measured is published:
- *   NominalChargeCapacity   SweetBattery's own capacity measurement, until then what Android's gauge learned of this
+ * iOS keeps seeing one battery. All values come from NamiBattery, and only what is measured is published:
+ *   NominalChargeCapacity   NamiBattery's own capacity measurement, until then what Android's gauge learned of this
  *                           cell; left out if there is neither (health = this / DesignCapacity)
  *   Qmax                    never; powerd reads a missing Qmax as "unknown"
  *   Serial                  a plain name: powerd keeps no health record for a pack without one

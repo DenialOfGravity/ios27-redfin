@@ -46,6 +46,7 @@ buttons = "63500,137583,28800,11400,51300,10500,62200,10500,1000,1,1,1"
 [managed]
 roots = [
   "/var/local",
+  "/System/Library/Extensions/NamiMetal.bundle",
   "/System/Library/Extensions/HakiosMetal.bundle",
   "/System/Library/Extensions/SweetMetal2.bundle",
   "/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver",
@@ -396,6 +397,17 @@ sha = "3c45beb263"
 restart = "SpringBoard"
 
 [[file]]
+path = "/var/local/lib/NamiHaptics.dylib"
+source = "builds/ios27-userland/task_SYS-10-44a868fba4/var/local/lib/NamiHaptics.dylib"
+sha256 = "9081ae104ba49ff36d6b1a653d7eb6c04a0b9e3ed17fb29f92b0868e9ebd5e66"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-10"
+sha = "44a868fba4"
+restart = "SpringBoard"
+
+[[file]]
 path = "/var/local/hmetal/cache-seed.key"
 source = "hmetal-cache-seed.key"
 sha256 = "64d9f8a511ad841e376b582680888b7f2e9cdb3aae6bc27c6908a4e7db083730"
@@ -411,6 +423,17 @@ owner = "0:0"
 target = "ios27-userland"
 ref = "task/USR-14"
 sha = "1eb743bfde"
+restart = "SpringBoard"
+
+[[file]]
+path = "/var/local/lib/NamiFPS.dylib"
+source = "builds/ios27-userland/task_SYS-10-44a868fba4/var/local/lib/NamiFPS.dylib"
+sha256 = "902420920c3875595ead355942127d11866bca9152f6d3dd3abcc39a487f87df"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-10"
+sha = "44a868fba4"
 restart = "SpringBoard"
 
 [[file]]
@@ -466,6 +489,28 @@ sha = "64ff6ac1d0"
 note = "launchd org.iosonpixel.sweetfpw: polls /var/containers/Bundle/Application (fast read-only probe, zero writes when clean), auto-decrypts & re-hashes CodeDirectory pages for new App Store installs"
 
 [[file]]
+path = "/var/local/bin/namifpcd"
+source = "builds/ios27-userland/task_SYS-10-44a868fba4/var/local/bin/namifpcd"
+sha256 = "60c4f1e0f9157090b1070bbb2e85a9eee8cb85a5f32bdb8cce7c5f983616c6cf"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-10"
+sha = "44a868fba4"
+note = "NamiOS FairPlay App Store auto-decrypt daemon (renamed from sweetfpcd; sweetfpcd kept until Phase 4 flash)"
+
+[[file]]
+path = "/var/local/bin/namictl"
+source = "builds/ios27-userland/task_SYS-10-44a868fba4/var/local/bin/namictl"
+sha256 = "15c2095670a5ecf82821bf6b10a3787ac8d0cd41d0a8641c7af7aa073ee8178d"
+mode = "4755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/SYS-10"
+sha = "44a868fba4"
+note = "NamiOS setuid control CLI (renamed from sweetctl; sweetctl kept until Phase 4 flash)"
+
+[[file]]
 path = "/var/local/bin/runmobile"
 source = "str01/runmobile"
 sha256 = "8be1fa817cbc2f4a1bddae36837597488e4627bec924a07a84591e7bc3cbc199"
@@ -510,6 +555,17 @@ restart = "audiomxd"
 CFBundleIdentifier = "com.redwood.audio"
 CFBundleVersion = "1"
 files = { "Info.plist" = "8737f502b722742a6a37bce8c512220fabc18add88717f4eb8fae5524a08d6fd", RedwoodAudio = "9f49efbd092d79b251beabc522405812a984f9a5614154dae748be04215c57ca" }
+
+[[bundle]]
+path = "/System/Library/Extensions/NamiMetal.bundle"
+source = "builds/hmetal-mesa/task_SYS-10-44a868fba4/bench/NamiMetal.bundle"
+target = "hmetal-mesa"
+ref = "task/SYS-10"
+sha = "44a868fba4"
+restart = "backboardd"
+CFBundleIdentifier = "org.namios.metal"
+CFBundleVersion = "1"
+files = { NamiMetal = "11b798baf15dd12df01d9205f2edd94026761eb816f0a3b6089a68634e830ed0", "Info.plist" = "d798ca016998fea1af3c13ec4dfa80e25dc5abd93d31afad2d4a35d9d534b581", "_CodeSignature/CodeResources" = "8c7501b9ad25a496726f2ce6abe2ff6eeb2a63020d8f2d3be163eeb552fbb2fa" }
 
 [[bundle]]
 path = "/System/Library/Extensions/HakiosMetal.bundle"

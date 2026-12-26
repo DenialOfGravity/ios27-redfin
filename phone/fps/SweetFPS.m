@@ -62,7 +62,10 @@ sf_active_mode(void)
 	if (sf_mode_fixed) {
 		return sf_mode;
 	}
-	int m = sf_sysctl_int("kern.sweet_fps", (int)sf_mode);
+	int m = sf_sysctl_int("nami.display.fps", -1);
+	if (m < 0) {
+		m = sf_sysctl_int("kern.sweet_fps", (int)sf_mode);
+	}
 	return m > 0 ? (unsigned)m : 0;
 }
 
@@ -72,7 +75,10 @@ sf_active_target(void)
 	if (sf_target_fixed) {
 		return sf_target;
 	}
-	int hz = sf_sysctl_int("kern.sweet_fb_hz", (int)sf_target);
+	int hz = sf_sysctl_int("nami.display.fb_hz", -1);
+	if (hz <= 0) {
+		hz = sf_sysctl_int("kern.sweet_fb_hz", (int)sf_target);
+	}
 	return hz > 0 ? (float)hz : sf_target;
 }
 

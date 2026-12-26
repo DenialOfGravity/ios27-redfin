@@ -158,7 +158,7 @@ static IOLock       *sweet_values_lock;
 static IOLock       *sweet_owner_lock;
 static IOLock       *sweet_event_lock;
 static uint32_t      sweet_surface_align_logged;	/* 0940: planes whose rows were rounded, first 16 logged */
-static SweetSurface *sweet_surface_table[SWEET_SURFACE_MAX_ID];
+static NamiSurface *sweet_surface_table[SWEET_SURFACE_MAX_ID];
 static uint32_t      sweet_surface_users[SWEET_SURFACE_MAX_ID];
 static uint32_t      sweet_surface_next_id = 1;
 static uint32_t      sweet_surface_creates_logged;
@@ -176,11 +176,11 @@ static struct {
 } sweet_surf_st;
 
 static void sweet_owner_ensure_lock(void);
-static void sweet_surface_owner_clear(SweetSurface *s);
+static void sweet_surface_owner_clear(NamiSurface *s);
 
 /* GPU-23: CoreAnimation's HDR output surfaces ('CA Forward DM'): the display gives them the EDR gain (SweetFramebuffer) */
 static void
-sweet_surface_note_name(SweetSurface *s, OSString *name)
+sweet_surface_note_name(NamiSurface *s, OSString *name)
 {
 	const char *n = name != NULL ? name->getCStringNoCopy() : NULL;
 	if (s != NULL && n != NULL && strncmp(n, "CA Forward DM", 13) == 0) {
@@ -188,7 +188,7 @@ sweet_surface_note_name(SweetSurface *s, OSString *name)
 	}
 }
 
-OSDefineMetaClassAndStructors(SweetSurface, OSObject);
+OSDefineMetaClassAndStructors(NamiSurface, OSObject);
 
 /*
  * 0975: scanout slots (boot-arg sweetscanout=1 or 2; docs/redfin/scanout-plan.md step d). backboardd's
@@ -203,7 +203,7 @@ extern "C" void flush_dcache64(addr64_t addr, unsigned count, int phys);
 static struct {
 	IOMemoryDescriptor *md;
 	uint64_t            pa;
-	SweetSurface       *owner;          /* not retained: SweetSurface::free gives the slot back */
+	NamiSurface       *owner;          /* not retained: NamiSurface::free gives the slot back */
 } sweet_scan_slot[SWEET_SCAN_SLOTS];
 static IOLock *sweet_scan_lock;
 static int sweet_scan_boot = -1;
@@ -230,7 +230,7 @@ sweet_surface_scan_mode(void)
  * SWEET_SCAN_SLOT_LEN_UBWC long (+128 KB each, from the GPU pool, as the slots themselves), kern.sweet_ubwc_disp
  * starts 0; 2 = the same and kern.sweet_ubwc_disp starts 1. kern.sweet_ubwc_disp (bsd/dev/sweet_gpu.c) is read at
  * each scanout-slot create: 1 makes the new surface UBWC-ready (its UBWC layout fits the slot, allocSize grows to
- * it); a ready surface turns compressed only when a GPU client asks its metadata (SweetAccelerator GetMetadata,
+ * it); a ready surface turns compressed only when a GPU client asks its metadata (NamiAccelerator GetMetadata,
  * while the sysctl is still 1). With sweetubwc 0 the sysctl has no effect.
  */
 static int sweet_ubwc_boot_v = -1;
@@ -259,7 +259,7 @@ sweet_surface_scan_len(void)
  * Meta at 0, colour after it. Returns the total bytes.
  */
 static uint64_t
-sweet_ubwc_layout(SweetSurface *s)
+sweet_ubwc_layout(NamiSurface *s)
 {
 	uint32_t W = s->width, H = s->height;
 	uint32_t mp = (((W + 15) / 16) + 63) & ~63u, mr = (((H + 3) / 4) + 15) & ~15u;
@@ -275,7 +275,7 @@ sweet_ubwc_layout(SweetSurface *s)
 
 /* 1111: (with the slot claimed) a UBWC-ready layout when kern.sweet_ubwc_disp is 1; NULL or why not */
 static const char *
-sweet_ubwc_ready(SweetSurface *s)
+sweet_ubwc_ready(NamiSurface *s)
 {
 	if (sweet_surface_ubwc_boot() == 0 || !sweet_ubwc_disp) {
 		return NULL;
@@ -292,7 +292,7 @@ sweet_ubwc_ready(SweetSurface *s)
 	return NULL;
 }
 
-SweetSurface *
+NamiSurface *
 sweet_surface_scan_find_pa(uint64_t pa)
 {
 	uint32_t id = 0;
@@ -307,7 +307,7 @@ sweet_surface_scan_find_pa(uint64_t pa)
 		}
 	}
 	IOLockUnlock(sweet_scan_lock);
-	SweetSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
+	NamiSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
 	if (s != NULL && (s->scanSlot == 0 || s->scanPA != pa)) {
 		s->release();
 		s = NULL;
@@ -316,7 +316,7 @@ sweet_surface_scan_find_pa(uint64_t pa)
 }
 
 static void
-sweet_scan_release(SweetSurface *s)
+sweet_scan_release(NamiSurface *s)
 {
 	uint32_t n = s->scanSlot - 1;
 	if (sweet_scan_lock != NULL && n < SWEET_SCAN_SLOTS) {
@@ -430,7 +430,7 @@ sweet_surface_scan_md(uint32_t slot, uint64_t *pa)
 
 /* create(): a framebuffer-sized backboardd surface goes into a free slot (zeroed): NULL, or why not. */
 static const char *
-sweet_scan_claim(SweetSurface *s)
+sweet_scan_claim(NamiSurface *s)
 {
 	char name[32];
 	if (sweet_surface_scan_mode() == 0) {
@@ -491,7 +491,7 @@ sweet_scan_claim(SweetSurface *s)
 	return NULL;
 }
 
-SweetSurface *
+NamiSurface *
 sweet_surface_scan_copy(uint32_t slot, uint64_t *pa)
 {
 	uint32_t id = 0;
@@ -505,7 +505,7 @@ sweet_surface_scan_copy(uint32_t slot, uint64_t *pa)
 	}
 	*pa = sweet_scan_slot[slot].pa;
 	IOLockUnlock(sweet_scan_lock);
-	SweetSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
+	NamiSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
 	if (s != NULL && s->scanSlot != slot + 1) {
 		s->release();
 		s = NULL;
@@ -514,7 +514,7 @@ sweet_surface_scan_copy(uint32_t slot, uint64_t *pa)
 }
 
 void
-SweetSurface::free()
+NamiSurface::free()
 {
 	sweet_surface_owner_clear(this);
 	if (scanSlot != 0) {
@@ -531,7 +531,7 @@ SweetSurface::free()
 }
 
 uintptr_t
-SweetSurface::kernelAddress()
+NamiSurface::kernelAddress()
 {
 	IOLockLock(sweet_surface_lock);
 	IOMemoryDescriptor *mem = memory;
@@ -550,7 +550,7 @@ SweetSurface::kernelAddress()
 }
 
 static uint32_t *
-sweet_surface_seed(SweetSurface *s)
+sweet_surface_seed(NamiSurface *s)
 {
 	return (uint32_t *)((uint8_t *)s->state->getBytesNoCopy() + SWEET_SURFACE_STATE_SEED);
 }
@@ -560,7 +560,7 @@ sweet_surface_seed(SweetSurface *s)
  * user count (creators, client mappings, kernel holders). Lock held.
  */
 static bool
-sweet_surface_insert_locked(SweetSurface *s)
+sweet_surface_insert_locked(NamiSurface *s)
 {
 	for (uint32_t n = 0; n < SWEET_SURFACE_MAX_ID - 1; n++) {
 		uint32_t id = sweet_surface_next_id;
@@ -579,7 +579,7 @@ sweet_surface_insert_locked(SweetSurface *s)
 
 /* Add a user to a surface that may have left the table (port lookups). */
 static bool
-sweet_surface_get(SweetSurface *s)
+sweet_surface_get(NamiSurface *s)
 {
 	bool ok = true;
 	IOLockLock(sweet_surface_lock);
@@ -598,7 +598,7 @@ sweet_surface_get(SweetSurface *s)
 
 /* Drop a user; the last one removes the surface from the table. */
 static void
-sweet_surface_put(SweetSurface *s)
+sweet_surface_put(NamiSurface *s)
 {
 	bool drop = false;
 	IOLockLock(sweet_surface_lock);
@@ -612,10 +612,10 @@ sweet_surface_put(SweetSurface *s)
 	}
 }
 
-SweetSurface *
+NamiSurface *
 sweet_surface_copy(uint32_t id)
 {
-	SweetSurface *s = NULL;
+	NamiSurface *s = NULL;
 	if (id == 0 || id >= SWEET_SURFACE_MAX_ID || sweet_surface_lock == NULL) {
 		return NULL;
 	}
@@ -629,7 +629,7 @@ sweet_surface_copy(uint32_t id)
 }
 
 IOMemoryDescriptor *
-sweet_surface_pin_memory(SweetSurface *s)
+sweet_surface_pin_memory(NamiSurface *s)
 {
 	if (s == NULL || sweet_surface_lock == NULL) {
 		return NULL;
@@ -646,7 +646,7 @@ sweet_surface_pin_memory(SweetSurface *s)
 }
 
 void
-sweet_surface_unpin_memory(SweetSurface *s, IOMemoryDescriptor *md)
+sweet_surface_unpin_memory(NamiSurface *s, IOMemoryDescriptor *md)
 {
 	if (s != NULL) {
 		OSDecrementAtomic(&s->pinCount);
@@ -668,11 +668,11 @@ sweet_surface_init_lock(void)
 	}
 }
 
-static SweetSurface *
+static NamiSurface *
 sweet_surface_alloc(void)
 {
 	sweet_surface_init_lock();
-	SweetSurface *s = OSTypeAlloc(SweetSurface);
+	NamiSurface *s = OSTypeAlloc(NamiSurface);
 	if (s == NULL || !s->init()) {
 		OSSafeReleaseNULL(s);
 		return NULL;
@@ -688,7 +688,7 @@ sweet_surface_alloc(void)
 }
 
 static bool
-sweet_surface_publish(SweetSurface *s)
+sweet_surface_publish(NamiSurface *s)
 {
 	bool ok;
 	IOLockLock(sweet_surface_lock);
@@ -697,11 +697,11 @@ sweet_surface_publish(SweetSurface *s)
 	return ok;
 }
 
-SweetSurface *
+NamiSurface *
 sweet_surface_create_physical(uint64_t phys, uint32_t width, uint32_t height,
     uint32_t bytesPerRow, uint32_t pixelFormat)
 {
-	SweetSurface *s = sweet_surface_alloc();
+	NamiSurface *s = sweet_surface_alloc();
 	if (s == NULL) {
 		return NULL;
 	}
@@ -722,7 +722,7 @@ sweet_surface_create_physical(uint64_t phys, uint32_t width, uint32_t height,
 }
 
 mach_port_name_t
-sweet_surface_port_in_task(SweetSurface *s, task_t task)
+sweet_surface_port_in_task(NamiSurface *s, task_t task)
 {
 	mach_port_name_t name = 0;
 	IOUserClient::copyPortNameForObjectInTask(task, s, &name);
@@ -783,7 +783,7 @@ sweet_surface_keep_row(void)
 #define SWEET_SURFKEEP_MAX_KEYS         6
 #define SWEET_SURFKEEP_MAX_PIXELS       (1u << 20)
 static bool
-sweet_surface_archive_decode(SweetSurface *s, OSDictionary *props, const char *who)
+sweet_surface_archive_decode(NamiSurface *s, OSDictionary *props, const char *who)
 {
 	return props->getCount() <= SWEET_SURFKEEP_MAX_KEYS && props->getObject("IOSurfaceBytesPerRow") != NULL &&
 	       strcmp(who, "backboardd") != 0 && (uint64_t)s->width * s->height < SWEET_SURFKEEP_MAX_PIXELS;
@@ -885,7 +885,7 @@ static uint32_t sweet_surface_keep2_logged;    /* 1096: mode-2 decisions logged 
 
 /* Geometry from the creation properties (IOSurface.h keys). */
 static IOReturn
-sweet_surface_layout(SweetSurface *s, OSDictionary *props)
+sweet_surface_layout(NamiSurface *s, OSDictionary *props)
 {
 	uint64_t end;
 
@@ -1231,11 +1231,11 @@ sweet_surface_layout(SweetSurface *s, OSDictionary *props)
 }
 
 /* Per-client mapping of one surface. */
-class SweetSurfaceRef : public OSObject {
-	OSDeclareDefaultStructors(SweetSurfaceRef);
+class NamiSurfaceRef : public OSObject {
+	OSDeclareDefaultStructors(NamiSurfaceRef);
 
 public:
-	SweetSurface     *surface;
+	NamiSurface     *surface;
 	IOMemoryMap      *data;
 	IOMemoryMap      *state;
 	vm_map_t          dataMap;      /* retained when dataAddr is an overwrite-managed range */
@@ -1252,10 +1252,10 @@ public:
 	void free() APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(SweetSurfaceRef, OSObject);
+OSDefineMetaClassAndStructors(NamiSurfaceRef, OSObject);
 
 void
-SweetSurfaceRef::free()
+NamiSurfaceRef::free()
 {
 	OSSafeReleaseNULL(data);
 	if (dataMap != NULL && dataAddr != 0 && dataSize != 0) {
@@ -1304,8 +1304,8 @@ struct sweet_event_watch {
 	bool     active;
 };
 
-class SweetSharedEvent : public OSObject {
-	OSDeclareDefaultStructors(SweetSharedEvent);
+class NamiSharedEvent : public OSObject {
+	OSDeclareDefaultStructors(NamiSharedEvent);
 
 public:
 	IOBufferMemoryDescriptor *shm;
@@ -1318,10 +1318,10 @@ public:
 	void free() APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(SweetSharedEvent, OSObject);
+OSDefineMetaClassAndStructors(NamiSharedEvent, OSObject);
 
 void
-SweetSharedEvent::free()
+NamiSharedEvent::free()
 {
 	if (watches != NULL) {
 		IODelete(watches, struct sweet_event_watch, watchCap);
@@ -1332,11 +1332,11 @@ SweetSharedEvent::free()
 	OSObject::free();
 }
 
-class SweetEventMap : public OSObject {
-	OSDeclareDefaultStructors(SweetEventMap);
+class NamiEventMap : public OSObject {
+	OSDeclareDefaultStructors(NamiEventMap);
 
 public:
-	SweetSharedEvent *event;
+	NamiSharedEvent *event;
 	IOMemoryMap      *map;
 
 	bool init() APPLE_KEXT_OVERRIDE { return OSObject::init(); }
@@ -1348,10 +1348,10 @@ public:
 	}
 };
 
-OSDefineMetaClassAndStructors(SweetEventMap, OSObject);
+OSDefineMetaClassAndStructors(NamiEventMap, OSObject);
 
-class SweetSurfacePool : public OSObject {
-	OSDeclareDefaultStructors(SweetSurfacePool);
+class NamiSurfacePool : public OSObject {
+	OSDeclareDefaultStructors(NamiSurfacePool);
 
 public:
 	uint64_t      poolId;
@@ -1365,7 +1365,7 @@ public:
 	}
 };
 
-OSDefineMetaClassAndStructors(SweetSurfacePool, OSObject);
+OSDefineMetaClassAndStructors(NamiSurfacePool, OSObject);
 
 #define SWEET_EVENT_MAX_LISTENERS       256
 static struct sweet_event_listener {
@@ -1459,13 +1459,13 @@ class IOSurfaceRootUserClient : public IOUserClient {
 	OSArray *fRefs;
 	OSArray *fEventMaps;
 
-	SweetSurfaceRef *findRef(uint32_t id, unsigned int *index, bool detachedOnly = false, bool anyState = false);
-	IOReturn addRef(SweetSurface *s, uint64_t *dataAddrOut, uint64_t *stateAddrOut, bool *existing);
-	IOReturn returnSurface(SweetSurface *s, IOExternalMethodArguments *args);
+	NamiSurfaceRef *findRef(uint32_t id, unsigned int *index, bool detachedOnly = false, bool anyState = false);
+	IOReturn addRef(NamiSurface *s, uint64_t *dataAddrOut, uint64_t *stateAddrOut, bool *existing);
+	IOReturn returnSurface(NamiSurface *s, IOExternalMethodArguments *args);
 	IOReturn create(IOExternalMethodArguments *args);
-	IOReturn mapSharedEvent(SweetSharedEvent *ev, mach_vm_address_t *addrOut);
+	IOReturn mapSharedEvent(NamiSharedEvent *ev, mach_vm_address_t *addrOut);
 
-	friend IOReturn sweet_surface_set_purgeable(SweetSurface *s, uint32_t newState, uint32_t *oldStateOut, bool fromPressure);
+	friend IOReturn sweet_surface_set_purgeable(NamiSurface *s, uint32_t newState, uint32_t *oldStateOut, bool fromPressure);
 
 public:
 	static IOReturn sendEventAsync(OSAsyncReference64 ref, io_user_reference_t args[], UInt32 numArgs)
@@ -1506,7 +1506,7 @@ sweet_port_valid(mach_port_t port)
 }
 
 static void
-sweet_event_signal(SweetSharedEvent *ev, uint64_t val)
+sweet_event_signal(NamiSharedEvent *ev, uint64_t val)
 {
 	if (ev == NULL || ev->shm == NULL) {
 		return;
@@ -1588,7 +1588,7 @@ sweet_event_signal(SweetSharedEvent *ev, uint64_t val)
 #define SWEET_SURF_CLIENTS_MAX          256
 static IOLock                  *sweet_clients_lock;
 static IOSurfaceRootUserClient *sweet_clients[SWEET_SURF_CLIENTS_MAX];
-static SweetSurface            *sweet_owned_head;
+static NamiSurface            *sweet_owned_head;
 
 static void
 sweet_clients_ensure_lock(void)
@@ -1642,7 +1642,7 @@ sweet_owner_ensure_lock(void)
 }
 
 static void
-sweet_owner_link_locked(SweetSurface *s)
+sweet_owner_link_locked(NamiSurface *s)
 {
 	s->ownerPrev = NULL;
 	s->ownerNext = sweet_owned_head;
@@ -1653,7 +1653,7 @@ sweet_owner_link_locked(SweetSurface *s)
 }
 
 static void
-sweet_owner_unlink_locked(SweetSurface *s)
+sweet_owner_unlink_locked(NamiSurface *s)
 {
 	if (s->ownerPrev != NULL) {
 		s->ownerPrev->ownerNext = s->ownerNext;
@@ -1668,7 +1668,7 @@ sweet_owner_unlink_locked(SweetSurface *s)
 }
 
 static void
-sweet_surface_set_owner(SweetSurface *s, task_t newOwner, int newTag, uint32_t newOpts, bool keepOwner = false)
+sweet_surface_set_owner(NamiSurface *s, task_t newOwner, int newTag, uint32_t newOpts, bool keepOwner = false)
 {
 	if (s == NULL || !s->isBuffer) {
 		return;
@@ -1720,7 +1720,7 @@ sweet_surface_set_owner(SweetSurface *s, task_t newOwner, int newTag, uint32_t n
 }
 
 static void
-sweet_surface_owner_clear(SweetSurface *s)
+sweet_surface_owner_clear(NamiSurface *s)
 {
 	if (s != NULL && s->isBuffer) {
 		sweet_surface_set_owner(s, TASK_NULL, VM_LEDGER_TAG_GRAPHICS, 0, false);
@@ -1735,8 +1735,8 @@ sweet_surface_task_disown(task_t task)
 	}
 	uint32_t drops = 0;
 	IOLockLock(sweet_owner_lock);
-	for (SweetSurface *s = sweet_owned_head; s != NULL;) {
-		SweetSurface *next = s->ownerNext;
+	for (NamiSurface *s = sweet_owned_head; s != NULL;) {
+		NamiSurface *next = s->ownerNext;
 		if (s->ownerTask == task) {
 			if (s->ownerCharged) {
 				sweet_surf_ledger_adjust(task, s->ownerLedgerTag, s->ownerNoFootprint, -(int64_t)s->allocSize);
@@ -1756,7 +1756,7 @@ sweet_surface_task_disown(task_t task)
 }
 
 IOReturn
-sweet_surface_set_purgeable(SweetSurface *s, uint32_t newState, uint32_t *oldStateOut, bool fromPressure)
+sweet_surface_set_purgeable(NamiSurface *s, uint32_t newState, uint32_t *oldStateOut, bool fromPressure)
 {
 	if (s == NULL) {
 		return kIOReturnBadArgument;
@@ -1866,7 +1866,7 @@ sweet_surface_set_purgeable(SweetSurface *s, uint32_t newState, uint32_t *oldSta
 					IOLockLock(c->fLock);
 					if (c->fRefs != NULL) {
 						for (unsigned int ri = 0; ri < c->fRefs->getCount(); ri++) {
-							SweetSurfaceRef *ref = (SweetSurfaceRef *)c->fRefs->getObject(ri);
+							NamiSurfaceRef *ref = (NamiSurfaceRef *)c->fRefs->getObject(ri);
 							if (ref->surface != s) {
 								continue;
 							}
@@ -1931,7 +1931,7 @@ sweet_surface_set_purgeable(SweetSurface *s, uint32_t newState, uint32_t *oldSta
 					IOLockLock(c->fLock);
 					if (c->fRefs != NULL) {
 						for (unsigned int ri = 0; ri < c->fRefs->getCount(); ri++) {
-							SweetSurfaceRef *ref = (SweetSurfaceRef *)c->fRefs->getObject(ri);
+							NamiSurfaceRef *ref = (NamiSurfaceRef *)c->fRefs->getObject(ri);
 							if (ref->surface != s || ref->dataAddr == 0 || ref->task == NULL) {
 								continue;
 							}
@@ -1972,9 +1972,9 @@ sweet_surface_purge_pressure(int pressure_level)
 	uint64_t freedBytes = 0;
 	uint32_t freedCount = 0;
 	for (uint32_t id = 1; id < SWEET_SURFACE_MAX_ID; id++) {
-		SweetSurface *s = NULL;
+		NamiSurface *s = NULL;
 		IOLockLock(sweet_surface_lock);
-		SweetSurface *cand = sweet_surface_table[id];
+		NamiSurface *cand = sweet_surface_table[id];
 		if (cand != NULL && cand->isBuffer && cand->scanSlot == 0 &&
 		    cand->purgeableState == kSweetPurgeableVolatile && cand->memory != NULL) {
 			cand->retain();
@@ -2014,7 +2014,7 @@ sweet_surf_stats(char *buf, size_t len)
 	if (sweet_surface_lock != NULL) {
 		IOLockLock(sweet_surface_lock);
 		for (uint32_t id = 1; id < SWEET_SURFACE_MAX_ID; id++) {
-			SweetSurface *s = sweet_surface_table[id];
+			NamiSurface *s = sweet_surface_table[id];
 			if (s == NULL) {
 				continue;
 			}
@@ -2137,7 +2137,7 @@ IOSurfaceRootUserClient::clientClose(void)
 }
 
 IOReturn
-IOSurfaceRootUserClient::mapSharedEvent(SweetSharedEvent *ev, mach_vm_address_t *addrOut)
+IOSurfaceRootUserClient::mapSharedEvent(NamiSharedEvent *ev, mach_vm_address_t *addrOut)
 {
 	if (ev == NULL || ev->shm == NULL || addrOut == NULL) {
 		return kIOReturnBadArgument;
@@ -2145,7 +2145,7 @@ IOSurfaceRootUserClient::mapSharedEvent(SweetSharedEvent *ev, mach_vm_address_t 
 	IOLockLock(fLock);
 	if (fEventMaps != NULL) {
 		for (unsigned int i = 0; i < fEventMaps->getCount(); i++) {
-			SweetEventMap *em = (SweetEventMap *)fEventMaps->getObject(i);
+			NamiEventMap *em = (NamiEventMap *)fEventMaps->getObject(i);
 			if (em->event == ev && em->map != NULL) {
 				*addrOut = em->map->getAddress();
 				IOLockUnlock(fLock);
@@ -2159,7 +2159,7 @@ IOSurfaceRootUserClient::mapSharedEvent(SweetSharedEvent *ev, mach_vm_address_t 
 	if (m == NULL) {
 		return kIOReturnVMError;
 	}
-	SweetEventMap *em = OSTypeAlloc(SweetEventMap);
+	NamiEventMap *em = OSTypeAlloc(NamiEventMap);
 	if (em == NULL || !em->init()) {
 		OSSafeReleaseNULL(em);
 		m->release();
@@ -2180,14 +2180,14 @@ IOSurfaceRootUserClient::mapSharedEvent(SweetSharedEvent *ev, mach_vm_address_t 
 }
 
 /* Lock held. By default matches only live (!detached) refs so lookups race-safely skip detaching ones. */
-SweetSurfaceRef *
+NamiSurfaceRef *
 IOSurfaceRootUserClient::findRef(uint32_t id, unsigned int *index, bool detachedOnly, bool anyState)
 {
 	if (fRefs == NULL) {
 		return NULL;
 	}
 	for (unsigned int i = 0; i < fRefs->getCount(); i++) {
-		SweetSurfaceRef *ref = (SweetSurfaceRef *)fRefs->getObject(i);
+		NamiSurfaceRef *ref = (NamiSurfaceRef *)fRefs->getObject(i);
 		if (ref->surface->id != id) {
 			continue;
 		}
@@ -2220,13 +2220,13 @@ IOSurfaceRootUserClient::findRef(uint32_t id, unsigned int *index, bool detached
  * snapshot crash in CGDataProviderCreateWithData).
  */
 IOReturn
-IOSurfaceRootUserClient::addRef(SweetSurface *s, uint64_t *dataAddrOut, uint64_t *stateAddrOut, bool *existing)
+IOSurfaceRootUserClient::addRef(NamiSurface *s, uint64_t *dataAddrOut, uint64_t *stateAddrOut, bool *existing)
 {
 	*existing = false;
 	*dataAddrOut = 0;
 	*stateAddrOut = 0;
 	IOLockLock(fLock);
-	SweetSurfaceRef *ref = findRef(s->id, NULL, false, false);
+	NamiSurfaceRef *ref = findRef(s->id, NULL, false, false);
 	if (ref != NULL && ref->surface == s) {
 		*dataAddrOut = ref->dataAddr != 0 ? ref->dataAddr : (ref->data != NULL ? ref->data->getAddress() : 0);
 		*stateAddrOut = ref->state != NULL ? ref->state->getAddress() : 0;
@@ -2237,7 +2237,7 @@ IOSurfaceRootUserClient::addRef(SweetSurface *s, uint64_t *dataAddrOut, uint64_t
 	}
 	IOLockUnlock(fLock);
 
-	ref = OSTypeAlloc(SweetSurfaceRef);
+	ref = OSTypeAlloc(NamiSurfaceRef);
 	if (ref == NULL || !ref->init()) {
 		OSSafeReleaseNULL(ref);
 		sweet_surface_put(s);
@@ -2331,7 +2331,7 @@ IOSurfaceRootUserClient::addRef(SweetSurface *s, uint64_t *dataAddrOut, uint64_t
 	}
 
 	IOLockLock(fLock);
-	SweetSurfaceRef *raced = findRef(s->id, NULL, false, false);
+	NamiSurfaceRef *raced = findRef(s->id, NULL, false, false);
 	if (raced != NULL && raced->surface == s) {
 		/* Another thread mapped it meanwhile: count there, drop ours outside fLock. */
 		raced->count++;
@@ -2368,7 +2368,7 @@ put64(uint8_t *p, uint32_t off, uint64_t v)
 
 /* IOSurface.framework's lock result (copied to IOSurfaceClient + 0x68). */
 static void
-sweet_surface_fill_result(SweetSurface *s, uint64_t dataAddr, uint64_t stateAddr, uint8_t *out)
+sweet_surface_fill_result(NamiSurface *s, uint64_t dataAddr, uint64_t stateAddr, uint8_t *out)
 {
 	bzero(out, SWEET_SURFACE_RESULT_SIZE);
 	put64(out, 0x00, dataAddr);
@@ -2437,7 +2437,7 @@ sweet_struct_out(IOExternalMethodArguments *args, const void *buf, uint32_t len)
 
 /* Darwin 26/27 IOSurface return struct (0x88 header + planes * 0x98, max 0xc68). */
 static void
-sweet_surface_fill_result26(SweetSurface *s, uint64_t dataAddr, uint64_t stateAddr, uint8_t *out, uint32_t outSize, bool existing)
+sweet_surface_fill_result26(NamiSurface *s, uint64_t dataAddr, uint64_t stateAddr, uint8_t *out, uint32_t outSize, bool existing)
 {
 	uint8_t base16[SWEET_SURFACE_RESULT_SIZE];
 	sweet_surface_fill_result(s, dataAddr, stateAddr, base16);
@@ -2473,7 +2473,7 @@ sweet_surface_fill_result26(SweetSurface *s, uint64_t dataAddr, uint64_t stateAd
 
 /* Map s for this client and answer with its lock result. Takes s's user count. */
 IOReturn
-IOSurfaceRootUserClient::returnSurface(SweetSurface *s, IOExternalMethodArguments *args)
+IOSurfaceRootUserClient::returnSurface(NamiSurface *s, IOExternalMethodArguments *args)
 {
 	uint64_t dataAddr = 0, stateAddr = 0;
 	bool existing = false;
@@ -2566,7 +2566,7 @@ IOSurfaceRootUserClient::create(IOExternalMethodArguments *args)
 		return kIOReturnBadArgument;
 	}
 
-	SweetSurface *s = sweet_surface_alloc();
+	NamiSurface *s = sweet_surface_alloc();
 	if (s == NULL) {
 		props->release();
 		return kIOReturnNoMemory;
@@ -2696,7 +2696,7 @@ sweet_struct_in_copy(IOExternalMethodArguments *args, uint32_t *lenOut, uint32_t
 }
 
 static void
-sweet_values_sync_color_locked(SweetSurface *s)
+sweet_values_sync_color_locked(NamiSurface *s)
 {
 	if (s == NULL || s->values == NULL) {
 		return;
@@ -2748,7 +2748,7 @@ sweet_values_sync_color_locked(SweetSurface *s)
 }
 
 static void
-sweet_values_publish_locked(SweetSurface *s)
+sweet_values_publish_locked(NamiSurface *s)
 {
 	sweet_values_sync_color_locked(s);
 	OSSafeReleaseNULL(s->valuesBin);
@@ -2835,7 +2835,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 	case kSweetSurfaceCreate:
 		return create(args);
 	case kSweetSurfaceLookup: {
-		SweetSurface *s = sweet_surface_copy((uint32_t)arg0);
+		NamiSurface *s = sweet_surface_copy((uint32_t)arg0);
 		IOReturn ret = kIOReturnNotFound;
 		if (s != NULL) {
 			ret = sweet_surface_get(s) ? returnSurface(s, args) : kIOReturnNotFound;
@@ -2847,7 +2847,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 	case kSweetSurfaceLookupFromPort: {
 		OSObject *obj = NULL;
 		IOReturn ret = IOUserClient::copyObjectForPortNameInTask(fTask, (mach_port_name_t)arg0, &obj);
-		SweetSurface *s = OSDynamicCast(SweetSurface, obj);
+		NamiSurface *s = OSDynamicCast(NamiSurface, obj);
 		if (ret == kIOReturnSuccess) {
 			ret = (s != NULL && sweet_surface_get(s)) ? returnSurface(s, args) : kIOReturnBadArgument;
 		}
@@ -2856,7 +2856,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		return ret;
 	}
 	case kSweetSurfaceCreatePort: {
-		SweetSurface *s = sweet_surface_copy((uint32_t)arg0);
+		NamiSurface *s = sweet_surface_copy((uint32_t)arg0);
 		if (s == NULL || args->scalarOutputCount < 1) {
 			OSSafeReleaseNULL(s);
 			return kIOReturnNotFound;
@@ -2876,7 +2876,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		uint32_t sid = 0;
 		memcpy(&sid, in, sizeof(sid));
-		SweetSurface *s = sweet_surface_copy(sid);
+		NamiSurface *s = sweet_surface_copy(sid);
 		if (s == NULL) {
 			IOFreeData(in, (size_t)inLen + 1);
 			return kIOReturnNotFound;
@@ -2937,7 +2937,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		uint32_t sid = 0;
 		memcpy(&sid, in, sizeof(sid));
-		SweetSurface *s = sweet_surface_copy(sid);
+		NamiSurface *s = sweet_surface_copy(sid);
 		if (s == NULL) {
 			IOFreeData(in, (size_t)inLen + 1);
 			return kIOReturnNotFound;
@@ -3005,7 +3005,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		uint32_t sid = 0;
 		memcpy(&sid, in, sizeof(sid));
-		SweetSurface *s = sweet_surface_copy(sid);
+		NamiSurface *s = sweet_surface_copy(sid);
 		if (s == NULL) {
 			IOFreeData(in, (size_t)inLen + 1);
 			return kIOReturnNotFound;
@@ -3058,7 +3058,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 			memcpy(&mask, in + 0x90, sizeof(mask));
 			memcpy(&sid, in + 0x98, sizeof(sid));
 			if (size <= SWEET_SURF_ATT_SIZE) {
-				SweetSurface *s = sweet_surface_copy(sid);
+				NamiSurface *s = sweet_surface_copy(sid);
 				if (s != NULL) {
 					uint8_t *st = (s->state != NULL) ? (uint8_t *)s->state->getBytesNoCopy() : NULL;
 					if (st != NULL) {
@@ -3127,7 +3127,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		if (args->scalarInputCount < 2) {
 			return kIOReturnBadArgument;
 		}
-		SweetSurface *s = sweet_surface_copy((uint32_t)arg0);
+		NamiSurface *s = sweet_surface_copy((uint32_t)arg0);
 		if (s == NULL) {
 			return kIOReturnNotFound;
 		}
@@ -3166,7 +3166,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 			return kIOReturnBadArgument;
 		}
 		__atomic_fetch_add(&sweet_surf_st.purgeCalls, 1, __ATOMIC_RELAXED);
-		SweetSurface *s = sweet_surface_copy((uint32_t)arg0);
+		NamiSurface *s = sweet_surface_copy((uint32_t)arg0);
 		if (s == NULL) {
 			return kIOReturnNotFound;
 		}
@@ -3194,7 +3194,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		if (ledgerTag != VM_LEDGER_TAG_UNCHANGED && (ledgerTag < 0 || ledgerTag > VM_LEDGER_TAG_MAX)) {
 			return kIOReturnBadArgument;
 		}
-		SweetSurface *s = sweet_surface_copy((uint32_t)arg0);
+		NamiSurface *s = sweet_surface_copy((uint32_t)arg0);
 		if (s == NULL) {
 			return kIOReturnNotFound;
 		}
@@ -3231,7 +3231,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		if (args->scalarInputCount < 4) {
 			return kIOReturnBadArgument;
 		}
-		SweetSurface *s = sweet_surface_copy((uint32_t)arg0);
+		NamiSurface *s = sweet_surface_copy((uint32_t)arg0);
 		if (s == NULL) {
 			return kIOReturnNotFound;
 		}
@@ -3258,7 +3258,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		if (args->scalarOutput == NULL || args->scalarOutputCount < 2) {
 			return kIOReturnBadArgument;
 		}
-		SweetSharedEvent *ev = OSTypeAlloc(SweetSharedEvent);
+		NamiSharedEvent *ev = OSTypeAlloc(NamiSharedEvent);
 		if (ev == NULL || !ev->init()) {
 			OSSafeReleaseNULL(ev);
 			return kIOReturnNoMemory;
@@ -3296,7 +3296,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		OSObject *obj = NULL;
 		IOReturn ret = IOUserClient::copyObjectForPortNameInTask(fTask, (mach_port_name_t)arg0, &obj);
-		SweetSharedEvent *ev = OSDynamicCast(SweetSharedEvent, obj);
+		NamiSharedEvent *ev = OSDynamicCast(NamiSharedEvent, obj);
 		if (ret != kIOReturnSuccess || ev == NULL) {
 			OSSafeReleaseNULL(obj);
 			return kIOReturnBadArgument;
@@ -3319,7 +3319,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		OSObject *obj = NULL;
 		IOReturn ret = IOUserClient::copyObjectForPortNameInTask(fTask, (mach_port_name_t)arg0, &obj);
-		SweetSharedEvent *ev = OSDynamicCast(SweetSharedEvent, obj);
+		NamiSharedEvent *ev = OSDynamicCast(NamiSharedEvent, obj);
 		if (ret != kIOReturnSuccess || ev == NULL) {
 			OSSafeReleaseNULL(obj);
 			return kIOReturnBadArgument;
@@ -3335,7 +3335,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		OSObject *obj = NULL;
 		IOReturn ret = IOUserClient::copyObjectForPortNameInTask(fTask, (mach_port_name_t)args->scalarInput[2], &obj);
-		SweetSharedEvent *ev = OSDynamicCast(SweetSharedEvent, obj);
+		NamiSharedEvent *ev = OSDynamicCast(NamiSharedEvent, obj);
 		if (ret != kIOReturnSuccess || ev == NULL) {
 			OSSafeReleaseNULL(obj);
 			return kIOReturnBadArgument;
@@ -3414,7 +3414,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		OSObject *obj = NULL;
 		IOReturn ret = IOUserClient::copyObjectForPortNameInTask(fTask, (mach_port_name_t)arg0, &obj);
-		SweetSharedEvent *ev = OSDynamicCast(SweetSharedEvent, obj);
+		NamiSharedEvent *ev = OSDynamicCast(NamiSharedEvent, obj);
 		if (ret != kIOReturnSuccess || ev == NULL || ev->shm == NULL) {
 			OSSafeReleaseNULL(obj);
 			return kIOReturnBadArgument;
@@ -3512,7 +3512,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		OSObject *obj = NULL;
 		IOReturn ret = IOUserClient::copyObjectForPortNameInTask(fTask, (mach_port_name_t)arg0, &obj);
-		SweetSharedEvent *ev = OSDynamicCast(SweetSharedEvent, obj);
+		NamiSharedEvent *ev = OSDynamicCast(NamiSharedEvent, obj);
 		if (ret != kIOReturnSuccess || ev == NULL || ev->shm == NULL) {
 			OSSafeReleaseNULL(obj);
 			return kIOReturnBadArgument;
@@ -3555,7 +3555,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		if (args->scalarOutput == NULL || args->scalarOutputCount < 2) {
 			return kIOReturnBadArgument;
 		}
-		SweetSurfacePool *pool = OSTypeAlloc(SweetSurfacePool);
+		NamiSurfacePool *pool = OSTypeAlloc(NamiSurfacePool);
 		if (pool == NULL || !pool->init()) {
 			OSSafeReleaseNULL(pool);
 			return kIOReturnNoMemory;
@@ -3596,7 +3596,7 @@ IOSurfaceRootUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		}
 		OSObject *obj = NULL;
 		IOReturn ret = IOUserClient::copyObjectForPortNameInTask(fTask, (mach_port_name_t)arg0, &obj);
-		SweetSurfacePool *pool = OSDynamicCast(SweetSurfacePool, obj);
+		NamiSurfacePool *pool = OSDynamicCast(NamiSurfacePool, obj);
 		OSSafeReleaseNULL(obj);
 		if (ret != kIOReturnSuccess || pool == NULL) {
 			return kIOReturnBadArgument;
@@ -3639,7 +3639,7 @@ sweet_surface_client_use(void *id, void *category, int delta)
 	}
 	char name[32];
 	proc_selfname(name, sizeof(name));
-	SweetSurface *s = sweet_surface_copy((uint32_t)(uintptr_t)id);
+	NamiSurface *s = sweet_surface_copy((uint32_t)(uintptr_t)id);
 	if (s == NULL) {
 		return;
 	}
@@ -3668,7 +3668,7 @@ sweet_surface_client_use(void *id, void *category, int delta)
  * writer while backboardd's GPU work still sampled them.
  *   0      0983 exactly: scanout slots publish clientUse + displayUse, the rest never
  *   !0     every surface publishes clientUse + displayUse + gpuHold (category 0) and clientUse1 (category 1); a
- *          client's own use counts go away with it (SweetSurfaceRef::free). gpuHold: a GPU job that uses the surface
+ *          client's own use counts go away with it (NamiSurfaceRef::free). gpuHold: a GPU job that uses the surface
  *          has not landed. A submission that names its BOs (NativeAdrenoAbiSubmitBoListFlag, hakios-metal) holds
  *          exactly the surfaces behind its named imports; one that does not (older userland) holds every surface
  *          its client has imported and mapped (an over-estimate). The hold is taken before the job is queued and
@@ -3688,7 +3688,7 @@ static bool sweet_inuse_thread;
 static uint32_t sweet_inuse_chan;
 static uint32_t sweet_inuse_pend_chan;
 #define SWEET_INUSE_MAX         1024
-static SweetSurface *sweet_inuse_held[SWEET_INUSE_MAX];        /* retained; gpuHold set (sweet_inuse_lock) */
+static NamiSurface *sweet_inuse_held[SWEET_INUSE_MAX];        /* retained; gpuHold set (sweet_inuse_lock) */
 static uint32_t sweet_inuse_n;
 static struct {
 	volatile uint32_t publish, publishUsed, hold, holdEnd, holdTimeout, holdOverflow, importHit, importMiss, maxHeld;
@@ -3716,7 +3716,7 @@ sweet_surface_inuse_mode(void)
 }
 
 void
-sweet_surface_publish_use(SweetSurface *s)
+sweet_surface_publish_use(NamiSurface *s)
 {
 	if (s == NULL || s->state == NULL) {
 		return;
@@ -3753,7 +3753,7 @@ sweet_inuse_republish(int mode)
 	}
 	IOLockLock(sweet_surface_lock);
 	for (uint32_t id = 1; id < SWEET_SURFACE_MAX_ID; id++) {
-		SweetSurface *s = sweet_surface_table[id];
+		NamiSurface *s = sweet_surface_table[id];
 		if (s == NULL || s->state == NULL) {
 			continue;
 		}
@@ -3775,7 +3775,7 @@ sweet_surface_find_pa(uint64_t pa)
 	}
 	IOLockLock(sweet_surface_lock);
 	for (uint32_t id = 1; id < SWEET_SURFACE_MAX_ID && found == 0; id++) {
-		SweetSurface *s = sweet_surface_table[id];
+		NamiSurface *s = sweet_surface_table[id];
 		if (s == NULL || s->memory == NULL) {
 			continue;
 		}
@@ -3825,7 +3825,7 @@ sweet_inuse_stats_locked(void)
 	uint32_t total = 0, used = 0, cu = 0, du = 0, gu = 0;
 	IOLockLock(sweet_surface_lock);
 	for (uint32_t id = 1; id < SWEET_SURFACE_MAX_ID; id++) {
-		SweetSurface *s = sweet_surface_table[id];
+		NamiSurface *s = sweet_surface_table[id];
 		if (s == NULL || s->state == NULL) {
 			continue;
 		}
@@ -3881,7 +3881,7 @@ sweet_inuse_note_fence(uint32_t f[2], uint32_t fence)
 }
 
 static bool
-sweet_inuse_no_fence(const SweetSurface *s)
+sweet_inuse_no_fence(const NamiSurface *s)
 {
 	return s->gpuFence[0] == 0 && s->gpuFence[1] == 0;
 }
@@ -3903,7 +3903,7 @@ sweet_inuse_loop(void *arg __unused)
 		uint64_t now = mach_absolute_time();
 		int mode = __atomic_load_n(&sweet_inuse_mode, __ATOMIC_RELAXED);
 		for (uint32_t i = 0; i < sweet_inuse_n;) {
-			SweetSurface *s = sweet_inuse_held[i];
+			NamiSurface *s = sweet_inuse_held[i];
 			bool late = now - s->gpuHoldAbs > two_s;
 			bool cancelled = s->gpuPending == 0 && sweet_inuse_no_fence(s);
 			bool done = s->gpuPending == 0 && !cancelled &&
@@ -3927,7 +3927,7 @@ sweet_inuse_loop(void *arg __unused)
 					IOLockWakeup(sweet_inuse_lock, &sweet_inuse_pend_chan, false);
 				}
 				IOLockUnlock(sweet_inuse_lock);
-				s->release();   /* maybe the last: SweetSurface::free outside our lock */
+				s->release();   /* maybe the last: NamiSurface::free outside our lock */
 				IOLockLock(sweet_inuse_lock);
 				continue;
 			}
@@ -4008,7 +4008,7 @@ sweet_surface_gpu_hold(const uint32_t *ids, const uint64_t *pas, const uint8_t *
 			if (!has_pend && !wr) {
 				continue;
 			}
-			SweetSurface *s = sweet_surface_copy(ids[i]);
+			NamiSurface *s = sweet_surface_copy(ids[i]);
 			if (s == NULL) {
 				if (has_pend) {
 					pend[i] = 0;
@@ -4055,12 +4055,12 @@ sweet_surface_gpu_hold(const uint32_t *ids, const uint64_t *pas, const uint8_t *
 	uint64_t now = mach_absolute_time();
 	for (uint32_t base = 0; base < n; base += 64) {
 		uint32_t batch = (n - base > 64) ? 64 : (n - base);
-		SweetSurface *surfs[64];
+		NamiSurface *surfs[64];
 		bool keptArr[64];
 		IOLockLock(sweet_surface_lock);
 		for (uint32_t k = 0; k < batch; k++) {
 			uint32_t id = ids[base + k];
-			SweetSurface *s = (id != 0 && id < SWEET_SURFACE_MAX_ID) ? sweet_surface_table[id] : NULL;
+			NamiSurface *s = (id != 0 && id < SWEET_SURFACE_MAX_ID) ? sweet_surface_table[id] : NULL;
 			if (s != NULL) { s->retain(); }
 			surfs[k] = s;
 			keptArr[k] = false;
@@ -4069,7 +4069,7 @@ sweet_surface_gpu_hold(const uint32_t *ids, const uint64_t *pas, const uint8_t *
 		IOLockLock(sweet_inuse_lock);
 		for (uint32_t k = 0; k < batch; k++) {
 			uint32_t i = base + k;
-			SweetSurface *s = surfs[k];
+			NamiSurface *s = surfs[k];
 			if (s == NULL) {
 				if (pend != NULL && fence != SWEET_SURF_FENCE_PENDING) {
 					pend[i] = 0;
@@ -4210,7 +4210,7 @@ sweet_surface_submit_stat(bool listed, uint32_t named, uint32_t held, bool overf
  * read-write for the newest job that uses it. At most 200 ms (then the lock goes ahead, counted late).
  */
 static void
-sweet_inuse_lock_wait(SweetSurface *s, bool readOnly)
+sweet_inuse_lock_wait(NamiSurface *s, bool readOnly)
 {
 	int mode = sweet_surface_inuse_mode();
 	if (mode == 0 || (mode & 8) == 0) {
@@ -4265,7 +4265,7 @@ IOSurfaceRootUserClient::refUse(void *id, void *category, int delta)
 	}
 	uint32_t sid = (uint32_t)(uintptr_t)id;
 	IOLockLock(fLock);
-	SweetSurfaceRef *ref = findRef(sid, NULL, false, false);
+	NamiSurfaceRef *ref = findRef(sid, NULL, false, false);
 	if (ref == NULL) {
 		ref = findRef(sid, NULL, false, true);
 	}
@@ -4297,7 +4297,7 @@ IOSurfaceRootUserClient::trapDecUse(void *id, void *category, void *, void *, vo
 }
 
 static IOReturn
-sweet_surface_seed_out(SweetSurface *s, void *seedOut, bool bump)
+sweet_surface_seed_out(NamiSurface *s, void *seedOut, bool bump)
 {
 	uint32_t seed = bump ? OSIncrementAtomic((volatile SInt32 *)sweet_surface_seed(s)) + 1 :
 	    *sweet_surface_seed(s);
@@ -4312,9 +4312,9 @@ IOSurfaceRootUserClient::trapLock(void *id, void *options, void *seedOut,
     void *, void *, void *)
 {
 	uint32_t sid = (uint32_t)(uintptr_t)id;
-	SweetSurface *s = NULL;
+	NamiSurface *s = NULL;
 	IOLockLock(fLock);
-	SweetSurfaceRef *ref = findRef(sid, NULL, false, false);
+	NamiSurfaceRef *ref = findRef(sid, NULL, false, false);
 	if (ref == NULL) {
 		ref = findRef(sid, NULL, false, true);
 	}
@@ -4333,7 +4333,7 @@ IOSurfaceRootUserClient::trapLock(void *id, void *options, void *seedOut,
 	IOReturn ret = sweet_surface_seed_out(s, seedOut, false);
 	if (ret != kIOReturnSuccess) {
 		IOLockLock(fLock);
-		SweetSurfaceRef *r2 = findRef(sid, NULL, false, false);
+		NamiSurfaceRef *r2 = findRef(sid, NULL, false, false);
 		if (r2 == NULL) {
 			r2 = findRef(sid, NULL, false, true);
 		}
@@ -4352,11 +4352,11 @@ IOSurfaceRootUserClient::trapUnlock(void *id, void *options, void *seedOut,
     void *, void *, void *)
 {
 	uint32_t sid = (uint32_t)(uintptr_t)id;
-	SweetSurface *s = NULL;
+	NamiSurface *s = NULL;
 	IOLockLock(fLock);
-	SweetSurfaceRef *ref = findRef(sid, NULL, false, false);
+	NamiSurfaceRef *ref = findRef(sid, NULL, false, false);
 	if (ref == NULL || ref->locks == 0) {
-		SweetSurfaceRef *any = findRef(sid, NULL, false, true);
+		NamiSurfaceRef *any = findRef(sid, NULL, false, true);
 		if (any != NULL && (ref == NULL || any->locks > 0)) {
 			ref = any;
 		}
@@ -4385,7 +4385,7 @@ IOSurfaceRootUserClient::trapDetach(void *id, void *, void *, void *, void *, vo
 {
 	uint32_t sid = (uint32_t)(uintptr_t)id;
 	IOLockLock(fLock);
-	SweetSurfaceRef *ref = findRef(sid, NULL, false, false);
+	NamiSurfaceRef *ref = findRef(sid, NULL, false, false);
 	if (ref != NULL) {
 		ref->detaching++;
 		ref->detached = true;
@@ -4400,9 +4400,9 @@ IOSurfaceRootUserClient::trapRelease(void *id, void *, void *, void *, void *, v
 {
 	uint32_t sid = (uint32_t)(uintptr_t)id;
 	unsigned int index = 0;
-	SweetSurfaceRef *dropRef = NULL;
+	NamiSurfaceRef *dropRef = NULL;
 	IOLockLock(fLock);
-	SweetSurfaceRef *ref = findRef(sid, &index, true, false);
+	NamiSurfaceRef *ref = findRef(sid, &index, true, false);
 	if (ref == NULL) {
 		ref = findRef(sid, &index, false, false);
 	}
@@ -4433,7 +4433,7 @@ IOSurfaceRootUserClient::trapUnsupported(void *, void *, void *, void *, void *,
 IOReturn
 IOSurfaceRootUserClient::trapRemoveBridgedValues(void *id, void *seedOut, void *, void *, void *, void *)
 {
-	SweetSurface *s = sweet_surface_copy((uint32_t)(uintptr_t)id);
+	NamiSurface *s = sweet_surface_copy((uint32_t)(uintptr_t)id);
 	if (s == NULL) {
 		return kIOReturnNotFound;
 	}
@@ -4461,7 +4461,7 @@ IOReturn
 IOSurfaceRootUserClient::trapRemoveBulkAttachments(void *id, void *maskArg, void *, void *, void *, void *)
 {
 	uint64_t mask = (uint64_t)(uintptr_t)maskArg;
-	SweetSurface *s = sweet_surface_copy((uint32_t)(uintptr_t)id);
+	NamiSurface *s = sweet_surface_copy((uint32_t)(uintptr_t)id);
 	if (s == NULL) {
 		return kIOReturnNotFound;
 	}
@@ -4482,7 +4482,7 @@ IOReturn
 IOSurfaceRootUserClient::trapTransactions(void *id, void *, void *, void *, void *, void *)
 {
 	IOLockLock(fLock);
-	SweetSurfaceRef *ref = findRef((uint32_t)(uintptr_t)id, NULL, false, false);
+	NamiSurfaceRef *ref = findRef((uint32_t)(uintptr_t)id, NULL, false, false);
 	IOLockUnlock(fLock);
 	return ref != NULL ? kIOReturnSuccess : kIOReturnNotFound;
 }

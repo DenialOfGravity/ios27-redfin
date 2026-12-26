@@ -3,8 +3,7 @@
 #   hmbench               the benchmark (metal/bench/hmbench.m), signed ad hoc -> /var/local/bin/hmbench
 #   blurbench             QuartzCore blur benchmark (metal/bench/blurbench.m)
 #   hmbench.metallib      Metal AIR kernels (tri_attr_vs, tri_tex_fs, tri_color_fs) made by bench/mkmetallib.py
-#   HakiosMetal.bundle    modular Metal plugin (metal/plugin/HMPlugin*.m) over out/libhakios-metal.a
-#                         (runtime bundle name migrates to NamiMetal.bundle in SYS-10 Phase 3)
+#   NamiMetal.bundle      modular Metal plugin (metal/plugin/HMPlugin*.m) over out/libhakios-metal.a
 # HMB_LIBS: Mesa's archives when the library is built with MESA=1 (metal/build.sh passes its LIBS).
 set -e
 cd "$(dirname "$0")"
@@ -109,7 +108,7 @@ fix_ios27_macho "$O/blurbench" 0
 sign_adhoc "$O/blurbench" || true
 
 # 3. the Metal plugin bundle (manual reference counting; modular compiler-checked .m/.h sources under metal/plugin/, -Wall -Werror)
-B=$O/HakiosMetal.bundle
+B=$O/NamiMetal.bundle
 rm -rf "$B" && mkdir -p "$B"
 U=""; for s in open first_problem status formats variant_hook; do U="$U -Wl,-U,_native_bridge_metal_$s"; done
 PLUGIN_OBJS=""
@@ -119,20 +118,20 @@ for f in "$PLUGIN/HMPluginEnv.m" "$PLUGIN/HMPluginTelemetry.m" "$PLUGIN/HMPlugin
 	[ -f "$o" ]
 	PLUGIN_OBJS="$PLUGIN_OBJS $o"
 done
-"$CC" -bundle -o "$B/HakiosMetal" $PLUGIN_OBJS \
+"$CC" -bundle -o "$B/NamiMetal" $PLUGIN_OBJS \
 	../out/libhakios-metal.a ${HMB_LIBS:-} -lc++ -lobjc $U -framework Foundation -framework IOKit -framework IOSurface \
 	-framework Metal -framework CoreFoundation 2>&1 | grep -v "was built for newer 'iOS' version" || true
-[ -f "$B/HakiosMetal" ]
-strip -x "$B/HakiosMetal" 2>/dev/null || true
+[ -f "$B/NamiMetal" ]
+strip -x "$B/NamiMetal" 2>/dev/null || true
 cp "$PLUGIN/Info.plist" "$B/Info.plist"
-fix_ios27_macho "$B/HakiosMetal" 1
-sign_adhoc "$B/HakiosMetal" || codesign -f -s - "$B" 2>/dev/null || true
-nm -u "$B/HakiosMetal" 2>/dev/null | grep -c . | sed 's/^/HakiosMetal: undefined symbols: /' || true
+fix_ios27_macho "$B/NamiMetal" 1
+sign_adhoc "$B/NamiMetal" || codesign -f -s - "$B" 2>/dev/null || true
+nm -u "$B/NamiMetal" 2>/dev/null | grep -c . | sed 's/^/NamiMetal: undefined symbols: /' || true
 # 4. host env-parser unit test + runtime env/install helpers
 ${HOSTCC:-cc} -Wall -Wextra -Werror -Wno-format-truncation -I"$PLUGIN" -o "$O/obj/hm_env_test" "$TESTS/hm_env_test.c" && "$O/obj/hm_env_test"
 cp hm-env.default "$O/hm-env.default"
 cp hm-install.sh "$O/hm-install.sh"
 rm -rf "$O/obj"
-(cd "$O" && { sha256sum hmbench blurbench hmbench.metallib HakiosMetal.bundle/HakiosMetal hm-env.default hm-install.sh 2>/dev/null ||
-	shasum -a 256 hmbench blurbench hmbench.metallib HakiosMetal.bundle/HakiosMetal hm-env.default hm-install.sh; }) > "$O/SHA256SUMS"
+(cd "$O" && { sha256sum hmbench blurbench hmbench.metallib NamiMetal.bundle/NamiMetal hm-env.default hm-install.sh 2>/dev/null ||
+	shasum -a 256 hmbench blurbench hmbench.metallib NamiMetal.bundle/NamiMetal hm-env.default hm-install.sh; }) > "$O/SHA256SUMS"
 ls -la "$O" "$B"

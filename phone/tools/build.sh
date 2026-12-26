@@ -78,9 +78,9 @@ build mic_test mic_test.m -fobjc-arc -framework Foundation -framework AVFoundati
 build avplay avplay.m -fobjc-arc -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore
 build vtdecode vtdecode.m venus_h264.c -fobjc-arc -framework Foundation -framework AVFoundation -framework VideoToolbox -framework CoreMedia -framework CoreVideo
 build sweetmon sweetmon.c lz4/lz4.c -DSWEETMON_VERSION="\"$(git rev-parse --short HEAD 2>/dev/null || date +%F)\""
-# SweetControl.app + setuid sweetctl
+# SweetControl.app + setuid namictl
 bash ../sweetctl/build.sh
-cp ../sweetctl/out/sweetctl out/sweetctl
+cp ../sweetctl/out/namictl out/namictl
 # toybox-full: the source tarball is cached by the userland target (TOYBOX_TGZ overrides)
 TGZ=${TOYBOX_TGZ:-$(ls "$HOME"/redfin27-build/src/dl/toybox-0.8.11.tar.gz "$HOME"/redfin-build/src/dl/toybox-0.8.11.tar.gz 2>/dev/null | head -1 || true)}
 if [ -n "$TGZ" ]; then

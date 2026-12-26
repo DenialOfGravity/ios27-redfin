@@ -4,7 +4,7 @@
  * The blit encoder: copy and fill, by the GPU's command processor
  * ============================================================================================================ */
 
-@implementation HakiosMetalBlitCommandEncoder
+@implementation NamiMetalBlitCommandEncoder
 
 + (void)load
 {
@@ -13,7 +13,7 @@
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer
 {
 	self = [super initWithCommandBuffer:commandBuffer];   /* retains the buffer; -endEncoding gives it back */
 	if (self == nil) {
@@ -33,12 +33,12 @@ hm_buffer_of(id self, id object, const char *what)
 		hm_print("refused: a blit on %s without a %s buffer\n", class_getName(object_getClass(self)), what);
 		return NULL;
 	}
-	if (![object isKindOfClass:[HakiosMetalBuffer class]]) {
+	if (![object isKindOfClass:[NamiMetalBuffer class]]) {
 		hm_print("refused: the %s buffer is a %s, not a buffer of this device\n", what, class_getName(object_getClass(object)));
 		return NULL;
 	}
-	[(HakiosMetalBuffer *)object hakiosBeginUseOn:((HakiosMetalBlitCommandEncoder *)self)->_commandBuffer];
-	return [(HakiosMetalBuffer *)object hakiosBuffer];
+	[(NamiMetalBuffer *)object hakiosBeginUseOn:((NamiMetalBlitCommandEncoder *)self)->_commandBuffer];
+	return [(NamiMetalBuffer *)object hakiosBuffer];
 }
 
 - (void)copyFromBuffer:(id)source sourceOffset:(NSUInteger)sourceOffset toBuffer:(id)destination
@@ -83,7 +83,7 @@ hm_buffer_of(id self, id object, const char *what)
 static hakios_metal_texture *
 hm_blit_texture(hakios_metal_cb *cb, id object, const char *what)
 {
-	if (object == nil || ![object isKindOfClass:[HakiosMetalTexture class]]) {
+	if (object == nil || ![object isKindOfClass:[NamiMetalTexture class]]) {
 		char why[160];
 
 		snprintf(why, sizeof(why), "a texture copy's %s is %s, not a texture of this device", what,
@@ -92,7 +92,7 @@ hm_blit_texture(hakios_metal_cb *cb, id object, const char *what)
 		hakios_metal_cb_refuse(cb, why);
 		return NULL;
 	}
-	return [(HakiosMetalTexture *)object hakiosTexture];
+	return [(NamiMetalTexture *)object hakiosTexture];
 }
 
 /* Texture copies are hakios-metal's 2D engine (hakios_metal_cb_blit: turnip's r2d copy, one pixel format, texel for
@@ -123,8 +123,8 @@ hm_blit_texture(hakios_metal_cb *cb, id object, const char *what)
 		hakios_metal_cb_refuse(cb, why);
 		return;
 	}
-	[(HakiosMetalTexture *)sourceTexture hmwbBlitRead:_commandBuffer];   /* (ws-hm-alib) HM_BLIT_WB */
-	[(HakiosMetalTexture *)destinationTexture hmwbBlitWrite:_commandBuffer level:destinationLevel];
+	[(NamiMetalTexture *)sourceTexture hmwbBlitRead:_commandBuffer];   /* (ws-hm-alib) HM_BLIT_WB */
+	[(NamiMetalTexture *)destinationTexture hmwbBlitWrite:_commandBuffer level:destinationLevel];
 	for (NSUInteger z = 0; z < sourceSize.depth; z++) {
 		if (hakios_metal_cb_blit_slice(cb, from, (unsigned)sourceLevel, (unsigned)(fromPlanes ? sourceOrigin.z + z : sourceSlice + z),
 					       (unsigned)sourceOrigin.x, (unsigned)sourceOrigin.y, (unsigned)sourceSize.width, (unsigned)sourceSize.height, to,
@@ -184,7 +184,7 @@ hm_blit_texture(hakios_metal_cb *cb, id object, const char *what)
 	hakios_metal_texture *t = hm_blit_texture(cb, texture, "texture");
 
 	if (t != NULL) {   /* (ws-hm-alib) HM_BLIT_WB: level 0 is read; the levels written are none of a surface's */
-		[(HakiosMetalTexture *)texture hmwbBlitRead:_commandBuffer];
+		[(NamiMetalTexture *)texture hmwbBlitRead:_commandBuffer];
 	}
 	if (t != NULL && hakios_metal_cb_generate_mipmaps(cb, t) != 0) {
 		hm_print("refused: generateMipmaps of a %lux%lu texture of %lu levels: %s\n", (unsigned long)[texture width],
@@ -198,7 +198,7 @@ hm_blit_texture(hakios_metal_cb *cb, id object, const char *what)
  * buffer, through a staging buffer laid out that way -- sokol-gfx uploads a 320-byte-wide picture from wherever its
  * staging ring puts it. The command buffer keeps every buffer and texture it names, so the handles go at once. */
 static hakios_metal_texture *
-hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_metal_buffer *buffer, uint64_t offset,
+hm_rows_texture(NamiMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_metal_buffer *buffer, uint64_t offset,
 		uint64_t bytesPerRow, hakios_metal_texture *like, MTLSize size, hakios_metal_buffer **staging, uint64_t *stagedPitch)
 {
 	hakios_metal_texture *rows;
@@ -207,7 +207,7 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 	*stagedPitch = bytesPerRow;
 	if (offset % 64 != 0 || bytesPerRow % 64 != 0) {
 		*stagedPitch = (bytesPerRow + 63) & ~(uint64_t)63;
-		*staging = hakios_metal_buffer_new([(HakiosMetalDevice *)[self device] hakiosDevice], *stagedPitch * size.height);
+		*staging = hakios_metal_buffer_new([(NamiMetalDevice *)[self device] hakiosDevice], *stagedPitch * size.height);
 		if (*staging == NULL) {
 			return NULL;
 		}
@@ -222,7 +222,7 @@ hm_rows_texture(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios
 /* (GPU-44) one image of a buffer's rows into slice SLICE of TO's LEVEL: NO when the rows could not be made a texture (the
  * caller says what then); a copy the core refused has failed the command buffer already */
 static BOOL
-hm_rows_in(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_metal_buffer *from, uint64_t offset, uint64_t bytesPerRow, MTLSize size,
+hm_rows_in(NamiMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_metal_buffer *from, uint64_t offset, uint64_t bytesPerRow, MTLSize size,
 	   hakios_metal_texture *to, NSUInteger level, NSUInteger slice, MTLOrigin origin)
 {
 	hakios_metal_buffer *staging;
@@ -261,7 +261,7 @@ hm_rows_in(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_meta
 
 /* ...and the other way: slice SLICE of FROM's LEVEL into a buffer's rows */
 static BOOL
-hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_metal_texture *from, NSUInteger level, NSUInteger slice, MTLOrigin origin,
+hm_rows_out(NamiMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_metal_texture *from, NSUInteger level, NSUInteger slice, MTLOrigin origin,
 	    MTLSize size, hakios_metal_buffer *to, uint64_t offset, uint64_t bytesPerRow)
 {
 	hakios_metal_buffer *staging;
@@ -337,7 +337,7 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 	if (to == NULL) {
 		return;
 	}
-	[(HakiosMetalTexture *)destinationTexture hmwbBlitWrite:_commandBuffer level:destinationLevel];   /* (ws-hm-alib) HM_BLIT_WB */
+	[(NamiMetalTexture *)destinationTexture hmwbBlitWrite:_commandBuffer level:destinationLevel];   /* (ws-hm-alib) HM_BLIT_WB */
 	/* a layer of an array or cube, or planes of a 3D texture: the processor copies them out of the buffer's shared memory
 	 * when the copy is encoded, as for block formats below -- the 2D copy writes one 2D image, and Resident Evil 4 fills
 	 * its 64-layer and 3D tables so */
@@ -430,7 +430,7 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 	if (from == NULL) {
 		return;
 	}
-	[(HakiosMetalTexture *)sourceTexture hmwbBlitRead:_commandBuffer];   /* (ws-hm-alib) HM_BLIT_WB */
+	[(NamiMetalTexture *)sourceTexture hmwbBlitRead:_commandBuffer];   /* (ws-hm-alib) HM_BLIT_WB */
 	if (to == NULL) {
 		hakios_metal_cb_refuse(cb, "a texture-to-buffer copy named a buffer that is not this device's");
 		return;
@@ -479,7 +479,7 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
  * The compute encoder: bindings and dispatches, each dispatch recorded into hakios-metal's command buffer
  * ============================================================================================================ */
 
-@implementation HakiosMetalComputeCommandEncoder
+@implementation NamiMetalComputeCommandEncoder
 
 + (void)load
 {
@@ -510,7 +510,7 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 	[super doesNotRecognizeSelector:sel];
 }
 
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer
 {
 	self = [super initWithCommandBuffer:commandBuffer];
 	if (self == nil) {
@@ -542,7 +542,7 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 - (void)setComputePipelineState:(id)state
 {
 	HMT(HMT_PSO, _commandBuffer);   /* (redfin hm-trace) */
-	if (state != nil && ![state isKindOfClass:[HakiosMetalComputePipelineState class]]) {
+	if (state != nil && ![state isKindOfClass:[NamiMetalComputePipelineState class]]) {
 		hm_print("refused: a pipeline state of class %s is not this device's\n", class_getName(object_getClass(state)));
 		snprintf(_refused, sizeof(_refused), "the pipeline state is not this device's");
 		return;
@@ -567,7 +567,7 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 		snprintf(_refused, sizeof(_refused), "a buffer index past %d", HM_MAX_BUFFERS);
 		return;
 	}
-	if (buffer != nil && ![buffer isKindOfClass:[HakiosMetalBuffer class]]) {
+	if (buffer != nil && ![buffer isKindOfClass:[NamiMetalBuffer class]]) {
 		hm_print("refused: the buffer at index %lu is a %s, not a buffer of this device\n", (unsigned long)index,
 			 class_getName(object_getClass(buffer)));
 		snprintf(_refused, sizeof(_refused), "the buffer at index %lu is not this device's", (unsigned long)index);
@@ -608,12 +608,12 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
 	NSUInteger arenaOff = 0;
-	HakiosMetalBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:&arenaOff];
+	NamiMetalBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:&arenaOff];
 	if (arena != nil) {
 		[self setBuffer:arena offset:arenaOff atIndex:index];
 		return;
 	}
-	HakiosMetalBuffer *buffer = [[self device] newBufferWithBytes:bytes length:length options:0];
+	NamiMetalBuffer *buffer = [[self device] newBufferWithBytes:bytes length:length options:0];
 
 	if (buffer == nil) {
 		snprintf(_refused, sizeof(_refused), "no scratch buffer for %lu bytes at index %lu", (unsigned long)length, (unsigned long)index);
@@ -643,7 +643,7 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 		snprintf(_refused, sizeof(_refused), "a texture index past %d", HM_MAX_TEXTURES);
 		return;
 	}
-	if (texture != nil && ![texture isKindOfClass:[HakiosMetalTexture class]]) {
+	if (texture != nil && ![texture isKindOfClass:[NamiMetalTexture class]]) {
 		hm_print("refused: the texture at index %lu is a %s, not a texture of this device\n", (unsigned long)index,
 			 class_getName(object_getClass(texture)));
 		snprintf(_refused, sizeof(_refused), "the texture at index %lu is not this device's", (unsigned long)index);
@@ -653,22 +653,22 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 	[_textures[index] release];
 	_textures[index] = texture;
 	if (texture != nil) {   /* (DSP-14) */
-		const uint32_t sid = [(HakiosMetalTexture *)texture hakiosSurfaceID];
+		const uint32_t sid = [(NamiMetalTexture *)texture hakiosSurfaceID];
 		if (sid != 0) [_commandBuffer hakiosFlushTurnedSurface:sid];
 	}
 	/* a surface read through a copy: the copy as the surface is now, and what a kernel writes back into the surface
 	 * once the command buffer is done */
-	[(HakiosMetalTexture *)texture hakiosRefreshShadow];
-	[(HakiosMetalTexture *)texture hakiosShadowUse:_commandBuffer writer:NO];   /* (redfin hmv12) HM_SHADOW_WAIT */
-	if (texture != nil && ([(HakiosMetalTexture *)texture usage] & MTLTextureUsageShaderWrite) != 0) {   /* (ws-hm-planes) */
-		[(HakiosMetalTexture *)texture hmPlaneWritten:_commandBuffer];
+	[(NamiMetalTexture *)texture hakiosRefreshShadow];
+	[(NamiMetalTexture *)texture hakiosShadowUse:_commandBuffer writer:NO];   /* (redfin hmv12) HM_SHADOW_WAIT */
+	if (texture != nil && ([(NamiMetalTexture *)texture usage] & MTLTextureUsageShaderWrite) != 0) {   /* (ws-hm-planes) */
+		[(NamiMetalTexture *)texture hmPlaneWritten:_commandBuffer];
 	}
-	if ([(HakiosMetalTexture *)texture hakiosIsShadow] && ([(HakiosMetalTexture *)texture usage] & MTLTextureUsageShaderWrite) != 0) {
-		[(HakiosMetalTexture *)texture hakiosShadowUse:_commandBuffer writer:YES];
+	if ([(NamiMetalTexture *)texture hakiosIsShadow] && ([(NamiMetalTexture *)texture usage] & MTLTextureUsageShaderWrite) != 0) {
+		[(NamiMetalTexture *)texture hakiosShadowUse:_commandBuffer writer:YES];
 		if (hm_wb_sync()) {   /* (ws-hm-alib) HM_WB_SYNC */
-			[(HakiosMetalCommandBuffer *)_commandBuffer hakiosAddWriteBack:texture blit:NO];
+			[(NamiMetalCommandBuffer *)_commandBuffer hakiosAddWriteBack:texture blit:NO];
 		} else {
-		HakiosMetalTexture *written = [(HakiosMetalTexture *)texture retain];
+		NamiMetalTexture *written = [(NamiMetalTexture *)texture retain];
 		[_commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> cb) {
 			(void)cb;
 			[written hakiosWriteBackShadowFrom:cb];   /* (redfin hmv12) */
@@ -697,7 +697,7 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 		snprintf(_refused, sizeof(_refused), "a sampler index past %d", HM_MAX_SAMPLERS);
 		return;
 	}
-	if (sampler != nil && ![sampler isKindOfClass:[HakiosMetalSamplerState class]]) {
+	if (sampler != nil && ![sampler isKindOfClass:[NamiMetalSamplerState class]]) {
 		hm_print("refused: the sampler at index %lu is a %s, not a sampler state of this device\n", (unsigned long)index,
 			 class_getName(object_getClass(sampler)));
 		snprintf(_refused, sizeof(_refused), "the sampler at index %lu is not this device's", (unsigned long)index);
@@ -723,8 +723,8 @@ hm_rows_out(HakiosMetalBlitCommandEncoder *self, hakios_metal_cb *cb, hakios_met
 static id
 hm_clamped_sampler(id sampler, float lodMinClamp, float lodMaxClamp)
 {
-	return [sampler isKindOfClass:[HakiosMetalSamplerState class]]
-		? [(HakiosMetalSamplerState *)sampler hakiosClampedTo:lodMinClamp max:lodMaxClamp] : sampler;
+	return [sampler isKindOfClass:[NamiMetalSamplerState class]]
+		? [(NamiMetalSamplerState *)sampler hakiosClampedTo:lodMinClamp max:lodMaxClamp] : sampler;
 }
 
 - (void)setSamplerState:(id)sampler lodMinClamp:(float)lodMinClamp lodMaxClamp:(float)lodMaxClamp atIndex:(NSUInteger)index
@@ -832,7 +832,7 @@ hm_clamped_sampler(id sampler, float lodMinClamp, float lodMaxClamp)
 		hakios_metal_cb_refuse(cb, "an indirect dispatch's argument buffer from another device");
 		return;
 	}
-	if (args != nil ? hakios_metal_cb_dispatch_indirect(cb, [_pipeline hakiosKernel], [(HakiosMetalBuffer *)args hakiosBuffer], (uint64_t)offset, t,
+	if (args != nil ? hakios_metal_cb_dispatch_indirect(cb, [_pipeline hakiosKernel], [(NamiMetalBuffer *)args hakiosBuffer], (uint64_t)offset, t,
 							    buffers, offsets, _highest, textures, _highestTexture, samplers, _highestSampler) != 0
 			: hakios_metal_cb_dispatch2(cb, [_pipeline hakiosKernel], g, t, buffers, offsets, _highest, textures, _highestTexture,
 						    samplers, _highestSampler) != 0) {
@@ -975,7 +975,7 @@ hm_clamped_sampler(id sampler, float lodMinClamp, float lodMaxClamp)
  * The render encoder: one colour attachment, state by value, each draw one pass of hakios-metal's
  * ============================================================================================================ */
 
-@implementation HakiosMetalRenderCommandEncoder
+@implementation NamiMetalRenderCommandEncoder
 
 /* The public protocol is defined only in the AGX bundle on this phone (as MTLComputeCommandEncoder is); the @protocol()
  * reference compiles it into this image, and the catch-all finds every member's encoding through it. */
@@ -1014,8 +1014,8 @@ hm_clamped_sampler(id sampler, float lodMinClamp, float lodMaxClamp)
 	[super doesNotRecognizeSelector:sel];
 }
 
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
-			       colorTexture:(HakiosMetalTexture *)texture
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
+			       colorTexture:(NamiMetalTexture *)texture
 {
 	return [self initWithHakiosCommandBuffer:commandBuffer pass:pass colorTexture:texture sub:NULL];
 }
@@ -1026,8 +1026,8 @@ hm_clamped_sampler(id sampler, float lodMinClamp, float lodMaxClamp)
 	return _sub != NULL ? _sub : [_commandBuffer hakiosCommandBuffer];
 }
 
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
-			       colorTexture:(HakiosMetalTexture *)texture sub:(hakios_metal_cb *)sub
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
+			       colorTexture:(NamiMetalTexture *)texture sub:(hakios_metal_cb *)sub
 {
 	self = [super initWithCommandBuffer:commandBuffer];   /* retains the buffer; -endEncoding gives it back */
 	if (self == nil) {
@@ -1062,13 +1062,13 @@ hm_depth_resolves(MTLRenderPassAttachmentDescriptor *a)
 {
 	id from = [a texture], to = [a resolveTexture];
 
-	return [from isKindOfClass:[HakiosMetalTexture class]] && [to isKindOfClass:[HakiosMetalTexture class]] &&
-	       hakios_metal_texture_samples([(HakiosMetalTexture *)from hakiosTexture]) > 1 && hakios_metal_texture_samples([(HakiosMetalTexture *)to hakiosTexture]) == 1;
+	return [from isKindOfClass:[NamiMetalTexture class]] && [to isKindOfClass:[NamiMetalTexture class]] &&
+	       hakios_metal_texture_samples([(NamiMetalTexture *)from hakiosTexture]) > 1 && hakios_metal_texture_samples([(NamiMetalTexture *)to hakiosTexture]) == 1;
 }
 
 /* one resolve, after the pass: FROM's samples into TO, pixel for pixel; one the core refuses fails the command buffer */
 static void
-hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to, unsigned level, unsigned slice, const char *what, unsigned index)
+hm_resolve(hakios_metal_cb *cb, NamiMetalTexture *from, NamiMetalTexture *to, unsigned level, unsigned slice, const char *what, unsigned index)
 {
 	const unsigned w = (unsigned)[from width], h = (unsigned)[from height];
 
@@ -1080,7 +1080,7 @@ hm_resolve(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to
 
 /* (GPU-44) the stencil's, sample 0: Metal's default stencil resolve filter, and the depth resolve's sample as well */
 static void
-hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTexture *to)
+hm_resolve_stencil(hakios_metal_cb *cb, NamiMetalTexture *from, NamiMetalTexture *to)
 {
 	if (hakios_metal_cb_resolve_stencil(cb, [from hakiosTexture], [to hakiosTexture]) != 0) {
 		hm_print("refused: the resolve of the stencil attachment: %s\n", hakios_metal_error());
@@ -1089,7 +1089,7 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 }
 
 /* (GPU-46) HM_UBWC_STANDIN: the picture is drawn compressed and copied into TARGET after the pass */
-- (void)hakiosDrawInto:(HakiosMetalTexture *)standin insteadOf:(HakiosMetalTexture *)target key:(uint64_t)key
+- (void)hakiosDrawInto:(NamiMetalTexture *)standin insteadOf:(NamiMetalTexture *)target key:(uint64_t)key
 {
 	_hmStandinKey = key;
 	if (standin == nil) {
@@ -1112,8 +1112,8 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 		if (c == nil || [c texture] == nil || [c resolveTexture] == nil) {
 			continue;
 		}
-		_resolveFrom[i] = [(HakiosMetalTexture *)[c texture] retain];
-		_resolveTo[i] = [(HakiosMetalTexture *)[c resolveTexture] retain];
+		_resolveFrom[i] = [(NamiMetalTexture *)[c texture] retain];
+		_resolveTo[i] = [(NamiMetalTexture *)[c resolveTexture] retain];
 		_resolveLevel[i] = (unsigned)[c resolveLevel];
 		_resolveSlice[i] = hm_resolve_slice(c);
 		_resolving[i] = a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown;
@@ -1124,8 +1124,8 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 	if (hm_depth_resolves(da)) {
 		const MTLStoreAction a = [da storeAction];
 
-		_depthResolveFrom = [(HakiosMetalTexture *)[da texture] retain];
-		_depthResolveTo = [(HakiosMetalTexture *)[da resolveTexture] retain];
+		_depthResolveFrom = [(NamiMetalTexture *)[da texture] retain];
+		_depthResolveTo = [(NamiMetalTexture *)[da resolveTexture] retain];
 		_depthResolveLevel = (unsigned)[da resolveLevel];
 		_depthResolveSlice = hm_resolve_slice(da);
 		_depthResolving = a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown;
@@ -1138,8 +1138,8 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 	if (hm_depth_resolves(sa)) {
 		const MTLStoreAction a = [sa storeAction];
 
-		_stencilResolveFrom = [(HakiosMetalTexture *)[sa texture] retain];
-		_stencilResolveTo = [(HakiosMetalTexture *)[sa resolveTexture] retain];
+		_stencilResolveFrom = [(NamiMetalTexture *)[sa texture] retain];
+		_stencilResolveTo = [(NamiMetalTexture *)[sa resolveTexture] retain];
 		_stencilResolving = a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown;
 	}
 }
@@ -1180,7 +1180,7 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 - (void)setRenderPipelineState:(id)state
 {
 	HMT(HMT_PSO, _commandBuffer);   /* (redfin hm-trace) */
-	if (state != nil && ![state isKindOfClass:[HakiosMetalRenderPipelineState class]]) {
+	if (state != nil && ![state isKindOfClass:[NamiMetalRenderPipelineState class]]) {
 		static int told;
 		char what[160];
 		snprintf(what, sizeof(what), "refused: a render pipeline state %p of class %s is not this device's:", (void *)state,
@@ -1281,7 +1281,7 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 
 /* a buffer of this device at INDEX of TABLE, or the reason it cannot be; nil unbinds */
 - (void)hakiosBind:(id)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index stage:(const char *)stage
-	     table:(HakiosMetalBuffer **)table offsets:(uint64_t *)offsets highest:(unsigned *)highest
+	     table:(NamiMetalBuffer **)table offsets:(uint64_t *)offsets highest:(unsigned *)highest
 {
 	HMT(HMT_BIND, _commandBuffer);   /* (redfin hm-trace) */
 	if (index >= HM_MAX_BUFFERS) {
@@ -1289,7 +1289,7 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 		snprintf(_refused, sizeof(_refused), "a %s buffer index past %d", stage, HM_MAX_BUFFERS);
 		return;
 	}
-	if (buffer != nil && ![buffer isKindOfClass:[HakiosMetalBuffer class]]) {
+	if (buffer != nil && ![buffer isKindOfClass:[NamiMetalBuffer class]]) {
 		hm_print("refused: the %s buffer at index %lu is a %s, not a buffer of this device\n", stage, (unsigned long)index,
 			 class_getName(object_getClass(buffer)));
 		snprintf(_refused, sizeof(_refused), "the %s buffer at index %lu is not this device's", stage, (unsigned long)index);
@@ -1303,7 +1303,7 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 	table[index] = buffer;
 	offsets[index] = offset;
 	if (_hmFast) {   /* (ws-hm-plugcpu) */
-		(table == _vsBuffers ? _hmVsH : _hmFsH)[index] = buffer != nil ? [(HakiosMetalBuffer *)buffer hakiosBuffer] : NULL;
+		(table == _vsBuffers ? _hmVsH : _hmFsH)[index] = buffer != nil ? [(NamiMetalBuffer *)buffer hakiosBuffer] : NULL;
 	}
 	if (buffer != nil && index + 1 > *highest) {
 		*highest = (unsigned)index + 1;
@@ -1357,9 +1357,9 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 
 /* Metal's shorthand for small constant data: a buffer here, because that is what a stage's binding is. The scratch buffer
  * is the encoder's until -endEncoding; hakios-metal keeps it alive past that until the GPU is done with it. */
-- (HakiosMetalBuffer *)hakiosScratch:(const void *)bytes length:(NSUInteger)length stage:(const char *)stage index:(NSUInteger)index
+- (NamiMetalBuffer *)hakiosScratch:(const void *)bytes length:(NSUInteger)length stage:(const char *)stage index:(NSUInteger)index
 {
-	HakiosMetalBuffer *buffer = [[self device] newBufferWithBytes:bytes length:length options:0];
+	NamiMetalBuffer *buffer = [[self device] newBufferWithBytes:bytes length:length options:0];
 
 	if (buffer != nil && bytes != NULL && hakios_metal_nouc() && [buffer hakiosBuffer] != NULL) {   /* (ws-hm-int12) HM_NOUC */
 		(void)hakios_metal_buffer_set_shadow([buffer hakiosBuffer], bytes, length);
@@ -1384,12 +1384,12 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 		hakios_metal_framecap_cb_event([self hakiosCb], 27, 1, 0, 0, 0, a, "setVertexBytes", NULL, bytes, (unsigned)length);
 	}
 	NSUInteger arenaOff = 0;
-	HakiosMetalBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:&arenaOff];
+	NamiMetalBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:&arenaOff];
 	if (arena != nil) {
 		[self setVertexBuffer:arena offset:arenaOff atIndex:index];
 		return;
 	}
-	HakiosMetalBuffer *buffer = [self hakiosScratch:bytes length:length stage:"vertex" index:index];
+	NamiMetalBuffer *buffer = [self hakiosScratch:bytes length:length stage:"vertex" index:index];
 
 	if (buffer != nil) {
 		[self setVertexBuffer:buffer offset:0 atIndex:index];
@@ -1404,12 +1404,12 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 		hakios_metal_framecap_cb_event([self hakiosCb], 27, 2, 0, 0, 0, a, "setFragmentBytes", NULL, bytes, (unsigned)length);
 	}
 	NSUInteger arenaOff = 0;
-	HakiosMetalBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:&arenaOff];
+	NamiMetalBuffer *arena = [_commandBuffer hakiosArenaBytes:bytes length:length offset:&arenaOff];
 	if (arena != nil) {
 		[self setFragmentBuffer:arena offset:arenaOff atIndex:index];
 		return;
 	}
-	HakiosMetalBuffer *buffer = [self hakiosScratch:bytes length:length stage:"fragment" index:index];
+	NamiMetalBuffer *buffer = [self hakiosScratch:bytes length:length stage:"fragment" index:index];
 
 	if (buffer != nil) {
 		[self setFragmentBuffer:buffer offset:0 atIndex:index];
@@ -1427,14 +1427,14 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 		snprintf(_refused, sizeof(_refused), "a %s texture index past %d", stage, HM_MAX_TEXTURES);
 		return;
 	}
-	if (texture != nil && ![texture isKindOfClass:[HakiosMetalTexture class]]) {
+	if (texture != nil && ![texture isKindOfClass:[NamiMetalTexture class]]) {
 		hm_print("refused: the %s texture at index %lu is a %s, not a texture of this device\n", stage, (unsigned long)index,
 			 class_getName(object_getClass(texture)));
 		snprintf(_refused, sizeof(_refused), "the %s texture at index %lu is not this device's", stage, (unsigned long)index);
 		return;
 	}
-	HakiosMetalTexture **table = vertex ? _vsTextures : _fsTextures;
-	if (table[index] == texture && (texture == nil || (((HakiosMetalTexture *)texture)->_hmPlainTex && _commandBuffer->_turned == nil))) {
+	NamiMetalTexture **table = vertex ? _vsTextures : _fsTextures;
+	if (table[index] == texture && (texture == nil || (((NamiMetalTexture *)texture)->_hmPlainTex && _commandBuffer->_turned == nil))) {
 		return;
 	}
 	unsigned *highest = vertex ? &_vsHighestTexture : &_fsHighestTexture;
@@ -1442,7 +1442,7 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 	[table[index] release];
 	table[index] = texture;
 	if (texture != nil) {
-		HakiosMetalTexture *ht = (HakiosMetalTexture *)texture;
+		NamiMetalTexture *ht = (NamiMetalTexture *)texture;
 		if (__builtin_expect(_commandBuffer->_turned != nil, 0) && [self hakiosCb] == [_commandBuffer hakiosCommandBuffer]) {   /* (DSP-14) */
 			const uint32_t sid = [ht hakiosSurfaceID];
 			if (sid != 0 && [ht hakiosTexture] != _pass.color0) {
@@ -1478,13 +1478,13 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 		snprintf(_refused, sizeof(_refused), "a %s sampler index past %d", stage, HM_MAX_SAMPLERS);
 		return;
 	}
-	if (sampler != nil && ![sampler isKindOfClass:[HakiosMetalSamplerState class]]) {
+	if (sampler != nil && ![sampler isKindOfClass:[NamiMetalSamplerState class]]) {
 		hm_print("refused: the %s sampler at index %lu is a %s, not a sampler state of this device\n", stage, (unsigned long)index,
 			 class_getName(object_getClass(sampler)));
 		snprintf(_refused, sizeof(_refused), "the %s sampler at index %lu is not this device's", stage, (unsigned long)index);
 		return;
 	}
-	HakiosMetalSamplerState **table = vertex ? _vsSamplers : _fsSamplers;
+	NamiMetalSamplerState **table = vertex ? _vsSamplers : _fsSamplers;
 	if (table[index] == sampler) {
 		return;
 	}
@@ -1493,7 +1493,7 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 	[table[index] release];
 	table[index] = sampler;
 	if (_hmFast) {   /* (ws-hm-plugcpu) */
-		(vertex ? _hmVsSampH : _hmFsSampH)[index] = sampler != nil ? [(HakiosMetalSamplerState *)sampler hakiosSampler] : NULL;
+		(vertex ? _hmVsSampH : _hmFsSampH)[index] = sampler != nil ? [(NamiMetalSamplerState *)sampler hakiosSampler] : NULL;
 	}
 	if (sampler != nil && index + 1 > *highest) {
 		*highest = (unsigned)index + 1;
@@ -1626,18 +1626,18 @@ hm_resolve_stencil(hakios_metal_cb *cb, HakiosMetalTexture *from, HakiosMetalTex
 		_pass.stencil_state_set = 0;
 		return;
 	}
-	if (![state isKindOfClass:[HakiosMetalDepthStencilState class]]) {
+	if (![state isKindOfClass:[NamiMetalDepthStencilState class]]) {
 		hm_print("refused: a depth/stencil state that is a %s, not one of this device's; the next draw is failed\n", class_getName(object_getClass(state)));
 		snprintf(_refused, sizeof(_refused), "a depth/stencil state that is not this device's was bound");
 		return;
 	}
 	_pass.depth_state_set = 1;
-	_pass.depth_compare = [(HakiosMetalDepthStencilState *)state hakiosDepthCompare];
-	_pass.depth_write = [(HakiosMetalDepthStencilState *)state hakiosDepthWrite] ? 1 : 0;
+	_pass.depth_compare = [(NamiMetalDepthStencilState *)state hakiosDepthCompare];
+	_pass.depth_write = [(NamiMetalDepthStencilState *)state hakiosDepthWrite] ? 1 : 0;
 	/* Metal ignores the stencil half on a pass with no stencil attachment; so does this, rather than fail the draw */
-	_pass.stencil_state_set = [(HakiosMetalDepthStencilState *)state hakiosStencil] && _pass.stencil != NULL;
-	_pass.stencil_front = *[(HakiosMetalDepthStencilState *)state hakiosStencilFront];
-	_pass.stencil_back = *[(HakiosMetalDepthStencilState *)state hakiosStencilBack];
+	_pass.stencil_state_set = [(NamiMetalDepthStencilState *)state hakiosStencil] && _pass.stencil != NULL;
+	_pass.stencil_front = *[(NamiMetalDepthStencilState *)state hakiosStencilFront];
+	_pass.stencil_back = *[(NamiMetalDepthStencilState *)state hakiosStencilBack];
 	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
 		uint32_t a[6] = {_pass.depth_compare, (uint32_t)_pass.depth_write, (uint32_t)_pass.stencil_state_set,
 				 (uint32_t)_pass.cull_mode, (uint32_t)_frontFacingWinding, 0};
@@ -2104,7 +2104,7 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 	if ((!_hmFast || _hmPipeLuma) && hm_luma_boost_left_out(hakios_metal_program_name([_pipeline hakiosProgram]))) {   /* (ws-hm-plugcpu) */
 		return;
 	}
-	if (indexBuffer != nil && ![indexBuffer isKindOfClass:[HakiosMetalBuffer class]]) {
+	if (indexBuffer != nil && ![indexBuffer isKindOfClass:[NamiMetalBuffer class]]) {
 		hm_print("refused: an indexed draw from a %s, not a buffer of this device; the command buffer is failed\n", class_getName(object_getClass(indexBuffer)));
 		hakios_metal_cb_refuse(cb, "an indexed draw from a buffer that is not this device's");
 		return;
@@ -2115,13 +2115,13 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 		_pass.visibility_reset = ![_visibilityCounted containsIndex:(NSUInteger)(_pass.visibility_offset / 8)];
 	}
 	if (indirectArgs != nil) {
-		if (![indirectArgs isKindOfClass:[HakiosMetalBuffer class]]) {
+		if (![indirectArgs isKindOfClass:[NamiMetalBuffer class]]) {
 			hm_print("refused: an indirect draw whose arguments are in a %s, not a buffer of this device; the command buffer is failed\n",
 				 class_getName(object_getClass(indirectArgs)));
 			hakios_metal_cb_refuse(cb, "an indirect draw's arguments in a buffer that is not this device's");
 			return;
 		}
-		hakios_metal_cb_set_indirect(cb, [(HakiosMetalBuffer *)indirectArgs hakiosBuffer], (uint64_t)indirectOffset);
+		hakios_metal_cb_set_indirect(cb, [(NamiMetalBuffer *)indirectArgs hakiosBuffer], (uint64_t)indirectOffset);
 	}
 	if (__builtin_expect(_viewportCount > 1, 0)) {   /* (GPU-44) for a vertex function that names one of them */
 		hakios_metal_cb_set_viewports(cb, _viewports, _viewportCount, _scissorCount > 1 ? _scissors : _hasScissor ? &_scissor : NULL,
@@ -2130,7 +2130,7 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 	const double coreBegan = hm_fps_on() ? hm_now() : 0;
 	if (indexBuffer != nil) {
 		drawn = hakios_metal_cb_draw_indexed(cb, program, &_pass, _hasViewport ? &_viewport : NULL, _hasScissor ? &_scissor : NULL,
-						     (unsigned)primitive, (unsigned)count, (unsigned)indexType, [(HakiosMetalBuffer *)indexBuffer hakiosBuffer],
+						     (unsigned)primitive, (unsigned)count, (unsigned)indexType, [(NamiMetalBuffer *)indexBuffer hakiosBuffer],
 						     (uint64_t)indexOffset, (unsigned)instances, (int)baseVertex, (unsigned)baseInstance, vs, _vsOffsets, _vsHighest, fs,
 						     _fsOffsets, _fsHighest, fsTex, _fsHighestTexture, fsSamp, _fsHighestSampler);
 	} else {
@@ -2391,7 +2391,7 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 	hm_spend_clears(&_pass);
 	hakios_metal_cb_encoder_end([self hakiosCb]);   /* (redfin memless) the draws above are this encoder's last */
 	if (_hmStandinKey != 0) {
-		[(HakiosMetalCommandQueue *)[_commandBuffer commandQueue] hakiosPassOf:_hmStandinKey hadDraws:_hmDraws];
+		[(NamiMetalCommandQueue *)[_commandBuffer commandQueue] hakiosPassOf:_hmStandinKey hadDraws:_hmDraws];
 	}
 	/* the resolves, after the pass: each multisample attachment's samples into its resolveTexture, pixel for pixel (the
 	 * blit closes the pass first, so it reads what the draws wrote) */
@@ -2421,7 +2421,7 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 
 @end
 
-@implementation HakiosMetalParallelRenderCommandEncoder
+@implementation NamiMetalParallelRenderCommandEncoder
 
 + (void)load
 {
@@ -2430,8 +2430,8 @@ hm_trace_draw(const void *which, const char *program, const struct hakios_metal_
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
-			       colorTexture:(HakiosMetalTexture *)texture descriptor:(MTLRenderPassDescriptor *)descriptor
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
+			       colorTexture:(NamiMetalTexture *)texture descriptor:(MTLRenderPassDescriptor *)descriptor
 {
 	self = [super initWithCommandBuffer:commandBuffer];   /* retains the buffer; -endEncoding gives it back */
 	if (self == nil) {
@@ -2463,7 +2463,7 @@ HM_REFUSES_OUT_LOUD
 - (id)renderCommandEncoder
 {
 	struct hakios_metal_render_pass pass = _pass;
-	hakios_metal_cb *sub = hakios_metal_cb_new([(HakiosMetalCommandQueue *)[_commandBuffer commandQueue] hakiosQueue]);
+	hakios_metal_cb *sub = hakios_metal_cb_new([(NamiMetalCommandQueue *)[_commandBuffer commandQueue] hakiosQueue]);
 	if (sub != NULL) {
 		hakios_metal_cb_skip_refused(sub, !hm_strict());
 	}
@@ -2482,7 +2482,7 @@ HM_REFUSES_OUT_LOUD
 	pass.depth_store_action = MTLStoreActionStore;
 	pass.stencil_store_action = MTLStoreActionStore;
 	for (unsigned i = 0; i < 7; i++) pass.more[i].store_action = MTLStoreActionStore;
-	return [[[HakiosMetalRenderCommandEncoder alloc] initWithHakiosCommandBuffer:_commandBuffer pass:&pass colorTexture:_colorTexture
+	return [[[NamiMetalRenderCommandEncoder alloc] initWithHakiosCommandBuffer:_commandBuffer pass:&pass colorTexture:_colorTexture
 										  sub:sub] autorelease];
 }
 
@@ -2522,7 +2522,7 @@ HM_REFUSES_OUT_LOUD
 	for (NSUInteger i = 0; i < 8; i++) {
 		MTLRenderPassColorAttachmentDescriptor *c = [[_descriptor colorAttachments] objectAtIndexedSubscript:i];
 		const MTLStoreAction a = [c storeAction];
-		HakiosMetalTexture *from = (HakiosMetalTexture *)[c texture], *to = (HakiosMetalTexture *)[c resolveTexture];
+		NamiMetalTexture *from = (NamiMetalTexture *)[c texture], *to = (NamiMetalTexture *)[c resolveTexture];
 
 		if (from == nil || to == nil || hakios_metal_cb_error(cb)[0] != '\0' ||
 		    !(a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
@@ -2536,7 +2536,7 @@ HM_REFUSES_OUT_LOUD
 
 		if (hm_depth_resolves(da) && hakios_metal_cb_error(cb)[0] == '\0' &&
 		    (a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
-			hm_resolve(cb, (HakiosMetalTexture *)[da texture], (HakiosMetalTexture *)[da resolveTexture], (unsigned)[da resolveLevel],
+			hm_resolve(cb, (NamiMetalTexture *)[da texture], (NamiMetalTexture *)[da resolveTexture], (unsigned)[da resolveLevel],
 				   hm_resolve_slice(da), "depth", 0);
 		}
 		MTLRenderPassStencilAttachmentDescriptor *sa = [_descriptor stencilAttachment];
@@ -2544,7 +2544,7 @@ HM_REFUSES_OUT_LOUD
 
 		if (hm_depth_resolves(sa) && hakios_metal_cb_error(cb)[0] == '\0' &&
 		    (s == MTLStoreActionMultisampleResolve || s == MTLStoreActionStoreAndMultisampleResolve || s == MTLStoreActionUnknown)) {
-			hm_resolve_stencil(cb, (HakiosMetalTexture *)[sa texture], (HakiosMetalTexture *)[sa resolveTexture]);
+			hm_resolve_stencil(cb, (NamiMetalTexture *)[sa texture], (NamiMetalTexture *)[sa resolveTexture]);
 		}
 	}
 	[super endEncoding];   /* MUST: the base class retains the command buffer and this is what releases it */

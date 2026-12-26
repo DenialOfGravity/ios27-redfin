@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>org.redfin.hakios-metal-bench</string>
+	<string>org.namios.metal</string>
 	<key>CFBundleName</key>
-	<string>HakiosMetal</string>
+	<string>NamiMetal</string>
 	<key>CFBundleExecutable</key>
-	<string>HakiosMetal</string>
+	<string>NamiMetal</string>
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -19,6 +19,6 @@
 		<string>iPhoneOS</string>
 	</array>
 	<key>NSPrincipalClass</key>
-	<string>HakiosMetalDevice</string>
+	<string>NamiMetalDevice</string>
 </dict>
 </plist>

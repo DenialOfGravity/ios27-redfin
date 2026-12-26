@@ -513,14 +513,16 @@ clear)
 		$PT chmod 666 $D/fallback.log   # the dispatcher appends as the process's user (backboardd: mobile)
 		echo "cleared $n"
 	done
+	_CTL=/var/local/bin/namictl; [ -x "$_CTL" ] || _CTL=/var/local/bin/sweetctl
 	case " $* " in
-	*" backboardd "*) /var/local/bin/sweetctl kill backboardd;;
-	*) for n in "$@"; do /var/local/bin/sweetctl kill "$n" 2>&1; done;;
+	*" backboardd "*) "$_CTL" kill backboardd;;
+	*) for n in "$@"; do "$_CTL" kill "$n" 2>&1; done;;
 	esac;;
 test)
 	echo "$1" >> $D/trip-test; $PT chmod 666 $D/trip-test
 	echo "trip-test: $1 (its next start trips with reason test)"
-	/var/local/bin/sweetctl kill "$1";;
+	_CTL=/var/local/bin/namictl; [ -x "$_CTL" ] || _CTL=/var/local/bin/sweetctl
+	"$_CTL" kill "$1";;
 esac
 EOS
 }
@@ -1003,14 +1005,14 @@ pa_perf() {	# on [--restart] | off [--restart] | status
 	on)
 		run "mon gpuperf overview" | tail -2
 		run "state set /var/local/hmetal/env:HM_PERF 0xf --temp --by pa-perf" | tail -2
-		[ -n "$restart" ] && { ssh_to "$(pick_host)" '/var/local/bin/sweetctl render' >/dev/null 2>&1; echo "render server restarted (HM_PERF takes effect)"; } \
+		[ -n "$restart" ] && { ssh_to "$(pick_host)" 'c=/var/local/bin/namictl; [ -x "$c" ] || c=/var/local/bin/sweetctl; "$c" render' >/dev/null 2>&1; echo "render server restarted (HM_PERF takes effect)"; } \
 			|| echo "HM_PERF takes effect when a Metal process starts (pa27 perf on --restart restarts the render server)";;
 	off)
 		run "mon gpuperf off" | tail -1
 		run "state revert /var/local/hmetal/env:HM_PERF" | tail -2
-		[ -n "$restart" ] && ssh_to "$(pick_host)" '/var/local/bin/sweetctl render' >/dev/null 2>&1;;
+		[ -n "$restart" ] && ssh_to "$(pick_host)" 'c=/var/local/bin/namictl; [ -x "$c" ] || c=/var/local/bin/sweetctl; "$c" render' >/dev/null 2>&1;;
 	status)
-		ssh_to "$(pick_host)" '/var/local/bin/sctl kern.sweet_gpuperf_sel; /var/local/bin/sctl kern.sweet_gpustats; /var/local/bin/toybox-full grep -h HM_PERF /var/local/hmetal/env' 2>&1;;
+		ssh_to "$(pick_host)" '/var/local/bin/sctl nami.gpu.perf_sel 2>/dev/null || /var/local/bin/sctl kern.sweet_gpuperf_sel; /var/local/bin/sctl nami.gpu.stats 2>/dev/null || /var/local/bin/sctl kern.sweet_gpustats; /var/local/bin/toybox-full grep -h HM_PERF /var/local/hmetal/env' 2>&1;;
 	*) echo "pa27 perf on|off [--restart] | status"; return 2;;
 	esac
 }

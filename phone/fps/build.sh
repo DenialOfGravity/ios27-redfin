@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build SweetFPS.dylib for iOS 27.3 (arm64e + 8-byte LC_SYMTAB.stroff + ad-hoc signed) into phone/fps/out.
+# Build NamiFPS.dylib for iOS 27.3 (arm64e + 8-byte LC_SYMTAB.stroff + ad-hoc signed) into phone/fps/out.
 set -e
 cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
@@ -10,12 +10,12 @@ LDID="${LDID:-$(command -v ldid || echo "$HOME/redfin-build/toolchain/bin/ldid")
 [ -x "$LDID" ] || LDID="$HOME/redfin27-build/toolchain/bin/ldid"
 mkdir -p out
 "$CC" -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-deprecated-declarations -fobjc-arc -dynamiclib \
-	-install_name /var/local/lib/SweetFPS.dylib \
+	-install_name /var/local/lib/NamiFPS.dylib \
 	-framework Foundation -framework QuartzCore -framework CoreFoundation \
 	-Wl,-weak_library,CMPhoto.tbd \
-	-o out/SweetFPS.dylib SweetFPS.m heic_vt.c 2>&1 | grep -v "was built for newer 'iOS' version" || true
-[ -f out/SweetFPS.dylib ]
-python3 - out/SweetFPS.dylib <<'PYEOF'
+	-o out/NamiFPS.dylib SweetFPS.m heic_vt.c 2>&1 | grep -v "was built for newer 'iOS' version" || true
+[ -f out/NamiFPS.dylib ]
+python3 - out/NamiFPS.dylib <<'PYEOF'
 import struct, sys
 p = sys.argv[1]
 d = bytearray(open(p, 'rb').read())
@@ -58,8 +58,8 @@ struct.pack_into('<I', d, 8, 0x80000002)
 open(p, 'wb').write(d)
 PYEOF
 if [ -x "$LDID" ]; then
-	"$LDID" -Cadhoc -S out/SweetFPS.dylib
+	"$LDID" -Cadhoc -S out/NamiFPS.dylib
 else
-	codesign -f -s - out/SweetFPS.dylib
+	codesign -f -s - out/NamiFPS.dylib
 fi
-ls -la out/SweetFPS.dylib
+ls -la out/NamiFPS.dylib

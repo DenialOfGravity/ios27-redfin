@@ -194,7 +194,7 @@ def _record_fixed_tree_manifest(src_dir: Path, root_dir: Path, manifest_path: Pa
                 lines.append(f"{stat.S_IFLNK | 0o777:o}\t{uid}\t{gid}\t{rel}\t{os.readlink(p)}\n")
             else:
                 mode = p.stat().st_mode & 0o7777
-                if rel.endswith("/sweetctl"):
+                if rel.endswith(("/namictl", "/sweetctl")):
                     mode = 0o4755
                 lines.append(f"{stat.S_IFREG | mode:o}\t{uid}\t{gid}\t{rel}\n")
     with open(manifest_path, "a", encoding="utf-8", errors="surrogateescape") as out:
@@ -1003,6 +1003,7 @@ def run_build(
         log("  overlaying open-source ios27-redfin drivers, shims, and tools...")
         shutil.copytree(oss_rootfs, rootfs_stage, dirs_exist_ok=True)
         for sub in (
+            "System/Library/Extensions/NamiMetal.bundle",
             "System/Library/Extensions/HakiosMetal.bundle",
             "System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver",
             "private/var/local/bin",

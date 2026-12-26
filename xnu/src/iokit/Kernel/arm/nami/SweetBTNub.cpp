@@ -30,9 +30,9 @@ void SweetBTNubStart(void);
 bool SweetBTNubIs(const void *entry);
 }
 
-class SweetBTNub : public IOService
+class NamiBTNub : public IOService
 {
-	OSDeclareDefaultStructors(SweetBTNub);
+	OSDeclareDefaultStructors(NamiBTNub);
 
 public:
 	virtual IOReturn newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties,
@@ -40,7 +40,7 @@ public:
 	virtual IOReturn setProperties(OSObject * properties) APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(SweetBTNub, IOService);
+OSDefineMetaClassAndStructors(NamiBTNub, IOService);
 
 /*
  * AppleOLYHAL stand-in: BlueTool matches IOProviderClass "AppleOLYHAL" and waits for a service of that
@@ -58,7 +58,7 @@ public:
 
 OSDefineMetaClassAndStructors(AppleOLYHAL, IOService);
 
-static SweetBTNub * sweet_btnubs[2];
+static NamiBTNub * sweet_btnubs[2];
 static AppleOLYHAL * sweet_olyhal;
 static unsigned sweet_btnub_lines;
 
@@ -82,7 +82,7 @@ who(char * name, int len)
 }
 
 IOReturn
-SweetBTNub::newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties,
+NamiBTNub::newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties,
     IOUserClient ** handler)
 {
 	char p[32];
@@ -95,7 +95,7 @@ SweetBTNub::newUserClient(task_t owningTask, void * securityID, UInt32 type, OSD
 }
 
 IOReturn
-SweetBTNub::setProperties(OSObject * properties)
+NamiBTNub::setProperties(OSObject * properties)
 {
 	char p[32];
 	who(p, sizeof(p));
@@ -149,10 +149,10 @@ put_wlan_identity(IORegistryEntry * e)
 	e->setProperty("device-id", 0x4488ULL, 32);
 }
 
-static SweetBTNub *
+static NamiBTNub *
 publish(IOService * platform, const char * name)
 {
-	SweetBTNub * nub = OSTypeAlloc(SweetBTNub);
+	NamiBTNub * nub = OSTypeAlloc(NamiBTNub);
 	if (nub == NULL || !nub->init()) {
 		OSSafeReleaseNULL(nub);
 		return NULL;
@@ -179,7 +179,7 @@ publish(IOService * platform, const char * name)
 		nub->setProperty("voice-record", empty);       /* <> on D22 */
 		empty->release();
 	}
-	nub->setProperty("SweetBTNub", true);
+	nub->setProperty("NamiBTNub", true);
 	if (!nub->attach(platform)) {
 		nub->release();
 		return NULL;
@@ -220,7 +220,7 @@ SweetBTNubStart(void)
 		AppleOLYHAL * oly = OSTypeAlloc(AppleOLYHAL);
 		if (oly && oly->init() && oly->attach(platform)) {
 			oly->setName("AppleOLYHAL");
-			oly->setProperty("SweetBTNub", true);
+			oly->setProperty("NamiBTNub", true);
 			put_wlan_identity(oly);
 			if (oly->start(platform)) {
 				oly->registerService();

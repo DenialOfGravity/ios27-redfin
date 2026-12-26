@@ -9,7 +9,7 @@
  * Kill safety: if a client process crashes or is SIGKILLed, XNU calls
  * clientClose(), which wakes blocked callers and signals bsd/dev/sweet_venus.c
  * to cleanly abort/close any owned HFI session, unmap VMMU buffers, and
- * release retained SweetSurface references before the slot is recycled.
+ * release retained NamiSurface references before the slot is recycled.
  */
 #include <pexpert/arm64/board_config.h>
 #if defined(ARM64_BOARD_CONFIG_SWEET)
@@ -23,27 +23,33 @@ extern "C" {
 #include "sweet_venus_abi.h"
 }
 
+/* Thin base class preserved so legacy prebuilt VideoToolbox plug-ins matching "SweetVenus" still match NamiVenus. */
 class SweetVenus : public IOService {
 	OSDeclareDefaultStructors(SweetVenus);
+};
+OSDefineMetaClassAndStructors(SweetVenus, IOService);
+
+class NamiVenus : public SweetVenus {
+	OSDeclareDefaultStructors(NamiVenus);
 
 public:
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
 };
-OSDefineMetaClassAndStructors(SweetVenus, IOService);
+OSDefineMetaClassAndStructors(NamiVenus, SweetVenus);
 
 bool
-SweetVenus::start(IOService *provider)
+NamiVenus::start(IOService *provider)
 {
 	if (!IOService::start(provider)) {
 		return false;
 	}
-	setProperty(kIOUserClientClassKey, "SweetVenusUserClient");
+	setProperty(kIOUserClientClassKey, "NamiVenusUserClient");
 	registerService();
 	return true;
 }
 
-class SweetVenusUserClient : public IOUserClient {
-	OSDeclareDefaultStructors(SweetVenusUserClient);
+class NamiVenusUserClient : public IOUserClient {
+	OSDeclareDefaultStructors(NamiVenusUserClient);
 	task_t fTask;
 	int    fCid;
 
@@ -53,10 +59,10 @@ public:
 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
 	    IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) APPLE_KEXT_OVERRIDE;
 };
-OSDefineMetaClassAndStructors(SweetVenusUserClient, IOUserClient);
+OSDefineMetaClassAndStructors(NamiVenusUserClient, IOUserClient);
 
 bool
-SweetVenusUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
+NamiVenusUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
 {
 	if (!IOUserClient::initWithTask(owningTask, securityID, type)) {
 		return false;
@@ -72,7 +78,7 @@ SweetVenusUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 t
 }
 
 IOReturn
-SweetVenusUserClient::clientClose(void)
+NamiVenusUserClient::clientClose(void)
 {
 	int cid = __atomic_exchange_n(&fCid, -1, __ATOMIC_ACQ_REL);
 	if (cid >= 0) {
@@ -112,7 +118,7 @@ sv_errno_to_ior(int err)
 }
 
 IOReturn
-SweetVenusUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+NamiVenusUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
     __unused IOExternalMethodDispatch *dispatch, __unused OSObject *target, __unused void *reference)
 {
 	int cid = __atomic_load_n(&fCid, __ATOMIC_ACQUIRE);
@@ -186,7 +192,7 @@ extern "C" void
 sweet_venus_publish(void)
 {
 	IOService *res = IOService::getResourceService();
-	SweetVenus *s = OSTypeAlloc(SweetVenus);
+	NamiVenus *s = OSTypeAlloc(NamiVenus);
 	if (res == NULL || s == NULL || !s->init()) {
 		OSSafeReleaseNULL(s);
 		return;
@@ -200,6 +206,6 @@ sweet_venus_publish(void)
 		s->release();
 		return;
 	}
-	IOLog("SWEET VENUS: SweetVenus IOService published\n");
+	IOLog("NAMI VENUS: NamiVenus IOService published\n");
 }
 #endif /* ARM64_BOARD_CONFIG_SWEET */

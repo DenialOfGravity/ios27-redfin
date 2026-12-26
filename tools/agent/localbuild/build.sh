@@ -255,21 +255,22 @@ build_ios27-userland() {
 	mkdir -p "$U/System/Library/Audio/Plug-Ins/HAL" "$U/var/local/sapd"
 	cp -R phone/audio/out/RedwoodAudio.driver "$U/System/Library/Audio/Plug-Ins/HAL/"
 	install -m755 phone/bt/out/bluetool "$U/var/local/bin/bluetool"
-	install -m755 phone/haptics/out/SweetHaptics.dylib "$U/var/local/lib/SweetHaptics.dylib"
-	install -m755 phone/fps/out/SweetFPS.dylib "$U/var/local/lib/SweetFPS.dylib"
+	install -m755 phone/haptics/out/NamiHaptics.dylib "$U/var/local/lib/NamiHaptics.dylib"
+	install -m755 phone/fps/out/NamiFPS.dylib "$U/var/local/lib/NamiFPS.dylib"
 	install -m755 phone/store/out/sweet_mescal_shim.dylib "$U/var/local/lib/ios27-shims/sweet_mescal_shim.dylib"
 	install -m755 phone/store/out/appleid-construct "$U/var/local/bin/appleid-construct"
 	install -m755 phone/store/out/sapd-ios "$U/var/local/sapd/sapd-ios"
 	# STR-01: FairPlay App Store binary decryptor + auto-decrypt daemon + run-as-mobile launcher
 	install -m755 phone/store/out/sweetfpdecrypt "$U/var/local/bin/sweetfpdecrypt"
-	install -m755 phone/store/out/sweetfpcd "$U/var/local/bin/sweetfpcd"
+	install -m755 phone/store/out/namifpcd "$U/var/local/bin/namifpcd"
+	install -m755 phone/store/out/namifpcd "$U/var/local/bin/sweetfpcd"
 	install -m755 phone/store/out/runmobile "$U/var/local/bin/runmobile"
-	# SYS-03: the iOS 16 on-phone debugging tools (phone/tools: sweetmon, sweettrace, sweetctl, pvm, tsample, ...,
+	# SYS-03: the iOS 16 on-phone debugging tools (phone/tools: sweetmon, sweettrace, namictl, pvm, tsample, ...,
 	# toybox-full). A name that is also a pinned bootstrap import below keeps the pinned binary (it is overwritten).
 	bash phone/tools/build.sh || return 1
 	local t
 	for t in phone/tools/out/*; do [ -f "$t" ] && install -m755 "$t" "$U/var/local/bin/${t##*/}"; done
-	chmod 4755 "$U/var/local/bin/sweetctl"
+	chmod 4755 "$U/var/local/bin/namictl"
 	local sys=${IOS27_SYS_ROOT:-$HOME/redfin27-work/mnt-sys/root}
 	[ -f "$sys/System/Library/xpc/launchd.plist" ] || { say "no stock launchd.plist under $sys (mount the 24C69 system DMG: apfs-fuse)"; return 1; }
 	python3 -I tools/ios27root/gen-launchd-plist.py "$sys/System/Library/xpc/launchd.plist" "$U/System/Library/xpc/launchd.plist" || return 1

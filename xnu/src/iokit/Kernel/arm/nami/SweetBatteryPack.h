@@ -1,4 +1,4 @@
-/* PWR-23: Apple's battery-pack services, fed by SweetBattery. See SweetBatteryPack.cpp. */
+/* PWR-23: Apple's battery-pack services, fed by NamiBattery. See SweetBatteryPack.cpp. */
 #ifndef SWEET_BATTERY_PACK_H
 #define SWEET_BATTERY_PACK_H
 #include <IOKit/IOService.h>
