@@ -42,7 +42,7 @@ As of 26 December 2026. Live work and priorities live in [tasks/INDEX.md](tasks/
 | **Display & touch** | 90 Hz OLED scanout, touchscreen, brightness slider, Auto-Brightness |
 | **Graphics** | Hardware-accelerated Metal on Adreno 620, Liquid Glass, 3D wallpapers |
 | **Wi-Fi** | WPA2 networks with automatic reconnect after reboot |
-| **Cellular** | Physical SIM + PIN unlock, VoLTE and 3G voice calls, SMS, LTE mobile data |
+| **Cellular** | Physical SIM + PIN unlock, VoLTE and 3G voice calls, SMS, MMS, LTE mobile data |
 | **Touch ID** | Rear fingerprint sensor enrollment/unlock and passcode |
 | **Audio & haptics** | Stereo speakers, microphone, system haptics |
 | **Sensors & flashlight** | Accelerometer, gyroscope, compass, barometer, proximity, ALS, Control Centre torch |
