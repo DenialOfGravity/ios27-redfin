@@ -9,18 +9,18 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 |---|---|---|---|---|---|---|---|
 | [FS-07](FS-07.md) | Free space on the iOS 27 volume: old logs, the 5.9 GiB Touch ID cache, and the unused end of its partition | FS-07/claude | tier 1 of 4 | 5/5 (a full volume stops writes and blocks apps, camera and video) / 2/5 to 4/5 by step | light for logs; one boot for the Touch ID library; step 3 needs its own go-ahead | yes: a finger for the Touch ID test; approval before the second cache is deleted and before the volume is grown | nothing |
 
-## paused (2)
-
-| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
-|---|---|---|---|---|---|---|---|
-| [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
-| [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
-
-## todo (20)
+## paused (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [AGT-11](AGT-11.md) | Close agent guardrail holes (MCP fs/cwd, git --config-env, secret-scan --staged) and fix train bisect, state comments, pa27 guards, and validators | unassigned | tier 1 of 4 | 5/5 (closes Critical/High guardrail bypasses in `redfin27-mcp`, `agent-bash-guard.py`, and `secret-scan.py`, plus fixes `train.py` bisect leaving crashed/evicted images booted, `state.py` editing `#` comments, `pa27` dual-boot/quoting/trap bugs, retired `flame-files.py` callers, validator blind spots, and stale `docs/devices/redfin.md`) / 2/5 | none (host-only: guardrails, MCP server, `pa27` scripts, validators, generated docs) | yes (applying `AGT-11-guardrails.patch` touches `tools/hooks/agent-bash-guard.py` and `tools/agent/secret-scan.py`, which require `REDFIN_GUARD_EDIT=1` or owner review) | nothing |
+| [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
+| [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
+
+## todo (19)
+
+| Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
+|---|---|---|---|---|---|---|---|
 | [GPU-47](GPU-47.md) | Reconcile /var/local/hmetal/env drift (CA_DISABLE_THROTTLE=1, RB_*), enable HM_SCALAR_ALU=1, fix hm_prewarm_active header bug, and clean stale GPU learnings | unassigned | tier 1 of 4 | 5/5 (restores missing `CA_DISABLE_THROTTLE=1` required by default `sweet_frame_info=51`, restores `RB_*` glyph/scheduler wins, enables silicon-verified `HM_SCALAR_ALU` -9.8% vibrant CC cost, fixes broken `hm_prewarm_active` linkage, and cleans 4 contradicted + ~40 stale GPU learnings) / 1/5 | light (deploy reconciled `/var/local/hmetal/env` and `HakiosMetal.bundle` + cache-seed rebuild for `HM_SCALAR_ALU`, short `transition-bench.py` / `realuse-bench.py` A/B, UBWC-off `pa27 shot`) | no | nothing |
 | [GPU-48](GPU-48.md) | Fix kernel GPU and coherency concurrency/security bugs (B1-B8) | unassigned | tier 1 of 4 | 5/5 (closes 2 Critical kernel panic/SError bugs, 3 High coherency/IOVA-security bugs, and 3 Medium permission/coherency/race bugs in `SweetAccelerator`, `sweet_gpu`, `SweetSurfaceCoh`, and `NativeAdrenoTransport`) / 3/5 | medium (1–2 `pa27 cycle` RAM boots, kernel slumber/wake + concurrent Ring 0/Ring 1 submit stress tests, UBWC-off `pa27 shot`, >=5 min uptime watch) | no | nothing |
 | [GPU-49](GPU-49.md) | Fix HakiosMetal runtime and plugin memory-safety, deadlock, and correctness bugs (B9-B27) | unassigned | tier 1 of 4 | 5/5 (closes 6 Critical runtime deadlocks/UAFs/double-close/compute-corruption bugs plus High/Medium plugin & runtime correctness bugs across `HakiosMetal.bundle`) / 4/5 | medium (host unit tests + `hm3dtest` + `HakiosMetal.bundle` deploy, UI/Maps/Photos/Safari smoke, UBWC-off `pa27 shot`) | no | nothing (`B17` `hm_prewarm_active` header bug is in `GPU-47`; `B25` `framecap.cpp` is in `GPU-50`) |

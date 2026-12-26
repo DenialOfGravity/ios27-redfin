@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/AGT-11` (worktree `~/wt27/AGT-11`) |
 | Priority | tier 1 of 4 |
@@ -68,3 +68,4 @@ Close every verified guardrail bypass, fix `train.py`/`state.py`/`pa`/retired `f
 
 ## Result log
 - 2026-12-26 staged (host-only, no phone access): prepared isolated patches `AGT-11-guardrails.patch` and `AGT-11-tooling.patch` against `main` (`dfd12d0`) in `~/redfin27-work/staged-2026-12-26/patches/`. Host-verified: `agent-bash-guard.py --test` 277/277, `pytest tools/agent/test_*.py` 47/47 (guardrails) and 61/61 (tooling + soc_args + pacstrip), `agent-check.py --test` ok, `validate-repo.py` 132 py + 47 sh OK, `docs-gen.py redfin --check` up to date, `secret-scan.py` 0 findings.
+- 2026-12-26 12:27 AGT-11/antigravity [r27-staged-1 (F6541C6D)]: landed AGT-11-tooling on main (e6d3786, host-only): redfin27-mcp fs_write/fs_edit/fs_manage + run_shell cwd guards, train.py bisect reboot fix, state.py comment skip, pa27 OS guard/oslog quoting/framecap traps + exit-code preservation, retired flame-files.py fallbacks, agent-check + validate-repo coverage (61/61 pytest, agent-check ok, validate-repo 135 py + 47 sh OK). Remaining: apply staged AGT-11-guardrails.patch (agent-bash-guard.py + secret-scan.py) with owner REDFIN_GUARD_EDIT=1.
