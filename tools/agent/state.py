@@ -619,8 +619,13 @@ def build_index(refresh=False):
 
 
 def kernel_uuid(d):
-    """LC_UUID of builds/xnu/X/kernel.development.sweet(.gz): the phone's kern.uuid"""
-    for n in ('kernel.development.sweet', 'kernel.development.sweet.gz'):
+    """LC_UUID of builds/xnu/X/kernel.{development,release}.{nami,sweet}(.gz): the phone's kern.uuid"""
+    for n in (
+        'kernel.development.nami', 'kernel.development.nami.gz',
+        'kernel.release.nami', 'kernel.release.nami.gz',
+        'kernel.development.sweet', 'kernel.development.sweet.gz',
+        'kernel.release.sweet', 'kernel.release.sweet.gz',
+    ):
         p = os.path.join(d, n)
         if not os.path.exists(p):
             continue

@@ -48,7 +48,7 @@
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
 #include <sys/sysctl.h>
-#include <pexpert/arm64/SWEET.h>     /* 1182: SWEET_AMP */
+#include <pexpert/arm64/NAMI.h>     /* 1182: SWEET_AMP */
 #include "sweet_stall.h"                /* 1311 */
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);

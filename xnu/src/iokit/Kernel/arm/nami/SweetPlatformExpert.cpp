@@ -46,7 +46,7 @@ OSDefineMetaClassAndStructors(SweetPlatformExpert, IODTPlatformExpert);
  */
 extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 
-#include "../../../bsd/dev/sweet_stall.h"      /* 1311 */
+#include "sweet_stall.h"      /* 1311 */
 #define FLAME_WDT_PA    0x17c10000
 #define FLAME_WDT_RST   0x04
 #define FLAME_WDT_EN    0x08
@@ -123,7 +123,7 @@ flame_wdt_start(void)
  * RTC is published as the IORTC resource: IOKitInitializeTime waits up to
  * 30 s for it (every boot did) before reading the calendar.
  */
-#include "../../../bsd/dev/sweet_spmi.h"
+#include "sweet_spmi.h"
 
 #define PM8150_RTC_CTRL         0x6046
 #define PM8150_RTC_RDATA0       0x6048

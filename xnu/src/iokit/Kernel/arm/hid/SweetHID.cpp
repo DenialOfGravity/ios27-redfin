@@ -30,8 +30,8 @@
 #include "IOHIDKeys.h"
 #include "IOHIDPrivateKeys.h"
 #include "IOHIDUsageTables.h"
-#include "../SweetDisplayMask.h"
-#include "../SweetTrace.h"   /* 0994 */
+#include "SweetDisplayMask.h"
+#include "SweetTrace.h"   /* 0994 */
 
 extern "C" uint64_t mach_absolute_time(void);
 extern "C" uint64_t mach_continuous_time(void);

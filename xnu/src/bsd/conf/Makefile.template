@@ -54,6 +54,9 @@ sweet_pthread_synch.o_INCFLAGS = $(SWEET_PTHREAD_INC)
 # libdeflate's arm headers (bsd/miscfs/apfs/libdeflate) include compiler <arm_acle.h>/<arm_neon.h>
 apfs_deflate.o_CFLAGS_ADD += -idirafter $(shell $(CC) -print-resource-dir)/include
 
+# NamiOS layered driver headers (core / qcom / periph + IOKit facades)
+INCFLAGS_MAKEFILE += -I$(SRCROOT)/bsd/dev/nami/core -I$(SRCROOT)/bsd/dev/nami/qcom -I$(SRCROOT)/bsd/dev/nami/periph -I$(SRCROOT)/iokit/Kernel/arm/nami -I$(SRCROOT)/iokit/Kernel/arm/hid
+
 #
 # Directories for mig generated files
 #

@@ -30,7 +30,11 @@ if [ -z "$KDIR" ]; then
 	KDIR=$(sed -n 's|^kernel[[:space:]]\+\(builds/xnu/[^/[:space:]]*\).*|\1|p' "$PF/$lb/README.txt" 2>/dev/null | head -1)
 	[ -n "$KDIR" ] && KDIR=$PF/$KDIR
 fi
-[ -f "$KDIR/kernel.development.sweet.gz" ] || { echo "no kernel.development.sweet.gz in '$KDIR' (use --kernel builds/xnu/DIR)"; exit 1; }
+KGZ=""
+for _kn in kernel.development.nami.gz kernel.release.nami.gz kernel.development.sweet.gz kernel.release.sweet.gz; do
+	[ -f "$KDIR/$_kn" ] && { KGZ="$KDIR/$_kn"; break; }
+done
+[ -n "$KGZ" ] || { echo "no kernel.{development,release}.{nami,sweet}.gz in '$KDIR' (use --kernel builds/xnu/DIR)"; exit 1; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 if [ -n "$FILE" ]; then
 	cp "$FILE" "$TMP/top.txt"
@@ -46,7 +50,7 @@ fi
 SYMS=$PF/work/syms/$(basename "$KDIR").nm
 mkdir -p "$PF/work/syms"
 if [ ! -s "$SYMS" ]; then
-	gzip -dc "$KDIR/kernel.development.sweet.gz" > "$TMP/kernel"
+	gzip -dc "$KGZ" > "$TMP/kernel"
 	llvm-nm -n --defined-only "$TMP/kernel" 2>/dev/null | awk 'NF==3 && $2!~/[aA]/' > "$SYMS"
 	[ -s "$SYMS" ] || { echo "llvm-nm found no symbols in $KDIR's kernel"; exit 1; }
 fi
