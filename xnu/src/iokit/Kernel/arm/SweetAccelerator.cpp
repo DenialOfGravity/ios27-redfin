@@ -129,7 +129,7 @@ public:
 OSDefineMetaClassAndStructors(SweetAccelerator, IOAcceleratorES);
 
 static SweetAccelerator *sweet_mtl_service;     /* 1098: the published service (kern.sweet_mtl), never released */
-static uint32_t sweet_mtl_which = 1;
+static uint32_t sweet_mtl_which = 3;
 static const char *sweet_mtl_plugin_name(uint32_t which);
 static const char *sweet_mtl_class_name(uint32_t which);
 
@@ -148,15 +148,13 @@ SweetAccelerator::start(IOService *provider)
 		return false;
 	}
 	/*
-	 * sweetmtl=1: SweetMetal (host-made templates, phone/metal); sweetmtl=2: SweetMetal2 (metal2vulkan + Turnip, phone/metal2);
-	 * 1098: sweetmtl=3: HakiosMetal (hakios-metal, phone/hmetal: /System/Library/Extensions/HakiosMetal.bundle, class
-	 * HakiosMetalDevice). kern.sweet_mtl changes the published names at run time (processes that create their Metal
-	 * device afterwards). Default unchanged (boot-arg).
+	 * Native Adreno Metal driver (metal/, /System/Library/Extensions/HakiosMetal.bundle, class HakiosMetalDevice;
+	 * migrating to NamiMetal.bundle in SYS-10 Phase 3). Legacy SweetMetal/SweetMetal2 (sweetmtl=1|2) retired.
 	 */
-	uint32_t which = 2;
+	uint32_t which = 3;
 	PE_parse_boot_argn("sweetmtl", &which, sizeof(which));
-	if (which < 2 || which > 3) {
-		which = 2;
+	if (which != 3) {
+		which = 3;
 	}
 	setProperty("model", "Adreno 620");	/* redfin (0904) */
 	setProperty(kIOUserClientClassKey, "SweetAcceleratorUserClient");
@@ -167,27 +165,28 @@ SweetAccelerator::start(IOService *provider)
 	return true;
 }
 
-/* 1098: the plug-in names for sweetmtl / kern.sweet_mtl 1..3 */
 static const char *
 sweet_mtl_plugin_name(uint32_t which)
 {
-	return which == 3 ? "HakiosMetal" : "SweetMetal2";
+	(void)which;
+	return "HakiosMetal";
 }
 
 static const char *
 sweet_mtl_class_name(uint32_t which)
 {
-	return which == 3 ? "HakiosMetalDevice" : "SweetMTL2Device";
+	(void)which;
+	return "HakiosMetalDevice";
 }
 
-/* kern.sweet_mtl (bsd/dev/sweet_gpu.c): -1 = read only; 1..3 = publish those names. The current value, or -1 on a bad one. */
+/* kern.sweet_mtl (bsd/dev/sweet_gpu.c): -1 = read only; 3 = native Adreno Metal driver. */
 int
 sweet_mtl_publish(int which)
 {
 	if (which < 0) {
 		return (int)sweet_mtl_which;
 	}
-	if (which < 2 || which > 3 || sweet_mtl_service == NULL) {
+	if (which != 3 || sweet_mtl_service == NULL) {
 		return -1;
 	}
 	sweet_mtl_which = (uint32_t)which;

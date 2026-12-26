@@ -85,10 +85,10 @@ ovl=$(overlay_list); echo "${ovl:-none}" > "$OUT/PRIVATE-OVERLAY.txt"
 PREP=$X/prep
 if [ -n "${XNU_TREE:-}" ]; then
 	# xnu-tree: the source is a git tree (ios27-redfin xnu/src) with every change committed; no patching here.
-	# Only the macOS SDK's TargetConditionals.h is added (not in git: the staged libpthread and HFS include it).
+	# Only the macOS SDK's TargetConditionals.h is added (not in git: the staged libpthread includes it).
 	rm -rf "$PREP"; mkdir -p "$PREP/xnu"
 	git -C "$XNU_TREE" archive "HEAD${XNU_TREE_PATH:+:$XNU_TREE_PATH}" | tar x -C "$PREP/xnu" || die "xnu tree: git archive"
-	for d in bsd/pthread/sweet_libpthread bsd/sweet_hfs; do
+	for d in bsd/pthread/sweet_libpthread; do
 		[ -d "$PREP/xnu/$d" ] || continue
 		cp "$MAC_SDK/usr/include/TargetConditionals.h" "$PREP/xnu/$d/" 2>/dev/null || cp "$TC/TargetConditionals.h" "$PREP/xnu/$d/" || die "TargetConditionals.h"
 	done
@@ -102,7 +102,7 @@ elif [ -f "$R/xnu/src/Makefile" ]; then
 	mkdir -p "$X/xnu"
 	say "source: worktree $R/xnu/src"
 	rsync -rlc --no-times --delete --exclude .git --itemize-changes "$R/xnu/src/" "$X/xnu/" | grep -v '^\.' | head -60 || true
-	for d in bsd/pthread/sweet_libpthread bsd/sweet_hfs; do
+	for d in bsd/pthread/sweet_libpthread; do
 		[ -d "$X/xnu/$d" ] || continue
 		cp "$MAC_SDK/usr/include/TargetConditionals.h" "$X/xnu/$d/" 2>/dev/null || cp "$TC/TargetConditionals.h" "$X/xnu/$d/" || die "TargetConditionals.h"
 	done
