@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/PWR-26` (worktree `~/wt27/PWR-26`) |
 | Priority | tier 3 of 4 |
@@ -69,3 +69,4 @@ Bring up wireless charging and USB-PD fast charging in safe, independently testa
 - Enabling PDPHY RX/TX interferes with USB-C `ue0` gadget role detection or `pa27` host connectivity.
 
 ## Result log
+- 2026-12-26 12:27 PWR-26/antigravity [r27-staged-1 (F6541C6D)]: landed Stage 0 read-only PM7250B PDPHY (0x17) SPMI allowlist + DCIN 0x1410/0x1470 telemetry on main (1d91c32). verified (driver) on r27-staged-1: kern.sweet_chg_state reports real pdphy=02:68 dcin=0(0mA). Remaining: Stage 1-3 Qi wireless & USB-PD 9V/18W bring-up.
