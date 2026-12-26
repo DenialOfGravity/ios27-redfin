@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/KRN-19` (worktree `~/wt27/KRN-19`) |
 | Priority | tier 2 of 4 |
@@ -81,3 +81,4 @@ A source-verified audit on `main` (`9a0dd5a`) across reboot/unmount logs, `Sweet
 - Changing `SweetFPKext.cpp` `keyFlags` derivation invalidates the owner's persisted `adi.pb` (confirm `kf == 0x89cu` still maps directly to `gFPgid` without `bit 31` interference).
 
 ## Result log
+- 2026-12-26 12:27 KRN-19/antigravity [r27-staged-1 (F6541C6D)]: landed apfs_rw_unmount/rw_commit reboot-hang fix, 3 SweetFPKext.cpp AES fixes + error checks/bzero, and SweetKeyStore non-passcode sel 31 on main (1d91c32). verified (driver): 18.6 min clean boot on r27-staged-1, 0 errors. Remaining: live Wi-Fi to-fastboot unmount test + ReportCrash .ips check.
