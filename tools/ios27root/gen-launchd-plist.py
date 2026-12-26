@@ -27,6 +27,9 @@ Edits, in the order they were made on the phone:
      PWR-02 because it respawned without the other's database) are in again: Settings > Battery's usage card needs them.
   7. USR-13: com.apple.fairplayd.H2 kept (gated on PathState /private/var/local/fw/fairplay27.bin) and
      org.iosonpixel.sapd added (gated on PathState /var/local/sapd/sapd-ios.real) so unconfigured roots stay idle.
+  8. STR-01: org.iosonpixel.sweetfpw added (phone/store/sweetfpcd auto-decrypts FairPlay App Store
+     installs under /var/containers/Bundle/Application; exits 2 until /var/local/lib/sweetfp/cred.bin exists,
+     KeepAlive retries). Deployed live to /var/local/dsc-alt/launchd.plist (the sweetdsc=6 root launchd reads).
 
 --add-mesa (SYS-05, only for boot-arg sweetdsc=1, /var/local/dsc-alt/launchd.plist): the deployed plist plus the job
 com.apple.biometrickitd.mesa of a Touch ID device's 24C69 (iPhone19,4 or iPhone14,6), _LimitLoadToDeviceTree stripped,
@@ -52,6 +55,7 @@ PWR02_DROP_LABELS = {
 USR04_DROP_KEYS = {'/System/Library/LaunchDaemons/com.apple.CommCenter-noncellular.plist'}
 DROPBEAR_KEY = '/System/Library/LaunchDaemons/com.sweet.dropbear.plist'
 SAPD_KEY = '/System/Library/LaunchDaemons/org.iosonpixel.sapd.plist'
+SWEETFPW_KEY = '/System/Library/LaunchDaemons/org.iosonpixel.sweetfpw.plist'
 PEARL_KEY = '/System/Library/LaunchDaemons/com.apple.biometrickitd.pearl.plist'
 MESA_KEY = '/System/Library/LaunchDaemons/com.apple.biometrickitd.mesa.plist'
 DROPBEAR_JOB = {
@@ -79,6 +83,26 @@ SAPD_JOB = {
     'UserName': 'root',
     'StandardOutPath': '/var/local/sapd/sapd.log',
     'StandardErrorPath': '/var/local/sapd/sapd.log',
+}
+# STR-01: auto-decrypt FairPlay App Store installs (phone/store/sweetfpcd).
+# Exits 2 while /var/local/lib/sweetfp/cred.bin is absent, so KeepAlive retries
+# until the owner's key is deployed; RunAtLoad + SuccessfulExit:false mirrors
+# sapd (iOS 27.3 launchd ignores KeepAlive.PathState without RunAtLoad).
+SWEETFPW_JOB = {
+    'Label': 'org.iosonpixel.sweetfpw',
+    'ProgramArguments': ['/var/local/bin/sweetfpcd'],
+    'EnvironmentVariables': {
+        'SFPD_CRED': '/var/local/lib/sweetfp/cred.bin',
+        'SFPD_ROOT': '/var/containers/Bundle/Application',
+        'SFPD_INTERVAL': '5',
+    },
+    'RunAtLoad': True,
+    'KeepAlive': {'SuccessfulExit': False},
+    'ThrottleInterval': 10,
+    'POSIXSpawnType': 'Adaptive',
+    'UserName': 'root',
+    'StandardOutPath': '/var/local/sweetfpw.log',
+    'StandardErrorPath': '/var/local/sweetfpw.log',
 }
 BT_HCI_TRANSPORT = 'H4BC:POSIX:com.apple.uart.bluetooth,3000000'
 
@@ -140,6 +164,7 @@ def generate(d):
                 j['KeepAlive'] = {'PathState': {'/private/var/local/fw/fairplay27.bin': True}}
     d['LaunchDaemons'][DROPBEAR_KEY] = dict(DROPBEAR_JOB)
     d['LaunchDaemons'][SAPD_KEY] = dict(SAPD_JOB)
+    d['LaunchDaemons'][SWEETFPW_KEY] = dict(SWEETFPW_JOB)
     return counts
 
 

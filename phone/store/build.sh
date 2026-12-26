@@ -85,6 +85,27 @@ say "Building appleid-construct"
 fix_ios27_macho "$OUT/appleid-construct" 1
 "$LDID" -Cadhoc "-S$DIR/appleid-construct.ent" "$OUT/appleid-construct"
 
+# STR-01: FairPlay App Store binary decryption. -Wno-format-truncation: the
+# path buffers in sweetfp.c's process_scinfo are sized for walk()'s 4096-byte
+# dirs, but gcc cannot bound the inlined `name` pointer across the static
+# names[][] array.
+say "Building sweetfpdecrypt (STR-01 FairPlay decryptor)"
+"$IOS_CC" -O2 -Wall -Wextra -Werror -Wno-format-truncation -fPIC \
+	-o "$OUT/sweetfpdecrypt" "$DIR/sweetfp.c"
+fix_ios27_macho "$OUT/sweetfpdecrypt" 1
+"$LDID" -Cadhoc -S "$OUT/sweetfpdecrypt"
+
+say "Building sweetfpcd (STR-01 auto-decrypt daemon)"
+"$IOS_CC" -O2 -Wall -Wextra -Werror -Wno-format-truncation -fPIC \
+	-o "$OUT/sweetfpcd" "$DIR/sweetfpcd.c"
+fix_ios27_macho "$OUT/sweetfpcd" 1
+"$LDID" -Cadhoc -S "$OUT/sweetfpcd"
+
+say "Building runmobile (STR-01 run-as-mobile launcher)"
+"$IOS_CC" -O2 -Wall -Wextra -Werror -fPIC -o "$OUT/runmobile" "$DIR/runmobile.c"
+fix_ios27_macho "$OUT/runmobile" 1
+"$LDID" -Cadhoc -S "$OUT/runmobile"
+
 say "Building sweet_mescal_shim.dylib"
 "$IOS_CC" -dynamiclib -O2 -Wall -Wextra -Werror -fPIC -fobjc-arc \
 	-install_name /var/local/lib/ios27-shims/sweet_mescal_shim.dylib \
@@ -94,4 +115,5 @@ fix_ios27_macho "$OUT/sweet_mescal_shim.dylib" 1
 "$LDID" -Cadhoc -S "$OUT/sweet_mescal_shim.dylib"
 
 say "Built store helpers in $OUT:"
-ls -lh "$OUT/sapd-ios" "$OUT/appleid-construct" "$OUT/sweet_mescal_shim.dylib"
+ls -lh "$OUT/sapd-ios" "$OUT/appleid-construct" "$OUT/sweet_mescal_shim.dylib" \
+	"$OUT/sweetfpdecrypt" "$OUT/sweetfpcd" "$OUT/runmobile"
