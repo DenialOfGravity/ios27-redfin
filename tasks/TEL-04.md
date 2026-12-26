@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | paused |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/TEL-04` (worktree `~/wt27/TEL-04`) |
 | Priority | tier 3 of 4 |
@@ -43,3 +43,4 @@ Port/enable the SM7250 `QMI_LOC` kernel bridge (`sweet_loc.c`) on iOS 27.3 and w
 - 2026-12-20 04:38 RE/antigravity [r27-166 (800BD665)]: extracted & swept Pixel 5 factory-zip GNSS/QMI_LOC vendor stack (0 failed): libloc_api_v02.so (551 fns, unstripped LocApiV02 + locClient*), libloc_core.so (755), libgnss.so (822), gnss-impl-qti.so (649), liblocation_api.so (232), libizat_core.so (641); see ~/redfin27-work/re/vendor-loc-api-v02/ANALYSIS.md
 - 2026-12-20 04:41 RE/antigravity [r27-167 (E8A82F18)]: mined libloc_api_v02.so: LocApiV02::open() calls locClientOpen(0,...) -> msg support check -> QMI_LOC_GET_SUPPORTED_FEATURE_REQ_V02; locClientRegisterEventMask ORs 0x80 (isMaster sync flag) and falls back from DELETE_GNSS_SERVICE_DATA to DELETE_ASSIST_DATA
 - 2026-12-25 10:45 TEL-04/antigravity [rtr-0003 (4C7FCC71)]: Read: userland L11-L12, cellular, ios16/cellular L3. Host RE proved locationd CLEurekaController (isQmiModem 0x10023d910, all 10 callers safe) talks QMI_PDS (0x06) over CommCenter com.apple.commcenter.atcs.xpc -> qmux1 -> sweet_loc.c with byte-identical 105 B wire ABI. Committed 6a4ba10 (opt-in kern.sweet_locd_qmi=0 + sweet_f32_to_milli prototype fix). Verified (userland) on rtr-0003 (4C7FCC71): toggling kern.sweet_locd_qmi=1 + restart transitioned locationd PDS into RunningState (@ClxGps, state, 1, Eureka, 17 PDS reqs, 12 inds, GPS_SERVICE_STATE_IND svc=1 trk=2, 0 resets/crashes, CommCenter untouched); temporary loc.on (pds=1 unlock=mi time=1) unlocked SM7250 engine lock 0x3->0x2 and restored cleanly on removal; reverted kern.sweet_locd_qmi=0. Next: outdoor/window Maps GNSS fix test with loc.on, then flip default and merge.
+- 2026-12-26 05:07 TEL-04/antigravity [r27-usr15-1 (0AF8F1BE)]: merged: task/TEL-04 (96192b2). verified (userland) on rtr-0003 (4C7FCC71): kern.sweet_locd_qmi=1 + loc.on (pds=1 unlock=mi time=1) + xtrafetch XTRA3 achieved full 3D GNSS fix (24 SVs: GPS 8, Galileo 7, GLONASS 4, BeiDou 5; 5 m H/V accuracy; 1.0 s TTFF; 29 PDS fixes to locationd; 0 errors/crashes; CommCenter untouched). Follow-up default-on + owner outdoor Maps verification split to TEL-08.
