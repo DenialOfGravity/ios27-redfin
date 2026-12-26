@@ -60,6 +60,7 @@ extern void sweet_cpufreq_manual(unsigned dom);
 extern int sweet_cpufreq_cap(unsigned dom, uint32_t max_khz);
 extern int sweet_gpu_level_cap(unsigned max_lvl);
 extern void sweet_charger_tick(void);
+extern void sweet_bcl_tick(void);
 extern void sweet_charger_dump(void);
 extern void sweet_charger_apsd(void);
 void sweet_power_cmd(const char *s, const char *end);
@@ -336,6 +337,9 @@ ts_thread(void *arg __unused, wait_result_t wr __unused)
 		SWEET_WHERE(SWEET_STALL_TS, "ts:policy");
 		ts_policy();
 		lck_mtx_unlock(&ts_lock);
+		/* KRN-18: run PM7250B BCL brownout polling at 1 s cadence independently of charger/boot-dump gates */
+		SWEET_WHERE(SWEET_STALL_TS, "ts:bcl_tick");
+		sweet_bcl_tick();
 		if ((ticks++ % 5) != 0) {
 			goto next_tick;
 		}

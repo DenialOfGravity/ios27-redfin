@@ -366,10 +366,8 @@ static uint32_t
 abp_struct_in(IOExternalMethodArguments *args, uint8_t *dst, uint32_t max)
 {
 	if (args->structureInputDescriptor != NULL) {
-		uint32_t n = (uint32_t)args->structureInputDescriptor->getLength();
-		if (n > max) {
-			n = max;
-		}
+		IOByteCount descLen = args->structureInputDescriptor->getLength();
+		uint32_t n = descLen > max ? max : (uint32_t)descLen;
 		return (uint32_t)abp_md_copy(args->structureInputDescriptor, 0, dst, n, false);
 	}
 	uint32_t n = args->structureInputSize;
@@ -493,6 +491,26 @@ static uint32_t abb_readies;
 
 static void abb_ready_fire(thread_call_param_t, thread_call_param_t);
 
+static thread_call_t
+abb_get_ready_tc(void)
+{
+	thread_call_t tc = __atomic_load_n(&abb_ready_tc, __ATOMIC_ACQUIRE);
+	if (tc != NULL) {
+		return tc;
+	}
+	tc = thread_call_allocate(abb_ready_fire, NULL);
+	if (tc == NULL) {
+		return NULL;
+	}
+	thread_call_t expected = NULL;
+	if (!__atomic_compare_exchange_n(&abb_ready_tc, &expected, tc, false,
+	    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+		thread_call_free(tc);
+		return expected;
+	}
+	return tc;
+}
+
 class AppleBasebandUserClient : public IOUserClient
 {
 	OSDeclareDefaultStructors(AppleBasebandUserClient);
@@ -563,14 +581,12 @@ AppleBasebandUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		} else if (in0 == 1 && sweet_abp_readyms > 0) {
 			/* 1064: ABM starting: the baseband is "in reset" for readyms, then alive */
 			uint32_t ms = sweet_abp_readyms > 30000 ? 30000 : sweet_abp_readyms;
-			if (abb_ready_tc == NULL) {
-				abb_ready_tc = thread_call_allocate(abb_ready_fire, NULL);
-			}
-			if (abb_ready_tc != NULL) {
+			thread_call_t tc = abb_get_ready_tc();
+			if (tc != NULL) {
 				uint64_t deadline;
 				abb_in_reset = 1;
 				clock_interval_to_deadline(ms, kMillisecondScale, &deadline);
-				thread_call_enter_delayed(abb_ready_tc, deadline);
+				thread_call_enter_delayed(tc, deadline);
 				IOLog("SWEET ABP: ABM starting: baseband in reset for %u ms (kern.sweet_abp_readyms)\n", ms);
 			}
 		}
@@ -852,11 +868,12 @@ AppleBasebandPCIUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 				OSSafeReleaseNULL(md);
 			}
 		} else {
-			len = args->structureInputDescriptor ? (uint32_t)args->structureInputDescriptor->getLength() : args->structureInputSize;
-			if (len > ABP_MAXFRAME) {
+			IOByteCount len64 = args->structureInputDescriptor ? args->structureInputDescriptor->getLength() : args->structureInputSize;
+			if (len64 > ABP_MAXFRAME) {
 				r = kIOReturnBadArgument;
 				break;
 			}
+			len = (uint32_t)len64;
 			buf = (uint8_t *)IOMallocData(len ? len : 1);
 			if (buf == NULL) {
 				r = kIOReturnNoMemory;
@@ -987,7 +1004,8 @@ AppleBasebandPCIUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 			}
 			OSSafeReleaseNULL(md);
 		} else {
-			len = args->structureInputDescriptor ? (uint32_t)args->structureInputDescriptor->getLength() : args->structureInputSize;
+			IOByteCount len64 = args->structureInputDescriptor ? args->structureInputDescriptor->getLength() : args->structureInputSize;
+			len = len64 > 0xffffffffULL ? 0xffffffffu : (uint32_t)len64;
 			hn = abp_struct_in(args, head, 16);
 		}
 		abmImageTaken(len, head, hn, async);
@@ -1257,14 +1275,12 @@ static void
 abm_booted(void)
 {
 	uint32_t ms = sweet_abp_readyms < 200 ? 200 : (sweet_abp_readyms > 30000 ? 30000 : sweet_abp_readyms);
-	if (abb_ready_tc == NULL) {
-		abb_ready_tc = thread_call_allocate(abb_ready_fire, NULL);
-	}
+	thread_call_t tc = abb_get_ready_tc();
 	abb_in_reset = 0;
-	if (abb_ready_tc != NULL) {
+	if (tc != NULL) {
 		uint64_t deadline;
 		clock_interval_to_deadline(ms, kMillisecondScale, &deadline);
-		thread_call_enter_delayed(abb_ready_tc, deadline);
+		thread_call_enter_delayed(tc, deadline);
 	}
 	ABMLOG("booted: 'alive' (0xe3ff8001) to AppleBaseband clients in %u ms; modem link state %d", ms, sbb_link_state());
 }
@@ -1273,8 +1289,8 @@ IOReturn
 AppleBasebandPCIUserClient::abmReadRegister(uint32_t reg, IOExternalMethodArguments *args)
 {
 	uint8_t v[0x100];
-	uint32_t want = args->structureOutputDescriptor ? (uint32_t)args->structureOutputDescriptor->getLength() : args->structureOutputSize;
-	uint32_t n = want < sizeof(v) ? want : (uint32_t)sizeof(v);
+	IOByteCount want64 = args->structureOutputDescriptor ? args->structureOutputDescriptor->getLength() : args->structureOutputSize;
+	uint32_t n = want64 < sizeof(v) ? (uint32_t)want64 : (uint32_t)sizeof(v);
 	bzero(v, sizeof(v));
 	const char *what = "unknown (zeros)";
 	switch (reg) {
@@ -1296,7 +1312,7 @@ AppleBasebandPCIUserClient::abmReadRegister(uint32_t reg, IOExternalMethodArgume
 	abm_mark_active();
 	abm.regreads++;
 	IOReturn r = abp_struct_out(args, v, n);
-	ABMLOG("BHI readRegister %u (%s): %u of %u bytes -> 0x%x", reg, what, n, want, r);
+	ABMLOG("BHI readRegister %u (%s): %u of %llu bytes -> 0x%x", reg, what, n, (unsigned long long)want64, r);
 	return r;
 }
 
@@ -1385,7 +1401,11 @@ SweetABPStubUserClient::externalMethod(uint32_t selector, IOExternalMethodArgume
 		args->scalarOutput[i] = 0;
 	}
 	if (args->structureOutputDescriptor != NULL) {
-		uint32_t n = (uint32_t)args->structureOutputDescriptor->getLength();
+		IOByteCount n64 = args->structureOutputDescriptor->getLength();
+		if (n64 > 0x10000u) {
+			return kIOReturnBadArgument;
+		}
+		uint32_t n = (uint32_t)n64;
 		uint8_t z[256];
 		bzero(z, sizeof(z));
 		for (uint32_t o = 0; o < n; o += sizeof(z)) {
@@ -1447,32 +1467,35 @@ static IOReturn
 ipa_method(uint32_t selector, IOExternalMethodArguments *args)
 {
 	const struct ipa_sel *s = selector < IPA_NSELS ? &ipa_sels[selector] : NULL;
-	uint32_t sin = args->structureInputDescriptor ? (uint32_t)args->structureInputDescriptor->getLength() : args->structureInputSize;
-	uint32_t soc = args->structureOutputDescriptor ? (uint32_t)args->structureOutputDescriptor->getLength() : args->structureOutputSize;
+	IOByteCount sin64 = args->structureInputDescriptor ? args->structureInputDescriptor->getLength() : args->structureInputSize;
+	IOByteCount soc64 = args->structureOutputDescriptor ? args->structureOutputDescriptor->getLength() : args->structureOutputSize;
 	uint32_t sout = 0;
 	IOReturn r = kIOReturnSuccess;
 	for (uint32_t i = 0; i < args->scalarOutputCount; i++) {
 		args->scalarOutput[i] = 0;
 	}
 	if (s == NULL) {
-		sout = soc;     /* not in Q3: today's answer (success, zeroed outputs) */
-	} else if (args->scalarInputCount != s->nin || args->scalarOutputCount != s->nout || sin != s->sin) {
+		if (soc64 > 0x10000u) {
+			return kIOReturnBadArgument;
+		}
+		sout = (uint32_t)soc64; /* not in Q3: bounded zeroed output */
+	} else if (args->scalarInputCount != s->nin || args->scalarOutputCount != s->nout || sin64 != s->sin) {
 		r = kIOReturnBadArgument;
 	} else if (s->somode == IPA_SO_FIXED) {
-		if (soc < s->sout) {
+		if (soc64 < s->sout) {
 			r = kIOReturnBadArgument;
 		}
 		sout = s->sout;
 	} else if (s->somode == IPA_SO_EMPTY) {
-		if (s->sout && soc % s->sout) {
+		if (s->sout && (soc64 % s->sout)) {
 			r = kIOReturnBadArgument;
 		}
 		sout = 0;
 	} else {
-		if (soc > s->sout) {
+		if (soc64 > s->sout) {
 			r = kIOReturnBadArgument;
 		}
-		sout = soc;
+		sout = (uint32_t)soc64;
 	}
 	if (r == kIOReturnSuccess) {
 		uint8_t in[0x20];
@@ -1528,10 +1551,10 @@ ipa_method(uint32_t selector, IOExternalMethodArguments *args)
 		seen[k] = 1;
 		char p[32];
 		proc_selfname(p, (int)sizeof(p));
-		IOLog("SWEET ABP: 1075 %s AppleIPAppender sel 0x%x %s%s in[%u]={0x%llx,0x%llx} struct in %u out %u/%u -> 0x%x\n", p, selector,
+		IOLog("SWEET ABP: 1075 %s AppleIPAppender sel 0x%x %s%s in[%u]={0x%llx,0x%llx} struct in %llu out %u/%llu -> 0x%x\n", p, selector,
 		    s ? s->name : "unknown", args->asyncWakePort != MACH_PORT_NULL ? " (async)" : "", args->scalarInputCount,
 		    args->scalarInputCount > 0 ? args->scalarInput[0] : 0ULL, args->scalarInputCount > 1 ? args->scalarInput[1] : 0ULL,
-		    sin, sout, soc, r);
+		    (unsigned long long)sin64, sout, (unsigned long long)soc64, r);
 	}
 	return r;
 }

@@ -1440,15 +1440,20 @@ SweetHIDSensor::publishALSProps(void)
 	if (sensorIndex() != SWEET_SENSOR_ALS) {
 		return;
 	}
-	setProperty("Placement", 0ULL, 32);
+	/* DSP-20: 24C69 CoreBrightness (AABC::ALS::isFront & CBColorFilter::isFrontALS:) treats Placement 1 as front, 2 as rear (0 fails isFront and trips isRearALS). */
+	setProperty("Placement", 1ULL, 32);
 	setProperty("Orientation", 1ULL, 32);
 	if (sweet_bl_fix & 32) {
 		setProperty("crgb", 1ULL, 32);
+		setProperty("ColorSupport", kOSBooleanTrue);
 		setProperty("ALSSensorType", 8ULL, 32);
-		IOLog("SWEET MOTION: als True Tone properties published (crgb=1, ALSSensorType=8)\n");
+		IOLog("SWEET MOTION: als True Tone properties published (Placement=1, crgb=1, ColorSupport=true, ALSSensorType=8)\n");
 	} else {
 		if (getProperty("crgb") != NULL) {
 			removeProperty("crgb");
+		}
+		if (getProperty("ColorSupport") != NULL) {
+			removeProperty("ColorSupport");
 		}
 		if (getProperty("ALSSensorType") != NULL) {
 			removeProperty("ALSSensorType");

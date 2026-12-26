@@ -56,12 +56,12 @@ sh_pulse(unsigned ms, unsigned strength)
 	SEL s_ = sel_registerName(selname);                                                     \
 	Method m_ = class_getInstanceMethod(cls, s_);                                           \
 	if (m_) {                                                                               \
-		__block void (*orig_)(id, SEL) = NULL;                                          \
+		void (*orig_)(id, SEL) = (void (*)(id, SEL))method_getImplementation(m_);       \
 		IMP n_ = imp_implementationWithBlock(^(id self_) {                              \
 			sh_pulse(ms, st);                                                       \
 			orig_(self_, s_);                                                       \
 		});                                                                             \
-		orig_ = (void (*)(id, SEL))method_setImplementation(m_, n_);                    \
+		(void)method_setImplementation(m_, n_);                                         \
 	}                                                                                       \
 } while (0)
 
@@ -76,7 +76,7 @@ sh_hook_uikit(void)
 		SEL s = @selector(impactOccurred);
 		Method m = class_getInstanceMethod(impact, s);
 		if (m) {
-			__block void (*orig)(id, SEL) = NULL;
+			void (*orig)(id, SEL) = (void (*)(id, SEL))method_getImplementation(m);
 			IMP n = imp_implementationWithBlock(^(id self) {
 				NSInteger style = 1;
 				@try {
@@ -91,18 +91,18 @@ sh_hook_uikit(void)
 				sh_pulse(ms[i], st[i]);
 				orig(self, s);
 			});
-			orig = (void (*)(id, SEL))method_setImplementation(m, n);
+			(void)method_setImplementation(m, n);
 		}
 		SEL si = @selector(impactOccurredWithIntensity:);
 		Method mi = class_getInstanceMethod(impact, si);
 		if (mi) {
-			__block void (*origi)(id, SEL, CGFloat) = NULL;
+			void (*origi)(id, SEL, CGFloat) = (void (*)(id, SEL, CGFloat))method_getImplementation(mi);
 			IMP n = imp_implementationWithBlock(^(id self, CGFloat intensity) {
 				CGFloat k = intensity < 0 ? 0 : intensity > 1 ? 1 : intensity;
 				sh_pulse(10 + (unsigned)(14 * k), 50 + (unsigned)(77 * k));
 				origi(self, si, intensity);
 			});
-			origi = (void (*)(id, SEL, CGFloat))method_setImplementation(mi, n);
+			(void)method_setImplementation(mi, n);
 		}
 	}
 	if (selection) {
@@ -112,13 +112,13 @@ sh_hook_uikit(void)
 		SEL s = @selector(notificationOccurred:);
 		Method m = class_getInstanceMethod(notification, s);
 		if (m) {
-			__block void (*orig)(id, SEL, NSInteger) = NULL;
+			void (*orig)(id, SEL, NSInteger) = (void (*)(id, SEL, NSInteger))method_getImplementation(m);
 			IMP n = imp_implementationWithBlock(^(id self, NSInteger type) {
 				/* 0 success, 1 warning, 2 error */
 				sh_pulse(type == 2 ? 60 : type == 1 ? 45 : 30, 127);
 				orig(self, s, type);
 			});
-			orig = (void (*)(id, SEL, NSInteger))method_setImplementation(m, n);
+			(void)method_setImplementation(m, n);
 		}
 	}
 }
@@ -185,7 +185,8 @@ __attribute__((used)) static const struct {
 
 /* ---- flashlight (SpringBoard) ---- */
 #define ST_REARM_S 100
-static _Atomic float st_level;          /* what was asked, 0..1 */
+static _Atomic float st_level;          /* latest committed level, 0..1 (readable on any thread) */
+static float st_kvo_level;              /* main queue only: last KVO-notified level */
 static _Atomic uint64_t st_gen;         /* drops stale async state updates */
 static dispatch_source_t st_timer;      /* main queue only */
 static __weak id st_last;               /* main queue only: AVFlashlight for KVO on a kernel-off */
@@ -213,11 +214,13 @@ st_write(float level)
 static void
 st_set_level(id fl, float level)
 {
-	if (level == atomic_load(&st_level)) {
+	if (level == st_kvo_level) {
+		atomic_store(&st_level, level);
 		return;
 	}
 	[fl willChangeValueForKey:@"flashlightLevel"];
 	atomic_store(&st_level, level);
+	st_kvo_level = level;
 	[fl didChangeValueForKey:@"flashlightLevel"];
 }
 
@@ -250,6 +253,7 @@ st_arm(bool lit)
 				st_set_level(fl, 0.0f);
 			} else {
 				atomic_store(&st_level, 0.0f);
+				st_kvo_level = 0.0f;
 			}
 			st_arm(false);
 			return;
@@ -276,18 +280,21 @@ st_apply(id fl, float level, NSError **err)
 		return NO;
 	}
 	uint64_t gen = atomic_fetch_add(&st_gen, 1) + 1;
-	void (^update)(void) = ^{
-		if (atomic_load(&st_gen) != gen) {
-			return;
-		}
+	if (pthread_main_np()) {
 		st_last = fl;
 		st_set_level(fl, level);
 		st_arm(level > 0.0f);
-	};
-	if (pthread_main_np()) {
-		update();
 	} else {
-		dispatch_async(dispatch_get_main_queue(), update);
+		/* Publish immediately so off-main readers of flashlightLevel never see a stale value. */
+		atomic_store(&st_level, level);
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (atomic_load(&st_gen) != gen) {
+				return;
+			}
+			st_last = fl;
+			st_set_level(fl, level);
+			st_arm(level > 0.0f);
+		});
 	}
 	NSLog(@"SweetTorch: level %.3f", level);
 	return YES;
@@ -390,7 +397,9 @@ st_hook(void)
 	st_hook_init(fl);
 	int cur = st_read();
 	if (cur > 0) {    /* SpringBoard restarted with the light on: keep showing it */
-		atomic_store(&st_level, cur / 1000.0f);
+		float init_lvl = cur / 1000.0f;
+		atomic_store(&st_level, init_lvl);
+		st_kvo_level = init_lvl;
 		dispatch_async(dispatch_get_main_queue(), ^{
 			if (atomic_load(&st_level) > 0.0f) {
 				st_arm(true);
@@ -403,17 +412,12 @@ st_hook(void)
 __attribute__((constructor)) static void
 sh_init(void)
 {
-	const char *e = getenv("SWEET_HAPTICS");
-	if (e && strcmp(e, "0") == 0) {
-		return;
-	}
-	e = getenv("SWEET_HAPTICS_LOG");
-	sh_log = e && strcmp(e, "1") == 0;
-	int v = 0;
-	size_t len = sizeof(v);
-	sh_ok = sysctlbyname("kern.sweet_haptic", &v, &len, NULL, 0) == 0;
-	/* Children (and anything spawned later) must not inherit the insertion. */
+	/* Children (and anything spawned later) must not inherit the insertion, even when SWEET_HAPTICS=0. */
 	unsetenv("DYLD_INSERT_LIBRARIES");
+
+	const char *e = getenv("SWEET_HAPTICS_LOG");
+	sh_log = e && strcmp(e, "1") == 0;
+
 	if (strcmp(getprogname(), "SpringBoard") == 0 && st_read() >= 0) {
 		/* AVFCapture is in SpringBoard's link closure; loaded by now or not at all */
 		if (!objc_getClass("AVFlashlight")) {
@@ -421,6 +425,14 @@ sh_init(void)
 		}
 		st_hook();
 	}
+
+	e = getenv("SWEET_HAPTICS");
+	if (e && strcmp(e, "0") == 0) {
+		return;
+	}
+	int v = 0;
+	size_t len = sizeof(v);
+	sh_ok = sysctlbyname("kern.sweet_haptic", &v, &len, NULL, 0) == 0;
 	if (!sh_ok) {
 		return;
 	}

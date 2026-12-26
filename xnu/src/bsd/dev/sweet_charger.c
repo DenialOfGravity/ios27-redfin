@@ -37,6 +37,7 @@ extern void IOSleep(unsigned milliseconds);
 #include "sweet_charge_model.h"
 
 void sweet_charger_tick(void);
+void sweet_bcl_tick(void);
 void sweet_charger_dump(void);
 void sweet_charger_apsd(void);
 
@@ -257,13 +258,15 @@ static const uint32_t bcl_cap_khz[3][3] = {
 static int bcl_throttle = -1;   /* -1 = init from boot-arg sweetbcl (default 1) */
 static int bcl_test_lvl = 0;    /* synthetic test level 0..2 via kern.sweet_bcl_test */
 static int bcl_level = 0;
+static LCK_GRP_DECLARE(bcl_grp, "sweet_bcl");
+static LCK_MTX_DECLARE(bcl_lock, &bcl_grp);
 static uint32_t bcl_trips = 0;
 static uint32_t bcl_cool_ticks = 0;
 static uint8_t bcl_last_en = 0, bcl_last_irq = 0;
 static int bcl_last_mv = -1, bcl_last_ma = 0;
 
 static void
-bcl_apply_level(int nlvl, const char *why)
+bcl_apply_level_locked(int nlvl, const char *why)
 {
 	if (nlvl == bcl_level) {
 		return;
@@ -280,17 +283,19 @@ bcl_apply_level(int nlvl, const char *why)
 	}
 }
 
-static void
-bcl_tick(void)
+void
+sweet_bcl_tick(void)
 {
+	uint8_t en = 0, irq = 0, vr = 0x7f, ir = 0, sub = 0;
+	bool ok = chg_rd(0x1d46, &en) && chg_rd(0x1d08, &irq) &&
+	    chg_rd(0x1d76, &vr) && chg_rd(0x1d86, &ir) && chg_rd(0x4805, &sub);
+
+	lck_mtx_lock(&bcl_lock);
 	if (bcl_throttle < 0) {
 		int v = 1;
 		PE_parse_boot_argn("sweetbcl", &v, sizeof(v));
 		bcl_throttle = v ? 1 : 0;
 	}
-	uint8_t en = 0, irq = 0, vr = 0x7f, ir = 0, sub = 0;
-	bool ok = chg_rd(0x1d46, &en) && chg_rd(0x1d08, &irq) &&
-	    chg_rd(0x1d76, &vr) && chg_rd(0x1d86, &ir) && chg_rd(0x4805, &sub);
 	if (ok) {
 		bcl_last_en = en;
 		bcl_last_irq = irq;
@@ -299,15 +304,18 @@ bcl_tick(void)
 	}
 	if (!bcl_throttle) {
 		bcl_cool_ticks = 0;
-		bcl_apply_level(0, "disabled");
+		bcl_apply_level_locked(0, "disabled");
+		lck_mtx_unlock(&bcl_lock);
 		return;
 	}
 	if (bcl_test_lvl > 0) {
 		bcl_cool_ticks = 0;
-		bcl_apply_level(bcl_test_lvl, "test");
+		bcl_apply_level_locked(bcl_test_lvl, "test");
+		lck_mtx_unlock(&bcl_lock);
 		return;
 	}
 	if (!ok || !(en & 0x80) || bcl_last_mv < 0) {
+		lck_mtx_unlock(&bcl_lock);
 		return;
 	}
 	int disch_ma = bcl_last_ma > 0 ? bcl_last_ma : 0;
@@ -341,14 +349,18 @@ bcl_tick(void)
 	} else {
 		bcl_cool_ticks = 0;
 	}
-	bcl_apply_level(want, want > bcl_level ? "trip" : "recovered");
+	bcl_apply_level_locked(want, want > bcl_level ? "trip" : "recovered");
+	lck_mtx_unlock(&bcl_lock);
 }
 
 static int
 sysctl_sweet_bcl_throttle SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-	int val = bcl_throttle < 0 ? 1 : bcl_throttle, changed = 0;
+	lck_mtx_lock(&bcl_lock);
+	int val = bcl_throttle < 0 ? 1 : bcl_throttle;
+	lck_mtx_unlock(&bcl_lock);
+	int changed = 0;
 	int err = sysctl_io_number(req, val, sizeof(val), &val, &changed);
 	if (err || !changed) {
 		return err;
@@ -356,11 +368,14 @@ sysctl_sweet_bcl_throttle SYSCTL_HANDLER_ARGS
 	if (val != 0 && val != 1) {
 		return EINVAL;
 	}
+	lck_mtx_lock(&bcl_lock);
 	bcl_throttle = val;
 	if (!val) {
 		bcl_test_lvl = 0;
-		bcl_apply_level(0, "sysctl-off");
+		bcl_cool_ticks = 0;
+		bcl_apply_level_locked(0, "sysctl-off");
 	}
+	lck_mtx_unlock(&bcl_lock);
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_bcl_throttle, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
@@ -370,7 +385,10 @@ static int
 sysctl_sweet_bcl_test SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-	int val = bcl_test_lvl, changed = 0;
+	lck_mtx_lock(&bcl_lock);
+	int val = bcl_test_lvl;
+	lck_mtx_unlock(&bcl_lock);
+	int changed = 0;
 	int err = sysctl_io_number(req, val, sizeof(val), &val, &changed);
 	if (err || !changed) {
 		return err;
@@ -378,10 +396,13 @@ sysctl_sweet_bcl_test SYSCTL_HANDLER_ARGS
 	if (val < 0 || val > 2) {
 		return EINVAL;
 	}
+	lck_mtx_lock(&bcl_lock);
 	bcl_test_lvl = val;
+	bcl_cool_ticks = 0;
 	if (bcl_throttle != 0) {
-		bcl_apply_level(val, val ? "sysctl-test" : "sysctl-test-clear");
+		bcl_apply_level_locked(val, val ? "sysctl-test" : "sysctl-test-clear");
 	}
+	lck_mtx_unlock(&bcl_lock);
 	return 0;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_bcl_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
@@ -392,10 +413,17 @@ sysctl_sweet_bcl_state SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
 	char buf[160];
+	lck_mtx_lock(&bcl_lock);
+	int thr = bcl_throttle < 0 ? 1 : bcl_throttle;
+	int lvl = bcl_level;
+	int tst = bcl_test_lvl;
+	uint32_t trips = bcl_trips;
+	int mv = bcl_last_mv, ma = bcl_last_ma;
+	uint8_t en = bcl_last_en, irq = bcl_last_irq;
+	lck_mtx_unlock(&bcl_lock);
 	snprintf(buf, sizeof(buf), "on=%d level=%d test=%d trips=%u v=%dmV i=%+dmA en=%02x irq=%02x cap=%u/%u/%uMHz",
-	    bcl_throttle < 0 ? 1 : bcl_throttle, bcl_level, bcl_test_lvl, bcl_trips,
-	    bcl_last_mv, bcl_last_ma, bcl_last_en, bcl_last_irq,
-	    bcl_cap_khz[bcl_level][0] / 1000, bcl_cap_khz[bcl_level][1] / 1000, bcl_cap_khz[bcl_level][2] / 1000);
+	    thr, lvl, tst, trips, mv, ma, en, irq,
+	    bcl_cap_khz[lvl][0] / 1000, bcl_cap_khz[lvl][1] / 1000, bcl_cap_khz[lvl][2] / 1000);
 	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_bcl_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
@@ -404,7 +432,6 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_bcl_state, CTLTYPE_STRING | CTLFLAG_RD | CTLF
 void
 sweet_charger_tick(void)
 {
-	bcl_tick();
 	if (k9_tick()) {
 		return;                 /* 1123: kern.sweet_chg=1 owns the charger */
 	}
@@ -1043,7 +1070,7 @@ sysctl_sweet_chg_state SYSCTL_HANDLER_ARGS
 	}
 	uint8_t st1 = 0, fcc = 0, fv = 0, st7 = 0, icfg = 0, iclst = 0, aicl = 0;
 	uint8_t usbin = 0, apsd = 0, snk = 0, misc = 0, sub = 0, en = 0, il = 0;
-	uint8_t pd_type = 0, pd_sub = 0;
+	uint8_t pd_type = 0, pd_sub = 0, dcin = 0, dcin_icl = 0;
 	int vraw = 0, iraw = 0, mv = 0, ma = 0, c10 = 0;
 	if (!chg_rd(0x1006, &st1) || !chg_rd(0x1061, &fcc) || !chg_rd(0x1070, &fv) ||
 	    !chg_rd(0x100d, &st7) || !chg_rd(0x1370, &icfg) || !chg_rd(0x1107, &iclst) ||
@@ -1054,6 +1081,8 @@ sysctl_sweet_chg_state SYSCTL_HANDLER_ARGS
 	}
 	(void)chg_rd(0x1704, &pd_type);
 	(void)chg_rd(0x1705, &pd_sub);
+	(void)chg_rd(0x1410, &dcin);
+	(void)chg_rd(0x1470, &dcin_icl);
 	if (!chg_word(0x48c0, &vraw) && !chg_word(0x48c2, &iraw) && chg_rd(0x4805, &sub)) {
 		mv = (int)((int64_t)(uint16_t)vraw * 194637 / 1000000);
 		ma = (int)(-((int64_t)iraw * (sub == 3 ? 152588 : 305176)) / 1000000);
@@ -1083,11 +1112,12 @@ sysctl_sweet_chg_state SYSCTL_HANDLER_ARGS
 	char buf[384];
 	snprintf(buf, sizeof(buf),
 	    "plugged=%d port=%s rp=%s cc=%s state=%s icl=%u/%u/%umA fcc=%umA fv=%umV batt=%dmV(%+dmA) "
-	    "temp=%d.%dC%s zone=%s step=%d/%d en=%d suspend=%d full=%u pdphy=%02x:%02x%s",
+	    "temp=%d.%dC%s zone=%s step=%d/%d en=%d suspend=%d full=%u pdphy=%02x:%02x dcin=%d(%umA)%s",
 	    (usbin & 0x10) ? 1 : 0, chg_apsd_name(apsd), chg_rp_name(snk), (misc & 1) ? "CC2" : "CC1",
 	    states[st1 & 7], icfg * 50u, iclst * 50u, aicl * 50u, fcc * 50u, 3600u + fv * 10u,
 	    mv, ma, c10 / 100, (c10 < 0 ? -c10 : c10) % 100 / 10, temp_ok ? "" : "(old)", zone,
-	    k9.step.row, k9.step.step, en & 1, il & 1, chg_full_count, pd_type, pd_sub, bcl_str);
+	    k9.step.row, k9.step.step, en & 1, il & 1, chg_full_count, pd_type, pd_sub,
+	    (dcin & 0x10) ? 1 : 0, dcin_icl * 50u, bcl_str);
 	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,

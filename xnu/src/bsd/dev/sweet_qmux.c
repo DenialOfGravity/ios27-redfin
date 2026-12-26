@@ -4443,6 +4443,18 @@ d_answer(struct cl *c, uint8_t *sdu, uint32_t len, const uint8_t *rq, uint32_t r
 		if (tlv_u32(tl, tn, 0x20, &v) == 0) {
 			dst.gw_cc++;
 			d_gw_known(c, __builtin_bswap32(v), "CommCenter's GetRuntimeSettings");
+		} else {
+			uint32_t l1 = 0;
+			const uint8_t *v6 = tlv_find(tl, tn, 0x25, &l1);
+			if (v6 == NULL || l1 < 17) {
+				v6 = tlv_find(tl, tn, 0x26, &l1);
+			}
+			if (v6 != NULL && l1 >= 17) {
+				if (x->gw_state != 3) {
+					LOG("data: mux %u IPv6 settings ok (CommCenter GetRuntimeSettings)\n", x->mux);
+				}
+				x->gw_state = 3;
+			}
 		}
 	} else if (type == 0x04 && msg == 0x0022) {
 		int st = tlv_byte(tl, tn, 0x01);

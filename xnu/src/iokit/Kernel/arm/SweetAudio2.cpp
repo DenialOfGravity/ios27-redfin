@@ -366,6 +366,7 @@ public:
 	const char *fUID;
 	const char *fManufacturer;
 	IOLock  *fLock;
+	IOLock  *fIOLock;          /* lightweight lock for RT fHaptic / fBB state */
 
 	/* Stream geometry */
 	uint32_t fRingFrames;
@@ -732,7 +733,8 @@ IOAudio2Device::initRole(SA2Role role)
 	fRole = role;
 	fManufacturer = "redwood";
 	fLock = IOLockAlloc();
-	if (!fLock) {
+	fIOLock = IOLockAlloc();
+	if (!fLock || !fIOLock) {
 		return false;
 	}
 	fRunning = 0;
@@ -899,6 +901,10 @@ IOAudio2Device::free(void)
 	OSSafeReleaseNULL(fStatusMD);
 	OSSafeReleaseNULL(fOutMD);
 	OSSafeReleaseNULL(fInMD);
+	if (fIOLock) {
+		IOLockFree(fIOLock);
+		fIOLock = NULL;
+	}
 	if (fLock) {
 		IOLockFree(fLock);
 		fLock = NULL;
@@ -973,7 +979,9 @@ IOAudio2Device::startIO(void)
 		setProperty("is running", kOSBooleanTrue);
 
 		if (fRole == kRoleActuator) {
+			IOLockLock(fIOLock);
 			bzero(&fHaptic, sizeof(fHaptic));
+			IOLockUnlock(fIOLock);
 		} else if (fRole == kRoleCodec) {
 			fMicFrames = fMicHeard = 0;
 			fMicPeak = 0;
@@ -982,11 +990,14 @@ IOAudio2Device::startIO(void)
 		} else if (fRole == kRoleSpeaker) {
 			fSpkYielded = 0;
 		} else if (fRole == kRoleBasebandVoice) {
-			bzero(&fBB, sizeof(fBB));
-			if (sweet_voicedev_kernel_open() == 0) {
-				fBB.open = true;
+			bool opened = (sweet_voicedev_kernel_open() == 0);
+			if (opened) {
 				(void)sweet_voicedev_kernel_set_rate(fSampleRate);
 			}
+			IOLockLock(fIOLock);
+			bzero(&fBB, sizeof(fBB));
+			fBB.open = opened;
+			IOLockUnlock(fIOLock);
 		}
 
 		uint32_t rate = fSampleRate ? fSampleRate : 48000u;
@@ -1015,23 +1026,31 @@ IOAudio2Device::stopIO(void)
 		setProperty("is running", kOSBooleanFalse);
 
 		if (fRole == kRoleActuator) {
-			if (fHaptic.bursts > 0 || fHaptic.peak > 0) {
+			IOLockLock(fIOLock);
+			SA2HapticState hap = fHaptic;
+			IOLockUnlock(fIOLock);
+			if (hap.bursts > 0 || hap.peak > 0) {
 				SA2_LOG("Actuator stop: %llu.%02llu s, mode %d: %u bursts (%u hap, %u snd), felt %llu ms, muted %llu ms, peak %d\n",
-				    fHaptic.frames / 48000ULL, (fHaptic.frames % 48000ULL) * 100ULL / 48000ULL,
-				    sweet_haptic_mode, fHaptic.bursts, fHaptic.haptic_bursts, fHaptic.sound_bursts,
-				    fHaptic.felt * 1000ULL / 48000ULL, fHaptic.muted * 1000ULL / 48000ULL, fHaptic.peak);
+				    hap.frames / 48000ULL, (hap.frames % 48000ULL) * 100ULL / 48000ULL,
+				    sweet_haptic_mode, hap.bursts, hap.haptic_bursts, hap.sound_bursts,
+				    hap.felt * 1000ULL / 48000ULL, hap.muted * 1000ULL / 48000ULL, hap.peak);
 			}
 		} else if (fRole == kRoleCodec) {
 			sweet_mic_kernel_stop();
 			SA2_LOG("Codec stop: mic %llu/%llu frames (peak %d), rx %llu frames (%llu played, %llu muted)\n",
 			    fMicHeard, fMicFrames, fMicPeak, fRxFrames, fRxPlayed, fRxDropped);
 		} else if (fRole == kRoleBasebandVoice) {
-			if (fBB.open) {
+			IOLockLock(fIOLock);
+			bool wasOpen = fBB.open;
+			fBB.open = false;
+			uint64_t dl_frames = fBB.dl_frames, dl_under = fBB.dl_under, ul_frames = fBB.ul_frames;
+			int dl_peak = fBB.dl_peak, ul_peak = fBB.ul_peak;
+			IOLockUnlock(fIOLock);
+			if (wasOpen) {
 				sweet_voicedev_kernel_close();
-				fBB.open = false;
 			}
 			SA2_LOG("Baseband Voice stop (%u Hz): dl %llu (under %llu, peak %d), ul %llu (peak %d)\n",
-			    fSampleRate, fBB.dl_frames, fBB.dl_under, fBB.dl_peak, fBB.ul_frames, fBB.ul_peak);
+			    fSampleRate, dl_frames, dl_under, dl_peak, ul_frames, ul_peak);
 		} else {
 			SA2_LOG("%s: StopIO\n", fUID);
 		}
@@ -1156,8 +1175,10 @@ IOAudio2Device::performConfigChange(const IOAudio2Notification *notif)
 			fSampleRate = newRate;
 			fAnchor = mach_absolute_time();
 			fPeriods = 0;
+			IOLockLock(fIOLock);
 			fBB.head = fBB.tail = 0;
 			fBB.primed = false;
+			IOLockUnlock(fIOLock);
 			rebuildProperties();
 			(void)sweet_voicedev_kernel_set_rate(newRate);
 		}
@@ -1258,15 +1279,20 @@ IOAudio2Device::doIO(bool isInput, uint32_t numFrames, uint64_t sampleTime, uint
 					}
 				}
 				uint64_t when = now + sa2_frames_to_ticks(done, 48000u);
+				IOLockLock(fIOLock);
 				fHaptic.frames += chunk;
 				if (peak > fHaptic.peak) {
 					fHaptic.peak = peak;
 				}
-				if (!sa2_actuator_felt(&fHaptic, peak, when, chunk)) {
-					bzero(tmp, (size_t)chunk * sizeof(int16_t));
+				bool felt = sa2_actuator_felt(&fHaptic, peak, when, chunk);
+				if (!felt) {
 					fHaptic.muted += chunk;
 				} else if (peak >= SA2_HAP_ACTIVE) {
 					fHaptic.felt += chunk;
+				}
+				IOLockUnlock(fIOLock);
+				if (!felt) {
+					bzero(tmp, (size_t)chunk * sizeof(int16_t));
 				}
 				sweet_audio_write_haptic(tmp, chunk);
 				done += chunk;
@@ -1312,14 +1338,21 @@ IOAudio2Device::doIO(bool isInput, uint32_t numFrames, uint64_t sampleTime, uint
 				if (chunk > c1) {
 					memcpy(inbuf + c1, fOutBuf, (size_t)(chunk - c1) * sizeof(int16_t));
 				}
+				int chunkPeak = 0;
 				for (uint32_t i = 0; i < chunk; i++) {
 					int v = inbuf[i] < 0 ? -(int)inbuf[i] : (int)inbuf[i];
-					if (v > fBB.ul_peak) {
-						fBB.ul_peak = v;
+					if (v > chunkPeak) {
+						chunkPeak = v;
 					}
 				}
+				IOLockLock(fIOLock);
+				if (chunkPeak > fBB.ul_peak) {
+					fBB.ul_peak = chunkPeak;
+				}
+				bool bbOpen = fBB.open;
+				IOLockUnlock(fIOLock);
 				done += chunk;
-				if (!st.call_up || !fBB.open) {
+				if (!st.call_up || !bbOpen) {
 					continue;
 				}
 				uint32_t m = 0;
@@ -1338,14 +1371,22 @@ IOAudio2Device::doIO(bool isInput, uint32_t numFrames, uint64_t sampleTime, uint
 				}
 				if (skip >= m) {
 					skip -= m;
+					IOLockLock(fIOLock);
 					fBB.ul_trim += m;
+					IOLockUnlock(fIOLock);
 					continue;
 				}
 				(void)sweet_voicedev_kernel_ul_write(kbuf + skip, m - skip);
-				fBB.ul_trim += skip;
-				skip = 0;
+				if (skip > 0) {
+					IOLockLock(fIOLock);
+					fBB.ul_trim += skip;
+					IOLockUnlock(fIOLock);
+					skip = 0;
+				}
 			}
+			IOLockLock(fIOLock);
 			fBB.ul_frames += numFrames;
+			IOLockUnlock(fIOLock);
 		}
 	} else {
 		/* INPUT: CoreAudio is about to read numFrames from fInBuf at startFrame */
@@ -1386,24 +1427,32 @@ IOAudio2Device::doIO(bool isInput, uint32_t numFrames, uint64_t sampleTime, uint
 			uint32_t drate = fSampleRate ? fSampleRate : 16000u;
 			uint32_t dfs = drate / 100u;
 
+			IOLockLock(fIOLock);
 			if (st.call_up && st.call_count != fBB.call_seen) {
 				fBB.call_seen = st.call_count;
 				fBB.head = fBB.tail = 0;
 				fBB.primed = false;
 			}
-			if (fBB.open && st.call_up) {
+			bool bbOpen = fBB.open;
+			IOLockUnlock(fIOLock);
+			if (bbOpen && st.call_up) {
 				int16_t kbuf[640];
 				for (int iter = 0; iter < 4; iter++) {
 					uint32_t got = sweet_voicedev_kernel_dl_read(kbuf, 640u);
 					if (got == 0) {
 						break;
 					}
-					sa2_bb_fifo_put(&fBB, kbuf, got, st.rate ? st.rate : drate, drate);
+					IOLockLock(fIOLock);
+					if (fBB.open) {
+						sa2_bb_fifo_put(&fBB, kbuf, got, st.rate ? st.rate : drate, drate);
+					}
+					IOLockUnlock(fIOLock);
 					if (got < 640u) {
 						break;
 					}
 				}
 			}
+			IOLockLock(fIOLock);
 			uint32_t avail = fBB.head - fBB.tail;
 			if (!fBB.primed && avail >= numFrames + dfs) {
 				fBB.primed = true;
@@ -1426,10 +1475,11 @@ IOAudio2Device::doIO(bool isInput, uint32_t numFrames, uint64_t sampleTime, uint
 					fBB.dl_trim += drop;
 				}
 			}
+			fBB.dl_frames += numFrames;
+			IOLockUnlock(fIOLock);
 			for (uint32_t i = give; i < numFrames; i++) {
 				fInBuf[(startFrame + i) % ring] = 0;
 			}
-			fBB.dl_frames += numFrames;
 		}
 	}
 	return kIOReturnSuccess;
@@ -1500,9 +1550,20 @@ IOAudio2DeviceUserClient::free(void)
 IOReturn
 IOAudio2DeviceUserClient::clientClose(void)
 {
+	uint32_t stops = 0;
+	if (fNotifLock) {
+		IOLockLock(fNotifLock);
+		stops = fClientIOStarts;
+		fClientIOStarts = 0;
+		if (fNotifPort != MACH_PORT_NULL) {
+			releaseNotificationPort(fNotifPort);
+			fNotifPort = MACH_PORT_NULL;
+		}
+		IOLockUnlock(fNotifLock);
+	}
 	if (fDev) {
-		while (fClientIOStarts > 0) {
-			fClientIOStarts--;
+		while (stops > 0) {
+			stops--;
 			(void)fDev->stopIO();
 		}
 		IOLockLock(fDev->fLock);
@@ -1510,14 +1571,6 @@ IOAudio2DeviceUserClient::clientClose(void)
 			fDev->fClient = NULL;
 		}
 		IOLockUnlock(fDev->fLock);
-	}
-	if (fNotifLock) {
-		IOLockLock(fNotifLock);
-		if (fNotifPort != MACH_PORT_NULL) {
-			releaseNotificationPort(fNotifPort);
-			fNotifPort = MACH_PORT_NULL;
-		}
-		IOLockUnlock(fNotifLock);
 	}
 	terminate();
 	return kIOReturnSuccess;
@@ -1590,32 +1643,46 @@ IOAudio2DeviceUserClient::externalMethod(uint32_t selector, IOExternalMethodArgu
 	}
 	switch (selector) {
 	case kIOA2SelStartIO:
+		IOLockLock(fNotifLock);
 		fClientIOStarts++;
+		IOLockUnlock(fNotifLock);
 		return fDev->startIO();
 
-	case kIOA2SelStopIO:
+	case kIOA2SelStopIO: {
+		bool shouldStop = false;
+		IOLockLock(fNotifLock);
 		if (fClientIOStarts > 0) {
 			fClientIOStarts--;
+			shouldStop = true;
 		}
-		return fDev->stopIO();
+		IOLockUnlock(fNotifLock);
+		return shouldStop ? fDev->stopIO() : kIOReturnSuccess;
+	}
 
 	case kIOA2SelStartIOWithFlags:
+		IOLockLock(fNotifLock);
 		fClientIOStarts++;
+		IOLockUnlock(fNotifLock);
 		if (args->scalarOutput && args->scalarOutputCount >= 1) {
 			args->scalarOutput[0] = 0;
 			args->scalarOutputCount = 1;
 		}
 		return fDev->startIO();
 
-	case kIOA2SelStopIOWithFlags:
+	case kIOA2SelStopIOWithFlags: {
+		bool shouldStop = false;
+		IOLockLock(fNotifLock);
 		if (fClientIOStarts > 0) {
 			fClientIOStarts--;
+			shouldStop = true;
 		}
+		IOLockUnlock(fNotifLock);
 		if (args->scalarOutput && args->scalarOutputCount >= 1) {
 			args->scalarOutput[0] = 0;
 			args->scalarOutputCount = 1;
 		}
-		return fDev->stopIO();
+		return shouldStop ? fDev->stopIO() : kIOReturnSuccess;
+	}
 
 	case kIOA2SelSetControlValue: {
 		if (!args->scalarInput || args->scalarInputCount < 2) {

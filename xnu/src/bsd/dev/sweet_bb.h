@@ -46,6 +46,7 @@
 #define SBB_IMS_DCM_PORT        SBB_IMS_PORT0
 #define SBB_IMS_WDS_PORT        (SBB_IMS_PORT0 + 1u)
 #define SBB_IMS_IMSA_PORT       (SBB_IMS_PORT0 + 2u)
+#define SBB_IMS_WDS2_PORT       (SBB_IMS_PORT0 + 3u) /* TEL-07: second WDS client for IWLAN IMS */
 #define SBB_AUX_PORT0           0x4700u
 #define SBB_AUX_NPORTS          0x10u
 #define SBB_LOC_PORT            0x46fcu /* 1307: kernel QMI LOC client port */

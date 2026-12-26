@@ -2114,6 +2114,8 @@ static uint32_t sw_wk_wakes, sw_wk_lost;
 static uint8_t sw_my_ip[4];             /* our IPv4 address, as last sent */
 static uint8_t sw_my_ip6[6][3];         /* the last 3 bytes of the IPv6 addresses we sent from: the solicited-node groups */
 static uint32_t sw_my_ip6_n;
+static uint8_t sw_my_ip6_full[2][16];   /* PWR-03: slot 0 = link-local fe80::, slot 1 = global/ULA unicast for NS offload */
+static uint32_t sw_my_ip6_valid;        /* bit 0 = slot 0 valid, bit 1 = slot 1 valid */
 extern uint32_t sweet_syssleep_last_wake(uint32_t *sleep_no);
 extern bool sweet_gic_is_wlan_intid(uint32_t intid);
 
@@ -2203,12 +2205,18 @@ wk_note_data(const uint8_t *e, uint32_t n)
 #define TAG_ADD_BCN_FILTER_CMD  0x75U
 #define TAG_RMV_BCN_FILTER_CMD  0x76U
 #define SVC_BCN_FILTER          11U
+#define CMD_ARP_NS_OFFLOAD      0x17001U
+#define TAG_ARP_NS_OFFLOAD_CMD  0x7bU
+#define TAG_ARP_OFFLOAD_TUPLE   0x7cU
+#define TAG_NS_OFFLOAD_TUPLE    0x7dU
+#define SVC_ARPNS_OFFLOAD       36U
 #define CMD_HW_DATA_FILTER      0x3b001U
 #define TAG_HW_DATA_FILTER_CMD  0x26cU
 #define SVC_HW_DATA_FILTERING   119U
 #define FLT_DATA                3U
 #define FLT_BCN                 4U
-static int sw_slp_filter = 7;           /* 1 = broadcast but ARP, 2 = multicast but ICMPv6, 4 = unchanged beacons, 0 = off */
+#define FLT_ARPNS               8U
+static int sw_slp_filter = 7;           /* 1 = broadcast but ARP, 2 = multicast but ICMPv6, 4 = unchanged beacons, 8 = ARP/NS offload (opt-in), 0 = off */
 static uint32_t sw_flt_cur, sw_flt_on_n, sw_flt_off_n, sw_flt_err;
 static uint64_t sw_flt_off_ms;
 
@@ -2218,7 +2226,7 @@ w_data_filter(uint32_t enable, uint32_t mode)
 	uint8_t m[4 + 12], *c = put_tlv(m, TAG_HW_DATA_FILTER_CMD, 12);
 	c = put32(c, 0);                /* vdev */
 	c = put32(c, enable);
-	put32(c, mode);
+	put32(c, enable ? mode : ~0U);  /* Pixel 5 wlan.ko send_conf_hw_filter_cmd_tlv passes ~0U on disable */
 	return wmi_send(CMD_HW_DATA_FILTER, m, sizeof(m)) == 0;
 }
 
@@ -2243,6 +2251,50 @@ w_bcn_filter(bool enable)
 	return wmi_send(CMD_ADD_BCN_FILTER, m, sizeof(m)) == 0;
 }
 
+/*
+ * PWR-03: WMI_SET_ARP_NS_OFFLOAD_CMDID (0x17001, 232 B) verified against Pixel 5 wlan.ko send_enable_arp_ns_offload_cmd_tlv:
+ * answers ARP/NS for our IPv4 + up to 2 IPv6 addresses in firmware and drops ARP/NS for other hosts without waking CPU0.
+ */
+static bool
+w_arp_ns_offload(bool enable)
+{
+	uint8_t m[232];
+	uint8_t *c = m;
+	bool has_v4 = (sw_my_ip[0] | sw_my_ip[1] | sw_my_ip[2] | sw_my_ip[3]) != 0;
+	memset(m, 0, sizeof(m));
+	c = put_tlv(c, TAG_ARP_NS_OFFLOAD_CMD, 12);
+	c = put32(c, 0);                /* flags */
+	c = put32(c, 0);                /* vdev_id */
+	c = put32(c, 0);                /* num_ext_ns (<= 2 NS tuples) */
+	c = put_tlv(c, TAG_ARRAY_STRUCT, 2 * 80);
+	for (uint32_t i = 0; i < 2; i++) {
+		uint8_t *t = put_tlv(c, TAG_NS_OFFLOAD_TUPLE, 76);
+		if (enable && (sw_my_ip6_valid & (1U << i))) {
+			uint32_t mac_lo = 0, mac_hi = 0;
+			put32(t, 0x3U);                         /* VALID | TARGET_MAC_VALID */
+			memcpy(t + 4, sw_my_ip6_full[i], 16);   /* target_ip_addr[0] */
+			/* solicited-node multicast ff02::1:ffXX:XXXX at +36 (x26+0x3c) */
+			t[36] = 0xff; t[37] = 0x02; t[47] = 0x01; t[48] = 0xff;
+			memcpy(t + 49, sw_my_ip6_full[i] + 13, 3);
+			memcpy(&mac_lo, radio_mac, 4);
+			mac_hi = (uint32_t)radio_mac[4] | ((uint32_t)radio_mac[5] << 8);
+			put32(t + 68, mac_lo);                  /* target_mac lo (+0x5c) */
+			put32(t + 72, mac_hi);                  /* target_mac hi (+0x60) */
+		}
+		c += 80;
+	}
+	c = put_tlv(c, TAG_ARRAY_STRUCT, 2 * 24);
+	for (uint32_t i = 0; i < 2; i++) {
+		uint8_t *t = put_tlv(c, TAG_ARP_OFFLOAD_TUPLE, 20);
+		if (enable && i == 0 && has_v4) {
+			put32(t, 1U);                           /* VALID */
+			memcpy(t + 4, sw_my_ip, 4);             /* target_ipv4 */
+		}
+		c += 24;
+	}
+	return wmi_send(CMD_ARP_NS_OFFLOAD, m, sizeof(m)) == 0;
+}
+
 /* A command that could not be queued leaves its bits as they were: tried again at the next sleep, or by the thread. */
 static void
 w_slp_filter(uint32_t mode)
@@ -2256,6 +2308,9 @@ w_slp_filter(uint32_t mode)
 	}
 	if (((was ^ mode) & FLT_BCN) && w_bcn_filter((mode & FLT_BCN) != 0)) {
 		sw_flt_cur ^= FLT_BCN;
+	}
+	if (((was ^ mode) & FLT_ARPNS) && w_arp_ns_offload((mode & FLT_ARPNS) != 0)) {
+		sw_flt_cur ^= FLT_ARPNS;
 	}
 	if (sw_flt_cur != mode) {
 		sw_flt_err++;
@@ -3304,14 +3359,26 @@ w_tx_ether(const uint8_t *e, uint32_t len, int clear)
 		return -1;
 	}
 	if (e[12] == 0x08 && e[13] == 0x00 && len >= 34) {
-		memcpy(sw_my_ip, e + 26, 4);
-	} else if (e[12] == 0x86 && e[13] == 0xdd && len >= 54) {
-		uint32_t i = 0;
-		while (i < MIN(sw_my_ip6_n, 6U) && memcmp(sw_my_ip6[i], e + 35, 3) != 0) {
-			i++;
+		if ((e[26] | e[27] | e[28] | e[29]) != 0) {
+			memcpy(sw_my_ip, e + 26, 4);
 		}
-		if (i == MIN(sw_my_ip6_n, 6U)) {
-			memcpy(sw_my_ip6[sw_my_ip6_n++ % 6U], e + 35, 3);
+	} else if (e[12] == 0x86 && e[13] == 0xdd && len >= 54) {
+		const uint8_t *src6 = e + 22;
+		uint8_t nonzero = 0;
+		for (uint32_t k = 0; k < 16; k++) {
+			nonzero |= src6[k];
+		}
+		if (nonzero && src6[0] != 0xff) {
+			uint32_t i = 0;
+			while (i < MIN(sw_my_ip6_n, 6U) && memcmp(sw_my_ip6[i], src6 + 13, 3) != 0) {
+				i++;
+			}
+			if (i == MIN(sw_my_ip6_n, 6U)) {
+				memcpy(sw_my_ip6[sw_my_ip6_n++ % 6U], src6 + 13, 3);
+			}
+			uint32_t slot = (src6[0] == 0xfe && (src6[1] & 0xc0) == 0x80) ? 0U : 1U;
+			memcpy(sw_my_ip6_full[slot], src6, 16);
+			sw_my_ip6_valid |= 1U << slot;
 		}
 	}
 	memset(f, 0, 24);
@@ -3342,6 +3409,15 @@ w_queue_link(int up)
 static void
 w_teardown(void)
 {
+	if (sw_flt_cur && wmi_ready && s_state >= S_4WAY) {
+		w_slp_filter(0);
+	}
+	sw_flt_cur = 0;
+	bzero(sw_my_ip, sizeof(sw_my_ip));
+	bzero(sw_my_ip6, sizeof(sw_my_ip6));
+	sw_my_ip6_n = 0;
+	bzero(sw_my_ip6_full, sizeof(sw_my_ip6_full));
+	sw_my_ip6_valid = 0;
 	if (s_state >= S_START) {
 		if (s_state >= S_4WAY) {
 			w_vdev_simple(CMD_VDEV_DOWN, TAG_VDEV_DOWN);
@@ -4906,6 +4982,11 @@ wlfw_reset_state(void)
 	wmiq_tail = 0;
 	bzero(ep, sizeof(ep));
 	sw_flt_cur = 0;
+	bzero(sw_my_ip, sizeof(sw_my_ip));
+	bzero(sw_my_ip6, sizeof(sw_my_ip6));
+	sw_my_ip6_n = 0;
+	bzero(sw_my_ip6_full, sizeof(sw_my_ip6_full));
+	sw_my_ip6_valid = 0;
 	htt_ring_pa = htt_idx_pa = htt_bank_pa = htt_buf_pa = 0;
 	tx_busy = 0;
 	tx_pool_pa = 0;
@@ -4938,6 +5019,11 @@ wlfw_reset_state_soft(void)
 	wmiq_tail = 0;
 	bzero(ep, sizeof(ep));
 	sw_flt_cur = 0;
+	bzero(sw_my_ip, sizeof(sw_my_ip));
+	bzero(sw_my_ip6, sizeof(sw_my_ip6));
+	sw_my_ip6_n = 0;
+	bzero(sw_my_ip6_full, sizeof(sw_my_ip6_full));
+	sw_my_ip6_valid = 0;
 	htt_state = 0;
 	htt_alloc = 0;
 	htt_ring_pa = htt_idx_pa = htt_bank_pa = htt_buf_pa = 0;
@@ -5576,9 +5662,14 @@ sweet_wlan_syssleep(bool enter)
 	sw_flt_off_ms = 0;
 	uint32_t flt = 0;
 	if (s_state == S_UP && ap_state == AP_IDLE && wmi_ready && sw_ps_cur && sweet_display_off) {
-		flt = (uint32_t)sw_slp_filter & ((wmi_svc(SVC_HW_DATA_FILTERING) ? FLT_DATA : 0U) | (wmi_svc(SVC_BCN_FILTER) ? FLT_BCN : 0U));
+		bool has_ip = (sw_my_ip[0] | sw_my_ip[1] | sw_my_ip[2] | sw_my_ip[3]) != 0 || sw_my_ip6_valid != 0;
+		flt = (uint32_t)sw_slp_filter &
+		    ((wmi_svc(SVC_HW_DATA_FILTERING) ? FLT_DATA : 0U) |
+		     (wmi_svc(SVC_BCN_FILTER) ? FLT_BCN : 0U) |
+		     ((wmi_svc(SVC_ARPNS_OFFLOAD) && has_ip) ? FLT_ARPNS : 0U));
 	}
 	const volatile struct htc_ep *we = NULL;
+	const volatile uint32_t *wqh = &wmiq_head, *wqt = &wmiq_tail;
 	uint32_t cr = 0;
 	if (flt != sw_flt_cur && wmi_ready && wmi_eid < EP_MAX) {
 		we = &ep[wmi_eid];
@@ -5588,9 +5679,9 @@ sweet_wlan_syssleep(bool enter)
 	const volatile uint64_t *txb = &tx_busy;
 	bool txw = s_state == S_UP && *txb != 0;
 	lck_mtx_unlock(&sw_lock);
-	if (we || txw) {                /* the credit, or the completion of a frame just sent, is a message too: take it now */
+	if (we || txw) {                /* the credit, queued WMI filter cmds, or tx completion: drain before CPU0 sleeps */
 		sw_kick();
-		for (int i = 0; i < 10 && ((we && we->credits < cr) || (txw && *txb)); i++) {
+		for (int i = 0; i < 20 && ((we && (*wqh != *wqt || we->credits < cr)) || (txw && *txb)); i++) {
 			delay_for_interval(2, NSEC_PER_MSEC);
 		}
 	}
@@ -5610,7 +5701,7 @@ sweet_wlan_syssleep(bool enter)
 }
 
 SYSCTL_INT(_kern, OID_AUTO, sweet_wlan_sleep_filter, CTLFLAG_RW | CTLFLAG_LOCKED, &sw_slp_filter, 0,
-    "PWR-22: frames the Wi-Fi firmware drops during system sleep: 1 broadcast but ARP, 2 multicast but ICMPv6, 4 unchanged beacons (7, default: all; 0 none)");
+    "PWR-22/PWR-03: firmware sleep filter: 1 bcast-except-ARP, 2 mcast-except-ICMPv6, 4 unchanged beacons, 8 ARP/NS offload (default 7)");
 
 static int
 sysctl_wlan_wakes SYSCTL_HANDLER_ARGS
@@ -5622,9 +5713,9 @@ sysctl_wlan_wakes SYSCTL_HANDLER_ARGS
 		return ENOMEM;
 	}
 	lck_mtx_lock(&sw_lock);
-	size_t o = (size_t)scnprintf(s, cap, "wlan wakes %u, other kinds %u | filter %d svc %d/%d now %u on %u off %u err %u | "
+	size_t o = (size_t)scnprintf(s, cap, "wlan wakes %u, other kinds %u | filter %d svc %d/%d/%d now %u on %u off %u err %u | "
 	    "kind/cast/ethertype/proto/port count", sw_wk_wakes, sw_wk_lost, sw_slp_filter, wmi_svc(SVC_HW_DATA_FILTERING), wmi_svc(SVC_BCN_FILTER),
-	    sw_flt_cur, sw_flt_on_n, sw_flt_off_n, sw_flt_err);
+	    wmi_svc(SVC_ARPNS_OFFLOAD), sw_flt_cur, sw_flt_on_n, sw_flt_off_n, sw_flt_err);
 	for (uint32_t i = 0; i < NWK && sw_wk[i].n; i++) {
 		const struct sw_wk *w = &sw_wk[i];
 		o += (size_t)scnprintf(s + o, cap - o, "\n%c/%c/%04x/%u/%u %u", w->kind, w->cast ? w->cast : '-', w->et, w->proto,
@@ -5653,6 +5744,15 @@ bool
 sweet_wlan_on(void)
 {
 	return sw_enabled == 1 && sw_started;
+}
+
+int
+sweet_wlan_ps_state(void)
+{
+	if (!sweet_wlan_on()) {
+		return 0;
+	}
+	return sw_ps_cur != 0 ? 1 : 0;
 }
 
 int

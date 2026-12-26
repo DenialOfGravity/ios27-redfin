@@ -633,6 +633,7 @@ static void sweet_virq_tick(uint64_t now, uint64_t period, bool panelOn);  /* DS
 static void sweet_virq_line(bool powerOff);
 static volatile uint64_t sweet_virq_last;
 static volatile uint32_t sweet_virq_last_fc;
+static uint32_t sweet_virq_seq;                 /* DSP-18: even/odd seqlock for (sweet_virq_last, sweet_virq_last_fc) */
 static uint64_t sweet_virq_ch_t, sweet_virq_chords;
 static uint32_t sweet_virq_ch_fc;
 static bool sweet_virq_in_irq;
@@ -657,6 +658,7 @@ public:
 	io_user_reference_t fRefcon[SWEET_FB_NOTIFY_TYPES];
 	uint64_t            fFrameInfoMask;  /* DSP-08: sel 73's key mask (bits = sweet_fi_keys indexes) */
 	IOSharedDataQueue  *fFrameInfoQueue; /* GPU-26: delivery mode 1 IOSharedDataQueue (0x4000 B) */
+	mach_port_t         fFrameInfoPort;  /* KRN-18: owned send right for fFrameInfoQueue notification port */
 	bool                fFrameInfoShq;   /* GPU-26: true when sel 74 offered delivery mode 1 */
 	bool                fFrameInfoTwoKey;/* GPU-26: true when sel 74 offered 2-key table */
 
@@ -717,7 +719,8 @@ OSDefineMetaClassAndStructors(IOMobileFramebufferUserClient, IOUserClient);
  *          (SweetHID.cpp), so CoreBrightness starts with ALS samples flowing, as after a backboardd restart.
  *   bit 3  publish backlight-calibration-parameters (500/155/2 nits).
  *   bit 4  fast wake & initial ALS delivery (<250 ms FirstALSSampleTimeout) in SweetHIDALS.
- *   bit 5  True Tone color ALS (crgb, ALSSensorType=8, XYZHIDEvent) + AppleARMBacklight truetone-* props.
+ *   bit 5  True Tone color ALS (crgb, ColorSupport, ALSSensorType=8, XYZHIDEvent) + AppleARMBacklight truetone-*, blr-cct-warning, crgb.
+ *   bit 6  (DSP-20, opt-in) publish D421AP AAB architecture/constraint/cap tables scaled to S6E3HC2 500 nits on AppleARMBacklight.
  */
 extern "C" {
 uint32_t sweet_bl_trace = 0;
@@ -1694,21 +1697,77 @@ AppleARMBacklight::publishTrueTone(void)
 		if (getProperty("truetone-strength") != NULL) {
 			removeProperty("truetone-strength");
 		}
+		if (getProperty("blr-cct-warning") != NULL) {
+			removeProperty("blr-cct-warning");
+		}
+		if (getProperty("crgb") != NULL) {
+			removeProperty("crgb");
+		}
+	} else {
+		uint32_t wp = 1;
+		uint32_t blrWarn = 2700u; /* D421AP ADT /backlight/blr-cct-warning (2700 K, CBU_GetNightShiftCCTRange) */
+		static const uint32_t tt[3] = { 0x010e0000u, 0x00c8010eu, 0x00c800c8u };
+		OSData *wpd = OSData::withBytes(&wp, sizeof(wp));
+		OSData *ttd = OSData::withBytes(tt, sizeof(tt));
+		OSData *bwd = OSData::withBytes(&blrWarn, sizeof(blrWarn));
+		if (wpd != NULL) {
+			setProperty("default-whitepoint-type", wpd);
+			wpd->release();
+		}
+		if (ttd != NULL) {
+			setProperty("truetone-strength", ttd);
+			ttd->release();
+		}
+		if (bwd != NULL) {
+			setProperty("blr-cct-warning", bwd);
+			bwd->release();
+		}
+		/* DSP-20: AABC::open searches IOService parents from AppleARMBacklight for "crgb" (not SweetHIDALS). */
+		setProperty("crgb", 1ULL, 32);
+		IOLog("SWEET BL: 1298/DSP-20 True Tone & Night Shift properties published (kern.sweet_bl_fix & 32)\n");
+	}
+	static const char *const aabKeys[] = {
+		"use-AAB-architecture", "aab-constraint-e2", "aab-constraint-emax",
+		"aab-constraint-l0b", "aab-constraint-l2", "aab-constraint-lmax",
+		"aab-cap-e", "aab-cap-l",
+	};
+	if (!(sweet_bl_fix & 64)) {
+		for (unsigned i = 0; i < sizeof(aabKeys) / sizeof(aabKeys[0]); i++) {
+			if (getProperty(aabKeys[i]) != NULL) {
+				removeProperty(aabKeys[i]);
+			}
+		}
 		return;
 	}
-	uint32_t wp = 1;
-	static const uint32_t tt[3] = { 0x010e0000u, 0x00c8010eu, 0x00c800c8u };
-	OSData *wpd = OSData::withBytes(&wp, sizeof(wp));
-	OSData *ttd = OSData::withBytes(tt, sizeof(tt));
-	if (wpd != NULL) {
-		setProperty("default-whitepoint-type", wpd);
-		wpd->release();
+	/* DSP-20 (kern.sweet_bl_fix & 64, opt-in): D421AP /backlight AAB constraints & caps scaled to 500-nit S6E3HC2. */
+	static const struct { const char *key; uint32_t val; } aabU32[] = {
+		{ "use-AAB-architecture", 1u },
+		{ "aab-constraint-e2", 600u },
+		{ "aab-constraint-emax", 5000u },
+		{ "aab-constraint-l0b", 115u },
+		{ "aab-constraint-l2", 180u },
+		{ "aab-constraint-lmax", SWEET_BL_MAX_NITS },
+	};
+	for (unsigned i = 0; i < sizeof(aabU32) / sizeof(aabU32[0]); i++) {
+		OSData *d = OSData::withBytes(&aabU32[i].val, sizeof(aabU32[i].val));
+		if (d != NULL) {
+			setProperty(aabU32[i].key, d);
+			d->release();
+		}
 	}
-	if (ttd != NULL) {
-		setProperty("truetone-strength", ttd);
-		ttd->release();
+	static const uint16_t aabCapE[4] = { 0u, 30u, 1000u, 5000u };
+	static const uint16_t aabCapL[4] = { 50u, 300u, SWEET_BL_MAX_NITS, 0xffffu };
+	OSData *ce = OSData::withBytes(aabCapE, sizeof(aabCapE));
+	OSData *cl = OSData::withBytes(aabCapL, sizeof(aabCapL));
+	if (ce != NULL) {
+		setProperty("aab-cap-e", ce);
+		ce->release();
 	}
-	IOLog("SWEET BL: 1298 True Tone properties published (kern.sweet_bl_fix & 32)\n");
+	if (cl != NULL) {
+		setProperty("aab-cap-l", cl);
+		cl->release();
+	}
+	IOLog("SWEET BL: DSP-20 AAB constraint/cap tables published (kern.sweet_bl_fix & 64)\n");
 }
 
 void
@@ -3956,8 +4015,30 @@ static uint64_t sweet_fi_lead_cur, sweet_fi_last_told;
 static uint64_t sweet_fi_fp_ring[32];
 static uint32_t sweet_fi_fp_pos, sweet_fi_fp_n, sweet_fi_fp_step;
 static uint64_t sweet_fi_fp_lead, sweet_fi_fp_last_now;
+static uint64_t sweet_fi_te_anchor, sweet_fi_te_per, sweet_fi_te_last_raw; /* DSP-18 bit 256: PLL-smoothed TE anchor */
 extern "C" kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter, integer_t priority,
     thread_t *new_thread);
+
+/* DSP-18: lock-free consistent snapshot of (sweet_virq_last, sweet_virq_last_fc) against RD_PTR IRQ. */
+static bool
+sweet_virq_snapshot(uint64_t *last_out, uint32_t *fc_out)
+{
+	for (unsigned int tries = 0; tries < 8; tries++) {
+		uint32_t s1 = __atomic_load_n(&sweet_virq_seq, __ATOMIC_ACQUIRE);
+		if (s1 & 1u) {
+			continue;
+		}
+		uint64_t t = sweet_virq_last;
+		uint32_t fc = sweet_virq_last_fc;
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (__atomic_load_n(&sweet_virq_seq, __ATOMIC_RELAXED) == s1) {
+			*last_out = t;
+			*fc_out = fc;
+			return t != 0;
+		}
+	}
+	return false;
+}
 
 /* Interrupt context (sleh_irq -> sweet_spi_dispatch): W1C the INTF1 rd_ptr status (level line), note the edge time. */
 static void
@@ -3995,8 +4076,13 @@ sweet_virq_handler(__unused void *arg)
 			sweet_virq_iv_max = iv;
 		}
 	}
-	sweet_virq_last_fc = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);   /* stable here: it moved ~1.5 ms ago */
+	uint32_t fc_now = sweet_mdp_rd(SWEET_INTF1 + INTF_FRAME_COUNT);   /* stable here: it moved ~1.5 ms ago */
+	uint32_t seq = __atomic_load_n(&sweet_virq_seq, __ATOMIC_RELAXED);
+	__atomic_store_n(&sweet_virq_seq, seq + 1u, __ATOMIC_RELAXED);
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	sweet_virq_last_fc = fc_now;
 	sweet_virq_last = now;
+	__atomic_store_n(&sweet_virq_seq, seq + 2u, __ATOMIC_RELEASE);
 	sweet_virq_n++;
 	if (sweet_vsync_irq == 1) {
 		sweet_virq_posted++;
@@ -11550,9 +11636,9 @@ AppleCLCD::refreshFromPeriod(uint64_t p, uint32_t frames, uint64_t t)
 void
 AppleCLCD::irqRefresh(void)
 {
-	uint64_t t = sweet_virq_last;
-	uint32_t fc = sweet_virq_last_fc;
-	if (t == 0) {
+	uint64_t t = 0;
+	uint32_t fc = 0;
+	if (!sweet_virq_snapshot(&t, &fc)) {
 		return;
 	}
 	uint32_t frames = fc - sweet_virq_ch_fc;
@@ -11641,14 +11727,38 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 	}
 	uint64_t per = fFcPeriod ? fFcPeriod : fVsyncAbs;
 	uint32_t frame = flipFrame + 1;
-	uint64_t t = 0, last = sweet_virq_last;
-	if (sweet_vsync_irq != 0 && last != 0 && per != 0 && now > last && now - last < 64 * per) {
+	uint64_t t = 0, last = 0;
+	uint32_t last_fc = 0;
+	bool have_irq = (sweet_vsync_irq != 0) && sweet_virq_snapshot(&last, &last_fc);
+	if (have_irq && per != 0 && now > last && now - last < 64 * per) {
 		uint32_t init = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_INIT_VAL) & 0xffff;
 		uint32_t vc = sweet_mdp_rd(SWEET_INTF1 + INTF_TEAR_SYNC_VSYNC) & 0x7ffff;
 		uint32_t th = sweet_virq_thresh ? sweet_virq_thresh : init + 1;
 		uint64_t dns = (uint64_t)(th > init ? th - init : 0) * vc * 10000 / 192, d;      /* lines * vc / 19.2 MHz */
 		nanoseconds_to_absolutetime(dns, &d);
-		uint64_t te = d < per / 2 ? last - d : last + (per - (d < per ? d : per));     /* TE of sweet_virq_last_fc */
+		uint64_t te = d < per / 2 ? last - d : last + (per - (d < per ? d : per));     /* TE of last_fc */
+		/* DSP-18 bit 256: PLL-smooth TE anchor so raw IRQ jitter stays inside CADisplayTimerAlignPhase's period>>7 (87 us) deadband. */
+		if (sweet_frame_info & 256) {
+			uint64_t pdelta = (sweet_fi_te_per > per) ? (sweet_fi_te_per - per) : (per - sweet_fi_te_per);
+			if (sweet_fi_te_anchor == 0 || pdelta > per / 64 || te + per / 2 < sweet_fi_te_anchor || te > sweet_fi_te_anchor + 64 * per) {
+				sweet_fi_te_anchor = te;
+				sweet_fi_te_per = per;
+				sweet_fi_te_last_raw = last;
+			} else if (last != sweet_fi_te_last_raw) {
+				uint64_t steps = (te + per / 2 - sweet_fi_te_anchor) / per;
+				uint64_t pred = sweet_fi_te_anchor + steps * per;
+				int64_t err = (int64_t)(te - pred);
+				int64_t absErr = err < 0 ? -err : err;
+				if (absErr > (int64_t)(per / 8)) {
+					sweet_fi_te_anchor = te;
+				} else {
+					sweet_fi_te_anchor = (uint64_t)((int64_t)pred + err / 16);
+				}
+				sweet_fi_te_per = per;
+				sweet_fi_te_last_raw = last;
+			}
+			te = sweet_fi_te_anchor;
+		}
 		if ((sweet_frame_info & 4) && flipAbs != 0) {
 			int64_t k = ((int64_t)(flipAbs - te)) / (int64_t)per;  /* first TE after the flush */
 			t = te + k * (int64_t)per;
@@ -11659,7 +11769,7 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 				t -= per;
 			}
 		} else {
-			t = te + (int64_t)(int32_t)(frame - sweet_virq_last_fc) * (int64_t)per;
+			t = te + (int64_t)(int32_t)(frame - last_fc) * (int64_t)per;
 		}
 		sweet_fi_irq++;
 	} else {
@@ -11667,8 +11777,9 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 		sweet_fi_now++;
 	}
 	uint64_t reqT = t;
-	if (sweet_fi_req[swapId & 63u].swapId == swapId && sweet_fi_req[swapId & 63u].reqAbs != 0 &&
-	    sweet_vsync_irq != 0 && last != 0 && per != 0) {
+	if (!(sweet_frame_info & 512) &&
+	    sweet_fi_req[swapId & 63u].swapId == swapId && sweet_fi_req[swapId & 63u].reqAbs != 0 &&
+	    have_irq && per != 0) {
 		uint64_t sabs = sweet_fi_req[swapId & 63u].reqAbs;
 		/* Target TE is the first TE after SwapEnd (so on-time frames have Presentation_time - Requested_presentation == 0). */
 		int64_t rk = ((int64_t)(sabs - t)) / (int64_t)per;
@@ -11741,7 +11852,13 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 		uint64_t sh;
 		int64_t us = sweet_frame_info_shift_us;
 		nanoseconds_to_absolutetime((uint64_t)(us < 0 ? -us : us) * 1000ULL, &sh);
-		t = us > 0 ? t - sh : t + sh;
+		if (us > 0) {
+			t = (t > sh) ? (t - sh) : 0;
+			reqT = (reqT > sh) ? (reqT - sh) : 0;
+		} else {
+			t += sh;
+			reqT += sh;
+		}
 	}
 	if (t > now) {
 		sweet_fi_back++;
@@ -11754,6 +11871,10 @@ AppleCLCD::frameInfo(uint32_t swapId, uint32_t flipFrame, uint64_t flipAbs, uint
 	}
 	if (t <= now) {
 		sweet_fi_last_told = t;
+	}
+	if (sweet_frame_info & 512) {
+		/* DSP-18 bit 512: keep Presentation_time == Requested_presentation so CA never ramps [IOMFBServer+0x5d0] immediate_render cooldown. */
+		reqT = t;
 	}
 	for (unsigned int i = 0; i < fClients->getCount(); i++) {
 		IOMobileFramebufferUserClient *c = (IOMobileFramebufferUserClient *)fClients->getObject(i);
@@ -12596,6 +12717,7 @@ IOMobileFramebufferUserClient::initWithTask(task_t owningTask, void *securityID,
 	fTask = owningTask;
 	fPid = proc_selfpid();  /* 0994 */
 	fFrameInfoQueue = NULL;
+	fFrameInfoPort = MACH_PORT_NULL;
 	fFrameInfoShq = false;
 	fFrameInfoTwoKey = false;
 	return true;
@@ -12632,12 +12754,20 @@ IOMobileFramebufferUserClient::clientClose(void)
 		IOLockLock(fFB->fLock);
 		mach_port_t old = fPort;
 		fPort = MACH_PORT_NULL;
+		mach_port_t oldFi = fFrameInfoPort;
+		fFrameInfoPort = MACH_PORT_NULL;
 		IOSharedDataQueue *q = fFrameInfoQueue;
 		fFrameInfoQueue = NULL;
+		if (q != NULL) {
+			q->setNotificationPort(MACH_PORT_NULL);
+		}
 		IOLockUnlock(fFB->fLock);
 		OSSafeReleaseNULL(q);
 		if (old != MACH_PORT_NULL) {
 			releaseNotificationPort(old);
+		}
+		if (oldFi != MACH_PORT_NULL) {
+			releaseNotificationPort(oldFi);
 		}
 	}
 	terminate();
@@ -12661,11 +12791,16 @@ IOMobileFramebufferUserClient::registerNotificationPort(mach_port_t port, UInt32
 			fFrameInfoQueue = newQ;
 			newQ = NULL;
 		}
+		mach_port_t oldFi = fFrameInfoPort;
+		fFrameInfoPort = port;
 		if (fFrameInfoQueue != NULL) {
 			fFrameInfoQueue->setNotificationPort(port);
 		}
 		IOLockUnlock(fFB->fLock);
 		OSSafeReleaseNULL(newQ);
+		if (oldFi != MACH_PORT_NULL) {
+			releaseNotificationPort(oldFi);
+		}
 		return kIOReturnSuccess;
 	}
 	mach_port_t old;

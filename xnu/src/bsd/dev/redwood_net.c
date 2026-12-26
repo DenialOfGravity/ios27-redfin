@@ -44,6 +44,7 @@ static ifnet_t net_ifp;
 
 /* TEL-08: virtual SoftAP interface (ap1) */
 static LCK_MTX_DECLARE(ap_tx_lock, &net_lck_grp);
+static LCK_MTX_DECLARE(ap_ifp_lock, &net_lck_grp);
 static ifnet_t ap_ifp;
 static bool ap_link_up;
 static uint8_t ap_mac[6];
@@ -406,6 +407,19 @@ ap_net_output(ifnet_t ifp, mbuf_t packet)
 	return 0;
 }
 
+static ifnet_t
+ap_ifp_get_ref(void)
+{
+	ifnet_t ifp = NULL;
+	lck_mtx_lock(&ap_ifp_lock);
+	if (ap_ifp != NULL) {
+		ifp = ap_ifp;
+		ifnet_reference(ifp);
+	}
+	lck_mtx_unlock(&ap_ifp_lock);
+	return ifp;
+}
+
 void
 redwood_ap_net_input(const uint8_t *frame, size_t length)
 {
@@ -414,21 +428,30 @@ redwood_ap_net_input(const uint8_t *frame, size_t length)
 	mbuf_t packet = NULL;
 	char *header;
 
-	if (ap_ifp == NULL || length < ETHER_HDR_LEN || length > REDWOOD_NET_FRAME_MAX ||
-	    mbuf_allocpacket(MBUF_DONTWAIT, length, &chunks, &packet) != 0) {
+	if (length < ETHER_HDR_LEN || length > REDWOOD_NET_FRAME_MAX) {
+		return;
+	}
+	ifnet_t ifp = ap_ifp_get_ref();
+	if (ifp == NULL) {
+		return;
+	}
+	if (mbuf_allocpacket(MBUF_DONTWAIT, length, &chunks, &packet) != 0) {
+		ifnet_release(ifp);
 		return;
 	}
 	if (mbuf_copyback(packet, 0, length, frame, MBUF_DONTWAIT) != 0) {
 		mbuf_freem(packet);
+		ifnet_release(ifp);
 		return;
 	}
 	header = mbuf_data(packet);
-	mbuf_pkthdr_setrcvif(packet, ap_ifp);
+	mbuf_pkthdr_setrcvif(packet, ifp);
 	mbuf_pkthdr_setheader(packet, header);
 	mbuf_pkthdr_adjustlen(packet, -ETHER_HDR_LEN);
 	mbuf_setdata(packet, header + ETHER_HDR_LEN, length - ETHER_HDR_LEN);
-	bpf_tap_in(ap_ifp, DLT_EN10MB, packet, header, ETHER_HDR_LEN);
-	ifnet_input(ap_ifp, packet, &stats);
+	bpf_tap_in(ifp, DLT_EN10MB, packet, header, ETHER_HDR_LEN);
+	ifnet_input(ifp, packet, &stats);
+	ifnet_release(ifp);
 }
 
 static errno_t
@@ -480,26 +503,37 @@ ap_net_ioctl(ifnet_t ifp, u_long command, void *data)
 void
 redwood_ap_net_link_state(bool up)
 {
-	if (ap_ifp == NULL) {
-		return;
-	}
-	if (up == ap_link_up) {
+	ifnet_t ifp = NULL;
+	lck_mtx_lock(&ap_ifp_lock);
+	if (ap_ifp == NULL || up == ap_link_up) {
+		lck_mtx_unlock(&ap_ifp_lock);
 		return;
 	}
 	ap_link_up = up;
-	ifnet_set_flags(ap_ifp, up ? (IFF_UP | IFF_RUNNING) : 0, up ? (IFF_UP | IFF_RUNNING) : IFF_RUNNING);
+	ifp = ap_ifp;
+	ifnet_reference(ifp);
+	lck_mtx_unlock(&ap_ifp_lock);
+
+	ifnet_set_flags(ifp, up ? (IFF_UP | IFF_RUNNING) : 0, up ? (IFF_UP | IFF_RUNNING) : IFF_RUNNING);
 	printf("net: ap1 link is %s\n", up ? "up" : "down");
-	net_link_event(ap_ifp, up ? KEV_DL_LINK_ON : KEV_DL_LINK_OFF);
+	net_link_event(ifp, up ? KEV_DL_LINK_ON : KEV_DL_LINK_OFF);
+	ifnet_release(ifp);
 }
 
 int
 redwood_ap_net_create(const char *ifname, const uint8_t mac[6])
 {
+	lck_mtx_lock(&ap_ifp_lock);
 	if (ap_ifp != NULL) {
+		ifnet_t existing = ap_ifp;
+		ifnet_reference(existing);
 		memcpy(ap_mac, mac, 6);
-		ifnet_set_lladdr(ap_ifp, mac, ETHER_ADDR_LEN);
+		lck_mtx_unlock(&ap_ifp_lock);
+		ifnet_set_lladdr(existing, mac, ETHER_ADDR_LEN);
+		ifnet_release(existing);
 		return 0;
 	}
+	lck_mtx_unlock(&ap_ifp_lock);
 	struct ifnet_init_eparams init = {
 		.ver = IFNET_INIT_CURRENT_VERSION,
 		.len = sizeof(init),
@@ -540,11 +574,24 @@ redwood_ap_net_create(const char *ifname, const uint8_t mac[6])
 		ifnet_release(ifp);
 		return error;
 	}
-	memcpy(ap_mac, mac, 6);
 	ifnet_set_lladdr(ifp, mac, ETHER_ADDR_LEN);
 	bpfattach(ifp, DLT_EN10MB, ETHER_HDR_LEN);
+	lck_mtx_lock(&ap_ifp_lock);
+	if (ap_ifp != NULL) {
+		ifnet_t existing = ap_ifp;
+		ifnet_reference(existing);
+		memcpy(ap_mac, mac, 6);
+		lck_mtx_unlock(&ap_ifp_lock);
+		ifnet_detach(ifp);
+		ifnet_release(ifp);
+		ifnet_set_lladdr(existing, mac, ETHER_ADDR_LEN);
+		ifnet_release(existing);
+		return 0;
+	}
+	memcpy(ap_mac, mac, 6);
 	ap_ifp = ifp;
 	ap_link_up = false;
+	lck_mtx_unlock(&ap_ifp_lock);
 	printf("net: %s attached (SoftAP), mac %02x:%02x:%02x:%02x:%02x:%02x\n",
 	    ifname != NULL ? ifname : "ap1", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 	RedwoodWLANStartVirtual("ap1", mac, "SoftAP");
@@ -554,13 +601,17 @@ redwood_ap_net_create(const char *ifname, const uint8_t mac[6])
 void
 redwood_ap_net_delete(void)
 {
-	if (ap_ifp != NULL) {
-		redwood_ap_net_link_state(false);
+	redwood_ap_net_link_state(false);
+	lck_mtx_lock(&ap_ifp_lock);
+	ifnet_t ifp = ap_ifp;
+	ap_ifp = NULL;
+	ap_link_up = false;
+	lck_mtx_unlock(&ap_ifp_lock);
+	if (ifp != NULL) {
 		/* Keep ap1 attached cleanly across SoftAP cycles or detach if requested */
 		RedwoodWLANStopVirtual();
-		ifnet_detach(ap_ifp);
-		ifnet_release(ap_ifp);
-		ap_ifp = NULL;
+		ifnet_detach(ifp);
+		ifnet_release(ifp);
 	}
 }
 

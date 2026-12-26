@@ -42,6 +42,7 @@ static float sf_target = 90.0f;
 static float sf_min = 46.0f;
 static bool sf_target_fixed;
 static FILE *sf_file;
+static pthread_mutex_t sf_log_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static int
 sf_sysctl_int(const char *name, int fallback)
@@ -85,8 +86,10 @@ sf_log(NSString *what)
 	    getprogname(), getpid(), th, q ? q : "", pthread_main_np() ? " (main)" : "", what];
 	NSLog(@"%@", line);
 	if (sf_file != NULL) {
+		pthread_mutex_lock(&sf_log_lock);
 		fprintf(sf_file, "%s\n", line.UTF8String);
 		fflush(sf_file);
+		pthread_mutex_unlock(&sf_log_lock);
 	}
 }
 
@@ -240,7 +243,7 @@ sf_hook(void)
 	if (m3 != NULL && sf_types_match(m3, "v@:q", false)) {
 		void (*orig)(id, SEL, NSInteger) = (void (*)(id, SEL, NSInteger))method_getImplementation(m3);
 		IMP n = imp_implementationWithBlock(^(id self, NSInteger k) {
-			if (sf_mode & 1) {
+			if (sf_active_mode() & 1) {
 				sf_log([NSString stringWithFormat:@"%p setFrameInterval:%ld from%@", self, (long)k, sf_caller()]);
 			}
 			orig(self, s3, k);
@@ -256,19 +259,20 @@ sf_hook(void)
 		void (*orig)(id, SEL, NSRunLoop *, NSRunLoopMode) =
 		    (void (*)(id, SEL, NSRunLoop *, NSRunLoopMode))method_getImplementation(m4);
 		IMP n = imp_implementationWithBlock(^(CADisplayLink *self, NSRunLoop *rl, NSRunLoopMode mode) {
-			if (sf_mode & 1) {
+			unsigned active = sf_active_mode();
+			if (active & 1) {
 				CAFrameRateRange r = self.preferredFrameRateRange;
 				sf_log([NSString stringWithFormat:@"%p addToRunLoop mode %@ fps %ld range {%g %g %g} from%@",
 				    self, mode, (long)self.preferredFramesPerSecond, r.minimum, r.maximum, r.preferred, sf_caller()]);
 			}
 			orig(self, s4, rl, mode);
-			if (sf_mode & 1) {
+			if (active & 1) {
 				sf_log([NSString stringWithFormat:@"%p added: %@", self, sf_state(self)]);
 				__weak CADisplayLink *weak = self;
 				dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
 				    dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
 					CADisplayLink *l = weak;
-					if (l != nil) {
+					if (l != nil && (sf_active_mode() & 1)) {
 						sf_log([NSString stringWithFormat:@"%p 2 s later: paused %d %@", l, l.paused, sf_state(l)]);
 					}
 				});

@@ -648,24 +648,73 @@ gu_take(uint8_t *buf, unsigned cap, unsigned *n, unsigned ms, bool nonblock)
 	return gu_take_mode(buf, cap, n, ms, nonblock, true);
 }
 
+enum gu_tx_wait_mode {
+	GU_WAIT_TX_IDLE,
+	GU_WAIT_TX_SPACE,
+	GU_WAIT_TX_DRAIN,
+};
+
+/*
+ * Race-free TX wait (mirrors gu_take_mode): register assert_wait_deadline BEFORE
+ * taking gu_lock() and rechecking hardware so an M_TX_WM_IRQ / CMD_DONE from gu_isr()
+ * cannot be missed between the check and thread_block().
+ */
+static void
+gu_wait_tx(unsigned us, enum gu_tx_wait_mode mode)
+{
+	if (!gu.irq_attached) {
+		(void)gu_sleep(&gu.tx_chan, us, false);
+		return;
+	}
+	uint64_t dl;
+	clock_interval_to_deadline(us, NSEC_PER_USEC, &dl);
+	(void)assert_wait_deadline(&gu.tx_chan, THREAD_UNINT, dl);
+	boolean_t st = gu_lock();
+	bool ready;
+	if (mode == GU_WAIT_TX_IDLE) {
+		ready = (SE_RD(GENI_STATUS) & M_ACTIVE) == 0;
+	} else if (mode == GU_WAIT_TX_DRAIN) {
+		ready = (SE_RD(GENI_STATUS) & M_ACTIVE) == 0 &&
+		    (SE_RD(TX_FIFO_STATUS) & 0x0fffffffu) == 0;
+	} else {
+		ready = (SE_RD(TX_FIFO_STATUS) & 0x0fffffffu) < gu.depth ||
+		    (SE_RD(GENI_STATUS) & M_ACTIVE) == 0;
+		if (!ready) {
+			SE_WR(TX_WM, gu.depth / 2);
+			SE_WR(M_IRQ_CLEAR, M_TX_WM_IRQ);
+			SE_WR(M_IRQ_EN, SE_RD(M_IRQ_EN) | M_TX_WM_IRQ);
+		}
+	}
+	gu_unlock(st);
+	if (ready) {
+		(void)clear_wait(current_thread(), THREAD_AWAKENED);
+		return;
+	}
+	(void)thread_block(THREAD_CONTINUE_NULL);
+}
+
 /* n bytes as one UART_START_TX command; returns once all are in the FIFO */
 static int
 gu_tx(const uint8_t *b, unsigned n)
 {
-	for (unsigned t = 0; SE_RD(GENI_STATUS) & M_ACTIVE; t++) {
-		if (t > 1000) {
+	uint64_t idle_dl;
+	clock_interval_to_deadline(1000, NSEC_PER_MSEC, &idle_dl);
+	while (SE_RD(GENI_STATUS) & M_ACTIVE) {
+		if (mach_absolute_time() >= idle_dl) {
 			gu.st.tx_timeouts++;
 			gu_cancel_tx();
 			break;
 		}
-		(void)gu_sleep(&gu.tx_chan, 1000, false);
+		gu_wait_tx(1000, GU_WAIT_TX_IDLE);
 	}
 	boolean_t st = gu_lock();
 	SE_WR(M_IRQ_CLEAR, CMD_DONE | M_TX_WM_IRQ);
 	SE_WR(TX_TRANS_LEN, n);
 	SE_WR(M_CMD0, UART_START);
 	gu_unlock(st);
-	unsigned off = 0, idle = 0;
+	unsigned off = 0;
+	uint64_t stall_dl;
+	clock_interval_to_deadline(1000, NSEC_PER_MSEC, &stall_dl);
 	while (off < n) {
 		st = gu_lock();
 		uint32_t wc = SE_RD(TX_FIFO_STATUS) & 0x0fffffffu;
@@ -677,20 +726,20 @@ gu_tx(const uint8_t *b, unsigned n)
 			}
 			SE_WR(TX_FIFO, w);
 		}
-		if (off < n) {
-			SE_WR(TX_WM, gu.depth / 2);
-			SE_WR(M_IRQ_CLEAR, M_TX_WM_IRQ);
-			SE_WR(M_IRQ_EN, SE_RD(M_IRQ_EN) | M_TX_WM_IRQ);
+		if (off >= n) {
+			SE_WR(M_IRQ_EN, SE_RD(M_IRQ_EN) & ~M_TX_WM_IRQ);
+			SE_WR(TX_WM, 0);
 		}
 		gu_unlock(st);
 		if (off < n) {
-			idle = off == before ? idle + 1 : 0;
-			if (idle > 500) {       /* ~1 s without FIFO space: CTS held */
+			if (off != before) {
+				clock_interval_to_deadline(1000, NSEC_PER_MSEC, &stall_dl);
+			} else if (mach_absolute_time() >= stall_dl) { /* 1 s without FIFO space: CTS held */
 				gu.st.tx_timeouts++;
 				gu_cancel_tx();
 				return ETIMEDOUT;
 			}
-			(void)gu_sleep(&gu.tx_chan, 2000, false);
+			gu_wait_tx(2000, GU_WAIT_TX_SPACE);
 		}
 	}
 	gu.st.tx_bytes += n;
@@ -700,13 +749,19 @@ gu_tx(const uint8_t *b, unsigned n)
 static int
 gu_drain_tx(unsigned ms)
 {
-	for (unsigned t = 0; t <= ms; t++) {
+	uint64_t end = 0;
+	if (ms) {
+		clock_interval_to_deadline(ms, NSEC_PER_MSEC, &end);
+	}
+	for (;;) {
 		if (!(SE_RD(GENI_STATUS) & M_ACTIVE) && !(SE_RD(TX_FIFO_STATUS) & 0x0fffffffu)) {
 			return 0;
 		}
-		(void)gu_sleep(&gu.tx_chan, 1000, false);
+		if (ms == 0 || mach_absolute_time() >= end) {
+			return ETIMEDOUT;
+		}
+		gu_wait_tx(1000, GU_WAIT_TX_DRAIN);
 	}
-	return ETIMEDOUT;
 }
 
 static int

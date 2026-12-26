@@ -1833,9 +1833,6 @@ bt_handle_ctrl_pkt(uint8_t type, const uint8_t *data, uint16_t len)
 			uint16_t cop = le16(data + 4);
 			if (cop == OP_REJECT_SYNC_CONN && bt.internal_reject_pending) {
 				bt.internal_reject_pending = false;
-		bt.le_rand_addr_set = false;
-		bt.internal_rand_pending = false;
-		wakeup(&bt.rand_chan);
 				swallow = true;
 			} else {
 				if (bt.sco_xlate_sent != 0 && cop == bt.sco_xlate_sent) {

@@ -32,11 +32,19 @@
 #include <unistd.h>
 
 #define CB_BARRIER_MS 100
+#define CB_MAX_INFLIGHT 8
 
 static void (*cb_original)(id, SEL);
 static atomic_bool cb_hooked;
-static atomic_bool cb_stuck;
+static atomic_uint cb_hung;      /* barriers that timed out and are still wedged in cb_original */
+static atomic_uint cb_inflight;  /* bounded concurrent barriers currently dispatched */
 static atomic_uint cb_cut;
+static _Thread_local bool cb_in_thread;
+
+struct cb_wait_ctx {
+	dispatch_semaphore_t done;
+	atomic_int state; /* 0 = running, 1 = caller timed out, 2 = worker finished */
+};
 
 static void
 cb_say(const char *what)
@@ -89,30 +97,68 @@ types_of(Method m, char *out, size_t size)
 static void
 cb_barrier_bounded(id self, SEL sel)
 {
+	struct cb_wait_ctx *ctx;
 	dispatch_semaphore_t done;
 
-	if (atomic_exchange(&cb_stuck, true)) {
+	/* Prevent same-thread recursion; short-circuit only while a prior barrier is actually hung. */
+	if (cb_in_thread || atomic_load(&cb_hung) > 0) {
+		return;
+	}
+	if (atomic_fetch_add(&cb_inflight, 1) >= CB_MAX_INFLIGHT) {
+		atomic_fetch_sub(&cb_inflight, 1);
 		return;
 	}
 	done = dispatch_semaphore_create(0);
-	if (done == NULL) {
-		atomic_store(&cb_stuck, false);
+	ctx = done != NULL ? (struct cb_wait_ctx *)malloc(sizeof(*ctx)) : NULL;
+	if (done == NULL || ctx == NULL) {
+		if (done != NULL) {
+			dispatch_release(done);
+		}
+		free(ctx);
+		atomic_fetch_sub(&cb_inflight, 1);
 		return;
 	}
+	ctx->done = done;
+	atomic_init(&ctx->state, 0);
+
+	cb_in_thread = true;
 	CFRetain((CFTypeRef)self);
-	dispatch_retain(done);
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
 		cb_original(self, sel);
 		CFRelease((CFTypeRef)self);
-		atomic_store(&cb_stuck, false);
-		dispatch_semaphore_signal(done);
-		dispatch_release(done);
+		atomic_fetch_sub(&cb_inflight, 1);
+		if (atomic_exchange(&ctx->state, 2) == 0) {
+			/* Caller is still waiting and owns ctx + done. */
+			dispatch_semaphore_signal(ctx->done);
+		} else {
+			/* Caller already timed out and handed ownership to us. */
+			atomic_fetch_sub(&cb_hung, 1);
+			dispatch_release(ctx->done);
+			free(ctx);
+		}
 	});
-	if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)CB_BARRIER_MS * NSEC_PER_MSEC)) != 0 &&
-	    atomic_fetch_add(&cb_cut, 1) == 0) {
-		cb_say("barrier timed out at 100 ms; continuing without bluetoothd");
+	long timed_out = dispatch_semaphore_wait(done,
+	    dispatch_time(DISPATCH_TIME_NOW, (int64_t)CB_BARRIER_MS * NSEC_PER_MSEC));
+	cb_in_thread = false;
+
+	if (timed_out == 0) {
+		dispatch_release(done);
+		free(ctx);
+		return;
 	}
+	/* Timed out: claim hung-handoff atomically unless the worker just finished. */
+	atomic_fetch_add(&cb_hung, 1);
+	if (atomic_exchange(&ctx->state, 1) == 0) {
+		if (atomic_fetch_add(&cb_cut, 1) == 0) {
+			cb_say("barrier timed out at 100 ms; continuing without bluetoothd");
+		}
+		return;
+	}
+	/* Worker beat us to state=2 and signaled done; undo cb_hung and drain signal before release. */
+	atomic_fetch_sub(&cb_hung, 1);
+	(void)dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
 	dispatch_release(done);
+	free(ctx);
 }
 
 static void
