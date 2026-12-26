@@ -47,6 +47,8 @@ class StateManifestAndDaemonTests(unittest.TestCase):
         )
         self.assertEqual(self.state.restart_of('/var/local/hmetal/env'), ['backboardd'])
         self.assertEqual(self.state.restart_of('/var/local/lib/SweetHaptics.dylib'), ['SpringBoard'])
+        self.assertEqual(self.state.restart_of('/var/local/lib/NamiHaptics.dylib'), ['SpringBoard'])
+        self.assertEqual(self.state.restart_of('/System/Library/Extensions/NamiMetal.bundle'), ['backboardd'])
         self.assertIn('audiomxd', self.state.PROCESSES)
         self.assertIn('PosterBoard', self.state.PROCESSES)
         for retired in ('mediaserverd', 'wland', 'sensd', 'fastrpcd', 'btd-bridge'):
@@ -55,17 +57,17 @@ class StateManifestAndDaemonTests(unittest.TestCase):
     def test_sysctl_expect_populated_and_checked(self):
         exp = self.manifest.get('sysctl_expect', {})
         expected_keys = {
-            'kern.sweet_bt_ready': 1,
-            'kern.sweet_fb_hz': 90,
-            'kern.sweet_ioaudio2': 1,
-            'kern.sweet_nfc_id': 4,
-            'kern.sweet_ubwc_disp': 1,
-            'kern.sweet_clpc': 3,             # KRN-07: SweetCLPC placement on the AMP kernel
-            'kern.sweet_ui_bigcore': 0,       # KRN-07: the sweet_ui big-core rules are on ice under SweetCLPC
-            'kern.sweet_ui_rebal': 0,
-            'kern.sweet_usb_autoreattach': 1,
-            'kern.sweet_venus_kernel': 1,
-            'kern.sweet_vmmu': 1,
+            'nami.net.bt_ready': 1,
+            'nami.display.fb_hz': 90,
+            'nami.audio.ioaudio2': 1,
+            'nami.input.nfc_id': 4,
+            'nami.display.ubwc_disp': 1,
+            'nami.sched.clpc': 3,             # KRN-07: SweetCLPC placement on the AMP kernel
+            'nami.sched.ui_bigcore': 0,       # KRN-07: the sweet_ui big-core rules are on ice under SweetCLPC
+            'nami.sched.ui_rebal': 0,
+            'nami.usb.autoreattach': 1,
+            'nami.cam.venus_kernel': 1,
+            'nami.cam.vmmu': 1,
         }
         for k, v in expected_keys.items():
             self.assertEqual(exp.get(k), v, f'missing/wrong [sysctl_expect] {k}')
@@ -77,7 +79,7 @@ class StateManifestAndDaemonTests(unittest.TestCase):
             f"H\tkern.bootargs\t{self.manifest['boot']['bootargs']}",
         ]
         for k, v in exp.items():
-            val = 0 if k == 'kern.sweet_clpc' else v   # a regressed value: SweetCLPC off
+            val = 0 if k == 'nami.sched.clpc' else v   # a regressed value: SweetCLPC off
             lines.append(f'S\t{k}\t{val}')
         for i, p in enumerate(self.manifest['process'], 1):
             lines.append(f"P\t{i}\t1\t0\t-\t{p['name']}")
@@ -92,7 +94,7 @@ class StateManifestAndDaemonTests(unittest.TestCase):
             self.state.TEMP = old_temp
         sctl_drift = [x for x in dr.items if x['kind'] == 'sysctl']
         self.assertEqual(len(sctl_drift), 1)
-        self.assertEqual(sctl_drift[0]['path'], 'kern.sweet_clpc')
+        self.assertEqual(sctl_drift[0]['path'], 'nami.sched.clpc')
         proc_drift = [x for x in dr.items if x['kind'] == 'process']
         self.assertEqual(proc_drift, [])
 

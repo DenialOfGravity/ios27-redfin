@@ -7,7 +7,7 @@ see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)).
 | Path | What |
 |---|---|
 | `core/` & `include/` | C++17 Adreno PM4/GMEM/UBWC command, render, compute, texture, shader cache, and framecap core |
-| `plugin/` | Modular Objective-C Metal bundle (`HMPlugin*.m` + `Info.plist`; builds `HakiosMetal.bundle`, migrating to `NamiMetal.bundle` in `SYS-10` Phase 3) |
+| `plugin/` | Modular Objective-C Metal bundle (`HMPlugin*.m` + `Info.plist`; builds `NamiMetal.bundle` / `NamiMetalDevice`) |
 | `compiler/` | Mesa 25.0.7 AIR→NIR frontend (`air/`), A6xx `ir3` / Darwin patches, `build-mesa.sh`, `gen-fixtures.sh` |
 | `transport/` | `hakios::metal::Transport` over NativeAdreno ABI (`NativeAdrenoABI.h`, `native_adreno_transport.{hpp,cpp}`) + Linux host fake-GPU e2e tests (`transport/tests/`) |
 | `tests/` | Linux host unit test suite (`a620`, `fake_gpu`, `hm_env_test.c`) |
@@ -43,15 +43,14 @@ skipping, so it is correct but slower on large surfaces.
 
 ## Host tests (no SDK needed)
 
-    make -C phone/hmetal/upstream test            # the core: 263 cases as the A635, then as the A620 (CHIP=a620 for one)
-    make -C phone/hmetal/redfin/tests all         # transport_test (9 cases x 2 chips) + e2e: upstream's command, compute
-                                                  # and render suites through the transport -> fake service -> FakeGpu
-                                                  # (139 x 2; 6 surface cases skipped, see the Makefile)
+    make -C metal test CHIP=a620                  # core host unit tests (A620; omit CHIP for A635 + A620)
+    make -C metal/transport/tests all CHIP=a620   # transport_test + e2e: command, compute, and render suites
+                                                  # through NativeAdreno transport -> fake service -> FakeGpu
 
-MESA=1 (in-process compiler): localbuild `build hmesa REF` (phone/hmetal/mesa/build-mesa.sh: Mesa 25.0.7 + hakios' AIR
-front end, host + iOS arm64 static libs, A620 fixtures via gen-fixtures.sh) then `build hmetal-mesa REF`.
-tests/fixtures/a620/*_air.hpp = the host ir3_compiler's output for chip 0x06020000 (namespace kernels::a620); compiler_test
-and probe stage 6 compare with them on the A620, with tests/fixtures/ (hakios', re-made bit-identical) on the A635.
+MESA=1 (in-process compiler): localbuild `pa27 build hmesa REF` (`metal/compiler/build-mesa.sh`: Mesa 25.0.7 + AIR
+front end, host + iOS arm64 static libs, A620 fixtures via `gen-fixtures.sh`) then `pa27 build metal-mesa REF`.
+`metal/tests/fixtures/a620/*_air.hpp` = the host `ir3_compiler`'s output for chip `0x06020000` (`namespace kernels::a620`);
+`compiler_test` and probe stage 6 compare with them on the A620.
 
 Formerly not covered here: `MESA=1` (the in-process ir3 compiler; needs a Mesa host build with hakios' AIR front end) and
 `tools/check-a6xx.py` (needs Mesa's generated a6xx.xml.h).

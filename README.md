@@ -1,24 +1,26 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" alt="ios27-redfin" width="440">
+<img src="docs/assets/logo.svg" alt="NamiOS" width="440">
 
-<h3>iOS 27.3 on the Google Pixel 5</h3>
+<h3>NamiOS — Native iOS 27.3 on Qualcomm Snapdragon (Pixel 5 reference device)</h3>
 
-[Status](#status) · [How it works](#how-it-works) · [Tasks](tasks/INDEX.md) · [Layout](#layout)
+[Status](#status) · [How it works](#how-it-works) · [Architecture](docs/namios-architecture.md) · [Tasks](tasks/INDEX.md) · [Layout](#layout)
 
-<img src="docs/assets/hero.webp" alt="iOS 27.3 on a Pixel 5: App Library, Home Screen and Control Centre" width="900">
+<img src="docs/assets/hero.webp" alt="NamiOS (iOS 27.3) on a Pixel 5: App Library, Home Screen and Control Centre" width="900">
 
 </div>
 
-Native port of iOS 27.3 (`24C69`) to the Google Pixel 5 (`redfin`), booting Apple's XNU kernel directly on the
-Snapdragon 765G with custom drivers for the phone's hardware.
+**NamiOS** is a modular, multi-device native port of iOS 27.3 (`24C69`) to Qualcomm Snapdragon hardware, using the
+Google Pixel 5 (`redfin`) as its primary reference device. It boots Apple's XNU kernel (`MACHINE_CONFIG=NAMI`) directly
+on the Snapdragon 765G with layered Qualcomm/peripheral drivers, a standalone Adreno Metal driver (`NamiMetal.bundle`),
+and declarative per-device packs (`devices/<codename>/device.toml`).
 
 | | |
 |---|---|
-| **Device** | Google Pixel 5 (`redfin`) — Snapdragon 765G (SM7250), Adreno 620, 8 GB RAM |
+| **Reference device** | Google Pixel 5 (`redfin`) — Snapdragon 765G (SM7250), Adreno 620, 8 GB RAM |
 | **iOS build** | iOS 27.3 (`24C69`), iPhone 11 Pro (`iPhone12,3` / `D421AP`) |
-| **Kernel** | XNU `xnu-12377.121.6` + SM7250 port |
-| **GPU** | HakiosMetal (Metal driver for Adreno 620 on Mesa 25.0.7) |
+| **Kernel** | XNU `xnu-12377.121.6` + NamiOS (`MACHINE_CONFIG=NAMI`, `nami.*` sysctls, `Nami*` IOKit) |
+| **GPU** | **NamiMetal** (`metal/` → `NamiMetal.bundle`, standalone Adreno Metal driver on Mesa 25.0.7) |
 
 > [!WARNING]
 > Work in progress, not a daily driver. No prebuilt images are provided; flashing the wrong partition can brick the
@@ -73,28 +75,32 @@ As of 26 December 2026. Live work and priorities live in [tasks/INDEX.md](tasks/
 
 - **Boot shim (`shim/`):** Loaded by Android's bootloader in place of a Linux kernel; sets up clocks/DT/memory and
   jumps into XNU. Development builds boot from RAM so the flashed boot slot stays as a fallback.
-- **Kernel (`xnu/src/`):** Apple's XNU with SM7250 hardware drivers and an iOS 27 compatibility layer. Diff against
-  stock Apple source via `git diff xnu-12377.121.6-base -- xnu/src/`.
+- **Kernel (`xnu/src/`):** Apple's XNU (`MACHINE_CONFIG=NAMI`) organized into `bsd/dev/nami/{core,qcom,periph}/`,
+  `osfmk/platform/nami/`, and `iokit/Kernel/arm/nami/`, with board defaults generated from `devices/<dev>/device.toml`
+  and a structured top-level `nami.*` sysctl tree. Diff against stock Apple source via
+  `git diff xnu-12377.121.6-base -- xnu/src/`.
 - **PAC stripping (`tools/`):** Snapdragon 765G (Cortex-A76/A55) has no ARMv8.3 Pointer Authentication, so `pacstrip`
   rewrites `arm64e` PAC instructions to `arm64` ahead of time and updates code signatures/HMACs.
-- **Metal (`metal/`):** Standalone Adreno Metal driver (forked from HakiOS, MIT) translating Apple AIR shaders to Adreno 620 `ir3` through Mesa 25.0.7.
+- **Metal (`metal/`):** Standalone Adreno Metal driver (`NamiMetal.bundle`, forked from HakiOS, MIT) translating Apple
+  AIR shaders to Adreno 620 `ir3` through Mesa 25.0.7.
 
-More technical detail is in [docs/ios27-bringup.md](docs/ios27-bringup.md).
+More technical detail is in [docs/namios-architecture.md](docs/namios-architecture.md) and
+[docs/ios27-bringup.md](docs/ios27-bringup.md).
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| [`xnu/`](xnu/README.md) | XNU kernel source and SM7250 drivers |
+| [`xnu/`](xnu/README.md) | XNU kernel source (`MACHINE_CONFIG=NAMI`) and layered `nami/{core,qcom,periph}` drivers |
 | [`shim/`](shim) | Boot shim and boot splash |
-| [`metal/`](metal/README.md) | Standalone Adreno Metal driver (`core/`, `plugin/`, `compiler/`, `transport/`, `tests/`, `bench/`) |
-| [`phone/`](phone) | Audio, Bluetooth, haptics, display/store shims, on-device tools |
-| [`devices/redfin/`](devices/redfin) | Pixel 5 status (`device.conf`) and firmware pull scripts |
-| [`installer/`](installer/README.md) | Local installer (Web UI + CLI) to package TWRP-flashable ZIPs from your own IPSW/firmware |
-| [`tools/`](tools) | Rootfs builder, `pacstrip`, `pa27` phone automation, debug scripts |
+| [`metal/`](metal/README.md) | Standalone Adreno Metal driver (`NamiMetal.bundle`: `core/`, `plugin/`, `compiler/`, `transport/`, `tests/`, `bench/`) |
+| [`phone/`](phone) | Audio HAL, Bluetooth, `NamiHaptics.dylib`, `NamiFPS.dylib`, `namictl`, `namifpcd`, iOS 27 shims, on-device tools |
+| [`devices/redfin/`](devices/redfin) | Declarative Pixel 5 device pack (`device.toml`, `device.conf`, firmware pull scripts) |
+| [`installer/`](installer/README.md) | Device-pack-driven local installer (Web UI + CLI) to package TWRP-flashable ZIPs from your own IPSW/firmware |
+| [`tools/`](tools) | Board header generator (`gen-board.py`), rootfs builder, `pacstrip`, `pa27` phone automation, debug scripts |
 | [`state/`](state/README.md) | Tracked device manifest (`redfin.toml`) |
-| [`tasks/`](tasks/INDEX.md) | Active and completed task files |
-| [`docs/`](docs/README.md) | Bring-up notes, [device status](docs/devices/redfin.md), [learnings](docs/learnings/INDEX.md) |
+| [`tasks/`](tasks/INDEX.md) | Active tasks (`tasks/`) and archived completed tasks (`tasks/archive/`) |
+| [`docs/`](docs/README.md) | [NamiOS architecture](docs/namios-architecture.md), bring-up notes, [device status](docs/devices/redfin.md), [learnings](docs/learnings/INDEX.md) |
 
 ## What is not in this repo
 

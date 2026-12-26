@@ -178,7 +178,7 @@ static struct kinfo_proc *procs(int *n)
 
 static int interesting(const char *path)
 {
-	return strstr(path, "/var/local/") || strstr(path, "Sweet") || strstr(path, "Hakios") || strstr(path, "Redwood");
+	return strstr(path, "/var/local/") || strstr(path, "Nami") || strstr(path, "Sweet") || strstr(path, "Hakios") || strstr(path, "Redwood");
 }
 
 static void maps(struct kinfo_proc *p, int n, const char *names)
