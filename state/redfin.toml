@@ -112,6 +112,7 @@ secret = [
   "/var/local/modem-profiles-*",
   "/var/local/etc/dropbear/*",
   "*.key",
+  "/var/local/lib/sweetfp/cred.bin",
   "*MobileGestalt*",
   "/var/local/fw/rmtfs/*",
 ]
@@ -211,12 +212,12 @@ restart = "reboot"
 
 [[file]]
 path = "/var/local/dsc-alt/launchd.plist"
-source = "usr13/dsc-alt-launchd.plist"
-sha256 = "735d8173f8b761239d573347eb0d05b322a9221b6b3de5a758a8b4600e603886"
+source = "str01/dsc-alt-launchd.plist"
+sha256 = "d8251ebd8d9e13d75b8a7a4962d69845ac853261edd7fdee58fd7a343bbb86a4"
 mode = "644"
 owner = "0:0"
 restart = "reboot"
-note = "the list launchd uses with sweetdsc (SYS-05); PWR-25: PerfPowerServices + powerlogHelperd; USR-13: PathState-gated fairplayd.H2 + org.iosonpixel.sapd"
+note = "the list launchd uses with sweetdsc (SYS-05); PWR-25: PerfPowerServices + powerlogHelperd; USR-13: PathState-gated fairplayd.H2 + org.iosonpixel.sapd; STR-01: + org.iosonpixel.sweetfpw (FairPlay auto-decrypt daemon)"
 
 [[file]]
 path = "/var/local/dsc-alt/libBKDM1.dylib"
@@ -441,6 +442,47 @@ owner = "0:0"
 target = "ios27-userland"
 ref = "task/USR-13"
 sha = "06304178bf"
+
+[[file]]
+path = "/var/local/bin/sweetfpdecrypt"
+source = "str01/sweetfpdecrypt"
+sha256 = "190e9d5240f2919a5a50e6d0fa1ed7b0acf0f60f3fde1521ac1333c23865f620"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/STR-01"
+sha = "28e3f0d92b"
+note = "FairPlay App Store binary decryptor (phone/store/sweetfp.c): sinf app key + v5/v3 supf per-page AES-128-CBC, finish-chain page keys, fresh-vnode replacement; bit-for-bit vs the original iOS 16 tool on a real ChatGPT.app download"
+
+[[file]]
+path = "/var/local/bin/sweetfpcd"
+source = "str01/sweetfpcd"
+sha256 = "1a5ce2492c496f3008c60dc34aa05ee39827723d8da54e237239da23583efc93"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/STR-01"
+sha = "28e3f0d92b"
+note = "launchd org.iosonpixel.sweetfpw: polls /var/containers/Bundle/Application, auto-decrypts new App Store installs; exits 2 until SFPD_CRED exists so KeepAlive retries"
+
+[[file]]
+path = "/var/local/bin/runmobile"
+source = "str01/runmobile"
+sha256 = "8be1fa817cbc2f4a1bddae36837597488e4627bec924a07a84591e7bc3cbc199"
+mode = "755"
+owner = "0:0"
+target = "ios27-userland"
+ref = "task/STR-01"
+sha = "28e3f0d92b"
+note = "setgid/setuid(501)+exec launcher: CLI app launches as mobile without su/launchctl"
+
+[[file]]
+path = "/var/local/lib/sweetfp/cred.bin"
+source = "str01/fairplay.key"
+sha256 = "aa6a060bf646616c44cc6c47f30348582f56a0f5028f317bda3248d7b17aa778"
+mode = "600"
+owner = "0:0"
+note = "owner's 16-byte FairPlay account key (secret: sha-only); sweetfpcd SFPD_CRED and sweetfpdecrypt <cred> <bundle>"
 
 
 # Bundle directories: every file with its sha256; apply installs the whole bundle from source.
