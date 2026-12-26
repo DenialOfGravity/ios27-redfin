@@ -5622,6 +5622,41 @@ sysctl_sweet_fastrpc_stats SYSCTL_HANDLER_ARGS
 SYSCTL_PROC(_kern, OID_AUTO, sweet_fastrpc_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_fastrpc_stats, "A", "KMV-03: in-kernel FastRPC apps_std listener stats");
 
+/* USR-13: runtime-load the real 24C69 com.apple.driver.FairPlayIOKit kext
+ * (PAC-stripped, staged at /private/var/local/fw/fairplay27.bin) into
+ * kernel_pmap.  The loader lives in iokit/Kernel/arm/SweetFPKext.cpp; the
+ * sysctl trigger is here because iokit/ lacks BSD_KERNEL_PRIVATE, so
+ * SYSCTL_PROC / SYSCTL_HANDLER_ARGS are hidden in .cpp files. */
+extern void sweet_fp_load(void);
+
+static int
+sysctl_sweet_fp_load SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = 0;
+	int changed = 0;
+	int err = sysctl_io_number(req, val, sizeof(val), &val, &changed);
+	if (err != 0 || !changed) {
+		return err;
+	}
+	if (val) {
+		sweet_fp_load();
+	}
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_fp_load, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    NULL, 0, sysctl_sweet_fp_load, "I",
+    "USR-13: runtime-load the 24C69 FairPlayIOKit kext (write 1 to load now)");
+
+/* USR-13: debug switch read by SweetFPKext.cpp's IOAESAccelerator::performAES.
+ * Global (not static) so the iokit/ loader can extern it; 0 = quiet rate-limited
+ * logging, 1 = log every performAES call. */
+int sweet_fp_debug = 0;
+
+SYSCTL_INT(_kern, OID_AUTO, sweet_fp_debug, CTLFLAG_RW | CTLFLAG_LOCKED,
+    &sweet_fp_debug, 0,
+    "USR-13: log every FairPlayIOKit performAES call (0=rate-limited first calls + errors, 1=all)");
+
 static void
 fastrpc_init(void)
 {
@@ -6456,12 +6491,42 @@ whole_thread(__unused void *parameter, __unused wait_result_t result)
 	thread_terminate(current_thread());
 }
 
+/* USR-13: bring FairPlayIOKit + the software IOAESAccelerator up on their own as
+ * soon as /private/var/local/fw/fairplay27.bin is readable and IOResources is
+ * registered, so adid/fairplaydeviceidentityd find them from a cold boot (the
+ * kern.sweet_fp_load sysctl stays as a manual fallback).  Polls for up to 60 s;
+ * silent until it gives up so a slow /private/var mount does not spam the klog. */
+static void
+fp_autoload_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	extern int sweet_fp_try_load(void);
+	bool loaded = false;
+	unsigned tried;
+
+	for (tried = 0; tried < 120; tried++) {
+		sleep_ms(500);
+		if (sweet_fp_try_load()) {
+			loaded = true;
+			break;
+		}
+	}
+	if (!loaded) {
+		printf("fp: FairPlay not loaded after 60 s (no /private/var/local/fw/fairplay27.bin?)\n");
+	}
+	thread_terminate(current_thread());
+}
+
 /* Called while the system starts (bsd/dev/redwood_input.c), after the Wi-Fi's start has been set going. */
 void
 redwood_adsp_init(void)
 {
 	uint32_t on = 0;
 	thread_t thread;
+
+	/* USR-13: the FairPlay auto-load runs regardless of the adsp boot-arg. */
+	if (kernel_thread_start(fp_autoload_thread, NULL, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	}
 
 	PE_parse_boot_argn("adsp_step", &last_step, sizeof(last_step));
 	if (last_step == 0 && (!PE_parse_boot_argn("adsp", &on, sizeof(on)) || (on != 1 && on != 2))) {

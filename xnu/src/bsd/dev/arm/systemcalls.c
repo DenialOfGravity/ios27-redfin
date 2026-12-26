@@ -180,6 +180,10 @@ unix_syscall(
 	AUDIT_SYSCALL_ENTER(code, proc, uthread);
 	error = (*(callp->sy_call))(proc, &uthread->uu_arg[0], &(uthread->uu_rval[0]));
 	AUDIT_SYSCALL_EXIT(code, proc, uthread, error);
+#if defined(SWEET)
+	extern void sweet_sctrace_log(int code, int err, int rval0, uint64_t a0, uint64_t a1);
+	sweet_sctrace_log(code, error, uthread->uu_rval[0], uthread->uu_arg[0], uthread->uu_arg[1]);
+#endif /* SWEET */
 
 #if CONFIG_MACF
 skip_syscall:

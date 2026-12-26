@@ -42,7 +42,8 @@ static char sweet_exec_inject_conf[4096] =
     "/var/local/lib/ios27-shims/sweet_poster_shim.dylib PosterBoard; "
     "/var/local/lib/ios27-shims/sweet_mad_shim.dylib mobileactivationd; "
     "/var/local/lib/SweetHaptics.dylib SpringBoard Preferences; "
-    "/var/local/lib/SweetFPS.dylib @ui";
+    "/var/local/lib/SweetFPS.dylib @ui; "
+    "/var/local/lib/ios27-shims/sweet_mescal_shim.dylib AppStore appstored itunesstored accountsd amsaccountsd";
 
 static int
 sysctl_sweet_exec_inject SYSCTL_HANDLER_ARGS

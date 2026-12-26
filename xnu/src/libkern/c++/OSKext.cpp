@@ -15787,6 +15787,24 @@ OSKext::summaryForAddress(uintptr_t addr)
 #if  __has_feature(ptrauth_calls)
 	addr = (uintptr_t)VM_KERNEL_STRIP_PTR(addr);
 #endif /*  __has_feature(ptrauth_calls) */
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	/* USR-13: a built-in com_apple_driver_ IOService (FairPlayIOKit) reaches
+	 * here with gLoadedKextSummaries NULL (no kext is ever loaded on SWEET,
+	 * stability L1) and data-aborts on ->numSummaries. Log the caller once and
+	 * return NULL instead of panicking. */
+	if (gLoadedKextSummaries == NULL) {
+		static int sweetSfaSeen;
+		if (sweetSfaSeen++ < 8) {
+			void *bt[8] = {};
+			unsigned nbt = OSBacktrace(bt, 8);
+			printf("SWEET KEXT: summaryForAddress(%#lx) no summaries: bt %p %p %p %p %p %p %p %p\n",
+			    addr, nbt > 1 ? bt[1] : NULL, nbt > 2 ? bt[2] : NULL,
+			    nbt > 3 ? bt[3] : NULL, nbt > 4 ? bt[4] : NULL, nbt > 5 ? bt[5] : NULL,
+			    nbt > 6 ? bt[6] : NULL, nbt > 7 ? bt[7] : NULL);
+		}
+		return NULL;
+	}
+#endif /* ARM64_BOARD_CONFIG_SWEET */
 	for (unsigned i = 0; i < gLoadedKextSummaries->numSummaries; ++i) {
 		OSKextLoadedKextSummary *summary = &gLoadedKextSummaries->summaries[i];
 		if (!summary->address) {

@@ -274,6 +274,82 @@ SweetPlatformExpert::start(IOService *provider)
 	sweet_log_mirror_start();       /* crash rescue: bsd/dev/sweet_ufs.c */
 	sweet_stall_start();            /* kernel stall detector: osfmk/arm64/sweet_stall.c */
 	IOLog("SWEET: starting device-tree platform expert\n");
+	/* USR-13: iBoot normally fills syscfg identity properties on IODeviceTree:/
+	 * and hardware identity keys on /chosen. Without serial-number / IOPlatformSerialNumber,
+	 * MGCopyAnswer("SerialNumber") returns NULL (blocking absd/Absinthe init). */
+	if (provider != NULL) {
+		static const char kSweetSerial[] = "F2L0000SWEET";
+		if (provider->getProperty("serial-number") == NULL) {
+			OSData *d = OSData::withBytes(kSweetSerial, sizeof(kSweetSerial));
+			if (d) {
+				provider->setProperty("serial-number", d);
+				d->release();
+			}
+		}
+		if (provider->getProperty("IOPlatformSerialNumber") == NULL) {
+			OSString *s = OSString::withCString(kSweetSerial);
+			if (s) {
+				provider->setProperty("IOPlatformSerialNumber", s);
+				s->release();
+			}
+		}
+		static const char kSweetMlb[] = "F2L00000000SWEET0";
+		if (provider->getProperty("mlb-serial-number") == NULL) {
+			OSData *d = OSData::withBytes(kSweetMlb, sizeof(kSweetMlb));
+			if (d) {
+				provider->setProperty("mlb-serial-number", d);
+				d->release();
+			}
+		}
+		static const char kSweetMod[] = "MWC22";
+		if (provider->getProperty("model-number") == NULL) {
+			OSData *d = OSData::withBytes(kSweetMod, sizeof(kSweetMod));
+			if (d) {
+				provider->setProperty("model-number", d);
+				d->release();
+			}
+		}
+		static const char kSweetReg[] = "LL/A";
+		if (provider->getProperty("region-info") == NULL) {
+			OSData *d = OSData::withBytes(kSweetReg, sizeof(kSweetReg));
+			if (d) {
+				provider->setProperty("region-info", d);
+				d->release();
+			}
+		}
+		IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+		if (chosen != NULL) {
+			if (chosen->getProperty("board-id") == NULL) {
+				uint32_t v = 0x06; /* D421AP */
+				OSData *d = OSData::withBytes(&v, sizeof(v));
+				if (d) { chosen->setProperty("board-id", d); d->release(); }
+			}
+			if (chosen->getProperty("die-id") == NULL) {
+				uint64_t v = 0x5357454554000001ULL;
+				OSData *d = OSData::withBytes(&v, sizeof(v));
+				if (d) { chosen->setProperty("die-id", d); d->release(); }
+			}
+			if (chosen->getProperty("unique-device-id") == NULL) {
+				static const uint8_t udid[16] = {
+					0x00, 0x00, 0x80, 0x30, 0x53, 0x57, 0x45, 0x45,
+					0x54, 0x00, 0x00, 0x01, 0x44, 0x34, 0x32, 0x31
+				};
+				OSData *d = OSData::withBytes(udid, sizeof(udid));
+				if (d) { chosen->setProperty("unique-device-id", d); d->release(); }
+			}
+			if (chosen->getProperty("gid-aes-key") == NULL) {
+				uint32_t v = 1;
+				OSData *d = OSData::withBytes(&v, sizeof(v));
+				if (d) { chosen->setProperty("gid-aes-key", d); d->release(); }
+			}
+			if (chosen->getProperty("uid-aes-key") == NULL) {
+				uint32_t v = 1;
+				OSData *d = OSData::withBytes(&v, sizeof(v));
+				if (d) { chosen->setProperty("uid-aes-key", d); d->release(); }
+			}
+			chosen->release();
+		}
+	}
 	if (!IODTPlatformExpert::start(provider)) {
 		return false;
 	}

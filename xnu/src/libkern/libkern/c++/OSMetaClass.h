@@ -165,7 +165,11 @@ class OSInterface
 #if !XNU_TARGET_OS_OSX
 #define APPLE_KEXT_VTABLE_PADDING   0
 #else /* !XNU_TARGET_OS_OSX */
-#define APPLE_KEXT_VTABLE_PADDING   1
+/* USR-13: SWEET runtime-loads the real 24C69 com.apple.driver.FairPlayIOKit kext,
+ * whose vtables carry no _RESERVED padding.  Force padding 0 on every target so
+ * the loader's fp_bases[b][2+slot] indices line up slot-for-slot with 24C69
+ * (APPLE_KEXT_ALIGN_CONTAINERS stays 1 for OSX+arm64, unchanged). */
+#define APPLE_KEXT_VTABLE_PADDING   0
 #endif /* !XNU_TARGET_OS_OSX */
 
 #else /* XNU_KERNEL_PRIVATE */

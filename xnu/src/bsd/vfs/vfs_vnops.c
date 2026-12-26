@@ -98,6 +98,12 @@
 #include <sys/resourcevar.h>
 #include <sys/signalvar.h>
 
+#ifdef ARM64_BOARD_CONFIG_SWEET
+/* USR-13: sweet_fstrace (bsd/dev/sweet_iotrace.c): log the traced process's
+ * failed opens with their pathname (still valid here, before nameidone frees it). */
+extern void sweet_fstrace_log(const char *op, const char *path, int err);
+#endif
+
 #include <vm/vm_kern.h>
 #include <vm/vm_map.h>
 
@@ -822,6 +828,14 @@ bad:
 	}
 
 out:
+#ifdef ARM64_BOARD_CONFIG_SWEET
+	/* USR-13: sweet_fstrace — post-lookup open failures (EACCES/EPERM from
+	 * VNOP_OPEN, vnode_authorize, etc.).  HASBUF guarantees namei ran and the
+	 * buffer is still allocated (nameidone below frees it). */
+	if (error != 0 && (ndp->ni_cnd.cn_flags & HASBUF) && ndp->ni_cnd.cn_pnbuf != NULL) {
+		sweet_fstrace_log("open", ndp->ni_cnd.cn_pnbuf, error);
+	}
+#endif
 	nameidone(ndp);
 	return error;
 }
