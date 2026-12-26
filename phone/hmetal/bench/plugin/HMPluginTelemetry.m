@@ -1204,14 +1204,16 @@ static unsigned hmt_prewarm_n[5];
 static void
 hmt_cache_line(const char *when)
 {
-	unsigned long long t[12];
+	unsigned long long t[12], fn[4];
 
 	hakios_metal_cache_totals(t);
+	hakios_metal_fn_cache_totals(fn);
 	hm_print("hm-cache: at %s: stages %llu compiled (%.0f ms), %llu from the disk cache (%.0f ms), %llu from a seed (%.0f ms), "
-		 "%llu from the memo; %llu written; read masks %llu translated (%.0f ms), %llu from disk, %llu written; prewarm %s "
-		 "(%u manifests, %u present, %u made)\n", when, t[0], t[1] / 1e6, t[2], t[3] / 1e6, t[4], t[5] / 1e6, t[6], t[11],
-		 t[7], t[8] / 1e6, t[9], t[10], hmt_prewarm_ran ? "done" : "not run (yet)", hmt_prewarm_n[0], hmt_prewarm_n[1],
-		 hmt_prewarm_n[2]);
+		 "%llu from the memo; %llu written; read masks %llu translated (%.0f ms), %llu from disk, %llu written; "
+		 "fn-cache %llu memo, %llu disk (%.1f ms), %llu miss; prewarm %s (%u manifests, %u present, %u made)\n",
+		 when, t[0], t[1] / 1e6, t[2], t[3] / 1e6, t[4], t[5] / 1e6, t[6], t[11],
+		 t[7], t[8] / 1e6, t[9], t[10], fn[0], fn[1], fn[3] / 1e6, fn[2],
+		 hmt_prewarm_ran ? "done" : "not run (yet)", hmt_prewarm_n[0], hmt_prewarm_n[1], hmt_prewarm_n[2]);
 }
 
 void

@@ -244,6 +244,23 @@ int main(int argc, char** argv) {
         std::printf("hm-seed: kernel %s: %s %zu words\n", argv[3], k ? "ok" : why.c_str(), k ? k->words.size() : size_t(0));
         return k ? 0 : 1;
     }
+    if (argc >= 3 && !strcmp(argv[1], "pack")) {   // (GPU-56) pack SEED/*.stage, mask/*.mask, fn/*.fn into cache-seed.pack
+        const std::string seedDir = argv[2];
+        std::string outPath = seedDir + "/cache-seed.pack";
+        std::string extraFnDir;
+        for (int i = 3; i < argc; i++) {
+            if (!strcmp(argv[i], "--fn-dir") && i + 1 < argc) extraFnDir = argv[++i];
+            else if (argv[i][0] != '-') outPath = argv[i];
+        }
+        SeedPackCounts c;
+        if (!buildSeedPack(seedDir, outPath, &c, extraFnDir)) {
+            std::fprintf(stderr, "hm-seed: pack failed -> %s\n", outPath.c_str());
+            return 1;
+        }
+        std::printf("hm-seed: packed %s: %u stages, %u masks, %u fns (%u skipped), %.2f MiB\n", outPath.c_str(), c.stages, c.masks, c.fns, c.skipped,
+                    double(c.bytes) / (1024.0 * 1024.0));
+        return 0;
+    }
     if (argc >= 4 && !strcmp(argv[1], "time")) {
         if (!hasCompiler()) return std::fprintf(stderr, "hm-seed: no compiler in this build (MESA=1)\n"), 2;
         return timeOne(argc - 2, argv + 2);

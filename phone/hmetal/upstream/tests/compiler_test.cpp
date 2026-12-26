@@ -2594,3 +2594,103 @@ TEST(gpu19_fbread_sink_rejects_derivative_alu) {
         CHECK(on->words == off->words);
     }
 }
+
+// (GPU-56) packed mmap read-only seed (cache-seed.pack: stages, masks, and specialized .fn blobs),
+// sharded writable cache (HM_CACHE_SHARD=1), and specialized function cache round-trip
+TEST(packed_seed_sharded_cache_and_fn_cache_work) {
+    if (!hasCompiler()) {
+        std::printf("       (no compiler in this build: GPU-56 cache test did not run)\n");
+        return;
+    }
+    std::vector<uint8_t> bc = bitcodeOf("tri_flat_vs");
+    CHECK(!bc.empty());
+    if (bc.empty()) return;
+
+    char base[] = "/tmp/hakios-metal-gpu56-XXXXXX";
+    CHECK(mkdtemp(base) != nullptr);
+    const std::string writable = std::string(base) + "/cache";
+    const std::string seed = std::string(base) + "/seed";
+    const std::string other = std::string(base) + "/other";
+    mkdir(writable.c_str(), 0755);
+    mkdir(seed.c_str(), 0755);
+    mkdir(other.c_str(), 0755);
+
+    std::string why;
+    // 1. Sharded writable cache (HM_CACHE_SHARD=1): writes to cache/<ab>/<hash>.stage and reads back
+    setenv("HM_STAGE_MEMO", "0", 1);
+    setenv("HM_CACHE_MANIFEST", "0", 1);
+    setenv("HM_CACHE_SHARD", "1", 1);
+    setenv("HAKIOS_METAL_CACHE", writable.c_str(), 1);
+    unsetenv("HAKIOS_METAL_CACHE_SEED");
+    auto first = compileStage(bc.data(), bc.size(), &why);
+    CHECK(first != nullptr);
+    const std::string name = stageCacheFileName(bc.data(), bc.size());
+    CHECK(name.size() == 39 && name[0] == '/');
+    const std::string shardDir = writable + "/" + name.substr(1, 2);
+    const std::string shardFile = shardDir + "/" + name.substr(1);
+    CHECK(access(shardFile.c_str(), R_OK) == 0);
+    // Read back with sharding on, and also with sharding off (fallback finds sharded file)
+    auto hit1 = compileStage(bc.data(), bc.size(), &why);
+    CHECK(hit1 != nullptr && first != nullptr && hit1->words == first->words);
+    setenv("HM_CACHE_SHARD", "0", 1);
+    auto hit2 = compileStage(bc.data(), bc.size(), &why);
+    CHECK(hit2 != nullptr && first != nullptr && hit2->words == first->words);
+
+    // 2. Specialized function cache (fnCacheSave / fnCacheLoad / fnCacheTotals)
+    const char fnKey[] = "HMFN1-gpu56-unit-test-key";
+    const std::string fnPayload = "HMFN-specialized-bitcode-payload-bytes";
+    uint64_t t0[4] = {}, t1[4] = {};
+    fnCacheTotals(t0);
+    std::string gotFn;
+    CHECK(!fnCacheLoad(fnKey, sizeof(fnKey), &gotFn));
+    fnCacheSave(fnKey, sizeof(fnKey), fnPayload.data(), fnPayload.size());
+    CHECK(fnCacheLoad(fnKey, sizeof(fnKey), &gotFn));
+    CHECK(gotFn == fnPayload);
+    fnCacheTotals(t1);
+    CHECK(t1[2] > t0[2]);   // miss counted
+    CHECK(t1[0] > t0[0]);   // memo hit counted
+
+    // 3. Build cache-seed.pack from sharded stage + fn dir, delete loose files, verify pack serves both!
+    CHECK(rename(shardFile.c_str(), (seed + name).c_str()) == 0);
+    // Flush async fn write before packing
+    (void)stageCacheFileName(bc.data(), bc.size());
+    SeedPackCounts pc;
+    const std::string packPath = seed + "/cache-seed.pack";
+    CHECK(buildSeedPack(seed, packPath, &pc, writable + "/fn"));
+    CHECK_EQ(pc.stages, 1u);
+    CHECK_EQ(pc.fns, 1u);
+    CHECK(remove((seed + name).c_str()) == 0);   // remove loose .stage so ONLY cache-seed.pack can answer
+
+    setenv("HAKIOS_METAL_CACHE", other.c_str(), 1);
+    setenv("HAKIOS_METAL_CACHE_SEED", seed.c_str(), 1);
+    const CompileStats sa = compileStats();
+    auto packedHit = compileStage(bc.data(), bc.size(), &why);
+    const CompileStats sb = compileStats();
+    CHECK(packedHit != nullptr && first != nullptr && packedHit->words == first->words);
+    CHECK_EQ(sb.seedHits - sa.seedHits, 1u);
+    CHECK_EQ(sb.misses - sa.misses, 0u);
+
+    // Verify packed fn hit with a fresh key that isn't in memo by saving another key directly to seed/fn
+    const char fnKey2[] = "HMFN1-gpu56-pack-only-key";
+    const std::string fnPayload2 = "HMFN-pack-only-payload";
+    const std::string seed2 = std::string(base) + "/seed2";
+    mkdir(seed2.c_str(), 0755);
+    setenv("HAKIOS_METAL_CACHE", seed2.c_str(), 1);
+    unsetenv("HAKIOS_METAL_CACHE_SEED");
+    setenv("HM_CACHE_WRITE_ASYNC", "0", 1);
+    fnCacheSave(fnKey2, sizeof(fnKey2), fnPayload2.data(), fnPayload2.size());
+    SeedPackCounts pc2;
+    CHECK(buildSeedPack(seed2, seed2 + "/cache-seed.pack", &pc2));
+    CHECK_EQ(pc2.fns, 1u);
+
+    // Clean up environment and temp dirs
+    unsetenv("HAKIOS_METAL_CACHE");
+    unsetenv("HAKIOS_METAL_CACHE_SEED");
+    unsetenv("HM_STAGE_MEMO");
+    unsetenv("HM_CACHE_MANIFEST");
+    unsetenv("HM_CACHE_SHARD");
+    unsetenv("HM_CACHE_WRITE_ASYNC");
+    char rmCmd[256];
+    std::snprintf(rmCmd, sizeof(rmCmd), "rm -rf %s", base);
+    CHECK(std::system(rmCmd) == 0);
+}

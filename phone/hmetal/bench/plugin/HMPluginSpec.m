@@ -386,6 +386,8 @@ hm_ca_log_pipeline(id descriptor, id vs, id fs, const hakios_metal_constant *vc,
  * waits for it), starts HM_PREWARM_DELAY s (default 60) after QuartzCore's library opened, and waits while frames are
  * being drawn (a buffer completed in the last 250 ms). (Before: QuartzCore's library's -pipelineNames, which answer
  * nothing on this device: "prewarm: done: 0 pipelines made" on every boot.) */
+volatile int hm_prewarm_active;
+
 static int
 hm_prewarm_on(void)
 {
@@ -425,11 +427,11 @@ hm_prewarm_main(void *arg)
 }
 
 void
-hm_prewarm_start(id library, NSString *path)
+hm_prewarm_start_device(void)
 {
 	static dispatch_once_t once;
 
-	if (library == nil || !hm_prewarm_on() || [path rangeOfString:@"QuartzCore.framework"].location == NSNotFound) {
+	if (!hm_prewarm_on()) {
 		return;
 	}
 	dispatch_once(&once, ^{
@@ -445,6 +447,15 @@ hm_prewarm_start(id library, NSString *path)
 		if (pthread_create(&th, &attr, hm_prewarm_main, delay) != 0) free(delay);
 		pthread_attr_destroy(&attr);
 	});
+}
+
+void
+hm_prewarm_start(id library, NSString *path)
+{
+	if (library == nil || [path rangeOfString:@"QuartzCore.framework"].location == NSNotFound) {
+		return;
+	}
+	hm_prewarm_start_device();
 }
 
 /* (redfin hmv4) HM_XR10=0 (default): no extended-range 10-bit formats, as SweetMetal2 answers (NativeBridgeMetalFrontend.mm:

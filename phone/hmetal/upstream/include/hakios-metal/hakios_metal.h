@@ -121,6 +121,12 @@ const char *hakios_metal_cache_key(void);
  * [1] present already, [2] made, [3] failed, [4] unreadable. Call it from a background thread
  * (hakios_metal_compile_background(1)). */
 void hakios_metal_cache_rewarm(int (*busy)(void *), void *ctx, unsigned out[5]);
+/* (GPU-56) specialized MTLFunction AIR cache (RAM memo -> cache-seed.pack kind=2 -> writable fn/ab/<hash>.fn):
+ * load returns blob length (caller free()s *out_blob) or 0 on miss; totals: [0] memo hits, [1] disk/seed hits,
+ * [2] misses, [3] disk/seed hit ns */
+size_t hakios_metal_fn_cache_load(const void *key, size_t key_len, void **out_blob);
+void hakios_metal_fn_cache_save(const void *key, size_t key_len, const void *blob, size_t blob_len);
+void hakios_metal_fn_cache_totals(unsigned long long out[4]);
 /* (redfin hmv4) draw passes opened on the same colour target as the pass before them, by why they did not join it:
  * [0] a Clear asked, [1] store/options/attachments differ, [2] GMEM ended it, [3] a copy/dispatch/clear/blit between */
 void hakios_metal_pass_splits(unsigned long long out[4]);

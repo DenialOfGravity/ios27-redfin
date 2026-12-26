@@ -32,7 +32,8 @@ compile)
 	sed -n 's/.*key "\([^"]*\)".*/\1/p' "$SEED.log" | head -1 > "$(dirname "$SEED")/$(basename "$SEED").key"
 	;;	# (GPU-43) hm-seed files the masks itself: one copied from CACHE/mask is named by the phone's old key, never found
 harvest)
-	n=0; for f in "$CACHE"/*.stage; do [ -f "$f" ] || continue; cp "$f" "$SEED/"; n=$((n + 1)); done
+	n=0
+	for f in "$CACHE"/*.stage "$CACHE"/[0-9a-f][0-9a-f]/*.stage; do [ -f "$f" ] || continue; cp "$f" "$SEED/"; n=$((n + 1)); done
 	m=$(copy_masks)
 	if [ -f "$HERE/MESA_ID.txt" ]; then
 		printf 'hm-stage-format %s mesa %s\n' "${HM_STAGE_FORMAT:-9}" "$(cat "$HERE/MESA_ID.txt")" > "$(dirname "$SEED")/$(basename "$SEED").key"
@@ -40,6 +41,13 @@ harvest)
 	echo "mkseed: $n stages, $m read-masks harvested into $SEED" ;;
 *) echo "mkseed.sh compile|harvest CACHE SEED"; exit 2 ;;
 esac
+if [ -x "$HERE/hm-seed" ]; then
+	if [ -d "$CACHE/fn" ]; then
+		"$HERE/hm-seed" pack "$SEED" "$SEED/cache-seed.pack" --fn-dir "$CACHE/fn"
+	else
+		"$HERE/hm-seed" pack "$SEED"
+	fi
+fi
 (cd "$SEED" && tar czf "../$(basename "$SEED").tgz" .)
 nm=0; [ -d "$SEED/mask" ] && nm=$(ls "$SEED/mask" | grep -c '\.mask$' || true)
 echo "mkseed: $(ls "$SEED" | grep -c '\.stage$') stages, $nm masks, $(du -sh "$SEED" | cut -f1); $(dirname "$SEED")/$(basename "$SEED").tgz"

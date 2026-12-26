@@ -264,7 +264,7 @@ hm_pool_log_on(void)
 	return on != 0;
 }
 
-static volatile int hm_prewarm_active;
+extern volatile int hm_prewarm_active;
 
 #define HM_FAST_PROG_N 16
 struct hm_fast_prog {
@@ -1000,6 +1000,8 @@ void
 hm_pool_note(double now, int force);
 void
 hm_prewarm_start(id library, NSString *path);
+void
+hm_prewarm_start_device(void);
 void
 hm_print(const char *fmt, ...);
 void
