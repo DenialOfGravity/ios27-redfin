@@ -400,13 +400,13 @@ owner = "0:0"
 
 [[file]]
 path = "/var/local/lib/SweetFPS.dylib"
-source = "builds/ios27-userland/task_GPU-22-54645e5784/var/local/lib/SweetFPS.dylib"
-sha256 = "d3d978bdc8ece5d70ce8abd5ae0a2c87d029984c674799017d2f01890c313fa8"
+source = "builds/ios27-userland/task_USR-14-1eb743bfde/var/local/lib/SweetFPS.dylib"
+sha256 = "a8b29c86f5c2df2fea412da2e26406a096a57ef49d94a95d14236508d8008679"
 mode = "755"
 owner = "0:0"
 target = "ios27-userland"
-ref = "task/GPU-22"
-sha = "54645e5784"
+ref = "task/USR-14"
+sha = "1eb743bfde"
 restart = "SpringBoard"
 
 
