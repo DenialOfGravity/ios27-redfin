@@ -305,7 +305,9 @@ def discover_local_oss_sources(
             break
 
     # 6. hm-env.default from repo
-    hm_env = repo_root / "phone" / "hmetal" / "bench" / "hm-env.default"
+    hm_env = repo_root / "metal" / "bench" / "hm-env.default"
+    if not hm_env.is_file():
+        hm_env = repo_root / "phone" / "hmetal" / "bench" / "hm-env.default"
 
     missing = []
     if kernel_path is None:

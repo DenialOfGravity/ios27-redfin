@@ -35,11 +35,8 @@ paths = [
   "xnu/src/iokit/Kernel/arm/SweetAccelerator*",
   "xnu/src/iokit/Kernel/arm/SweetSurface*",
   "xnu/src/iokit/Kernel/arm/SweetGPUABI.h",
+  "metal/**",
   "phone/hmetal/**",
-  "phone/metal/**",
-  "phone/metal2/**",
-  "phone/turnip/**",
-  "phone/gpu/**",
 ]
 conflicts = ["gpu", "mdp", "core-exclusive"]
 

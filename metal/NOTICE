@@ -1,4 +1,9 @@
-hakios-metal is MIT licensed (LICENSE).
+NamiOS Adreno Metal driver (metal/) is MIT licensed (LICENSE).
+
+Originated as a fork of HakiOS hakios-metal / graphics/arcturus (OOSEX GANG,
+https://github.com/oosexgang/hakios-xnu-kernel, MIT, forked from commit 2631f5d7) and substantially
+extended in ios27-redfin / NamiOS for Adreno 620 / iOS 27.3 (Liquid Glass, 3D wallpapers, UBWC GMEM/stand-in,
+packed mmap shader cache seeds, NativeAdreno 0x4147 transport, modular ObjC plugin, and Mesa 25.0.7 ir3 patches).
 
 The numbers in it that describe the Adreno GPU -- the layout of the command processor's packet headers, the opcodes,
 the register offsets and their bitfields, the texture and buffer descriptor words, the sequence of state a compute

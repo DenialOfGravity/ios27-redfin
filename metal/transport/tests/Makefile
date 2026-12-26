@@ -1,37 +1,37 @@
-# phone/hmetal/redfin on the host: the NativeAdreno transport against an in-process fake of our kernel's v2 client,
+# metal/transport on the host: the NativeAdreno transport against an in-process fake of our kernel's v2 client,
 # through a tiny IOKit/IOSurface shim (shim/). No iOS SDK needed.
 #
 #   make test      transport_test (the transport's own cases), as the A620
-#   make e2e       upstream's command, compute and render suites with every Gpu on the transport -> fake service ->
-#                  upstream's FakeGpu packet interpreter (HMETAL_TEST_TRANSPORT), as the A620
+#   make e2e       core's command, compute and render suites with every Gpu on the transport -> fake service ->
+#                  FakeGpu packet interpreter (HMETAL_TEST_TRANSPORT), as the A620
 #   make all       both
 CXX      ?= c++
 HERE     := $(abspath .)
-UP        = $(abspath ../../upstream)
+METAL     = $(abspath ../..)
 CXXFLAGS ?= -O1 -g
-override CXXFLAGS += -std=c++17 -Wall -Wextra -Werror -pthread -I$(HERE)/shim -I$(HERE)/.. -I$(HERE) -I$(UP)/include -I$(UP)/tests -I$(abspath ../../../turnip)
+override CXXFLAGS += -std=c++17 -Wall -Wextra -Werror -pthread -I$(HERE)/shim -I$(HERE)/.. -I$(HERE) -I$(METAL)/include -I$(METAL)/tests
 CHIP     ?= a620
 OUT       = out
-CORE      = $(addprefix $(UP)/,src/pm4.cpp src/gpu.cpp src/command.cpp src/compute.cpp src/texture.cpp src/texture_codecs.cpp src/render_encode.cpp src/render.cpp src/reuse.cpp \
-	src/link.cpp src/compiler_cache.cpp src/compiler.cpp src/metallib.cpp src/framecap.cpp src/c_api_resources.cpp src/c_api.cpp src/fake_gpu.cpp)
+CORE      = $(addprefix $(METAL)/,core/pm4.cpp core/gpu.cpp core/command.cpp core/compute.cpp core/texture.cpp core/texture_codecs.cpp core/render_encode.cpp core/render.cpp core/reuse.cpp \
+	core/link.cpp core/compiler_cache.cpp core/compiler.cpp core/metallib.cpp core/framecap.cpp core/c_api_resources.cpp core/c_api.cpp core/fake_gpu.cpp)
 OURS      = ../native_adreno_transport.cpp fake_native_adreno.cpp
-DEPS      = $(wildcard ../*.hpp ../*.cpp *.hpp *.cpp shim/*/*.h $(UP)/include/hakios-metal/*.hpp $(UP)/src/*.cpp $(UP)/tests/*.cpp $(UP)/tests/*.hpp)
+DEPS      = $(wildcard ../*.hpp ../*.cpp *.hpp *.cpp shim/*/*.h $(METAL)/include/hakios-metal/*.hpp $(METAL)/core/*.cpp $(METAL)/tests/*.cpp $(METAL)/tests/*.hpp)
 
 .PHONY: all test e2e clean
 all: test e2e
 
-$(OUT)/core.a: $(CORE) $(wildcard $(UP)/include/hakios-metal/*.hpp)
+$(OUT)/core.a: $(CORE) $(wildcard $(METAL)/include/hakios-metal/*.hpp)
 	@mkdir -p $(OUT)/core
 	cd $(OUT)/core && printf '%s\n' $(CORE) | xargs -P $(or $(HM_JOBS),4) -I{} $(CXX) $(CXXFLAGS) -c {}
 	rm -f $@ && ar rcs $@ $(OUT)/core/*.o
 
-$(OUT)/transport_test: transport_test.cpp $(OURS) $(UP)/tests/main.cpp $(OUT)/core.a $(DEPS)
+$(OUT)/transport_test: transport_test.cpp $(OURS) $(METAL)/tests/main.cpp $(OUT)/core.a $(DEPS)
 	@mkdir -p $(OUT)
-	$(CXX) $(CXXFLAGS) -o $@ transport_test.cpp $(OURS) $(UP)/tests/main.cpp $(OUT)/core.a
+	$(CXX) $(CXXFLAGS) -o $@ transport_test.cpp $(OURS) $(METAL)/tests/main.cpp $(OUT)/core.a
 
 $(OUT)/e2e: $(OURS) $(OUT)/core.a $(DEPS)
 	@mkdir -p $(OUT)
-	$(CXX) $(CXXFLAGS) -DHMETAL_TEST_TRANSPORT=hmetalViaNativeAdreno -o $@ $(OURS) $(addprefix $(UP)/tests/,command_test.cpp \
+	$(CXX) $(CXXFLAGS) -DHMETAL_TEST_TRANSPORT=hmetalViaNativeAdreno -o $@ $(OURS) $(addprefix $(METAL)/tests/,command_test.cpp \
 		compute_test.cpp render_test.cpp main.cpp) $(OUT)/core.a
 
 test: $(OUT)/transport_test

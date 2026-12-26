@@ -1,13 +1,27 @@
-# hmetal: hakios-metal on redfin
+# NamiOS Adreno Metal Driver (`metal/`)
 
-hakios' Metal driver core (C++; writes Adreno PM4 itself, Mesa only for ir3), ported to our kernel's GPU.
+Standalone Adreno Metal driver (C++ PM4/GMEM/UBWC core + Mesa 25.0.7 AIR→NIR→ir3 compiler + modular Objective-C
+`MTLDevice` plugin + NativeAdreno `0x4147` transport), evolved from HakiOS `hakios-metal` (forked at `2631f5d`, MIT —
+see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)).
 
 | Path | What |
 |---|---|
-| `upstream/` | oosexgang/hakios-xnu-kernel `hakios-metal/` at 2631f5d (MIT, LICENSE + NOTICE). Our changes on top: the per-chip table, the gated gen4 writes, the test runner's `--chip`. No Apple file in it (checked file by file at the vendor commit). |
-| `redfin/native_adreno_transport.{hpp,cpp}` | `hakios::metal::Transport` on our NativeAdreno ABI v1 (`phone/turnip/NativeAdrenoABI.h`): IOAcceleratorES, open type 0x4147, methods tunnelled `{'NTNL', method, payload}` through selector 0, client-chosen IOVAs, BoMap rw / writeback 0 / shareability 2, WC CPU maps through BoCpuMap tokens. `openNativeAdrenoGpu()` replaces upstream's `openKernelGpu()` (HakiosGPU) when built with `-DHAKIOS_METAL_NATIVE_ADRENO`. |
-| `redfin/tests/` | a small IOKit/IOSurface/mach shim and an in-process fake of our kernel's v2 client (its argument rules), so the transport builds and runs on Linux. |
-| `build.sh` | the iOS build: host tests first, then `out/libhakios-metal.a` and `out/hakios-metal-probe`. |
+| `core/` & `include/` | C++17 Adreno PM4/GMEM/UBWC command, render, compute, texture, shader cache, and framecap core |
+| `plugin/` | Modular Objective-C Metal bundle (`HMPlugin*.m` + `Info.plist`; builds `HakiosMetal.bundle`, migrating to `NamiMetal.bundle` in `SYS-10` Phase 3) |
+| `compiler/` | Mesa 25.0.7 AIR→NIR frontend (`air/`), A6xx `ir3` / Darwin patches, `build-mesa.sh`, `gen-fixtures.sh` |
+| `transport/` | `hakios::metal::Transport` over NativeAdreno ABI (`NativeAdrenoABI.h`, `native_adreno_transport.{hpp,cpp}`) + Linux host fake-GPU e2e tests (`transport/tests/`) |
+| `tests/` | Linux host unit test suite (`a620`, `fake_gpu`, `hm_env_test.c`) |
+| `bench/` | `hmbench`, `blurbench`, `hm-env.default`, `mkmetallib.py`, `mkseed.sh`, `hm-install.sh`, `build.sh` |
+| `tools/` | Host & on-device compiler/sweep/seed tools (`hm-seed.cpp`, `drawbench.cpp`, `sweep.cpp`, `probe.cpp`, `kernels/`) |
+| `build.sh` & `Makefile` | Host test runner + iOS arm64 static library, probe, and Metal plugin bundle build |
+
+## Quick test & build
+
+```sh
+make -C metal test CHIP=a620                      # core host unit tests (no iOS SDK needed)
+make -C metal/transport/tests all CHIP=a620       # NativeAdreno transport + end-to-end FakeGpu tests
+pa27 build metal-mesa task/<ID>                   # full MESA=1 host tests + iOS arm64 bundle build
+```
 
 ## The chips
 

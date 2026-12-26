@@ -12,7 +12,7 @@ exec > "$O/sweep.log" 2>&1
 set -x
 set -a; . "$BR/work/hmesa/mesa/hmesa.env"; set +a
 METALLIB=${1:-$HOME/redfin27-work/mnt-sys/root/System/Library/Frameworks/QuartzCore.framework/default.metallib}
-cd "$REPO/phone/hmetal/upstream"
+cd "$REPO/metal"
 make -s MESA=1 MESA_SRC="$MESA_SRC" MESA_BUILD="$MESA_BUILD" CXX=g++ out/host-mesa/sweep || { echo "result FAILED make"; exit 1; }
 IR3_SHADER_DEBUG=disasm timeout 600 out/host-mesa/sweep -v --chip 0x06020000 "$METALLIB" > "$O/a620.txt" 2>&1
 echo "sweep rc $?"

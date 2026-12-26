@@ -289,21 +289,26 @@ def merge_check(tid, ref=None):
 
 def check_hmetal_seed_key(sha):
     """Warn if $PF/hmetal-cache-seed.key does not match the format/Mesa key at sha (GPU-23)."""
-    rc, cc = git_rc('show', f'{sha}:phone/hmetal/upstream/src/compiler_cache.cpp')
+    rc, cc = git_rc('show', f'{sha}:metal/core/compiler_cache.cpp')
+    cdir = 'metal/compiler'
+    if rc != 0:
+        rc, cc = git_rc('show', f'{sha}:phone/hmetal/upstream/src/compiler_cache.cpp')
+        cdir = 'phone/hmetal/mesa'
     if rc != 0:
         return None
     m = re.search(r'^#define\s+HAKIOS_METAL_CACHE_FORMAT\s+(\d+)', cc, re.M)
     if not m:
         return None
     fmt = m.group(1)
-    # Match phone/hmetal/build.sh:91: (cd phone/hmetal/mesa && cat *.patch air/*.c air/*.h air/meson.build | sha256sum | cut -c1-12)
-    rc, tree = git_rc('ls-tree', '-r', '--name-only', sha, '--', 'phone/hmetal/mesa')
+    # Match metal/build.sh: (cd compiler && cat *.patch air/*.c air/*.h air/meson.build | sha256sum | cut -c1-12)
+    rc, tree = git_rc('ls-tree', '-r', '--name-only', sha, '--', cdir)
     if rc != 0:
         return None
     import hashlib
     pats = []
+    prefix = cdir + '/'
     for p in tree.splitlines():
-        rel = p[len('phone/hmetal/mesa/'):]
+        rel = p[len(prefix):]
         if ('/' not in rel and rel.endswith('.patch')) or (
             rel.startswith('air/') and '/' not in rel[4:] and (rel.endswith('.c') or rel.endswith('.h') or rel == 'air/meson.build')
         ):

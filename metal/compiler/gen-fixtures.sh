@@ -1,15 +1,15 @@
 #!/bin/bash
 # Generate and check A620 compiler fixtures against the host Mesa of build-mesa.sh.
-#   phone/hmetal/mesa/gen-fixtures.sh OUTDIR        (MESA_SRC, MESA_BUILD in the environment: WORK/hmesa.env)
+#   metal/compiler/gen-fixtures.sh OUTDIR        (MESA_SRC, MESA_BUILD in the environment: WORK/hmesa.env)
 # For each tests/fixtures/a620/NAME_air.hpp that has a tools/kernels/NAME.ll: run the patched ir3_compiler
-# (upstream tools/kernels.mk: out/host/ir3_compiler, ir3-dump.patch) on the kernel's bitcode with
+# (tools/kernels.mk: out/host/ir3_compiler, ir3-dump.patch) on the kernel's bitcode with
 #   --chip-id 0x06020000 -> OUTDIR/a620/NAME_air.hpp, namespace hakios::metal::kernels::a620
 # and record any diff against the committed tests/fixtures/a620/NAME_air.hpp in OUTDIR/a620-diff.txt.
 # Nothing in the git tree is written.
 set -e
 OUTD=${1:?outdir}
 : "${MESA_SRC:?}" "${MESA_BUILD:?}"
-cd "$(dirname "$0")/../upstream"
+cd "$(dirname "$0")/.."
 mkdir -p "$OUTD/a620"
 M="make -s MESA=1 MESA_SRC=$MESA_SRC MESA_BUILD=$MESA_BUILD CHIP_ID=0x06020000"
 $M out/host/ir3_compiler
