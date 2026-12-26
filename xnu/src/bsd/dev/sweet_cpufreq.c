@@ -332,7 +332,7 @@ sysctl_sweet_edge_p_pin SYSCTL_HANDLER_ARGS
 	if (proc_suser(req->p) != 0) {
 		return EPERM;
 	}
-	if ((v & ~0x7) != 0) {
+	if ((v & ~0xf) != 0) {
 		return EINVAL;
 	}
 	__atomic_store_n(&sweet_edge_p_pin, v, __ATOMIC_RELAXED);
@@ -341,7 +341,7 @@ sysctl_sweet_edge_p_pin SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_edge_p_pin, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_edge_p_pin, "I",
-    "GPU-22/GPU-25: 1=guard P->E dst_load==0 spill, 2=pin backboardd UI threads to P, 4=pin SpringBoard/app main thread to P");
+    "GPU-22/GPU-25/SYS-09: 1=guard P->E dst_load==0 spill, 2=pin backboardd UI threads to P, 4=pin SpringBoard/app main thread to P, 8=pin InputUI main thread to P");
 static int
 sysctl_sweet_edge_psets SYSCTL_HANDLER_ARGS
 {

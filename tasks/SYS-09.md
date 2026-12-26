@@ -3,7 +3,11 @@
 | | |
 |---|---|
 | State | doing |
+<<<<<<< HEAD
 | Owner | SYS-09/antigravity |
+=======
+| Owner | antigravity |
+>>>>>>> task/SYS-09
 | Branch | `task/SYS-09` (worktree `~/wt27/SYS-09`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (keeps `InputUI` remote keyboard scene presentation + `usingFence:Y` on A76 P-cores under heavy Spotlight/Messages transitions via `kern.sweet_edge_p_pin` bit 8, and stops `SYS-08`'s `CLPC_M_COMPILER` from permanently promoting `THREAD_GROUP_FLAGS_EFFICIENT` background daemons like `mediaanalysisd` and `iconservicesagent` onto the 2 P-cores) / 1/5 |
@@ -34,3 +38,4 @@
 
 - 2026-12-26: Created from P-core eligibility audit and `InputUI` `oslog` / `kern.sweet_clpc_dump=1` on `r27-sys08-4`.
 - 2026-12-26 15:41 SYS-09/antigravity [r27-sys09-2 (A052FEF6)]: SYS-09 verified (driver) on r27-sys09-2 (A052FEF6, task/SYS-09 4d3075b4): kern.sweet_edge_p_pin=15 at boot (bit 8 pins InputUI main thread to P-cores via TH_SFLAG_SWEET_UI_APPMAIN, live-toggleable 7 vs 15; [46.087] SWEET UI: tagged thread 2451 InputUI), CLPC_M_COMPILER removed so EFFICIENT background daemons (mediaanalysisd, iconservicesagent) and backgrounded apps stay strictly off the 2 P-cores (kern.sweet_clpc_dump=1: tgs ui 11, only SpringBoard/backboardd/systemstatusd/WI2..WI6/kbd/InputUI/active UI). Cold-boot GPU-56 complete 28.94 MiB cache-seed.pack (0 legacy flat files) also verified: backboardd 65 0 compiled, 280 from seed (843 ms cold page cache), fn-cache 31 memo + 119 disk (332.5 ms, 0 miss); HM_FN_CACHE active on backboardd, SpringBoard, iconservicesagent, MercuryPosterExtension, WidgetRenderer_Default. crashes: []. Learnings read: perf L33/L41/L43/L44/L61/L62/L63; recorded: perf L64. Left r27-sys09-2 RAM-running (revert to r27-sys08-4 via pa27 boot r27-sys08-4, or live toggle sctl kern.sweet_edge_p_pin 7). Next: owner hands-on test of Spotlight keyboard slide-up and Messages typing, then merge GPU-56 and SYS-09 into main.
+- 2026-12-26 (`c5e107d2`, `sweetfpcd` idle CPU fix, **verified (userland)**): cached clean bundle dir `(ino, mtime)` in `phone/store/sweetfpcd.c` so idle 5 s ticks do 1 `stat()` (0.00% CPU: `0.83 -> 0.83 s` across 12 s / 2 ticks, phone idle cooled to `48.4 C` / `5.1% CPU`, down from ~50% E-core / 658 s/hr). Deployed `/var/local/bin/sweetfpcd` (`44a9811d`).

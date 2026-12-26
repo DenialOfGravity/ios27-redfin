@@ -29,11 +29,51 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint64_t scan_root(const char *root) {
+#define MAX_CLEAN_DIRS 1024
+
+struct clean_dir {
+	ino_t ino;
+	time_t mtime_sec;
+	long mtime_nsec;
+};
+
+static struct clean_dir g_clean[MAX_CLEAN_DIRS];
+static size_t g_nclean;
+
+static int is_clean_dir(const struct stat *st) {
+	for (size_t i = 0; i < g_nclean; i++) {
+		if (g_clean[i].ino == st->st_ino &&
+		    g_clean[i].mtime_sec == st->st_mtimespec.tv_sec &&
+		    g_clean[i].mtime_nsec == st->st_mtimespec.tv_nsec) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
+static void mark_clean_dir(const struct stat *st) {
+	for (size_t i = 0; i < g_nclean; i++) {
+		if (g_clean[i].ino == st->st_ino) {
+			g_clean[i].mtime_sec = st->st_mtimespec.tv_sec;
+			g_clean[i].mtime_nsec = st->st_mtimespec.tv_nsec;
+			return;
+		}
+	}
+	if (g_nclean < MAX_CLEAN_DIRS) {
+		g_clean[g_nclean].ino = st->st_ino;
+		g_clean[g_nclean].mtime_sec = st->st_mtimespec.tv_sec;
+		g_clean[g_nclean].mtime_nsec = st->st_mtimespec.tv_nsec;
+		g_nclean++;
+	}
+}
+
+static uint64_t scan_root(const char *root, int *had_err) {
 	uint64_t before = g_pages;
+	*had_err = 0;
 	DIR *d = opendir(root);
 	if (!d) {
 		fprintf(stderr, "sweetfpcd: opendir %s: %s\n", root, strerror(errno));
+		*had_err = 1;
 		return 0;
 	}
 	struct dirent *de;
@@ -44,7 +84,17 @@ static uint64_t scan_root(const char *root) {
 		snprintf(path, sizeof(path), "%s/%s", root, nm);
 		struct stat st;
 		if (lstat(path, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+		if (is_clean_dir(&st)) continue;
+		uint32_t err_before = g_err;
 		walk(path); /* recurses; SC_Info dirs trigger decrypt_one */
+		if (g_err == err_before) {
+			/* Re-stat after walk (decryption renames inside bundle may update mtime). */
+			struct stat st_after;
+			if (lstat(path, &st_after) == 0) mark_clean_dir(&st_after);
+			else mark_clean_dir(&st);
+		} else {
+			*had_err = 1;
+		}
 	}
 	closedir(d);
 	return g_pages - before;
@@ -74,14 +124,37 @@ int main(int argc, char **argv) {
 
 	printf("sweetfpcd: root=%s cred=%s interval=%ds\n", root, credp, interval);
 	fflush(stdout);
+	int root_clean = 0;
+	ino_t last_root_ino = 0;
+	time_t last_root_sec = 0;
+	long last_root_nsec = 0;
 	for (;;) {
-		uint32_t reh_before = g_rehashed;
-		uint64_t pages = scan_root(root);
-		uint32_t reh = g_rehashed - reh_before;
-		if (pages > 0 || reh > 0) {
-			printf("sweetfpcd: decrypted %llu pages, rehashed %u binaries (total pages=%llu rehashed=%u errors=%u)\n",
-			       (unsigned long long)pages, reh, (unsigned long long)g_pages, g_rehashed, g_err);
-			fflush(stdout);
+		struct stat rst;
+		int do_scan = 1;
+		if (root_clean && stat(root, &rst) == 0 &&
+		    rst.st_ino == last_root_ino &&
+		    rst.st_mtimespec.tv_sec == last_root_sec &&
+		    rst.st_mtimespec.tv_nsec == last_root_nsec) {
+			do_scan = 0;
+		}
+		if (do_scan) {
+			uint32_t reh_before = g_rehashed;
+			int had_err = 0;
+			uint64_t pages = scan_root(root, &had_err);
+			uint32_t reh = g_rehashed - reh_before;
+			if (pages > 0 || reh > 0) {
+				printf("sweetfpcd: decrypted %llu pages, rehashed %u binaries (total pages=%llu rehashed=%u errors=%u)\n",
+				       (unsigned long long)pages, reh, (unsigned long long)g_pages, g_rehashed, g_err);
+				fflush(stdout);
+			}
+			if (!had_err && stat(root, &rst) == 0) {
+				last_root_ino = rst.st_ino;
+				last_root_sec = rst.st_mtimespec.tv_sec;
+				last_root_nsec = rst.st_mtimespec.tv_nsec;
+				root_clean = 1;
+			} else {
+				root_clean = 0;
+			}
 		}
 		if (once) break;
 		sleep((unsigned)interval);
