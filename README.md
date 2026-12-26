@@ -46,6 +46,7 @@ As of 26 December 2026. Live work and priorities live in [tasks/INDEX.md](tasks/
 | **Touch ID** | Rear fingerprint sensor enrollment/unlock and passcode |
 | **Audio & haptics** | Stereo speakers, microphone, system haptics |
 | **Sensors & flashlight** | Accelerometer, gyroscope, compass, barometer, proximity, ALS, Control Centre torch |
+| **Location** | Hardware GNSS/GPS (GPS, Galileo, GLONASS, BeiDou) and Wi-Fi positioning |
 | **Power** | Charging, battery fuel gauge, auto-lock, CPU idle and AOSS system sleep |
 
 ### Partial
@@ -58,7 +59,6 @@ As of 26 December 2026. Live work and priorities live in [tasks/INDEX.md](tasks/
 | **Camera** | Camera ISP/clocks/torch come up; test build detected sensors | Working preview and photo capture ([SYS-04](tasks/SYS-04.md)) |
 | **Hardware video** | Venus driver up; H.264/HEVC hardware decode verified in test builds | Decoder plugin source in this repo; encoder verification ([SYS-04](tasks/SYS-04.md)) |
 | **NFC** | ST54J controller probes and initializes over I2C | `nfcd` / CoreNFC tag reading in iOS ([SYS-06](tasks/SYS-06.md)) |
-| **Location** | Wi-Fi positioning | Hardware GNSS/GPS via QMI_LOC ([TEL-04](tasks/TEL-04.md)) |
 
 ### Open work
 
