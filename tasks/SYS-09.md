@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | antigravity |
 | Branch | `task/SYS-09` (worktree `~/wt27/SYS-09`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (keeps `InputUI` remote keyboard scene presentation + `usingFence:Y` on A76 P-cores under heavy Spotlight/Messages transitions via `kern.sweet_edge_p_pin` bit 8, and stops `SYS-08`'s `CLPC_M_COMPILER` from permanently promoting `THREAD_GROUP_FLAGS_EFFICIENT` background daemons like `mediaanalysisd` and `iconservicesagent` onto the 2 P-cores) / 1/5 |
@@ -33,3 +33,8 @@
 ## Result log
 
 - 2026-12-26: Created from P-core eligibility audit and `InputUI` `oslog` / `kern.sweet_clpc_dump=1` on `r27-sys08-4`.
+- 2026-12-26 (`4e13744f`, `4d3075b4`, `r27-sys09-2` `A052FEF6`, **verified (driver)** — awaiting owner hands-on feel check before merge):
+  - Booted `r27-sys09-2` (`verified`, `kern.uuid A052FEF6-7B04-371E-B715-D37DA46EB114`, `crashes: []`).
+  - Verified `kern.sweet_edge_p_pin == 15` at boot (`sched_edge_init` mask `0xf`), `[46.087] SWEET UI: tagged thread 2451 InputUI (app main: role, pid 279, role 1)`, and `kern.sweet_clpc_dump=1` shows `iconservicesagent` / `mediaanalysisd` off P-cores (`tgs ui 11`, `SpringBoard`/`backboardd`/`systemstatusd`/`WI2..WI6`/`kbd`/`InputUI`).
+  - Also verified cold-boot `GPU-56` complete 28.94 MiB `cache-seed.pack` with zero legacy flat files: `backboardd 65` `0 compiled, 280 from seed (843 ms cold page cache), fn-cache 31 memo + 119 disk (332.5 ms), 0 miss`; `HM_FN_CACHE=1` active across `backboardd`, `SpringBoard`, `iconservicesagent`, `MercuryPosterExtension`, `WidgetRenderer_Default`.
+  - Learning recorded: `perf L64`. Left `r27-sys09-2` RAM-running for owner hands-on test (live A/B toggle: `sctl kern.sweet_edge_p_pin 7` vs `15`).
