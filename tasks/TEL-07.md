@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/TEL-07` (worktree `~/wt27/TEL-07`) |
 | Priority | tier 3 of 4 |
@@ -70,4 +70,4 @@ In airplane mode with Wi-Fi on, a call goes out and comes in over Wi-Fi, with so
   identity.
 
 ## Result log
-
+- 2026-12-26 12:27 TEL-07/antigravity [r27-staged-1 (F6541C6D)]: completed offline Steps 1-3 RE (~/redfin27-work/re/tel07-wfc/ANALYSIS.md) and landed Step 4-6 kernel foundation on main (1d91c32: sweet_ipa IPv6 TX + reverse-mux 18..21 hook + sweet_ims dual-RAT conns[2]). verified (driver) on r27-staged-1: kern.sweet_ipa_stats tx v6 5, rx v6 12, drops af 0; SWEET IMS QMI 0x302 active. Remaining: live iwlanprobe Step 3-4.
