@@ -3,12 +3,13 @@
 Generated from the task files by `pa27 tasks` tooling (track.py index) on every state change: do not edit it.
 The task file is the truth. Live view with activity and STALE flags: `pa27 tasks` (`--all` for done ones).
 
-## doing (2)
+## doing (3)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [FS-07](FS-07.md) | Free space on the iOS 27 volume: old logs, the 5.9 GiB Touch ID cache, and the unused end of its partition | FS-07/claude | tier 1 of 4 | 5/5 (a full volume stops writes and blocks apps, camera and video) / 2/5 to 4/5 by step | light for logs; one boot for the Touch ID library; step 3 needs its own go-ahead | yes: a finger for the Touch ID test; approval before the second cache is deleted and before the volume is grown | nothing |
 | [GPU-56](GPU-56.md) | Across-the-board Metal shader cache acceleration (bypass MTLCompilerService specialization, mmap packed cache-seed, sharded cache, and prewarm) | GPU-56/antigravity | tier 2 of 4 | 5/5 (eliminates the ~2.5–3.5 s cold Spotlight/keyboard and ~1.8 s Messages shader-specialization stalls across every Metal process, cuts `cache-seed` hit latency ~100× from 4–7 ms/stage to <50 µs via an `mmap`ed packed bundle, prevents flat 15k-file APFS directory bloat, and fixes `HM_PREWARM`) / 3/5 | medium (host tests + `ir3sweep` + `HakiosMetal.bundle` deploy + packed seed install, cold-boot Spotlight/Messages/keyboard/Maps/Photos timing A/B, UBWC-off `pa27 shot --panel`) | optional (hands-on feel check on cold Spotlight/Messages/keyboard popup after reboot) | `GPU-47` (`hm_prewarm_active` linkage & `HM_SCALAR_ALU=1` seed baseline); coordinate `compiler_cache.cpp` edits with `GPU-50` (`B32`/`B33` cache validation) |
+| [SYS-09](SYS-09.md) | Pin InputUI main thread on P-cores for smooth Spotlight keyboard slide-up and stop CLPC_M_COMPILER P-core leak | SYS-09/antigravity | tier 2 of 4 | 4/5 (keeps `InputUI` remote keyboard scene presentation + `usingFence:Y` on A76 P-cores under heavy Spotlight/Messages transitions via `kern.sweet_edge_p_pin` bit 8, and stops `SYS-08`'s `CLPC_M_COMPILER` from permanently promoting `THREAD_GROUP_FLAGS_EFFICIENT` background daemons like `mediaanalysisd` and `iconservicesagent` onto the 2 P-cores) / 1/5 | light (1 `pa27 cycle` RAM boot, `kern.sweet_clpc_dump=1` + `SWEET UI` verification, live `kern.sweet_edge_p_pin=7|15` A/B check, >=5 min clean uptime) | yes (hands-on feel check on Spotlight pulldown keyboard slide-up glide and Messages keyboard responsiveness) | `SYS-08` (merged), `GPU-56` (`HM_FN_CACHE=1` eliminates runtime `MTLCompilerService` storms so `CLPC_M_COMPILER` is no longer needed) |
 
 ## paused (10)
 
