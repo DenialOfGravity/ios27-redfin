@@ -24,7 +24,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [TEL-07](TEL-07.md) | Wi-Fi calling: give the modem's own IMS the phone's Wi-Fi | unassigned | tier 3 of 4 | 3/5 (calls where there is Wi-Fi but no mobile signal) / 5/5 (guess: a packet forwarder between the modem and Wi-Fi, IPsec perhaps) | light for steps 1-3, medium after that | yes: SIM PIN, airplane mode with Wi-Fi on, test calls | TEL-06 (VoLTE, merged 2026-12-25) |
 | [TEL-09](TEL-09.md) | Enable cellular IPv6 on pdp_ip0 and stage Dual-SIM / eSIM (P2 eUICC + P1 DSDS) bring-up | unassigned | tier 3 of 4 | 4/5 (unlocks native IPv6 / IPv4v6 / CLAT46 cellular data on `pdp_ip0` with a small kernel patch, and lays out the staged roadmap for P2 eSIM and P1+P2 DSDS) / 2/5 for Part A (IPv6), 4/5 for Part B (Dual-SIM/eSIM) | light for Part A (1 `pa27 cycle` RAM boot, `ifconfig pdp_ip0` + IPv6 curl/ping over cellular with Wi-Fi off); heavy for Part B (SIM/eSIM provisioning, QMI_NAS muxing) | yes (SIM PIN unlock + cellular IPv6 check with Wi-Fi off; eSIM profile / Dual-SIM testing if Part B is pursued) | TEL-02 (done), TEL-03 (done); **shares `sweet_ipa.c:1510` IPv6 TX fix with `TEL-07`** |
 
-## todo (12)
+## todo (13)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -40,6 +40,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-55](GPU-55.md) | Advanced 3D and Metal 3/4 parity roadmap (VFTs, nested argbufs, BinaryArchive, ResidencySet, ICBs, Metal 4) | unassigned | tier 3 of 4 | 4/5 (closes remaining CoreImage 90-fn uber shader, MetalFX, CoreRE GPU-driven mesh, VFX, WebGPU, and Metal 4 API gaps feasible on Adreno 620) / 5/5 | medium (host tests + `ir3sweep` coverage gates first, then staged `hm3dtest` + framework/app verification on device) | no (staged sub-milestones; ask for hands-on check only when unlocking major visual features) | `GPU-50` (AIR->NIR compiler fixes), `GPU-53` (capability/format/MSAA baseline) |
 | [TEL-08](TEL-08.md) | Enable hardware GNSS/GPS by default and verify live Maps fix | unassigned | tier 3 of 4 | 4/5 (makes TEL-04's verified 4-constellation GNSS/GPS active out of the box without manual opt-in) / 1/5 | light (one RAM boot + Maps GNSS fix verification + idle CPU/cellular check) | optional (outdoor/window Maps accuracy check) | TEL-04 (merged) |
 | [USR-17](USR-17.md) | Boot-stability follow-ups — early query_displays race, boot widget watchdog kills, and post-KRN-15 silent-death verification | unassigned | tier 3 of 4 | 3/5 (cleans up early-boot `chronod`/`replicatord`/`contextstored` `SIGABRT`s and widget watchdog kills so widgets load cleanly on the first try after boot, and closes the `PWR-25` <80 s silent-death question post-`KRN-15`) / 3/5 | medium (repeat RAM boots to verify post-`KRN-15` boot reliability + `pa27 trace` / `klog` profiling of t=40–130 s boot CPU/thermal/backboardd startup) | no (optional visual check that widgets populate on first try after boot) | KRN-15 (done), USR-12 (done), PWR-25 (done) |
+| [SYS-08](SYS-08.md) | Cut keyboard and touch sound/haptic latency (ADSP queue, amp wake/fade-in, SE9 I2C, CLPC audio/InputUI placement) | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (119)
 
