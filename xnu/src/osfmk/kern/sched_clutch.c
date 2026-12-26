@@ -1497,7 +1497,7 @@ sweet_edge_pin_ui_thread(thread_t thread)
 {
 	int ppin = __atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED);
 	uint32_t mask = ((ppin & 2) ? TH_SFLAG_SWEET_UI_MASK : 0) |
-	    ((ppin & 4) ? TH_SFLAG_SWEET_UI_APPMAIN : 0);
+	    ((ppin & 12) ? TH_SFLAG_SWEET_UI_APPMAIN : 0);
 	return mask != 0 && (thread->sched_flags & mask) != 0;
 }
 
@@ -4329,7 +4329,7 @@ sched_edge_init(void)
 	PE_parse_boot_argn("sweetedgep", &sweet_edge_p_buckets, sizeof(sweet_edge_p_buckets));
 	sweet_edge_p_buckets &= 0x3f;
 	PE_parse_boot_argn("sweetedgeppin", &sweet_edge_p_pin, sizeof(sweet_edge_p_pin));
-	sweet_edge_p_pin &= 0x7;
+	sweet_edge_p_pin &= 0xf;
 #endif
 	assert3s(sched_num_psets, >, 0);
 	assert3s(sched_num_psets, <=, (int)MAX_PSETS);
