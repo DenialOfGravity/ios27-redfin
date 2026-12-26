@@ -8,15 +8,14 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [FS-07](FS-07.md) | Free space on the iOS 27 volume: old logs, the 5.9 GiB Touch ID cache, and the unused end of its partition | FS-07/claude | tier 1 of 4 | 5/5 (a full volume stops writes and blocks apps, camera and video) / 2/5 to 4/5 by step | light for logs; one boot for the Touch ID library; step 3 needs its own go-ahead | yes: a finger for the Touch ID test; approval before the second cache is deleted and before the volume is grown | nothing |
-| [USR-15](USR-15.md) | Fix multi-tile (>512px) HEIC grid distortion in AppleM2ScalerCSCDriver | USR-15/gemini | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
+| [USR-15](USR-15.md) | Fix multi-tile (>512px) HEIC grid distortion in AppleM2ScalerCSCDriver | USR-15/gemini | tier 2 of 4 | 4/5 (App Store screenshots/banners and all >512px multi-tile HEIC images render scrambled/distorted) / 2/5 | medium (repro on cached App Store HEIC, 1 kernel RAM-boot, before/after decoded PNG & live App Store visual check) | no | nothing |
 
-## paused (3)
+## paused (2)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
-| [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 
 ## todo (14)
 
@@ -37,7 +36,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-55](GPU-55.md) | Advanced 3D and Metal 3/4 parity roadmap (VFTs, nested argbufs, BinaryArchive, ResidencySet, ICBs, Metal 4) | unassigned | tier 3 of 4 | 4/5 (closes remaining CoreImage 90-fn uber shader, MetalFX, CoreRE GPU-driven mesh, VFX, WebGPU, and Metal 4 API gaps feasible on Adreno 620) / 5/5 | medium (host tests + `ir3sweep` coverage gates first, then staged `hm3dtest` + framework/app verification on device) | no (staged sub-milestones; ask for hands-on check only when unlocking major visual features) | `GPU-50` (AIR->NIR compiler fixes), `GPU-53` (capability/format/MSAA baseline) |
 | [TEL-07](TEL-07.md) | Wi-Fi calling: give the modem's own IMS the phone's Wi-Fi | unassigned | tier 3 of 4 | 3/5 (calls where there is Wi-Fi but no mobile signal) / 5/5 (guess: a packet forwarder between the modem and Wi-Fi, IPsec perhaps) | light for steps 1-3, medium after that | yes: SIM PIN, airplane mode with Wi-Fi on, test calls | TEL-06 (VoLTE, merged 2026-12-25) |
 
-## done (111)
+## done (112)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -131,6 +130,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [KRN-13](KRN-13.md) | Kernel compatibility stand-ins for account/keybag daemons (AKS assertions, FairPlayIOKit stub, ADT synth-id, entitlement privs) | KRN-13/antigravity | tier 3 of 4 | 3/5 (closes remaining kernel-side compatibility gaps surfaced by iOS 27.3 `akd`/`accountsd` analysis: AKS lock-assertion tracking, optional `FairPlayIOKit` stub, opt-in synthetic ADT identity, data-driven `sweet_priv_ents[]` grants) / 2/5 | light (1–2 `pa27 cycle` RAM boots, klog inspection of `SWEET AKS` / `SWEET Sandbox` / `SWEET FP` lines) | no | nothing |
 | [SYS-02](SYS-02.md) | Adapt iPhone10,3 (D22AP) hardware/userland assumptions to iPhone12,3 (D421AP) | unassigned | tier 3 of 4 | 4/5 (resolves model-identity mismatches inherited from `ios-redfin`'s iPhone X / D22AP bring-up when running iPhone 11 Pro / D421AP iOS 27.3 userland) / 3/5 | medium (live verification of CommCenter baseband binding, MobileGestalt/IODeviceTree properties, and subsystem matching via `pa27`) | yes (for live SIM/cellular registration and carrier tests) | SYS-01 |
 | [SYS-05](SYS-05.md) | Audit Touch ID / FPC / QSEE / Keymaster 4 against Pixel 5 vendor HAL decomps and test enrollment | SYS-05/claude | tier 3 of 4 | 4/5 (closes `touchid = partial` in `devices/redfin/device.conf` by validating Pixel 5's exact FPC/QSEE/Gatekeeper/Keymaster 4 contracts before/during live enrollment) / 3/5 | medium (`pa27 cycle` opt-in `sweettouchid`/`sweetpasscode`, `klog`, Settings Touch ID & Passcode test) | yes (hands-on finger enrollment & unlock test on the rear FPC sensor) | nothing |
+| [TEL-04](TEL-04.md) | Hardware GNSS/GPS in locationd via QMI_LOC (sweet_loc.c) and CLGnssQmiDevice | unassigned | tier 3 of 4 | 4/5 (upgrades location services from Wi-Fi-only positioning to real SM7250 hardware GPS/GNSS fixes) / 4/5 | medium (`pa27 cycle`, outdoor/window GNSS sky view check, `klog` QMI_LOC + Maps/CoreLocation fix verification) | optional (outdoor sky-view check if indoor signal is too weak) | USR-07 |
 | [USR-05](USR-05.md) | Eliminate background BlastDoor/XPC crash loops and resolve state/redfin.toml unknown provenance | unassigned | tier 3 of 4 | 4/5 (stops 35+ `ReportCrashService` background CPU spikes per 30 min and gives every file in `state/redfin.toml` reproducible `PF/builds/` provenance) / 3/5 | medium (inspect crash reports on `r27-55`, test shim/launchd fixes, and verify `state.py apply` / `state diff` with 0 `unknown` provenance entries) | no | USR-04, GPU-04 |
 | [AGT-09](AGT-09.md) | Fix pa27 snap and ctx27 rough edges, deprecate unused ctx27 commands | unassigned | - | ?/5 / ?/5 | light (snap; `mon install`) | no | nothing |
 | [AGT-10](AGT-10.md) | Agents flash a build the owner approved in chat | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
