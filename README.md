@@ -48,13 +48,13 @@ As of 26 December 2026. Live work and priorities live in [tasks/INDEX.md](tasks/
 | **Sensors & flashlight** | Accelerometer, gyroscope, compass, barometer, proximity, ALS, Control Centre torch |
 | **Location** | Hardware GNSS/GPS (GPS, Galileo, GLONASS, BeiDou) and Wi-Fi positioning |
 | **Power** | Charging, battery fuel gauge, auto-lock, CPU idle and AOSS system sleep |
+| **HEIC images** | Single-tile and multi-tile (`>512 px`) HEIC decoding via software VideoToolbox and `AppleM2ScalerCSCDriver` |
 
 ### Partial
 
 | Subsystem | Working | Missing / broken |
 |---|---|---|
 | **Apple Account & App Store** | Apple Account in Settings (with device list), App Store sign-in, search, and downloading/installing apps (`STDRDL` redownloads and free `STDQ` Get) via `sapd` + exec-time shim (no modified Apple binaries on disk) | iCloud sync/menus (requires FairPlay Absinthe/SEP); FairPlay decryption to launch downloaded App Store apps |
-| **HEIC images** | Single-tile HEIC images (app icons, smaller artwork) decode via software VideoToolbox | Multi-tile `>512 px` HEIC grids (e.g. App Store screenshots) still distort in `AppleM2ScalerCSCDriver` ([USR-15](tasks/USR-15.md)) |
 | **Bluetooth** | Pairing and A2DP audio playback | Audio was glitchy in the last hands-on test |
 | **Camera** | Camera ISP/clocks/torch come up; test build detected sensors | Working preview and photo capture ([SYS-04](tasks/SYS-04.md)) |
 | **Hardware video** | Venus driver up; H.264/HEVC hardware decode verified in test builds | Decoder plugin source in this repo; encoder verification ([SYS-04](tasks/SYS-04.md)) |
@@ -62,7 +62,7 @@ As of 26 December 2026. Live work and priorities live in [tasks/INDEX.md](tasks/
 
 ### Open work
 
-- **Multi-tile HEIC decoding** for large screenshots and photos ([USR-15](tasks/USR-15.md))
+- **Launching downloaded App Store apps** (FairPlay decryption and ad-hoc re-signing)
 - **Camera capture & Venus video decode userland** ([SYS-04](tasks/SYS-04.md))
 - **Wi-Fi calling** ([TEL-07](tasks/TEL-07.md))
 - **Standby battery life** — cutting Wi-Fi wakeups during AOSS sleep ([PWR-03](tasks/PWR-03.md), [PWR-24](tasks/PWR-24.md))
