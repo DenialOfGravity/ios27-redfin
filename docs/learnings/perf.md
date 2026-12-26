@@ -250,3 +250,7 @@ Evidence: logs/transition-bench.tsv rows maps-merged2 (16:45) and maps-ab1..ab4 
 ### L60 · 2026-12-24 21:52 · GPU-46/claude · r27-fs07-1 (6580E14A) · observed
 Heat changes GPU benchmarks on redfin: sweet_thermal caps the CPUs from 75 C and the GPU (level 2) from 85 C, entered and left within seconds, so an average hides it; the 'SWEET THERMAL: level A -> B' klog lines are the record, not the 5 s temperature lines or 'cap' in the DCVS line. Continuous app launches right after a boot reach 85-89 C; 30 s of Maps panning from a chip at 50 C and a battery at 30 C stays under 70 C. The battery takes ~10 min with the screen off to go from 43 to 30 C, the chip 90 s from 66 to 52 C.
 Evidence: klog of r27-fs07-1, 2026-12-24 21:08-21:52: 23 GPU-cap entries during the app smoke test, 0 in the Maps runs started cool
+
+### L61 · 2026-12-26 13:16 · SYS-08/antigravity · r27-sys08-2 (651B7BE2) · observed
+On iOS 27.3 (24C69), out-of-process keyboard processes InputUI and kbd already carry THREAD_GROUP_FLAGS_UI_APP (flags 0x102) and are placed on the P cluster by SweetCLPC, whereas audiomxd's VAD Audio IO workgroups (WI2..WI6) have work-interval type audio (bit 1, marks 0x2) and sit on E unless bit 1 is included in kern.sweet_clpc_uitypes (0x9e vs 0x9c).
+Evidence: r27-staged-1 vs r27-sys08-2 SWEET CLPC: dump (kern.sweet_clpc_dump=1): InputUI/kbd flags 0x102 marks 0x100000000; WI2..WI6 marks 0x2 -> 0x100000002 with uitypes=0x9e
