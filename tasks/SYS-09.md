@@ -3,11 +3,7 @@
 | | |
 |---|---|
 | State | done |
-<<<<<<< HEAD
 | Owner | SYS-09/antigravity |
-=======
-| Owner | antigravity |
->>>>>>> task/SYS-09
 | Branch | `task/SYS-09` (worktree `~/wt27/SYS-09`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (keeps `InputUI` remote keyboard scene presentation + `usingFence:Y` on A76 P-cores under heavy Spotlight/Messages transitions via `kern.sweet_edge_p_pin` bit 8, and stops `SYS-08`'s `CLPC_M_COMPILER` from permanently promoting `THREAD_GROUP_FLAGS_EFFICIENT` background daemons like `mediaanalysisd` and `iconservicesagent` onto the 2 P-cores) / 1/5 |

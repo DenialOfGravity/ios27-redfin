@@ -3,11 +3,7 @@
 | | |
 |---|---|
 | State | done |
-<<<<<<< HEAD
 | Owner | GPU-56/antigravity |
-=======
-| Owner | antigravity |
->>>>>>> task/GPU-56
 | Branch | `task/GPU-56` (worktree `~/wt27/GPU-56`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 5/5 (eliminates the ~2.5–3.5 s cold Spotlight/keyboard and ~1.8 s Messages shader-specialization stalls across every Metal process, cuts `cache-seed` hit latency ~100× from 4–7 ms/stage to <50 µs via an `mmap`ed packed bundle, prevents flat 15k-file APFS directory bloat, and fixes `HM_PREWARM`) / 3/5 |
