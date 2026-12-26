@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/SYS-07` (worktree `~/wt27/SYS-07`) |
 | Priority | tier 2 of 4 |
@@ -72,3 +72,4 @@ Eliminate A2DP audio glitches by fixing the `sweet_geniuart.c` TX lost-wakeup ra
 - Ringtone routing or HFP audio requires modifying an iOS userland preference/plist (ask the owner before any userland change per kernel-only rule).
 
 ## Result log
+- 2026-12-26 12:27 SYS-07/antigravity [r27-staged-1 (F6541C6D)]: landed sweet_geniuart.c gu_tx()/gu_drain_tx() race-free wait/CTS-timeout fix and removed stray sweet_bt.c:1810 le_rand_addr_set reset on main (1d91c32). human-verified Bluetooth working on r27-staged-1 (kern.sweet_bt_ready=1, junk=0, jam=0). Remaining: owner hands-on A2DP audio, HFP call, and BLE checks.
