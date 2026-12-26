@@ -23,7 +23,7 @@
 #include <libkern/libkern.h>
 #include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
-#include "../../iokit/Kernel/arm/hid/SweetMotion.h"
+#include "SweetMotion.h"
 
 extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
 extern void thread_deallocate(thread_t);

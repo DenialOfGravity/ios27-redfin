@@ -41,7 +41,7 @@ from .catalog import (
     find_executable,
 )
 from .extract import extract_ipsw_main, extract_ipsw_touchid_sources, extract_pixel_firmware
-from .oss_pack import TOYBOX_LINKS, ensure_pacstrip, resolve_oss_bundle, sha256_file
+from .oss_pack import TOYBOX_LINKS, ensure_pacstrip, find_staged_kernel, resolve_oss_bundle, sha256_file
 from .scanner import scan_inputs
 from .sparse import raw_to_sparse
 from .twrp import build_twrp_zip
@@ -1067,8 +1067,11 @@ def run_build(
         extra_args=cfg.extra_bootargs,
     )
     boot_img = cfg.output_dir / f"ios27-redfin-{IOS_BUILD}-{cfg.partition_name}-boot.img"
+    kernel_path = find_staged_kernel(oss_root)
+    if kernel_path is None:
+        raise InstallerError(f"Missing kernel binary under {oss_root / 'kernel'}")
     boot_info = build_boot_image(
-        kernel_path=oss_root / "kernel" / "kernel.development.sweet",
+        kernel_path=kernel_path,
         shim_lz4_path=oss_root / "shim" / "shim-Image.lz4",
         d421ap_adt_path=ipsw_main["d421ap_adt"],
         gpufw_dir=fw_stage / "gpufw",

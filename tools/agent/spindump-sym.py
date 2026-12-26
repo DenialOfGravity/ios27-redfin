@@ -105,8 +105,14 @@ def image_table(img, cache={}):
 
 
 def kernel_table(kdir):
-    k = os.path.join(kdir, 'kernel.development.sweet.gz')
-    if not os.path.exists(k):
+    k = next(
+        (os.path.join(kdir, n) for n in (
+            'kernel.development.nami.gz', 'kernel.release.nami.gz',
+            'kernel.development.sweet.gz', 'kernel.release.sweet.gz',
+        ) if os.path.exists(os.path.join(kdir, n))),
+        None,
+    )
+    if not k:
         return None, 0
     raw = os.path.join(SYMDIR, os.path.basename(kdir.rstrip('/')) + '.kernel')
     os.makedirs(SYMDIR, exist_ok=True)

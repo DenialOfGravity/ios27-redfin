@@ -25,6 +25,9 @@ CFLAGS_RELEASE += -DIOASSERT=0
 CFLAGS_DEVELOPMENT += -DIOASSERT=1
 CFLAGS_DEBUG += -DIOASSERT=1
 
+# NamiOS IOKit facade & BSD driver shared headers
+INCFLAGS_MAKEFILE += -I$(SRCROOT)/iokit/Kernel/arm/nami -I$(SRCROOT)/bsd/dev/nami/core -I$(SRCROOT)/bsd/dev/nami/qcom -I$(SRCROOT)/bsd/dev/nami/periph
+
 #
 # Directories for generated files
 #

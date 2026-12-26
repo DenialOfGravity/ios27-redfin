@@ -181,11 +181,11 @@ osfmk/kern/sched_clutch.c	optional config_clutch
 osfmk/kern/sched_common.c	standard
 osfmk/kern/sched_dualq.c	standard
 osfmk/kern/sched_prim.c		standard
-osfmk/kern/sweet_ui_sched.c	standard
-osfmk/kern/sweet_clpc.c	standard
-osfmk/kern/sweet_lean.c	standard
-osfmk/kern/sweet_wakeprof_kern.c	standard
-osfmk/kern/sweet_task_helpers.c	standard
+osfmk/platform/nami/sweet_ui_sched.c	standard
+osfmk/platform/nami/sweet_clpc.c	standard
+osfmk/platform/nami/sweet_lean.c	standard
+osfmk/platform/nami/sweet_wakeprof_kern.c	standard
+osfmk/platform/nami/sweet_task_helpers.c	standard
 osfmk/kern/sched_rt.c       standard
 osfmk/kern/sfi.c			standard
 osfmk/kern/smr.c		standard

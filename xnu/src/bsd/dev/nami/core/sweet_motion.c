@@ -39,7 +39,7 @@
 #include <kern/sched_prim.h>
 #include <mach/mach_time.h>
 #include <pexpert/pexpert.h>
-#include "../../iokit/Kernel/arm/hid/SweetMotion.h"
+#include "SweetMotion.h"
 
 void sweet_motion_init(void);
 void sweet_motion_cmd(const char *s, const char *end);

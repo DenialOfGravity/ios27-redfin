@@ -47,7 +47,7 @@
 #include <sys/errno.h>
 
 extern "C" {
-#include "../../../bsd/dev/sweet_audio_abi.h"
+#include "sweet_audio_abi.h"
 }
 
 #define SA2_LOG(...)  IOLog("SWEET IOAUDIO2: " __VA_ARGS__)

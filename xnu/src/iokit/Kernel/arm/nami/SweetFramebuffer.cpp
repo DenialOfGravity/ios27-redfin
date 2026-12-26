@@ -42,7 +42,7 @@
 #include "SweetDisplayMask.h"
 #include "SweetTrace.h"     /* 0994 */
 #include "hid/SweetMotion.h"
-#include "../../../bsd/dev/sweet_stall.h"      /* 1311 */
+#include "sweet_stall.h"      /* 1311 */
 
 extern "C" int sweet_console_muted;     /* osfmk/console/serial_console.c */
 extern "C" void sweet_bootfish_stop(void);  /* bsd/dev/sweet_bootfish.c */

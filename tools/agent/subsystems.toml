@@ -21,6 +21,9 @@ fail_closed_roots = [
 
 [subsystems.mdp]
 paths = [
+  "xnu/src/iokit/Kernel/arm/nami/SweetFramebuffer*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetM2Scaler*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetDisplayMask*",
   "xnu/src/iokit/Kernel/arm/SweetFramebuffer*",
   "xnu/src/iokit/Kernel/arm/SweetM2Scaler*",
   "xnu/src/iokit/Kernel/arm/SweetDisplayMask*",
@@ -29,6 +32,13 @@ conflicts = ["mdp", "gpu", "core-exclusive"]
 
 [subsystems.gpu]
 paths = [
+  "xnu/src/bsd/dev/nami/qcom/sweet_gpool.c",
+  "xnu/src/bsd/dev/nami/qcom/sweet_gpu*",
+  "xnu/src/bsd/dev/nami/qcom/sweet_a6xx*",
+  "xnu/src/bsd/dev/nami/qcom/sweet_llcc.c",
+  "xnu/src/iokit/Kernel/arm/nami/SweetAccelerator*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetSurface*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetGPUABI.h",
   "xnu/src/bsd/dev/sweet_gpool.c",
   "xnu/src/bsd/dev/sweet_gpu.c",
   "xnu/src/iokit/Kernel/arm/SweetMesa*",
@@ -42,6 +52,9 @@ conflicts = ["gpu", "mdp", "core-exclusive"]
 
 [subsystems.camera]
 paths = [
+  "xnu/src/bsd/dev/nami/qcom/sweet_cam.c",
+  "xnu/src/bsd/dev/nami/qcom/sweet_icp.c",
+  "xnu/src/bsd/dev/nami/periph/sweet_torch.c",
   "xnu/src/iokit/Kernel/arm/SweetCam*",
   "xnu/src/bsd/dev/sweet_cam.c",
   "xnu/src/bsd/dev/sweet_icp.c",
@@ -51,6 +64,10 @@ conflicts = ["camera", "video", "core-exclusive"]
 
 [subsystems.video]
 paths = [
+  "xnu/src/bsd/dev/nami/qcom/sweet_vmmu.c",
+  "xnu/src/bsd/dev/nami/qcom/sweet_venus*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetVenus*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetVideoMMU*",
   "xnu/src/bsd/dev/sweet_vmmu.c",
   "xnu/src/iokit/Kernel/arm/SweetVenus*",
   "xnu/src/iokit/Kernel/arm/SweetVideoMMU*",
@@ -60,6 +77,13 @@ conflicts = ["video", "camera", "core-exclusive"]
 
 [subsystems.audio]
 paths = [
+  "xnu/src/bsd/dev/nami/core/sweet_audio*",
+  "xnu/src/bsd/dev/nami/core/sweet_mic.c",
+  "xnu/src/bsd/dev/nami/qcom/sweet_adsp.c",
+  "xnu/src/bsd/dev/nami/qcom/sweet_sound.c",
+  "xnu/src/bsd/dev/nami/periph/sweet_cs35l41.c",
+  "xnu/src/bsd/dev/nami/periph/sweet_haptic.c",
+  "xnu/src/iokit/Kernel/arm/nami/SweetAudio2*",
   "phone/audio/**",
   "phone/haptics/**",
 ]
@@ -67,6 +91,15 @@ conflicts = ["audio", "telephony", "core-exclusive"]
 
 [subsystems.telephony]
 paths = [
+  "xnu/src/bsd/dev/nami/core/sweet_abp.c",
+  "xnu/src/bsd/dev/nami/core/sweet_qmux.c",
+  "xnu/src/bsd/dev/nami/core/sweet_ims.c",
+  "xnu/src/bsd/dev/nami/core/sweet_pdp*",
+  "xnu/src/bsd/dev/nami/qcom/sweet_bb*",
+  "xnu/src/bsd/dev/nami/qcom/sweet_ipa*",
+  "xnu/src/bsd/dev/nami/qcom/sweet_mpss.c",
+  "xnu/src/iokit/Kernel/arm/nami/SweetABP*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetACM*",
   "xnu/src/bsd/dev/sweet_abp.c",
   "xnu/src/bsd/dev/sweet_bb.c",
   "xnu/src/bsd/dev/sweet_qmux.c",
@@ -78,6 +111,10 @@ conflicts = ["telephony", "audio", "core-exclusive"]
 
 [subsystems.wifi]
 paths = [
+  "xnu/src/bsd/dev/nami/qcom/sweet_wlan.c",
+  "xnu/src/bsd/dev/nami/core/flame_*",
+  "xnu/src/bsd/dev/nami/core/redwood_*",
+  "xnu/src/iokit/Kernel/arm/nami/RedwoodWLAN*",
   "xnu/src/iokit/Kernel/arm/RedwoodWLAN*",
   "phone/wifi/**",
 ]
@@ -85,6 +122,10 @@ conflicts = ["wifi", "core-exclusive"]
 
 [subsystems.bt]
 paths = [
+  "xnu/src/bsd/dev/nami/qcom/sweet_bt.c",
+  "xnu/src/bsd/dev/nami/qcom/sweet_geniuart.c",
+  "xnu/src/bsd/dev/nami/core/sweet_btbridge.c",
+  "xnu/src/iokit/Kernel/arm/nami/SweetBTNub*",
   "xnu/src/iokit/Kernel/arm/SweetBTNub*",
   "phone/bt/**",
 ]
@@ -92,8 +133,15 @@ conflicts = ["bt", "core-exclusive"]
 
 [subsystems.sensors]
 paths = [
-  "xnu/src/bsd/dev/sweet_loc.c",
+  "xnu/src/bsd/dev/nami/core/sweet_loc.c",
+  "xnu/src/bsd/dev/nami/core/sweet_motion.c",
+  "xnu/src/bsd/dev/nami/core/sweet_sensors.c",
+  "xnu/src/bsd/dev/nami/periph/sweet_nfc.c",
+  "xnu/src/bsd/dev/nami/periph/sweet_fpc*",
   "xnu/src/iokit/Kernel/arm/hid/**",
+  "xnu/src/iokit/Kernel/arm/nami/SweetNFC*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetMesa*",
+  "xnu/src/bsd/dev/sweet_loc.c",
   "xnu/src/iokit/Kernel/arm/SweetNFC*",
   "phone/sensors/**",
   "phone/locd/**",
@@ -105,6 +153,9 @@ conflicts = ["sensors", "core-exclusive"]
 
 [subsystems.store]
 paths = [
+  "xnu/src/iokit/Kernel/arm/nami/SweetAMFI*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetEntitlements*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetKeyStore*",
   "xnu/src/iokit/Kernel/arm/SweetAMFI*",
   "xnu/src/iokit/Kernel/arm/SweetEntitlements*",
   "xnu/src/iokit/Kernel/arm/SweetKeyStore*",
@@ -113,6 +164,13 @@ conflicts = ["store", "core-exclusive"]
 
 [subsystems.power]
 paths = [
+  "xnu/src/bsd/dev/nami/periph/sweet_charger*",
+  "xnu/src/bsd/dev/nami/qcom/sweet_cpufreq.c",
+  "xnu/src/bsd/dev/nami/qcom/sweet_thermal.c",
+  "xnu/src/iokit/Kernel/arm/nami/SweetBattery*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetCPU*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetPlatformExpert*",
+  "xnu/src/iokit/Kernel/arm/nami/SweetWatchdog*",
   "xnu/src/iokit/Kernel/arm/SweetBattery*",
   "xnu/src/iokit/Kernel/arm/SweetCPU*",
   "xnu/src/iokit/Kernel/arm/SweetPlatformExpert*",

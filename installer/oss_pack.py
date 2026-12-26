@@ -44,13 +44,28 @@ PROPRIETARY_DENY_RE = re.compile(
     re.I,
 )
 
-# Open-source userland files installed into rootfs (relative to rootfs /)
+KERNEL_FILENAMES = (
+    "kernel.development.nami",
+    "kernel.release.nami",
+    "kernel.development.sweet",
+    "kernel.release.sweet",
+)
+
+# Open-source userland files installed into rootfs (relative to rootfs /); kernel checked via find_staged_kernel()
 OSS_REQUIRED_COMPONENTS = (
-    "kernel/kernel.development.sweet",
     "shim/shim-Image.lz4",
     "rootfs/System/Library/Extensions/HakiosMetal.bundle/HakiosMetal",
     "rootfs/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver/RedwoodAudio",
 )
+
+
+def find_staged_kernel(oss_root: Path) -> Path | None:
+    kdir = oss_root / "kernel"
+    for name in KERNEL_FILENAMES:
+        p = kdir / name
+        if p.is_file():
+            return p
+    return None
 
 # Standard toybox-full applet symlinks in /private/var/local/bin/ (matching state/redfin.toml)
 TOYBOX_LINKS = (
@@ -172,10 +187,11 @@ def _newest_match(base: Path, pattern: str) -> Path | None:
 
 
 def _find_kernel_in_dir(kdir: Path) -> Path | None:
-    for name in ("kernel.development.sweet", "kernel.development.sweet.gz"):
-        p = kdir / name
-        if p.is_file():
-            return p
+    for base in KERNEL_FILENAMES:
+        for name in (base, base + ".gz"):
+            p = kdir / name
+            if p.is_file():
+                return p
     return None
 
 
@@ -225,9 +241,11 @@ def discover_local_oss_sources(
                 kernel_path = hit
                 break
     if kernel_path is None:
-        cand = _newest_match(pf / "builds" / "xnu", "*/kernel.development.sweet*")
-        if cand:
-            kernel_path = cand
+        for pat in ("*/kernel.*.nami*", "*/kernel.*.sweet*"):
+            cand = _newest_match(pf / "builds" / "xnu", pat)
+            if cand:
+                kernel_path = cand
+                break
 
     # 2. Boot shim LZ4 (standalone build or extractable from flashed/boot image)
     shim_path: Path | None = _newest_match(pf / "builds" / "shim", "*/shim-Image.lz4")
@@ -311,7 +329,7 @@ def discover_local_oss_sources(
 
     missing = []
     if kernel_path is None:
-        missing.append("kernel.development.sweet")
+        missing.append("kernel.development.nami")
     if shim_path is None and shim_fallback_img is None:
         missing.append("shim-Image.lz4")
     if hmetal_dir is None:
@@ -403,14 +421,15 @@ def pack_oss_bundle(
 
         # 1. Kernel (decompress .gz if stored compressed so bundle always holds raw Mach-O)
         ksrc = Path(info["kernel"])
-        kdst = stage / "kernel" / "kernel.development.sweet"
+        kname = ksrc.name[:-3] if ksrc.name.endswith(".gz") else ksrc.name
+        kdst = stage / "kernel" / kname
         kdst.parent.mkdir(parents=True, exist_ok=True)
         if ksrc.suffix == ".gz":
             with gzip.open(ksrc, "rb") as fin, open(kdst, "wb") as fout:
                 shutil.copyfileobj(fin, fout)
         else:
             shutil.copy2(ksrc, kdst)
-        log(f"  + kernel/kernel.development.sweet ({kdst.stat().st_size // (1024 * 1024)} MiB)")
+        log(f"  + kernel/{kname} ({kdst.stat().st_size // (1024 * 1024)} MiB)")
 
         # 2. Boot shim LZ4
         sdst = stage / "shim" / "shim-Image.lz4"
@@ -556,6 +575,8 @@ def resolve_oss_bundle(
             got = sha256_file(fp)
             if meta.get("sha256") and got != meta["sha256"]:
                 raise InstallerError(f"Open-source bundle SHA-256 mismatch for {rel}: {got} != {meta['sha256']}")
+        if find_staged_kernel(root) is None:
+            raise InstallerError("Open-source bundle missing required component: kernel/kernel.{development,release}.{nami,sweet}")
         for req in OSS_REQUIRED_COMPONENTS:
             if not (root / req).is_file():
                 raise InstallerError(f"Open-source bundle missing required component: {req}")
@@ -579,7 +600,8 @@ def resolve_oss_bundle(
     stage.mkdir(parents=True, exist_ok=True)
 
     ksrc = Path(info["kernel"])
-    kdst = stage / "kernel" / "kernel.development.sweet"
+    kname = ksrc.name[:-3] if ksrc.name.endswith(".gz") else ksrc.name
+    kdst = stage / "kernel" / kname
     kdst.parent.mkdir(parents=True, exist_ok=True)
     if ksrc.suffix == ".gz":
         with gzip.open(ksrc, "rb") as fin, open(kdst, "wb") as fout:

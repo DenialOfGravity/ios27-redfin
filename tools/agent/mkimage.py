@@ -380,10 +380,16 @@ def main():
     blog = os.path.join(kdir, 'build.log')
     if not os.path.exists(blog) or 'ISA check ok' not in open(blog, errors='replace').read():
         die(f'{kdir}: build.log lacks "ISA check ok"')
-    kraw = os.path.join(kdir, 'kernel.development.sweet')
-    kgz = kraw + '.gz'
-    if not os.path.exists(kraw) and not os.path.exists(kgz):
-        die(f'{kdir}: no kernel.development.sweet(.gz)')
+    kname = None
+    kraw = kgz = ''
+    for cand in ('kernel.development.nami', 'kernel.release.nami', 'kernel.development.sweet', 'kernel.release.sweet'):
+        if os.path.exists(os.path.join(kdir, cand)) or os.path.exists(os.path.join(kdir, cand + '.gz')):
+            kname = cand
+            kraw = os.path.join(kdir, cand)
+            kgz = kraw + '.gz'
+            break
+    if not kname:
+        die(f'{kdir}: no kernel.{{development,release}}.{{nami,sweet}}(.gz)')
     # --- base
     bdir = os.path.join(P, base)
     bimg = os.path.join(bdir, f'redfin-{base}.img')
@@ -409,7 +415,7 @@ def main():
     os.makedirs(tmp_out)
     with tempfile.TemporaryDirectory(prefix='mkimage-') as t:
         # --- the kernel (checked against SHA256SUMS when there is one)
-        kern = os.path.join(t, 'kernel.development.sweet')
+        kern = os.path.join(t, kname)
         if os.path.exists(kraw):
             shutil.copy(kraw, kern)
         else:
@@ -418,7 +424,7 @@ def main():
         ksha = sha256(kern)
         sums = os.path.join(kdir, 'SHA256SUMS')
         if os.path.exists(sums):
-            want = [l.split()[0] for l in open(sums) if l.strip().endswith('kernel.development.sweet')]
+            want = [l.split()[0] for l in open(sums) if l.strip().endswith(kname)]
             if want and want[0] != ksha:
                 die(f'kernel sha256 {ksha} != SHA256SUMS {want[0]}')
         # --- unpack BASE
@@ -540,7 +546,7 @@ image sha256   {isha}
 base           {base} (redfin-{base}.img sha256 {bsha}): boot header, shim, ADT (GPU firmware, poke script),
                {'payload cmdline' if not clfile else 'cmdline from ' + clfile}, AVB footer parameters (salt {bi['Salt']})
 {shim_note}
-kernel         {os.path.relpath(kdir, P)}/kernel.development.sweet  sha256 {ksha}
+kernel         {os.path.relpath(kdir, P)}/{kname}  sha256 {ksha}
 {train_note}KLOG_PA        {klog}
 {adt_note}
 {rtc_note}

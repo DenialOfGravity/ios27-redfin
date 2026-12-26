@@ -13,7 +13,8 @@ SDK=${XNU_SDK_DIR:-$WORK/xnu-sdk}
 DST=$X/dst
 FR=$SDK
 XNU_TAG=xnu-12377.121.6 MACOS_VERSION=26.5 RC_DARWIN_KERNEL_VERSION=25.5.0
-KERNEL_CONFIG=DEVELOPMENT ARCH_CONFIG=ARM64 MACHINE_CONFIG=SWEET
+KERNEL_CONFIG=${KERNEL_CONFIG:-DEVELOPMENT} ARCH_CONFIG=ARM64 MACHINE_CONFIG=${MACHINE_CONFIG:-NAMI}
+KNAME="kernel.$(printf '%s' "$KERNEL_CONFIG" | tr A-Z a-z).$(printf '%s' "$MACHINE_CONFIG" | tr A-Z a-z)"
 DXB_REPO=https://github.com/blacktop/darwin-xnu-build DXB_SHA=663906528d1cd5ea8fde7de6f16de73db9511549
 RELEASE_URL=https://raw.githubusercontent.com/apple-oss-distributions/distribution-macOS/macos-135/release.json
 LLVM_COMMIT=58c46bae21181fb4240cf964461bea738d96d50e	# compiler-rt profile sources for libcc_kext (UniXNU's pin)
@@ -327,10 +328,10 @@ grep -a -n -E 'error:|error generated|errors generated|\*\*\* \[' "$X/build/buil
 grep -a -n -B3 -A12 -E ' error:' "$X/build/build.log" | head -1500 > "$OUT/errors-context.txt"
 tail -300 "$X/build/build.log" > "$OUT/tail.txt"
 gzip -9 -c "$X/build/build.log" > "$OUT/make.log.gz"
-K=$DST/System/Library/Kernels/kernel.development.sweet
+K=$DST/System/Library/Kernels/$KNAME
 if [ $rc = 0 ] && [ -f "$K" ]; then
-	gzip -9 -c "$K" > "$OUT/kernel.development.sweet.gz"
-	(cd "$(dirname "$K")" && sha256sum kernel.development.sweet) > "$OUT/SHA256SUMS"
+	gzip -9 -c "$K" > "$OUT/$KNAME.gz"
+	(cd "$(dirname "$K")" && sha256sum "$KNAME") > "$OUT/SHA256SUMS"
 	rm -f "$OUT/errors.txt" "$OUT/errors-context.txt"
 	echo "$FLAGS_ID" > "$OUT/COMPILER.txt"
 	# ISA check: SM7250 is Cortex-A76/A55 (armv8.2 + RCpc + DotProd). Instructions of later architectures = no boot.
@@ -342,7 +343,7 @@ if [ $rc = 0 ] && [ -f "$K" ]; then
 	va=$(llvm-nm "$K" | awk '$3=="_sweet_log_total"{print $1}')
 	[ -n "$va" ] && python3 -c "import sys;print('klog PA 0x%x  (_sweet_log_total 0x%s)'%(int(sys.argv[1],16)-0xfffffe0006000000+0x100000000,sys.argv[1]))" "$va" | tee "$OUT/KLOG_PA.txt"
 	cat "$OUT/SHA256SUMS"; ls -la "$OUT"
-	say "kernel ok: ${OUT}/kernel.development.sweet.gz"
+	say "kernel ok: ${OUT}/${KNAME}.gz"
 else
 	say "make failed (rc $rc); first errors:"; head -40 "$OUT/errors.txt"; exit 1
 fi

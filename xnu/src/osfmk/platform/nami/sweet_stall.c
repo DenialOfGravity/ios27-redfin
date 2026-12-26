@@ -53,7 +53,7 @@
 #include <pexpert/pexpert.h>
 #include <string.h>
 #include <stdarg.h>
-#include "../../bsd/dev/sweet_stall.h"
+#include "sweet_stall.h"
 
 extern char *proc_name_address(void *p);
 extern int proc_pid(void *p);

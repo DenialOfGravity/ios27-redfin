@@ -1,6 +1,7 @@
 /*
- * Board config for Google Pixel 5 ("redfin", Qualcomm SM7250 / Snapdragon 765G)
- * reusing the SWEET board profile: Kryo 475 = Cortex-A76 + Cortex-A55, ARMv8.2, no PAC.
+ * Board config for NamiOS (ARMv8.2 non-Apple Qualcomm SoCs, 16K pages, GICv3, no PAC).
+ * Per-device topology and early framebuffer geometry come from devices/<board>/device.toml
+ * via <pexpert/arm64/nami_board_gen.h>.
  *
  * Generic ARM (no APPLE_ARM64_ARCH_FAMILY: none of Apple's implementation-defined
  * system registers exist), 16K pages and GICv3. The GIC has two security states
@@ -8,15 +9,16 @@
  * including the timer, is a Group 1 IRQ taken through sleh_irq().
  */
 
-#ifndef _PEXPERT_ARM64_SWEET_H
-#define _PEXPERT_ARM64_SWEET_H
+#ifndef _PEXPERT_ARM64_NAMI_H
+#define _PEXPERT_ARM64_NAMI_H
 
 #include <pexpert/arm64/nami_board_gen.h>
 
 #define NO_MONITOR                1
 #define NO_ECORE                  1
 
-#define SWEET                     1
+#define NAMI                      1
+#define SWEET                     1 /* legacy alias while drivers finish Phase 3 migration */
 #define CPMU_PMC_COUNT            10 /* placeholder; Apple KPC is disabled */
 
 #define SWEET_SMP_MAX_CPUS        NAMI_SMP_MAX_CPUS
@@ -104,4 +106,4 @@
 #define MPIDR_CORETYPE_ACC_P      (1ULL)
 #define MPIDR_CORETYPE_ACC_M      (4ULL)
 
-#endif /* ! _PEXPERT_ARM64_SWEET_H */
+#endif /* ! _PEXPERT_ARM64_NAMI_H */

@@ -15,8 +15,15 @@ spec.loader.exec_module(st)
 
 
 def symbols(kdir):
+    kpath = next(
+        (os.path.join(kdir, n) for n in (
+            'kernel.development.nami.gz', 'kernel.release.nami.gz',
+            'kernel.development.sweet.gz', 'kernel.release.sweet.gz',
+        ) if os.path.exists(os.path.join(kdir, n))),
+        os.path.join(kdir, 'kernel.development.nami.gz'),
+    )
     with tempfile.NamedTemporaryFile() as f:
-        f.write(gzip.open(os.path.join(kdir, 'kernel.development.sweet.gz')).read())
+        f.write(gzip.open(kpath).read())
         f.flush()
         out = subprocess.run(['llvm-nm', '-n', '--defined-only', f.name], capture_output=True, text=True).stdout
     rows = [l.split() for l in out.splitlines()]

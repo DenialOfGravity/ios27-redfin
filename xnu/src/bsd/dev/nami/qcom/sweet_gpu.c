@@ -35,8 +35,8 @@
 #include "sweet_a6xx.h"
 #include "sweet_gpu_internal.h"
 #include "sweet_stall.h"    /* 1311 */
-#include "../../iokit/Kernel/arm/SweetDisplayMask.h"
-#include "../../iokit/Kernel/arm/SweetTrace.h"  /* 0994 */
+#include "SweetDisplayMask.h"
+#include "SweetTrace.h"  /* 0994 */
 /* 1317: the GPU's LLCC slices (bsd/dev/sweet_llcc.c) */
 extern int sweet_gpu_llcc;
 void sweet_llcc_gpu_program(uint64_t cb);

@@ -30,7 +30,7 @@ endif
 #
 # XXX: INCFLAGS to include libsa prototypes
 #
-INCFLAGS_MAKEFILE= -I$(SOURCE)libsa
+INCFLAGS_MAKEFILE= -I$(SOURCE)libsa -I$(SRCROOT)/bsd/dev/nami/core
 
 #
 # Directories for generated files

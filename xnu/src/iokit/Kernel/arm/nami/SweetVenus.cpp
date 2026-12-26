@@ -20,7 +20,7 @@
 #include <sys/errno.h>
 
 extern "C" {
-#include "../../../bsd/dev/sweet_venus_abi.h"
+#include "sweet_venus_abi.h"
 }
 
 class SweetVenus : public IOService {

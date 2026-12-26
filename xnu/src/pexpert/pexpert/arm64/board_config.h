@@ -318,12 +318,12 @@
 
 #endif  /* ARM64_BOARD_CONFIG_VMAPPLE */
 
-#ifdef ARM64_BOARD_CONFIG_SWEET
-#include <pexpert/arm64/SWEET.h>
+#if defined(ARM64_BOARD_CONFIG_NAMI) || defined(ARM64_BOARD_CONFIG_SWEET)
+#include <pexpert/arm64/NAMI.h>
 
 #define MAX_L2_CLINE                   6
-#define MAX_CPUS                       SWEET_SMP_MAX_CPUS
-#if defined(SWEET_AMP) && SWEET_AMP
+#define MAX_CPUS                       NAMI_SMP_MAX_CPUS
+#if defined(NAMI_AMP) && NAMI_AMP
 #define MAX_CPU_CLUSTERS               2
 #else
 #define MAX_CPU_CLUSTERS               1
@@ -331,7 +331,7 @@
 
 #define NO_XNU_PLATFORM_ERROR_HANDLER  1
 
-#endif  /* ARM64_BOARD_CONFIG_SWEET */
+#endif  /* ARM64_BOARD_CONFIG_NAMI */
 
 
 

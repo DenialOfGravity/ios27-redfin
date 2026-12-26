@@ -217,14 +217,19 @@ cmd_analyze() {
 		shift
 	done
 	kdir=$(resolve_kdir "$kdir")
-	local syms=""
-	if [ -n "$kdir" ] && [ -f "$kdir/kernel.development.sweet.gz" ]; then
+	local syms="" kgz=""
+	if [ -n "$kdir" ]; then
+		for _kn in kernel.development.nami.gz kernel.release.nami.gz kernel.development.sweet.gz kernel.release.sweet.gz; do
+			[ -f "$kdir/$_kn" ] && { kgz="$kdir/$_kn"; break; }
+		done
+	fi
+	if [ -n "$kgz" ]; then
 		mkdir -p "$PF/work/syms"
 		syms="$PF/work/syms/$(basename "$kdir").nm"
 		if [ ! -s "$syms" ]; then
 			local tmp
 			tmp=$(mktemp -d)
-			gzip -dc "$kdir/kernel.development.sweet.gz" > "$tmp/kernel"
+			gzip -dc "$kgz" > "$tmp/kernel"
 			llvm-nm -n --defined-only "$tmp/kernel" 2>/dev/null | awk 'NF==3 && $2!~/[aA]/' > "$syms" || true
 			rm -rf "$tmp"
 		fi
