@@ -17,7 +17,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [SYS-04](SYS-04.md) | Port camera capture and hardware video decode userland to iOS 27.3 | unassigned | tier 2 of 4 | 4/5 (working Camera app, preview/capture and hardware H.264/HEVC playback) / 4/5 | heavy (live camera preview/capture and video decode tests via `pa27`) | yes (hands-on check of camera preview/photo quality and video playback) | SYS-03 |
 | [SYS-06](SYS-06.md) | Bring up iOS 27.3 `nfcd` and `NearField` userland tag reading on `sweet_nfc` (ST54J) | SYS-06/antigravity | tier 3 of 4 | 4/5 (upgrades NFC in `devices/redfin/device.conf` from driver-only ST54J `CORE_INIT ok` to working iOS 27.3 userland NFC tag reading / CoreNFC) / 4/5 | medium (`pa27 cycle`, `nfcd` `oslog` with `LogNCI`, physical NFC tag tap test) | yes (hands-on tap of a physical NFC tag against the Pixel 5 back coil) | nothing (`sweet_nfc` + ST54J `CORE_INIT ok` already in `device.conf`) |
 
-## todo (14)
+## todo (15)
 
 | Task | Title | Owner | Priority | Value / complexity | Phone | Owner needed | Depends on |
 |---|---|---|---|---|---|---|---|
@@ -35,6 +35,7 @@ The task file is the truth. Live view with activity and STALE flags: `pa27 tasks
 | [GPU-54](GPU-54.md) | Kernel 4-ring GPU priority, cross-process MTLSharedEvent, idle BO reclaim, L3/thermal balance, and HM_SHOWN expansion (G1.3, G1.4, G4.1-G4.4, Perf #11, #13) | unassigned | tier 3 of 4 | 4/5 (isolates foreground apps from background GPU jobs across 4 A620 rings, adds real GPU-ring cross-process `MTLSharedEvent` sync, reclaims idle daemon GPU memory, adds per-PID hang tracking, balances L3/GPU thermals, and brings Camera/daemons into `HM_SHOWN`) / 4/5 | heavy (multiple `pa27 cycle` RAM boots, 4-ring preemption & hang stress tests, cross-process event tests, memory/thermal soaks, Camera/daemon jetsam checks) | optional (hands-on Camera / thermal feel check if `Camera` `HM_SHOWN` or thermal policy changes) | `GPU-48` (kernel GPU locking & coherency fixes); coordinate `Camera`/`cameracaptured` `HM_SHOWN` with `SYS-04` |
 | [GPU-55](GPU-55.md) | Advanced 3D and Metal 3/4 parity roadmap (VFTs, nested argbufs, BinaryArchive, ResidencySet, ICBs, Metal 4) | unassigned | tier 3 of 4 | 4/5 (closes remaining CoreImage 90-fn uber shader, MetalFX, CoreRE GPU-driven mesh, VFX, WebGPU, and Metal 4 API gaps feasible on Adreno 620) / 5/5 | medium (host tests + `ir3sweep` coverage gates first, then staged `hm3dtest` + framework/app verification on device) | no (staged sub-milestones; ask for hands-on check only when unlocking major visual features) | `GPU-50` (AIR->NIR compiler fixes), `GPU-53` (capability/format/MSAA baseline) |
 | [TEL-07](TEL-07.md) | Wi-Fi calling: give the modem's own IMS the phone's Wi-Fi | unassigned | tier 3 of 4 | 3/5 (calls where there is Wi-Fi but no mobile signal) / 5/5 (guess: a packet forwarder between the modem and Wi-Fi, IPsec perhaps) | light for steps 1-3, medium after that | yes: SIM PIN, airplane mode with Wi-Fi on, test calls | TEL-06 (VoLTE, merged 2026-12-25) |
+| [TEL-08](TEL-08.md) | Enable hardware GNSS/GPS by default and verify live Maps fix | unassigned | - | ?/5 / ?/5 | none / light / heavy | no | nothing |
 
 ## done (112)
 
