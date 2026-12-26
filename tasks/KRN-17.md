@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/KRN-17` (worktree `~/wt27/KRN-17`) |
 | Priority | tier 1 of 4 |
@@ -100,3 +100,4 @@ Close all 9 verified Critical/High kernel memory-safety, UAF, OOB, and privilege
 - `GPU-48`, `SYS-04`, or `PWR-03` has overlapping unmerged edits in `SweetSurface.cpp`, `SweetM2Scaler.cpp`, or `redwood_apple80211.c`.
 
 ## Result log
+- 2026-12-26 12:27 KRN-17/antigravity [r27-staged-1 (F6541C6D)]: merged: task/KRN-17 (b2ded34) as 1d91c32 (r27-staged-1 verified 18.6 min, panic 0, CRASH 0): all 9 Critical/High kernel memory-safety & privilege fixes (SweetM2Scaler overflow/pin, SweetSurface ref/event/prepare/planar, SweetWatchdog, redwood_apple80211/redwood_net, SweetACM monotonic/zeroing/entitlements, IOHIDResource, sweet_btbridge ring wrap + br_ctl_authorized). human-verified Touch ID & Bluetooth; verified (userland) Wi-Fi nettest HTTP 200, pdp_ip0, 0 ACM/BTBR/SIOCSA80211 denials, UBWC-off panel shot clean.
