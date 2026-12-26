@@ -19,3 +19,7 @@ Evidence: r27-usr13-fp2 klog logs/klog.txt:45.955 'SWEET FP: com_apple_driver_Fa
 ### L4 · 2026-12-26 12:26 · KRN-17/antigravity · r27-staged-1 (F6541C6D) · observed
 On iOS 27.3 bluetoothd runs as UID 501 (mobile), so setting CTL_FLAG_PRIVILEGED on com.apple.uart{.sk}.bluetooth fails bluetoothd connect with EPERM; sweet_btbridge must gate connect/open via entitlement checks (com.apple.bluetooth.system, com.apple.private.skywalk.register-user-pipe, com.apple.private.uart.bluetooth) plus ctl_unit ownership, and SweetACM must allow AppleCredentialManagerDaemon, coreauthd, SpringBoard, and bluetoothd entitlements.
 Evidence: r27-staged-1 live boot (1d91c32): bluetoothd UID 501 connected (ready=1, 59 host/58 ctrl pkts, 0 denials) and Touch ID human-verified
+
+### L5 · 2026-12-26 17:00 · SYS-10/antigravity · r27-sys10-2 (CBA65576) · observed
+PE_parse_boot_argn() and PE_parse_boot_arg_str() in xnu/src/pexpert/gen/bootargs.c fall back to NAMI_BOARD_DEFAULT_BOOTARGS (generated from devices/<board>/device.toml into pexpert/arm64/nami_board_gen.h by tools/gen-board.py) when a key is omitted from the explicit boot cmdline and nami.nodefaults is not passed; any explicit cmdline key (including key=0) overrides the board default.
+Evidence: task/SYS-10 4c55fdf5; r27-sys10-2 (CBA65576) booted verified in 61s with 8-flag minimal cmdline (kern.nami_board=redfin, sweet_mtl=3, sweet_bt_ready=1, sweet_venus_kernel=1, sweet_ioaudio2=1, sweet_nfc_id=4, sweet_fb_hz=90, en0 active, panic 0, CRASH 0)
