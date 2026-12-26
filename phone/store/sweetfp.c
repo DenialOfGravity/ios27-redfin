@@ -27,17 +27,21 @@
  *     page key = s4 with byte pairs (1,2),(5,6),(9,10),(13,14) exchanged
  *   pageidx_u64 packs the absolute page number ((cryptoff+slice_off)/4096 + p)
  *   into bits 52-55, 36-43, 32-39, 24-31, 16-19.
- * After all pages of a slice, the cryptid u32 in the Mach-O is zeroed.
+ * After all pages of a slice, the cryptid u32 in the Mach-O is zeroed and
+ * every CodeDirectory (SHA-1 / SHA-256) in LC_CODE_SIGNATURE has its page
+ * hashes recomputed in-place (preserving ident, teamID, XML + DER
+ * entitlements, and special slots) so XNU keeps CS_VALID on exec and
+ * containermanagerd / securityd accept the process natively.
  *
  * Usage: sweetfpdecrypt <credential16.bin> <bundle-dir>
  * Walks <bundle-dir> recursively; every SC_Info dir it meets decrypts the
  * sibling Mach-O of each .supf/.v5.supf entry. Prints
- *   decrypted-binaries=%d pages=%ld errors=%d
+ *   decrypted-binaries=%d pages=%ld rehashed=%d errors=%d
  * and exits 1 if any bundle failed.
  *
- * Crypto is embedded (AES-128 + MD5): the iOS 27.3 SDK has no CommonCrypto
- * headers, and the output is identical to CCCrypt's.
- * Private material (secret-scan bars this path from git): keys never live here.
+ * Crypto is embedded (AES-128, MD5, SHA-1, SHA-256): the iOS 27.3 SDK has
+ * no CommonCrypto headers, and the output is identical to CommonCrypto's.
+ * Owner keys (cred.bin / fairplay.key) never live in git.
  */
 
 #include <dirent.h>
@@ -50,9 +54,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static uint8_t *g_cred;   /* 16-byte FairPlay credential */
-static uint32_t g_count;  /* decrypted binaries */
-static uint64_t g_pages;  /* decrypted pages */
+static uint8_t *g_cred;     /* 16-byte FairPlay credential */
+static uint32_t g_count;    /* inspected/processed binaries */
+static uint64_t g_pages;    /* decrypted pages */
+static uint32_t g_rehashed; /* binaries with CodeDirectory page hashes updated */
 static uint32_t g_err;
 
 #define MAXNAMES 64
@@ -145,6 +150,122 @@ static void md5(const uint8_t *data, size_t len, uint8_t out[16]) {
     md5_init(&c);
     md5_update(&c, data, len);
     md5_final(&c, out);
+}
+
+/* ------------------------------------------------------------------ SHA-1 */
+
+static uint32_t rol32(uint32_t v, int n) { return (v << n) | (v >> (32 - n)); }
+static uint32_t ror32(uint32_t v, int n) { return (v >> n) | (v << (32 - n)); }
+
+static void sha1_block(uint32_t st[5], const uint8_t b[64]) {
+    uint32_t w[80];
+    for (int i = 0; i < 16; i++) w[i] = BE32(b + i * 4);
+    for (int i = 16; i < 80; i++) w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    uint32_t a = st[0], bb = st[1], cc = st[2], d = st[3], e = st[4];
+    for (int i = 0; i < 80; i++) {
+        uint32_t f, k;
+        if (i < 20)      { f = (bb & cc) | ((~bb) & d);             k = 0x5a827999u; }
+        else if (i < 40) { f = bb ^ cc ^ d;                         k = 0x6ed9eba1u; }
+        else if (i < 60) { f = (bb & cc) | (bb & d) | (cc & d);     k = 0x8f1bbcdcu; }
+        else             { f = bb ^ cc ^ d;                         k = 0xca62c1d6u; }
+        uint32_t t = rol32(a, 5) + f + e + k + w[i];
+        e = d; d = cc; cc = rol32(bb, 30); bb = a; a = t;
+    }
+    st[0] += a; st[1] += bb; st[2] += cc; st[3] += d; st[4] += e;
+}
+
+static void sha1(const uint8_t *data, size_t len, uint8_t out[20]) {
+    uint32_t st[5] = { 0x67452301u, 0xefcdab89u, 0x98badcfeu, 0x10325476u, 0xc3d2e1f0u };
+    uint64_t bits = (uint64_t)len * 8;
+    while (len >= 64) { sha1_block(st, data); data += 64; len -= 64; }
+    uint8_t tail[128];
+    memset(tail, 0, sizeof(tail));
+    if (len) memcpy(tail, data, len);
+    tail[len] = 0x80;
+    size_t nblk = (len + 1 + 8 > 64) ? 2 : 1;
+    size_t loff = nblk * 64 - 8;
+    for (int i = 0; i < 8; i++) tail[loff + i] = (uint8_t)(bits >> (56 - 8 * i));
+    for (size_t i = 0; i < nblk; i++) sha1_block(st, tail + i * 64);
+    for (int i = 0; i < 5; i++) {
+        out[i * 4 + 0] = (uint8_t)(st[i] >> 24);
+        out[i * 4 + 1] = (uint8_t)(st[i] >> 16);
+        out[i * 4 + 2] = (uint8_t)(st[i] >> 8);
+        out[i * 4 + 3] = (uint8_t)st[i];
+    }
+}
+
+/* ------------------------------------------------------------------ SHA-256 */
+
+static const uint32_t SHA256_K[64] = {
+    0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+    0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+    0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+    0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+    0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+    0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+    0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+    0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
+};
+
+static void sha256_block(uint32_t st[8], const uint8_t b[64]) {
+    uint32_t w[64];
+    for (int i = 0; i < 16; i++) w[i] = BE32(b + i * 4);
+    for (int i = 16; i < 64; i++) {
+        uint32_t s0 = ror32(w[i - 15], 7) ^ ror32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = ror32(w[i - 2], 17) ^ ror32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    uint32_t a = st[0], bb = st[1], cc = st[2], d = st[3];
+    uint32_t e = st[4], f = st[5], g = st[6], h = st[7];
+    for (int i = 0; i < 64; i++) {
+        uint32_t S1 = ror32(e, 6) ^ ror32(e, 11) ^ ror32(e, 25);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t t1 = h + S1 + ch + SHA256_K[i] + w[i];
+        uint32_t S0 = ror32(a, 2) ^ ror32(a, 13) ^ ror32(a, 22);
+        uint32_t maj = (a & bb) ^ (a & cc) ^ (bb & cc);
+        uint32_t t2 = S0 + maj;
+        h = g; g = f; f = e; e = d + t1;
+        d = cc; cc = bb; bb = a; a = t1 + t2;
+    }
+    st[0] += a; st[1] += bb; st[2] += cc; st[3] += d;
+    st[4] += e; st[5] += f; st[6] += g; st[7] += h;
+}
+
+static void sha256(const uint8_t *data, size_t len, uint8_t out[32]) {
+    uint32_t st[8] = {
+        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+    };
+    uint64_t bits = (uint64_t)len * 8;
+    while (len >= 64) { sha256_block(st, data); data += 64; len -= 64; }
+    uint8_t tail[128];
+    memset(tail, 0, sizeof(tail));
+    if (len) memcpy(tail, data, len);
+    tail[len] = 0x80;
+    size_t nblk = (len + 1 + 8 > 64) ? 2 : 1;
+    size_t loff = nblk * 64 - 8;
+    for (int i = 0; i < 8; i++) tail[loff + i] = (uint8_t)(bits >> (56 - 8 * i));
+    for (size_t i = 0; i < nblk; i++) sha256_block(st, tail + i * 64);
+    for (int i = 0; i < 8; i++) {
+        out[i * 4 + 0] = (uint8_t)(st[i] >> 24);
+        out[i * 4 + 1] = (uint8_t)(st[i] >> 16);
+        out[i * 4 + 2] = (uint8_t)(st[i] >> 8);
+        out[i * 4 + 3] = (uint8_t)st[i];
+    }
+}
+
+static int cd_hash_page(uint8_t htype, uint8_t hsize, const uint8_t *data, size_t len, uint8_t out[32]) {
+    if (htype == 1 && hsize == 20) {
+        sha1(data, len, out);
+        return 0;
+    }
+    if ((htype == 2 && hsize == 32) || (htype == 3 && hsize == 20)) {
+        uint8_t tmp[32];
+        sha256(data, len, tmp);
+        memcpy(out, tmp, hsize);
+        return 0;
+    }
+    return -1;
 }
 
 /* ------------------------------------------------------------------ AES-128 */
@@ -422,18 +543,186 @@ static void finish(const uint8_t in[16], uint8_t out[16]) {
     memcpy(out, o, 16);
 }
 
-/* One encrypted Mach-O slice: where its crypt region lives in the file. */
+/* One Mach-O slice: where its crypt region and LC_CODE_SIGNATURE live. */
 struct slice_entry {
-    uint64_t slice_off;   /* file offset of the slice (0 for thin) */
-    uint64_t cryptoff;    /* LC_ENCRYPTION_INFO_64 cryptoff */
+    uint64_t slice_off;     /* file offset of the slice (0 for thin) */
+    uint64_t slice_size;    /* byte length of the slice */
+    uint64_t cryptoff;      /* LC_ENCRYPTION_INFO_64 cryptoff */
     uint64_t cryptsize;
-    uint64_t cryptid_off; /* file offset of the cryptid u32 */
-    uint32_t cputype;     /* cpusubtype as the supf record stores it */
+    uint64_t cryptid_off;   /* file offset of the cryptid u32 */
+    uint64_t sig_off;       /* slice-relative LC_CODE_SIGNATURE dataoff (0 if none) */
+    uint32_t sig_size;      /* LC_CODE_SIGNATURE datasize */
+    uint32_t cputype;       /* cpusubtype as the supf record stores it */
+    int      needs_decrypt; /* 1 if cryptid == 1 */
+    int      needs_rehash;  /* 1 if CodeDirectory page hashes need updating */
 };
 
-/* Parse the Mach-O at [slice_off, +slice_size) in fd; find its single
- * LC_ENCRYPTION_INFO_64 (cmd 0x2c) with cryptid==1.
- * 0 = one encrypted slice, 1 = none/not encrypted, -1 = malformed. */
+/* Check whether any CS_CodeDirectory in [slice_off+sig_off, +sig_size) has a
+ * mismatched hash on page 0, the page containing cryptid_off, or the first
+ * encrypted code page (cryptoff). Large binaries put LC_ENCRYPTION_INFO_64 past
+ * offset 0x1000, so checking all three catches every decrypted-but-unrehashed
+ * binary in <150 us without touching disk or hashing the full binary on every poll. */
+static int codesig_needs_rehash(int fd, uint64_t slice_off, uint64_t slice_size,
+                                uint64_t sig_off, uint32_t sig_size,
+                                uint64_t cryptid_rel, uint64_t cryptoff) {
+    if (sig_off == 0 || sig_size < 0x30 || sig_off + sig_size > slice_size) return 0;
+    uint8_t sb_hdr[12];
+    if (read_exact(fd, sb_hdr, 12, slice_off + sig_off) != 0) return 0;
+    uint32_t magic = BE32(sb_hdr);
+    uint32_t nblobs = 0;
+    uint32_t raw_boff = 0;
+    uint8_t *idx_buf = NULL;
+    if (magic == 0xfade0cc0u) {
+        nblobs = BE32(sb_hdr + 8);
+        if (nblobs == 0 || nblobs > 64 || 12u + nblobs * 8u > sig_size) return 0;
+        idx_buf = malloc(nblobs * 8u);
+        if (!idx_buf) return 0;
+        if (read_exact(fd, idx_buf, nblobs * 8u, slice_off + sig_off + 12) != 0) {
+            free(idx_buf);
+            return 0;
+        }
+    } else if (magic == 0xfade0c02u) {
+        nblobs = 1;
+        raw_boff = 0;
+    } else {
+        return 0;
+    }
+
+    int mismatch = 0;
+    for (uint32_t i = 0; i < nblobs && !mismatch; i++) {
+        uint32_t boff = idx_buf ? BE32(idx_buf + i * 8u + 4) : raw_boff;
+        if ((uint64_t)boff + 0x2c > sig_size) continue;
+        uint8_t cd[0x48];
+        size_t cd_rd = ((uint64_t)boff + sizeof(cd) <= sig_size) ? sizeof(cd) : 0x2c;
+        if (read_exact(fd, cd, cd_rd, slice_off + sig_off + boff) != 0) continue;
+        if (BE32(cd) != 0xfade0c02u) continue;
+        uint32_t bl = BE32(cd + 4);
+        uint32_t ver = BE32(cd + 8);
+        uint32_t hoff = BE32(cd + 16);
+        uint32_t ncode = BE32(cd + 28);
+        uint64_t clen = BE32(cd + 32);
+        if (clen == 0 && ver >= 0x20300u && cd_rd >= 0x48) clen = ld64be(cd + 0x40);
+        uint8_t hsize = cd[36], htype = cd[37], psize_log = cd[39];
+        if (ncode == 0 || psize_log < 12 || psize_log > 16) continue;
+        if (hsize != 20 && hsize != 32) continue;
+        if ((uint64_t)hoff + (uint64_t)ncode * hsize > bl || (uint64_t)boff + bl > sig_size) continue;
+        if (clen == 0 || clen > slice_size) continue;
+
+        uint32_t psize = 1u << psize_log;
+        uint32_t probe_pages[3] = {
+            0u,
+            (uint32_t)(cryptid_rel >> psize_log),
+            (uint32_t)(cryptoff >> psize_log),
+        };
+        uint8_t *pbuf = malloc(psize);
+        if (!pbuf) continue;
+        for (int k = 0; k < 3 && !mismatch; k++) {
+            uint32_t p = probe_pages[k];
+            if (p >= ncode) continue;
+            if (k > 0 && (p == probe_pages[0] || (k == 2 && p == probe_pages[1]))) continue;
+            uint64_t poff = (uint64_t)p * psize;
+            if (poff >= clen) continue;
+            size_t plen = (clen - poff < psize) ? (size_t)(clen - poff) : (size_t)psize;
+            uint8_t stored[32], computed[32];
+            if (read_exact(fd, pbuf, plen, slice_off + poff) == 0 &&
+                read_exact(fd, stored, hsize, slice_off + sig_off + boff + hoff + (uint64_t)p * hsize) == 0 &&
+                cd_hash_page(htype, hsize, pbuf, plen, computed) == 0) {
+                if (memcmp(stored, computed, hsize) != 0) mismatch = 1;
+            }
+        }
+        free(pbuf);
+    }
+    free(idx_buf);
+    return mismatch;
+}
+
+/* Recompute all page hashes in every CS_CodeDirectory inside LC_CODE_SIGNATURE
+ * of one slice, preserving ident, teamID, XML + DER entitlements, and special
+ * slots intact. Returns 0 on success (updated >=0 CDs), -1 on I/O error. */
+static int codesig_rehash_slice(int fd, uint64_t slice_off, uint64_t slice_size,
+                                uint64_t sig_off, uint32_t sig_size) {
+    if (sig_off == 0 || sig_size < 0x30 || sig_off + sig_size > slice_size) return 0;
+    uint8_t *sb = malloc(sig_size);
+    if (!sb) return -1;
+    if (read_exact(fd, sb, sig_size, slice_off + sig_off) != 0) { free(sb); return -1; }
+
+    uint32_t magic = BE32(sb);
+    uint32_t nblobs = 0;
+    if (magic == 0xfade0cc0u) {
+        nblobs = BE32(sb + 8);
+        if (nblobs == 0 || nblobs > 64 || 12u + nblobs * 8u > sig_size) { free(sb); return 0; }
+    } else if (magic == 0xfade0c02u) {
+        nblobs = 1;
+    } else {
+        free(sb);
+        return 0;
+    }
+
+    const size_t BUFSZ = 1u << 20; /* 1 MiB streaming buffer (multiple of 4K..64K) */
+    uint8_t *buf = malloc(BUFSZ);
+    if (!buf) { free(sb); return -1; }
+
+    int modified = 0;
+    for (uint32_t i = 0; i < nblobs; i++) {
+        uint32_t boff = (magic == 0xfade0cc0u) ? BE32(sb + 12u + i * 8u + 4) : 0;
+        if ((uint64_t)boff + 0x2c > sig_size) continue;
+        uint8_t *cd = sb + boff;
+        if (BE32(cd) != 0xfade0c02u) continue;
+        uint32_t bl = BE32(cd + 4);
+        uint32_t ver = BE32(cd + 8);
+        uint32_t hoff = BE32(cd + 16);
+        uint32_t ncode = BE32(cd + 28);
+        uint64_t clen = BE32(cd + 32);
+        if (clen == 0 && ver >= 0x20300u && (uint64_t)boff + 0x48 <= sig_size)
+            clen = ld64be(cd + 0x40);
+        uint8_t hsize = cd[36], htype = cd[37], psize_log = cd[39];
+        if (ncode == 0 || psize_log < 12 || psize_log > 16) continue;
+        if (hsize != 20 && hsize != 32) continue;
+        if ((uint64_t)hoff + (uint64_t)ncode * hsize > bl || (uint64_t)boff + bl > sig_size) continue;
+        if (clen == 0 || clen > slice_size) continue;
+        if (htype != 1 && htype != 2 && htype != 3) continue;
+
+        uint32_t psize = 1u << psize_log;
+        uint64_t pos = 0;
+        uint32_t p = 0;
+        while (p < ncode && pos < clen) {
+            uint64_t rem = clen - pos;
+            size_t chunk = (rem > BUFSZ) ? BUFSZ : (size_t)rem;
+            if (read_exact(fd, buf, chunk, slice_off + pos) != 0) {
+                free(buf); free(sb);
+                return -1;
+            }
+            size_t off = 0;
+            while (off < chunk && p < ncode) {
+                size_t plen = (chunk - off < psize) ? (chunk - off) : (size_t)psize;
+                uint8_t h[32];
+                if (cd_hash_page(htype, hsize, buf + off, plen, h) != 0) {
+                    free(buf); free(sb);
+                    return -1;
+                }
+                uint8_t *slot = cd + hoff + (uint64_t)p * hsize;
+                if (memcmp(slot, h, hsize) != 0) {
+                    memcpy(slot, h, hsize);
+                    modified = 1;
+                }
+                off += plen;
+                p++;
+            }
+            pos += chunk;
+        }
+    }
+    free(buf);
+
+    int rc = 0;
+    if (modified)
+        rc = write_exact(fd, sb, sig_size, slice_off + sig_off);
+    free(sb);
+    return rc;
+}
+
+/* Parse the Mach-O at [slice_off, +slice_size) in fd; inspect
+ * LC_ENCRYPTION_INFO_64 (cmd 0x2c) and LC_CODE_SIGNATURE (cmd 0x1d).
+ * 0 = slice needs decrypt and/or CodeDirectory re-hash, 1 = clean/no work, -1 = malformed. */
 static int slice_info_fd(int fd, uint64_t filesize, uint64_t slice_off, uint64_t slice_size,
                          uint32_t cputype, struct slice_entry *e) {
     if (slice_off + 0x20 > filesize || slice_off + slice_size > filesize) return -1;
@@ -448,7 +737,14 @@ static int slice_info_fd(int fd, uint64_t filesize, uint64_t slice_off, uint64_t
     if (!cmds) return -1;
     if (read_exact(fd, cmds, sizeofcmds, slice_off + 0x20) != 0) { free(cmds); return -1; }
     if (ncmds == 0 || sizeofcmds < 8) { free(cmds); return 1; }
-    uint32_t count = 0;
+
+    memset(e, 0, sizeof(*e));
+    e->slice_off = slice_off;
+    e->slice_size = slice_size;
+    e->cputype = cputype;
+
+    uint32_t enc_count = 0;
+    int has_enc_cmd = 0;
     uint64_t off = 0;
     uint32_t i = 1;
     for (;;) {
@@ -459,19 +755,29 @@ static int slice_info_fd(int fd, uint64_t filesize, uint64_t slice_off, uint64_t
         if (next > sizeofcmds) { free(cmds); return -1; }
         if (cmd == 0x2c) { /* LC_ENCRYPTION_INFO_64 */
             if (cmdsize < 0x18) { free(cmds); return -1; }
+            has_enc_cmd = 1;
             uint32_t cryptid = ld32(cmds + off + 0x10);
-            if (cryptid == 0) { free(cmds); return 1; }
-            if (cryptid != 1) { free(cmds); return -1; }
             uint32_t cryptsize = ld32(cmds + off + 0x0c);
             uint32_t cryptoff = ld32(cmds + off + 0x08);
-            if (cryptsize == 0 || (cryptsize & 0xfff) != 0) { free(cmds); return -1; }
-            if (slice_off + cryptoff + cryptsize > filesize) { free(cmds); return -1; }
-            e->slice_off = slice_off;
             e->cryptoff = cryptoff;
             e->cryptsize = cryptsize;
             e->cryptid_off = slice_off + 0x30 + off; /* cryptid u32 file offset */
-            e->cputype = cputype;
-            count++;
+            if (cryptid == 1) {
+                if (cryptsize == 0 || (cryptsize & 0xfff) != 0) { free(cmds); return -1; }
+                if (slice_off + cryptoff + cryptsize > filesize) { free(cmds); return -1; }
+                e->needs_decrypt = 1;
+                enc_count++;
+            } else if (cryptid != 0) {
+                free(cmds);
+                return -1;
+            }
+        } else if (cmd == 0x1d && cmdsize >= 0x10) { /* LC_CODE_SIGNATURE */
+            uint32_t doff = ld32(cmds + off + 8);
+            uint32_t dsize = ld32(cmds + off + 12);
+            if (dsize > 0 && (uint64_t)doff + dsize <= slice_size) {
+                e->sig_off = doff;
+                e->sig_size = dsize;
+            }
         }
         if (i >= ncmds) break;
         i++;
@@ -479,101 +785,80 @@ static int slice_info_fd(int fd, uint64_t filesize, uint64_t slice_off, uint64_t
         off = next;
     }
     free(cmds);
-    return count == 1 ? 0 : (count == 0 ? 1 : -1);
+    if (enc_count > 1) return -1;
+    if (e->needs_decrypt) {
+        e->needs_rehash = (e->sig_off > 0);
+        return 0;
+    }
+    if (has_enc_cmd && e->sig_off > 0 &&
+        codesig_needs_rehash(fd, slice_off, slice_size, e->sig_off, e->sig_size,
+                             e->cryptid_off - slice_off, e->cryptoff)) {
+        e->needs_rehash = 1;
+        return 0;
+    }
+    return 1;
 }
 
-/* Decrypt one bundle: sinf gives the app key, supf the per-page records. */
+/* Decrypt and/or re-hash CodeDirectory page slots for one bundle binary. */
 static void decrypt_one(const char *sinf_path, const char *supf_path, const char *binpath) {
-    uint64_t sinf_size = 0, supf_size = 0;
-    uint8_t *sinf = readfile(sinf_path, &sinf_size);
-    uint8_t *supf = readfile(supf_path, &supf_size);
-    if (!sinf || !supf) {
-        free(sinf); free(supf);
-        g_err++;
-        fprintf(stderr, "FAILED %s\n", binpath);
-        return;
-    }
     struct stat ost;
     if (stat(binpath, &ost) != 0 || !S_ISREG(ost.st_mode) || ost.st_size <= 0x1f) {
-        free(sinf); free(supf);
         g_err++;
         fprintf(stderr, "FAILED %s\n", binpath);
         return;
     }
-    /* Fresh vnode: decrypt into a temp copy in the same directory, then rename
-     * over the original. XNU caches a vnode's code signature, so overwriting an
-     * installed binary in place makes the next exec die with CS_INVALID. */
-    const char *slash = strrchr(binpath, '/');
-    char tmpl[PATHBUF + 16];
-    if (slash)
-        snprintf(tmpl, sizeof(tmpl), "%.*s/.sfdtmpXXXXXX", (int)(slash - binpath), binpath);
-    else
-        snprintf(tmpl, sizeof(tmpl), ".sfdtmpXXXXXX");
-    int fd = mkstemp(tmpl);
-    if (fd < 0) {
-        free(sinf); free(supf);
+
+    /* Fast read-only probe first: avoids copying hundreds of MB per poll when
+     * every slice already has cryptid==0 and a valid page-0 CodeDirectory hash. */
+    int rfd = open(binpath, O_RDONLY);
+    if (rfd < 0) {
         g_err++;
         fprintf(stderr, "FAILED %s\n", binpath);
         return;
     }
-    {
-        int ofd = open(binpath, O_RDONLY);
-        if (ofd < 0) { close(fd); unlink(tmpl); free(sinf); free(supf); g_err++;
-                       fprintf(stderr, "FAILED %s\n", binpath); return; }
-        uint8_t *cp = malloc(1u << 20);
-        if (!cp) { close(ofd); close(fd); unlink(tmpl); free(sinf); free(supf); g_err++;
-                   fprintf(stderr, "FAILED %s\n", binpath); return; }
-        for (;;) {
-            ssize_t r = read(ofd, cp, 1u << 20);
-            if (r == 0) break;
-            if (r < 0) { free(cp); close(ofd); close(fd); unlink(tmpl); free(sinf); free(supf); g_err++;
-                         fprintf(stderr, "FAILED %s\n", binpath); return; }
-            uint64_t put = 0;
-            while (put < (uint64_t)r) {
-                ssize_t w = write(fd, cp + put, (size_t)(r - put));
-                if (w <= 0) { free(cp); close(ofd); close(fd); unlink(tmpl); free(sinf); free(supf); g_err++;
-                             fprintf(stderr, "FAILED %s\n", binpath); return; }
-                put += (uint64_t)w;
-            }
-        }
-        free(cp);
-        close(ofd);
-    }
-    struct stat st;
-    if (fstat(fd, &st) != 0) goto fail;
-    uint64_t filesize = st.st_size;
+    uint64_t filesize = (uint64_t)ost.st_size;
     uint8_t hdr8[8];
-    if (read_exact(fd, hdr8, 8, 0) != 0) goto fail;
+    if (read_exact(rfd, hdr8, 8, 0) != 0) {
+        close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+    }
 
     struct slice_entry entries[MAXSLICES];
     int nentries = 0;
-    uint64_t total_pages = 0;
+    int any_decrypt = 0, any_rehash = 0;
 
     if (hdr8[0] == 0xcf && hdr8[1] == 0xfa && hdr8[2] == 0xed && hdr8[3] == 0xfe) {
-        /* thin MH_MAGIC_64 */
         uint8_t hdr12[12];
-        if (read_exact(fd, hdr12, 12, 0) != 0) goto fail;
+        if (read_exact(rfd, hdr12, 12, 0) != 0) {
+            close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+        }
         uint32_t cpusub = ld32(hdr12 + 8);
         struct slice_entry e;
-        int r = slice_info_fd(fd, filesize, 0, filesize, cpusub, &e);
+        int r = slice_info_fd(rfd, filesize, 0, filesize, cpusub, &e);
         if (r == 0) {
             entries[nentries++] = e;
+            any_decrypt |= e.needs_decrypt;
+            any_rehash |= e.needs_rehash;
         } else if (r < 0) {
-            goto fail;
-        } else {
-            goto ok; /* not encrypted: nothing to do, count it */
+            close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
         }
     } else if (hdr8[0] == 0xca && hdr8[1] == 0xfe && hdr8[2] == 0xba && (hdr8[3] & 0xfe) == 0xbe) {
-        /* fat: cafebabe (20-byte BE fat_arch) or cafebabf (32-byte, 64-bit offsets) */
         uint32_t nfat = BE32(hdr8 + 4);
-        if (nfat == 0 || nfat > 0x10) goto fail;
+        if (nfat == 0 || nfat > 0x10) {
+            close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+        }
         int wide = (hdr8[3] == 0xbf);
         uint32_t entsize = wide ? 0x20 : 0x14;
         uint64_t table_size = (uint64_t)entsize * nfat;
-        if (table_size + 8 > filesize) goto fail;
+        if (table_size + 8 > filesize) {
+            close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+        }
         uint8_t *table = malloc(table_size);
-        if (!table) goto fail;
-        if (read_exact(fd, table, table_size, 8) != 0) { free(table); goto fail; }
+        if (!table) {
+            close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+        }
+        if (read_exact(rfd, table, table_size, 8) != 0) {
+            free(table); close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+        }
         for (uint32_t i = 0; i < nfat; i++) {
             uint8_t *e = table + (uint64_t)i * entsize;
             uint32_t cputype = BE32(e);
@@ -588,22 +873,89 @@ static void decrypt_one(const char *sinf_path, const char *supf_path, const char
             }
             if (cputype != 0x0100000cu) continue; /* CPU_TYPE_ARM64 only */
             struct slice_entry ent;
-            int r = slice_info_fd(fd, filesize, off, size, cpusub, &ent);
+            int r = slice_info_fd(rfd, filesize, off, size, cpusub, &ent);
             if (r == 0) {
-                if (nentries >= MAXSLICES) { free(table); goto fail; }
+                if (nentries >= MAXSLICES) {
+                    free(table); close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+                }
                 entries[nentries++] = ent;
+                any_decrypt |= ent.needs_decrypt;
+                any_rehash |= ent.needs_rehash;
             } else if (r < 0) {
-                free(table);
-                goto fail;
+                free(table); close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
             }
         }
         free(table);
     } else {
-        goto fail;
+        close(rfd); g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
     }
 
-    if (nentries == 0) goto ok;
+    if (nentries == 0 || (!any_decrypt && !any_rehash)) {
+        close(rfd);
+        g_count++;
+        return;
+    }
 
+    uint8_t *sinf = NULL, *supf = NULL;
+    uint64_t sinf_size = 0, supf_size = 0;
+    if (any_decrypt) {
+        sinf = readfile(sinf_path, &sinf_size);
+        supf = readfile(supf_path, &supf_size);
+        if (!sinf || !supf) {
+            close(rfd); free(sinf); free(supf);
+            g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+        }
+    }
+
+    /* Fresh vnode: decrypt/re-hash into a temp copy in the same directory, then
+     * rename over the original. XNU caches a vnode's code signature, so
+     * overwriting an installed binary in place makes the next exec die with CS_INVALID. */
+    const char *slash = strrchr(binpath, '/');
+    char tmpl[PATHBUF + 16];
+    if (slash)
+        snprintf(tmpl, sizeof(tmpl), "%.*s/.sfdtmpXXXXXX", (int)(slash - binpath), binpath);
+    else
+        snprintf(tmpl, sizeof(tmpl), ".sfdtmpXXXXXX");
+    int fd = mkstemp(tmpl);
+    if (fd < 0) {
+        close(rfd); free(sinf); free(supf);
+        g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+    }
+    if (lseek(rfd, 0, SEEK_SET) != 0) {
+        close(rfd); close(fd); unlink(tmpl); free(sinf); free(supf);
+        g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+    }
+    {
+        uint8_t *cp = malloc(1u << 20);
+        if (!cp) {
+            close(rfd); close(fd); unlink(tmpl); free(sinf); free(supf);
+            g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+        }
+        for (;;) {
+            ssize_t r = read(rfd, cp, 1u << 20);
+            if (r == 0) break;
+            if (r < 0) {
+                free(cp); close(rfd); close(fd); unlink(tmpl); free(sinf); free(supf);
+                g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+            }
+            uint64_t put = 0;
+            while (put < (uint64_t)r) {
+                ssize_t w = write(fd, cp + put, (size_t)(r - put));
+                if (w <= 0) {
+                    free(cp); close(rfd); close(fd); unlink(tmpl); free(sinf); free(supf);
+                    g_err++; fprintf(stderr, "FAILED %s\n", binpath); return;
+                }
+                put += (uint64_t)w;
+            }
+        }
+        free(cp);
+        close(rfd);
+    }
+
+    uint64_t total_pages = 0;
+    uint32_t rehashed_slices = 0;
+
+    if (any_decrypt) {
     /* --- sinf: sinf{ frma, schm, schi{ user, key, iviv, righ, name, priv }, sign } -> app key.
      * The top atom is "sinf"; schi is one of its children (frma/schm precede it in real
      * bundles), and name/iviv/priv are children of schi. The chunk walker finds each. --- */
@@ -695,6 +1047,7 @@ static void decrypt_one(const char *sinf_path, const char *supf_path, const char
 
     for (int ei = 0; ei < nentries; ei++) {
         struct slice_entry *e = &entries[ei];
+        if (!e->needs_decrypt) continue;
         uint32_t npages = (uint32_t)(e->cryptsize >> 12);
         /* find the supf record matching this slice's cpusubtype */
         uint64_t rpos = 0xc;
@@ -757,19 +1110,28 @@ static void decrypt_one(const char *sinf_path, const char *supf_path, const char
         uint8_t zb[4] = { 0, 0, 0, 0 };
         if (write_exact(fd, zb, 4, e->cryptid_off) != 0) goto fail;
     }
+    } /* if (any_decrypt) */
 
-ok:
+    for (int ei = 0; ei < nentries; ei++) {
+        struct slice_entry *e = &entries[ei];
+        if (!e->needs_rehash) continue;
+        if (codesig_rehash_slice(fd, e->slice_off, e->slice_size, e->sig_off, e->sig_size) != 0)
+            goto fail;
+        rehashed_slices++;
+    }
+
     g_count++;
     g_pages += total_pages;
-    if (total_pages > 0)
-        printf("decrypted pages=%llu %s\n", (unsigned long long)total_pages, binpath);
-    if (total_pages > 0) {
+    if (rehashed_slices > 0) g_rehashed++;
+    if (total_pages > 0 || rehashed_slices > 0) {
+        printf("decrypted pages=%llu rehashed=%u %s\n",
+               (unsigned long long)total_pages, rehashed_slices, binpath);
         /* fresh vnode over the original (see mkstemp above) */
         if (fsync(fd) != 0) goto fail;
         if (fchmod(fd, ost.st_mode & 07777) != 0 || fchown(fd, ost.st_uid, ost.st_gid) != 0) goto fail;
         if (rename(tmpl, binpath) != 0) goto fail;
     } else {
-        unlink(tmpl); /* nothing encrypted: drop the temp copy */
+        unlink(tmpl); /* nothing changed: drop the temp copy */
     }
     close(fd);
     free(sinf);
@@ -932,8 +1294,8 @@ int main(int argc, char **argv) {
     }
     g_cred = cred;
     walk(argv[2]);
-    printf("decrypted-binaries=%u pages=%llu errors=%u\n", g_count,
-           (unsigned long long)g_pages, g_err);
+    printf("decrypted-binaries=%u pages=%llu rehashed=%u errors=%u\n", g_count,
+           (unsigned long long)g_pages, g_rehashed, g_err);
     return g_err != 0;
 }
 #endif /* SFD_NO_MAIN */

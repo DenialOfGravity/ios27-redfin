@@ -75,10 +75,14 @@ int main(int argc, char **argv) {
 	printf("sweetfpcd: root=%s cred=%s interval=%ds\n", root, credp, interval);
 	fflush(stdout);
 	for (;;) {
+		uint32_t reh_before = g_rehashed;
 		uint64_t pages = scan_root(root);
-		if (pages > 0)
-			printf("sweetfpcd: decrypted %llu pages this pass (total %llu, errors %u)\n",
-			       (unsigned long long)pages, (unsigned long long)g_pages, g_err);
+		uint32_t reh = g_rehashed - reh_before;
+		if (pages > 0 || reh > 0) {
+			printf("sweetfpcd: decrypted %llu pages, rehashed %u binaries (total pages=%llu rehashed=%u errors=%u)\n",
+			       (unsigned long long)pages, reh, (unsigned long long)g_pages, g_rehashed, g_err);
+			fflush(stdout);
+		}
 		if (once) break;
 		sleep((unsigned)interval);
 	}
