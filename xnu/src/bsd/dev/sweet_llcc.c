@@ -44,7 +44,8 @@ extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 #define LLCC_OP_DEACTIVATE      2u
 #define LLCC_ST_ACTIVE          1u
 #define LLCC_ST_DEACTIVE        2u
-#define GPU_GBIF_SCACHE_CNTL1   (0x03d00000ULL + 4 * 0x3c02)
+#include <pexpert/arm64/nami_board_gen.h>
+#define GPU_GBIF_SCACHE_CNTL1   (NAMI_SOC_GPU + 4 * 0x3c02)
 
 static const struct { uint32_t sid, kb, prio, fixed, bonus, res; } llcc_gpu_slices[] = {
 	{ 11, 256, 1, 1, 0xfff, 0 },    /* GPUHTW */

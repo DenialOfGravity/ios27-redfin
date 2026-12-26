@@ -116,6 +116,7 @@ options		FIFO		# fifo support			# <fifo>
 options		FDESC		# fdesc_fs support		# <fdesc>
 options		DEVFS		# devfs support			# <devfs>
 options		SWEET_APFS	# Built-in HakiOS R/W APFS (SWEET)	# <sweet_apfs>
+options		CONFIG_NAMI_BRINGUP_DEBUG # NamiOS bring-up debug servers (files/poke/pmem) # <config_nami_bringup_debug>
 options		ROUTEFS		# routefs support		# <routefs>
 options		NULLFS		# nullfs support 		# <nullfs>
 options		BINDFS		# bindfs support 		# <bindfs>

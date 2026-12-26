@@ -188,13 +188,26 @@ gotit:
 	return arg_found;
 }
 
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+#include <pexpert/arm64/nami_board_gen.h>
+#endif
+
 boolean_t
 PE_parse_boot_argn(
 	const char      *arg_string,
 	void            *arg_ptr,
 	int                     max_len)
 {
-	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, max_len, FALSE);
+	if (PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, max_len, FALSE)) {
+		return TRUE;
+	}
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (!PE_parse_boot_argn_internal(PE_boot_args(), "nami.nodefaults", NULL, 0, FALSE)) {
+		return PE_parse_boot_argn_internal(
+			(char *)(uintptr_t)NAMI_BOARD_DEFAULT_BOOTARGS, arg_string, arg_ptr, max_len, FALSE);
+	}
+#endif
+	return FALSE;
 }
 
 boolean_t
@@ -214,7 +227,16 @@ PE_parse_boot_arg_str(
 	char            *arg_ptr,
 	int                     strlen)
 {
-	return PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, strlen, TRUE);
+	if (PE_parse_boot_argn_internal(PE_boot_args(), arg_string, arg_ptr, strlen, TRUE)) {
+		return TRUE;
+	}
+#if defined(ARM64_BOARD_CONFIG_SWEET)
+	if (!PE_parse_boot_argn_internal(PE_boot_args(), "nami.nodefaults", NULL, 0, FALSE)) {
+		return PE_parse_boot_argn_internal(
+			(char *)(uintptr_t)NAMI_BOARD_DEFAULT_BOOTARGS, arg_string, arg_ptr, strlen, TRUE);
+	}
+#endif
+	return FALSE;
 }
 
 #if defined(CONFIG_XNUPOST)

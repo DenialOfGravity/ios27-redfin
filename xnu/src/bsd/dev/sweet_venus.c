@@ -197,7 +197,7 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_venus_hevc10, CTLFLAG_RW | CTLFLAG_LOCKED, &sv
 #define SV_CBCR_EN        (1u << 0)
 #define SV_CLK_OFF        (1u << 31)
 
-#define SV_SMMU_PA        0x15000000ULL
+#define SV_SMMU_PA        NAMI_SOC_APPS_SMMU
 #define SV_SMMU_SZ        0x00100000ULL
 #define SV_TBU_PA         0x15182000ULL
 #define SV_TBU_SZ         0x00004000ULL

@@ -695,3 +695,49 @@ def test_ins02_default_port_avoids_sweetmon_8765():
     assert DEFAULT_PORT != 8765
     args = build_parser().parse_args(["ui"])
     assert args.port == 8766
+
+
+# ---- 9. SYS-10 Phase 2 tests (declarative device.toml packs, minimal cmdline, gen-board sync) ----
+
+
+def test_sys10_device_pack_and_minimal_cmdline(tmp_path: Path):
+    from installer.catalog import ACTIVE_DEVICE, list_device_profiles, load_device_profile
+
+    assert "redfin" in list_device_profiles()
+    assert ACTIVE_DEVICE.codename == "redfin"
+    assert ACTIVE_DEVICE.soc == "sm7250"
+    assert ACTIVE_DEVICE.gpu_chip_id == 0x06020000
+    assert len(ACTIVE_DEVICE.soc_addrs) >= 26
+
+    # Minimal cmdline shrinks 42+ flags down to 6 flags (8 with Touch ID), relying on nami_board_gen.h defaults
+    cl_min = build_cmdline(partition_name="ios27", enable_touchid=False, minimal=True)
+    assert cl_min == "debug=12 serial=1 cpus=8 keepsyms=1 rd=ufsroot0 ufsroot=ios27"
+    cl_min_tid = build_cmdline(partition_name="ios27", enable_touchid=True, minimal=True, extra_args=["sweetgpu=0"])
+    assert cl_min_tid.split() == [
+        "debug=12", "serial=1", "cpus=8", "keepsyms=1", "rd=ufsroot0", "ufsroot=ios27",
+        "sweettouchid=1", "sweetdsc=6", "sweetgpu=0",
+    ]
+
+    # Synthetic second device pack proves installer is device-agnostic
+    bramble_dir = tmp_path / "bramble"
+    bramble_dir.mkdir()
+    redfin_toml = (REPO_ROOT / "devices" / "redfin" / "device.toml").read_text(encoding="utf-8")
+    bramble_toml = redfin_toml.replace('codename = "redfin"', 'codename = "bramble"').replace(
+        'model = "Google Pixel 5"', 'model = "Google Pixel 4a (5G)"'
+    )
+    (bramble_dir / "device.toml").write_text(bramble_toml, encoding="utf-8")
+    assert list_device_profiles(tmp_path) == ["bramble"]
+    prof = load_device_profile("bramble", devices_dir=tmp_path)
+    assert prof.codename == "bramble"
+    assert prof.model == "Google Pixel 4a (5G)"
+    assert "ufsroot=userdata" in build_cmdline(device=prof, minimal=True)
+
+
+def test_sys10_gen_board_header_in_sync():
+    res = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "tools" / "gen-board.py"), "redfin", "--check"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr + res.stdout
+    assert "gen-board: ok" in res.stdout

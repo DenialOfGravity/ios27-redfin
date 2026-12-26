@@ -21,7 +21,7 @@ from typing import Any
 
 from . import InstallerError, REPO_ROOT, __version__, default_data_dir, default_pf27_dir
 from .builder import BuildConfig, clean_work_dir, run_build
-from .catalog import INPUT_SLOTS, IOS_BUILD, IOS_VERSION, PIXEL_MODEL
+from .catalog import ACTIVE_DEVICE, INPUT_SLOTS, IOS_BUILD, IOS_VERSION, PIXEL_MODEL, list_device_profiles
 from .device import boot_twrp_ram, flash_device, probe_device, pull_from_device
 from .oss_pack import pack_oss_bundle
 from .scanner import scan_inputs
@@ -69,8 +69,12 @@ def _fmt_size(n: int) -> str:
 
 def cmd_guide(_args: argparse.Namespace) -> int:
     base = default_data_dir()
-    print(_bold(f"=== ios27-redfin Installer v{__version__} — Required User-Supplied Files ==="))
-    print(f"Target: {PIXEL_MODEL} (redfin) running iOS {IOS_VERSION} ({IOS_BUILD}, iPhone12,3 / D421AP)")
+    print(_bold(f"=== NamiOS / ios27-redfin Installer v{__version__} — Required User-Supplied Files ==="))
+    print(
+        f"Target: {PIXEL_MODEL} ({ACTIVE_DEVICE.codename}, {ACTIVE_DEVICE.soc}) running iOS {IOS_VERSION} "
+        f"({IOS_BUILD}, {ACTIVE_DEVICE.ios_product_main} / {ACTIVE_DEVICE.ios_device_class_main.upper()})"
+    )
+    print(f"Available device packs: {', '.join(list_device_profiles()) or ACTIVE_DEVICE.codename}")
     print("Zero proprietary Apple, Google, or Qualcomm files are bundled with this tool.\n")
     print(f"Put your files into a single folder (default: {_cyan(str(base / 'inputs'))})")
     print("or launch the drag-and-drop Web UI with: " + _bold("ios27-installer ui") + "\n")

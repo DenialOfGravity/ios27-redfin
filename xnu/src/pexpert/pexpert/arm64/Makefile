@@ -34,7 +34,8 @@ PRIVATE_KERNELFILES = \
 	H16.h \
 	H17.h \
 	VMAPPLE.h \
-	SWEET.h
+	SWEET.h \
+	nami_board_gen.h
 
 
 # Headers installed into System.framework/PrivateHeaders (userspace internal SDK only).

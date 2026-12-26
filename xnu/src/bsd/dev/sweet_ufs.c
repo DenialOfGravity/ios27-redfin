@@ -2914,7 +2914,9 @@ sweet_ufs_init(void)
 	sweet_log_start();
 	sweet_sample_start();
 	sweet_cpufreq_init();
+#if CONFIG_NAMI_BRINGUP_DEBUG
 	sweet_pmem_init();
+#endif
 	sweet_gpu_init();
 	sweet_keys_init();
 	sweet_sects_init();

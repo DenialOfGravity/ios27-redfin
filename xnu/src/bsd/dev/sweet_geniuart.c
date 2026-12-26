@@ -78,8 +78,8 @@ struct btuart_stats {
 #define BTUART_STATS    _IOR('B', 6, struct btuart_stats)
 #define BTUART_SET_OS   _IOW('B', 7, uint32_t)
 
-#define GU_SE_PA        0x00894000u     /* qcom,qup_uart@894000 */
-#define GU_WRAP_PA      0x008c0000u     /* qcom,qupv3_0_geni_se@8c0000: QUP_HW_VER at +4 */
+#define GU_SE_PA        ((uint32_t)NAMI_SOC_BT_UART_SE)
+#define GU_WRAP_PA      ((uint32_t)NAMI_SOC_QUP0_WRAPPER)
 #define GU_VOTE_PA      0x00152000u     /* GCC + 0x52000: APCS_CLOCK_BRANCH_ENA_VOTE_1 at +8 */
 #define GU_GCC17_PA     0x00117000u     /* GCC + 0x17000: wrap0 AHB branches, SE5 branch + RCG */
 #define GU_TLMM_PA      0x0f926000u     /* TLMM EAST (0xf900000) + GPIO 38 * 0x1000 */

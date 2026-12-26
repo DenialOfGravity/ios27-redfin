@@ -138,7 +138,7 @@ static void zero_pa(uint64_t pa, uint64_t size)
 #define VA_LOG		A6_GMU_LOG_VA
 #define VA_HFI		0x60005000u
 
-#define RSCC		0x03de0000ull	/* A650 family: the RSCC is its own block (redfin kgsl-3d0 reg "rscc") */
+#define RSCC		NAMI_SOC_GPU_RSCC	/* reg "rscc" (devices/<board>/device.toml) */
 #define RSCC_REG(o)	(RSCC + 4ull * (o))
 #define PDC		0x0b290000ull
 #define PDC_REG(o)	(PDC + 4ull * (o))

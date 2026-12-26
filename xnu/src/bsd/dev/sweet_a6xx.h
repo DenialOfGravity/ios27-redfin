@@ -298,11 +298,13 @@ uint32_t a6_blit_ib(const struct a6_gpu *g, const struct a6_blit *b, uint32_t *d
 #define A6_CP_CONTEXT_SWITCH_YIELD 0x6b	/* GPU-13: yield point for preemption */
 #define A6_CP_MEMCPY		0x75
 
-/* Register/state access for status and dumps */
+#include <pexpert/arm64/nami_board_gen.h>
+
+/* Register/state access for status and dumps (FDT-verified addresses via nami_board_gen.h) */
 #if A6_GPU_ID == 620
-#define A6_GPU_BASE		0x03d00000ull	/* redfin kgsl-3d0 */
-#define A6_GPUCC		0x03d90000ull	/* gpucc-lito */
-#define A6_SMMU			0x03da0000ull	/* redfin kgsl-smmu (CB5-7 belong to the hypervisor) */
+#define A6_GPU_BASE		NAMI_SOC_GPU
+#define A6_GPUCC		NAMI_SOC_GPUCC
+#define A6_SMMU			NAMI_SOC_GPU_SMMU
 #elif A6_GPU_ID == 618
 #define A6_GPU_BASE		0x05000000ull	/* sunfish kgsl-3d0 (flame 0x02c00000) */
 #define A6_GPUCC		0x05090000ull	/* gpucc-sdmmagpie */

@@ -156,7 +156,7 @@ SweetAccelerator::start(IOService *provider)
 	if (which != 3) {
 		which = 3;
 	}
-	setProperty("model", "Adreno 620");	/* redfin (0904) */
+	setProperty("model", NAMI_GPU_MODEL);
 	setProperty(kIOUserClientClassKey, "SweetAcceleratorUserClient");
 	sweet_mtl_service = this;
 	sweet_mtl_publish((int)which);

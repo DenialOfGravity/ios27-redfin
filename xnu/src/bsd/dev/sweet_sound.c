@@ -437,7 +437,7 @@ afe_off(void)
 
 /* ---- the DSP's view of our memory: stream 0x1401 through a bank with translation off ------------------------ */
 
-#define SMMU_PA                 0x15000000u
+#define SMMU_PA                 ((uint32_t)NAMI_SOC_APPS_SMMU)
 #define AUDIO_SID               0x1401u
 #define AUDIO_SID_BITS          (1ull << 32)    /* 0x1401 & 0xf (qcom,smmu-sid-mask 0xf) at bit 32 */
 #define CB_CBAR                 0x0001f000u     /* stage 1 context, stage 2 bypass (radio.c, as ABL's banks) */

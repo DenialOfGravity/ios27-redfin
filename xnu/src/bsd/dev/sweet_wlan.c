@@ -152,7 +152,7 @@ parse_dec_u32(const char **sp, bool *ok)
 
 /* ---- MMIO & DMA Pool Mapping ---- */
 
-#define SMMU_PA         0x15000000ULL
+#define SMMU_PA         NAMI_SOC_APPS_SMMU
 #define SMMU_SIZE       0x00100000U
 #define WLAN_SID        0xc0U
 #define WLAN_SID_MASK   0x1U
@@ -160,7 +160,7 @@ parse_dec_u32(const char **sp, bool *ok)
 #define CB_CBA2R        0x00000001U
 #define CB_SCTLR        0x000000e0U
 
-#define WLAN_PA         0x18800000ULL
+#define WLAN_PA         NAMI_SOC_WLAN_WCSS
 #define WLAN_MAP_SIZE   0x00280000U
 #define CE_PA           (WLAN_PA + 0x240000ULL)
 #define SHADOW_PA       (WLAN_PA + 0x32000ULL)
@@ -844,7 +844,7 @@ wlan_hyp_assign(uint64_t pa, uint64_t size, const uint32_t *src, uint32_t nsrc, 
 #define WLFW_FW_INIT_IND    0x38U
 
 #define WLFW_CLIENT_ID      0x4b4e454cU
-#define MSA_PA              0x8ba00000ULL
+#define MSA_PA              NAMI_SOC_WLAN_MSA
 #define MSA_SIZE            0x00200000U
 #define BDF_PATH            "/private/var/local/fw/modem/bdwlan-redfin.bin"
 

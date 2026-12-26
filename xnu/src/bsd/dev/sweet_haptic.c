@@ -50,8 +50,8 @@ int sweet_haptic_buzz(unsigned ms, unsigned strength);
 int sweet_haptic_request(unsigned ms, unsigned strength);
 int sweet_haptic_drive(unsigned ms, unsigned strength);
 
-#define HAP_SE_PA       0x0098c000u
-#define HAP_GCC_PA      0x00100000u
+#define HAP_SE_PA       ((uint32_t)NAMI_SOC_HAPTICS_SE)
+#define HAP_GCC_PA      ((uint32_t)NAMI_SOC_GCC)
 #define HAP_TLMM_PA     0x0f500000u     /* TLMM 0x0f000000 + WEST tile */
 #define HAP_PIN_SDA     46
 #define HAP_PIN_SCL     47

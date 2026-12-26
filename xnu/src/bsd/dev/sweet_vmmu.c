@@ -99,7 +99,7 @@ struct vmmu_status {
 #define VMMU_STATUS     _IOR('V', 5, struct vmmu_status)
 #define VMMU_DETACH     _IO('V', 6)
 
-#define VM_SMMU_PA      0x15000000ULL
+#define VM_SMMU_PA      NAMI_SOC_APPS_SMMU
 #define MDP_SMMU_CB     2u
 #define VM_IOVA_LO      0x01000000ULL   /* fixed maps from here (the CP non-pixel range included: CVP test) */
 #define VM_IOVA_HI      0x80000000ULL   /* L1 slots 0-1; slot 2 holds the window (0xa2600000-) */
