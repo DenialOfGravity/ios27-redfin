@@ -38,3 +38,4 @@ Evidence: 24C69 kernelcache IOSurfaceSendRight::initWithSurface + camera.log bef
 ### L9 · 2026-12-25 15:06 · SYS-04/antigravity · r27-sys04-5 (9F338C4F) · observed
 On iOS 27.3 (24C69), AppleM2ScalerCSCDriver selector 1 (IOSurfaceAcceleratorTransformSurface) expanded TransformSurfaceData from 0x170 to 0x1b0 bytes, shifting dstX/dstY/dstW/dstH by +8 bytes to +0x60..+0x6c, alphaOverride/border*/writeOnly* to +0xa8..+0xd2, and WriteOnlyMode from bit 48 to bit 49. Using iOS 16 offsets corrupted tiled HEIC decode/encode by reading dstX/dstY as dstW/dstH and stretching the last tile across the frame; updating SweetM2Scaler.cpp to the 0x1b0 layout makes 1x/0.5x/2x HEIC stills and Photos thumbnails decode cleanly with 128/128 HW DPU WB2 blits and 0 CPU fallbacks.
 Evidence: 24C69 IOSurfaceAccelerator + IMG_0031/0036/0037.HEIC HW decode on r27-sys04-5 (commit e682ba3a)
+- confirmed 2026-12-26 05:31 by USR-15/gemini on r27-usr15-1 (0AF8F1BE)
