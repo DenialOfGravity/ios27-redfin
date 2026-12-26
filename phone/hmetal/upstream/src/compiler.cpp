@@ -3221,12 +3221,23 @@ int knownReadMaskCached(const void* bitcode, size_t size, const FunctionConstant
     const char* seed = getenv("HAKIOS_METAL_CACHE_SEED");
     for (const char* p = seed; p != nullptr && *p != 0;) {
         const char* colon = strchr(p, ':');
-        dirs.emplace_back(p, colon != nullptr ? size_t(colon - p) : strlen(p));
+        const std::string sd(p, colon != nullptr ? size_t(colon - p) : strlen(p));
         p = colon != nullptr ? colon + 1 : nullptr;
+        if (sd.empty()) continue;
+        std::string data;
+        if (seedPackFind(sd, 1, file, &data)) {
+            const int n = maskParse(data, length, mask);
+            if (n >= 0) {
+                totalsAdd(9, 1);
+                if (hakios::trace::on()) hakios::trace::event("mask-disk", file.substr(6, 12), t0, hakios::trace::nowNs() - t0, length);
+                return n;
+            }
+        }
+        dirs.push_back(sd);
     }
     for (const std::string& d : dirs) {
         std::string data;
-        if (d.empty() || (!seedPackFind(d, 1, file, &data) && !readFile(d + file, &data))) continue;
+        if (d.empty() || !readFile(d + file, &data)) continue;
         const int n = maskParse(data, length, mask);
         if (n < 0) continue;
         totalsAdd(9, 1);
@@ -3377,12 +3388,24 @@ int knownControlMaskCached(const void* bitcode, size_t size, const FunctionConst
     const char* seed = getenv("HAKIOS_METAL_CACHE_SEED");
     for (const char* p = seed; p != nullptr && *p != 0;) {
         const char* colon = strchr(p, ':');
-        dirs.emplace_back(p, colon != nullptr ? size_t(colon - p) : strlen(p));
+        const std::string sd(p, colon != nullptr ? size_t(colon - p) : strlen(p));
         p = colon != nullptr ? colon + 1 : nullptr;
+        if (sd.empty()) continue;
+        std::string data;
+        if (seedPackFind(sd, 1, file, &data)) {
+            const int n = maskParse(data, length, mask);
+            if (n >= 0) {
+                maskMemoPut(bitcode, size, constants, binding, length, true, *mask);
+                totalsAdd(9, 1);
+                if (hakios::trace::on()) hakios::trace::event("ctrl-mask-disk", file.substr(6, 12), t0, hakios::trace::nowNs() - t0, length);
+                return n;
+            }
+        }
+        dirs.push_back(sd);
     }
     for (const std::string& d : dirs) {
         std::string data;
-        if (d.empty() || (!seedPackFind(d, 1, file, &data) && !readFile(d + file, &data))) continue;
+        if (d.empty() || !readFile(d + file, &data)) continue;
         const int n = maskParse(data, length, mask);
         if (n < 0) continue;
         maskMemoPut(bitcode, size, constants, binding, length, true, *mask);
@@ -3554,6 +3577,30 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
     const std::string cached = stageCacheWritable(name);
     const char* cacheDir = getenv("HAKIOS_METAL_CACHE");
     const int64_t trT0 = hakios::trace::nowNs();   // (redfin hm-trace) a read from disk or a compile: an event
+    // (GPU-56) Check mmap'd packed seed first: O(log N) binary search in RAM with zero syscalls
+    // (avoids stat/open misses in a large writable directory for content-addressed immutable seed entries).
+    if (!name.empty()) {
+        const char* seed = getenv("HAKIOS_METAL_CACHE_SEED");
+        for (const char* p = seed; p != nullptr && *p != 0;) {
+            const char* colon = strchr(p, ':');
+            const std::string dir(p, colon != nullptr ? size_t(colon - p) : strlen(p));
+            p = colon != nullptr ? colon + 1 : nullptr;
+            if (dir.empty()) continue;
+            std::string blob;
+            if (seedPackFind(dir, 0, name, &blob)) {
+                if (std::unique_ptr<CompiledStage> s = stageCacheParse(blob)) {
+                    tStats.hits++;
+                    tStats.seedHits++;
+                    const int64_t d = hakios::trace::nowNs() - trT0;
+                    totalsAdd(4, 1), totalsAdd(5, uint64_t(d));
+                    if (hakios::trace::on()) hakios::trace::event("stage-seed", s->name + " " + traceStageName(name), trT0, d, blob.size());
+                    memoKeep(memoKey, std::move(blob));
+                    verifyLater(name, "seed " + dir, *s, bitcode, size, constants, iboBase, known, rotation, ycbcr);
+                    return s;
+                }
+            }
+        }
+    }
     if (cacheDir != nullptr && cacheDir[0] != 0 && !name.empty()) {
         std::string blob;
         if (std::unique_ptr<CompiledStage> s = stageCacheLoadWritable(cacheDir, name, &blob)) {
@@ -3575,10 +3622,7 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
             p = colon != nullptr ? colon + 1 : nullptr;
             if (dir.empty()) continue;
             std::string blob;
-            std::unique_ptr<CompiledStage> s;
-            if (seedPackFind(dir, 0, name, &blob)) s = stageCacheParse(blob);
-            if (s == nullptr) s = stageCacheLoad(dir + name, &blob, true);
-            if (s != nullptr) {
+            if (std::unique_ptr<CompiledStage> s = stageCacheLoad(dir + name, &blob, true)) {
                 tStats.hits++;
                 tStats.seedHits++;
                 const int64_t d = hakios::trace::nowNs() - trT0;   // (redfin hm-trace)
@@ -3833,6 +3877,29 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
     const std::string cached = stageCacheWritable(name);
     const char* cacheDir = getenv("HAKIOS_METAL_CACHE");
     const int64_t trT0 = hakios::trace::nowNs();   // (redfin hm-trace)
+    // (GPU-56) Check mmap'd packed seed first: zero-syscall RAM binary search
+    if (!name.empty()) {
+        const char* seed = getenv("HAKIOS_METAL_CACHE_SEED");
+        for (const char* p = seed; p != nullptr && *p != 0;) {
+            const char* colon = strchr(p, ':');
+            const std::string dir(p, colon != nullptr ? size_t(colon - p) : strlen(p));
+            p = colon != nullptr ? colon + 1 : nullptr;
+            if (dir.empty()) continue;
+            std::string blob;
+            if (seedPackFind(dir, 0, name, &blob)) {
+                if (std::unique_ptr<CompiledKernel> k = kernelCacheParse(blob)) {
+                    tStats.hits++;
+                    tStats.seedHits++;
+                    const int64_t d = hakios::trace::nowNs() - trT0;
+                    totalsAdd(4, 1), totalsAdd(5, uint64_t(d));
+                    if (hakios::trace::on()) hakios::trace::event("kernel-seed", k->name + " " + traceStageName(name), trT0, d, blob.size());
+                    memoKeep(memoKey, std::move(blob));
+                    verifyKernelLater(name, "seed " + dir, *k, bitcode, size, constants, nonUniform, ycbcr);
+                    return k;
+                }
+            }
+        }
+    }
     if (cacheDir != nullptr && cacheDir[0] != 0 && !name.empty()) {
         std::string blob;
         if (std::unique_ptr<CompiledKernel> k = kernelCacheLoadWritable(cacheDir, name, &blob)) {
@@ -3854,10 +3921,7 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
             p = colon != nullptr ? colon + 1 : nullptr;
             if (dir.empty()) continue;
             std::string blob;
-            std::unique_ptr<CompiledKernel> k;
-            if (seedPackFind(dir, 0, name, &blob)) k = kernelCacheParse(blob);
-            if (k == nullptr) k = kernelCacheLoad(dir + name, &blob);
-            if (k != nullptr) {
+            if (std::unique_ptr<CompiledKernel> k = kernelCacheLoad(dir + name, &blob)) {
                 tStats.hits++;
                 tStats.seedHits++;
                 const int64_t d = hakios::trace::nowNs() - trT0;   // (redfin hm-trace)

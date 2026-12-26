@@ -895,7 +895,23 @@ bool fnCacheLoad(const void* key, size_t keyLen, std::string* outBlob) {
     }
     const int64_t t0 = hakios::trace::nowNs();
     std::string blob;
-    // 1. writable cache (pending async write -> sharded -> flat)
+    // 1. mmap'd packed seed (kind=2): zero-syscall RAM binary search
+    const char* seed = getenv("HAKIOS_METAL_CACHE_SEED");
+    for (const char* p = seed; p != nullptr && *p != 0;) {
+        const char* colon = strchr(p, ':');
+        const std::string sd(p, colon != nullptr ? size_t(colon - p) : strlen(p));
+        p = colon != nullptr ? colon + 1 : nullptr;
+        if (sd.empty()) continue;
+        if (seedPackFind(sd, 2, hex, &blob)) {
+            const int64_t dur = hakios::trace::nowNs() - t0;
+            s.totals[1].fetch_add(1, std::memory_order_relaxed);
+            s.totals[3].fetch_add(uint64_t(dur), std::memory_order_relaxed);
+            fnMemoPut(hex, blob);
+            if (outBlob != nullptr) *outBlob = std::move(blob);
+            return true;
+        }
+    }
+    // 2. writable cache (pending async write -> sharded -> flat)
     if (const char* dir = getenv("HAKIOS_METAL_CACHE"); dir != nullptr && dir[0] != 0) {
         const std::string fnDir = std::string(dir) + "/fn";
         const std::string file = hex + ".fn";
@@ -910,14 +926,13 @@ bool fnCacheLoad(const void* key, size_t keyLen, std::string* outBlob) {
             return true;
         }
     }
-    // 2. seed pack (kind=2) or loose seed fn/
-    const char* seed = getenv("HAKIOS_METAL_CACHE_SEED");
+    // 3. loose seed fn/
     for (const char* p = seed; p != nullptr && *p != 0;) {
         const char* colon = strchr(p, ':');
         const std::string sd(p, colon != nullptr ? size_t(colon - p) : strlen(p));
         p = colon != nullptr ? colon + 1 : nullptr;
         if (sd.empty()) continue;
-        if (seedPackFind(sd, 2, hex, &blob) || readFile(sd + "/fn/" + hex + ".fn", &blob)) {
+        if (readFile(sd + "/fn/" + hex + ".fn", &blob)) {
             const int64_t dur = hakios::trace::nowNs() - t0;
             s.totals[1].fetch_add(1, std::memory_order_relaxed);
             s.totals[3].fetch_add(uint64_t(dur), std::memory_order_relaxed);
