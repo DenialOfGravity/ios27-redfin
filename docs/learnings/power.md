@@ -122,3 +122,7 @@ Evidence: PWR-25: DeviceSupportsBatteryModuleAuthentication slot 185 = 1; r27-pw
 ### L29 · 2026-12-24 02:05 · PWR-25/claude · r27-pwr25-6 (C5BC58B6) · observed
 Settings > Battery Health on iOS 27.3 needs four things in turn: powerd authState 1 or 2, a pack Serial plus NominalChargeCapacity, a non-zero performance management state (CPMSAgent isCPMSSupported, or com.apple.thermalmonitor.ageAwareMitigationState 1..3; 0 = spinner for ever), and powerd not in its iPhone 11 recalibration (model list sub_10000d0e0, service flag 0x80000000, shows the baseline capacity: 0 % here). Without WeightedRa in BatteryData powerd sets flag 0x2000000 = service state 5, and Settings says it cannot determine battery health but still shows the capacity row.
 Evidence: PWR-25: ~/redfin27-work/re/powerd, re/batteryui, re/thermalmonitord; powerd debug oslog and Settings screenshots on r27-pwr25-4 and -5
+
+### L30 · 2026-12-26 12:26 · KRN-18/antigravity · r27-staged-1 (F6541C6D) · observed
+In sweet_charger.c, bcl_tick() previously ran inside sweet_charger_tick() (every 5th 1 s tick, only after 20 s boot dump, and skipped when sweetchgpol=0); exporting sweet_bcl_tick() on a dedicated 1 s path with bcl_lock keeps brownout protection active at 1 s from boot regardless of sweetchgpol.
+Evidence: xnu/src/bsd/dev/sweet_charger.c + sweet_thermal.c verified live on r27-staged-1 (1d91c32)
