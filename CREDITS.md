@@ -32,6 +32,7 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
   - `phone/ios27-shims/sweet_poster_shim.c` (adapted from `components/wallpaper/inject_poster.c`, APSL-2.0)
   - `phone/ios27-shims/sweet_cb_barrier.c` (adapted from `darwin/userland/cb_barrier.c`, APSL-2.0)
   - `phone/ios27-shims/sweet_mad_shim.c` (adapted from `components/apple-id/src/inject_mad.c`, APSL-2.0)
+  - `phone/fps/heic_vt.c` (adapted from `darwin/userland/heic_vt.c`, CMPhoto `UseVTDecompression` interposer)
   (Note: no files are copied from `hakios_device_google_sunfish`, which has no root `LICENSE` file.)
 - **libdeflate** (Eric Biggers & Google LLC, MIT) and **libzbitmap** (Corellium LLC / Ernesto A. Fernández,
   MIT): decompression libraries bundled inside `xnu/src/bsd/miscfs/apfs/`.
