@@ -1489,8 +1489,8 @@ sched_clutch_destroy(
 int sweet_edge_psets_report(char *buf, size_t len);
 void sweet_clpc_late_init(void);
 int sweet_edge_p_buckets = (1 << TH_BUCKET_FIXPRI) | (1 << TH_BUCKET_SHARE_FG);
-/* GPU-22/GPU-25: 1=guard P->E dst_load==0 spill, 2=pin backboardd UI threads to P, 4=pin SpringBoard/app main thread to P */
-int sweet_edge_p_pin = 7;
+/* GPU-22/GPU-25/SYS-09: 1=guard P->E dst_load==0 spill, 2=pin backboardd UI threads to P, 4=pin SpringBoard/app main thread to P, 8=pin InputUI main thread to P */
+int sweet_edge_p_pin = 15;
 
 static inline bool
 sweet_edge_pin_ui_thread(thread_t thread)

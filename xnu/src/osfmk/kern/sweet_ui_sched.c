@@ -248,23 +248,21 @@ sweet_ui_appmain_task_locked(task_t task, const char *why, bool sweep)
 	const char *name = bp != NULL ? proc_name_address((struct proc *)bp) : "?";
 	int role = task->effective_policy.tep_role;
 	bool is_sb = bp != NULL && strncmp(name, "SpringBoard", sizeof("SpringBoard")) == 0;
-	bool is_compiler = bp != NULL && strncmp(name, "MTLCompilerServ", 15) == 0;
+	bool is_inputui = bp != NULL && strncmp(name, "InputUI", sizeof("InputUI")) == 0;
 	bool is_fg_app = task->active && bp != NULL &&
 	    (is_sb || (role == TASK_FOREGROUND_APPLICATION && !sweet_ui_is_non_app_fg(name)));
-	if (is_compiler) {
-		sweet_clpc_task_fg(task, task->active, 2);
-	} else {
-		sweet_clpc_task_fg(task, is_fg_app, is_sb ? 1 : 0);
-	}
+	sweet_clpc_task_fg(task, is_fg_app, is_sb ? 1 : 0);
 	int mode = os_atomic_load(&sweet_ui_bigcore, relaxed);
-	bool ppin_am = (__atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED) & 4) != 0;
-	if (!(mode & 64) && !ppin_am && !sweep) {
+	int ppin = __atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED);
+	bool ppin_am = (ppin & 4) != 0;
+	bool ppin_kb = (ppin & 8) != 0;
+	if (!(mode & 64) && !ppin_am && !ppin_kb && !sweep) {
 		return;
 	}
 	bool want_bc = (mode & 64) &&
 	    ((role == TASK_FOREGROUND_APPLICATION && !(mode & 128)) ||
 	    strncmp(name, "SpringBoard", sizeof("SpringBoard")) == 0);
-	bool want_ppin = ppin_am && is_fg_app;
+	bool want_ppin = (ppin_am && is_fg_app) || (ppin_kb && is_inputui);
 	bool want = task->active && bp != NULL && (want_bc || want_ppin);
 	bool first = true;
 	thread_t t;
