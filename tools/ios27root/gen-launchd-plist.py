@@ -25,7 +25,8 @@ Edits, in the order they were made on the phone:
      every 1.06 s with ThrottleInterval=0, 24k+ spawns/7.75 h) dropped.
   6. PWR-25: com.apple.PerfPowerServices (dropped by step 11 until then) and com.apple.powerlogHelperd (dropped by
      PWR-02 because it respawned without the other's database) are in again: Settings > Battery's usage card needs them.
-  7. USR-13: org.iosonpixel.sapd added (gated on PathState /var/local/sapd/sapd-ios.real so unconfigured roots stay idle).
+  7. USR-13: com.apple.fairplayd.H2 kept (gated on PathState /private/var/local/fw/fairplay27.bin) and
+     org.iosonpixel.sapd added (gated on PathState /var/local/sapd/sapd-ios.real) so unconfigured roots stay idle.
 
 --add-mesa (SYS-05, only for boot-arg sweetdsc=1, /var/local/dsc-alt/launchd.plist): the deployed plist plus the job
 com.apple.biometrickitd.mesa of a Touch ID device's 24C69 (iPhone19,4 or iPhone14,6), _LimitLoadToDeviceTree stripped,
@@ -37,7 +38,7 @@ import sys
 
 SHIMS = '/var/local/lib/ios27-shims'
 STEP11_DROP_LABELS = {
-    'com.apple.fairplayd.H2', 'com.apple.cameracaptured',
+    'com.apple.cameracaptured',
     'com.apple.ScreenTimeAgent', 'com.apple.syncdefaultsd',
 }
 STEP11_DROP_PREFIXES = ('com.apple.osanalytics',)
@@ -134,6 +135,8 @@ def generate(d):
                 args = j.get('ProgramArguments') or []
                 if args and args[0] == '/usr/sbin/BlueTool':
                     j['ProgramArguments'] = ['/var/local/bin/bluetool'] + args[1:]
+            elif label == 'com.apple.fairplayd.H2':
+                j['KeepAlive'] = {'PathState': {'/private/var/local/fw/fairplay27.bin': True}}
     d['LaunchDaemons'][DROPBEAR_KEY] = dict(DROPBEAR_JOB)
     d['LaunchDaemons'][SAPD_KEY] = dict(SAPD_JOB)
     return counts
