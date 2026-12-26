@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/DSP-20` (worktree `~/wt27/DSP-20`) |
 | Priority | tier 3 of 4 |
@@ -45,3 +45,4 @@ Verify Night Shift warmth adjustment and Auto-Brightness curve accuracy on Pixel
 - `FORCE_HARMONY_SUPPORT` causes display color corruption, washed-out tones, or `backboardd` crashes.
 
 ## Result log
+- 2026-12-26 12:27 DSP-20/antigravity [r27-staged-1 (F6541C6D)]: merged: task/DSP-20 (b2ded34) as 1d91c32 (r27-staged-1 verified 18.6 min, panic 0, CRASH 0): Placement=1 Front + ColorSupport=true on SweetHIDALS, blr-cct-warning=2700 + crgb=1 on AppleARMBacklight (sweet_bl_fix & 32), opt-in AAB curves (bit 64). human-verified: owner confirmed True Tone and Night Shift working; UBWC-off panel shot (logs/shots/r27-staged-1-panel-1226-122428.png) clean. Left r27-staged-1 running (RAM-only).
