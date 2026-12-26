@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/PWR-03` (worktree `~/wt27/PWR-03`) |
 | Priority | tier 2 of 4 |
@@ -52,3 +52,4 @@ Enable real WCN3990 deep Wi-Fi sleep / WoWLAN filtering (or safe sleep-time CE R
 ## Result log
 - 2026-12-20 04:10 RE/antigravity [r27-165 (8990739E)]: decomps ready for PWR-03: ~/redfin27-work/re/{wifid,corewifi}/ANALYSIS.md (wifid 12,647 fns with WiFiManagerSetWoWState/LPAS/power-save deferral timer, CoreWiFi 9,560 fns; 0 failed)
 - 2026-12-20 04:41 RE/antigravity [r27-167 (E8A82F18)]: cellular DSC sweep (~/redfin27-work/re/libbasebandqmi/ANALYSIS.md) surfaced modem standby levers beyond Wi-Fi: WDA DataPowerSaveConfigMask (setDataPowerSaveConfig), WdsFastDormancyBackoffTimerInd, QMI_WDS_GO_DORMANT, and dual-stack AttachParamsIPv6* TLVs 0x15-0x17
+- 2026-12-26 12:27 PWR-03/antigravity [r27-staged-1 (F6541C6D)]: landed sleep-filter lifecycle/drain fix, opt-in bit 8 FLT_ARPNS (WMI 0x17001), and APPLE80211_IOC_POWERSAVE on main (1d91c32) + Pixel 5 wlan.ko RE (~/redfin27-work/re/wlan-ko/ANALYSIS.md). verified (driver) on r27-staged-1: kern.sweet_wlan_sleep_filter 7->15->7 clean, en0 up. Remaining: unplugged AOSS sleep soak A/B (=15 vs =7).
