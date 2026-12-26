@@ -51,6 +51,10 @@ extern int sweet_voice_route_from_ios(int route);
 #define HAP_LEVEL_MIN           48
 #define HAP_MIN_MS              14      /* the shortest drive: one tap */
 
+static int sweet_haptic_min_ms = HAP_MIN_MS;
+SYSCTL_INT(_kern, OID_AUTO, sweet_haptic_min_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_haptic_min_ms, 0,
+    "SYS-08: minimum DRV2624 haptic pulse duration in ms (5..40, default 14)");
+
 static struct {
 	uint64_t audio_frames, haptic_frames, sunk_frames;
 	uint32_t audio_writes, haptic_writes, haptic_drives;
@@ -119,7 +123,8 @@ sa_haptic(const int16_t *s, unsigned n)
 	unsigned level = (unsigned)(127u * (unsigned)peak / HAP_FULL);
 	level = level < HAP_LEVEL_MIN ? HAP_LEVEL_MIN : level > 127 ? 127 : level;
 	unsigned ms = n * 1000u / AUDIO_RATE + 4;
-	ms = ms < HAP_MIN_MS ? HAP_MIN_MS : ms;
+	unsigned min_ms = (unsigned)(sweet_haptic_min_ms < 5 ? 5 : sweet_haptic_min_ms > 40 ? 40 : sweet_haptic_min_ms);
+	ms = ms < min_ms ? min_ms : ms;
 	if (sa.haptic_drives++ < 16) {
 		printf("SWEET AUDIO: actuator %u frames, peak %d -> level %u for %u ms\n", n, peak, level, ms);
 	}
@@ -293,6 +298,12 @@ int
 sweet_audio_set_call_route(int route)
 {
 	return sweet_voice_route_from_ios(route);
+}
+
+void
+sweet_audio_speaker_io(bool active)
+{
+	redwood_sound_speaker_io(active);
 }
 
 #endif /* ARM64_BOARD_CONFIG_SWEET */

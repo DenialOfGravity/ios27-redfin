@@ -123,6 +123,8 @@ static struct {
 	uint32_t irq_last;
 	unsigned sent, got;
 } hp;
+static uint32_t hap_se9_khz = 400;      /* SYS-08: 400 kHz Fast Mode (fallback: 100 via se9khz=100 or kern.sweet_se9_khz) */
+static bool hap_drv_rtp;                /* SYS-08: DRV_MODE[1:0] already 0 (RTP); skip redundant read-modify-write per tap */
 static LCK_GRP_DECLARE(sweet_haptic_grp, "sweet_haptic");
 static LCK_MTX_DECLARE(sweet_haptic_lock, &sweet_haptic_grp);
 static int hap_sleep_chan;
@@ -302,6 +304,21 @@ hap_pins(void)
 	}
 }
 
+static void
+hap_set_scl_khz(unsigned khz)
+{
+	/* Linux drivers/i2c/busses/i2c-qcom-geni.c timing table for 19.2 MHz SE clock */
+	if (khz >= 400u) {
+		hap_wr(hp.se, SE_MCLK, (2u << 4) | 1u);
+		hap_wr(hp.se, SE_SCL, (5u << 20) | (12u << 10) | 24u);  /* 400 kHz from 19.2 MHz */
+		hap_se9_khz = 400u;
+	} else {
+		hap_wr(hp.se, SE_MCLK, (7u << 4) | 1u);
+		hap_wr(hp.se, SE_SCL, (10u << 20) | (11u << 10) | 26u); /* 100 kHz from 19.2 MHz */
+		hap_se9_khz = 100u;
+	}
+}
+
 static bool
 hap_se_init(void)
 {
@@ -329,8 +346,11 @@ hap_se_init(void)
 	hap_wr(hp.se, 0x24, 0x7f);
 	hap_wr(hp.se, 0x20, 1);
 	hap_wr(hp.se, SE_CLK_SEL, 0);
-	hap_wr(hp.se, SE_MCLK, (7u << 4) | 1u);
-	hap_wr(hp.se, SE_SCL, (10u << 20) | (11u << 10) | 26u);        /* 100 kHz from 19.2 MHz */
+	{
+		uint32_t khz = hap_se9_khz;
+		(void)PE_parse_boot_argn("se9khz", &khz, sizeof(khz));
+		hap_set_scl_khz(khz);
+	}
 	hap_wr(hp.se, 0x254, 0);
 	hap_wr(hp.se, 0x260, SE_PACK0);
 	hap_wr(hp.se, 0x264, SE_PACK1);
@@ -501,13 +521,16 @@ sweet_haptic_buzz(unsigned ms, unsigned strength)
 		strength = 127;
 	}
 	lck_mtx_lock(&sweet_haptic_lock);
-	int err = drv_bits(DRV_MODE, 0x03, 0x00);
+	int err = hap_drv_rtp ? 0 : drv_bits(DRV_MODE, 0x03, 0x00);
+	if (!err) {
+		hap_drv_rtp = true;
+	}
 	err |= drv_write(DRV_RTP, (uint8_t)strength);
-	err |= drv_bits(DRV_GO, 0x01, 0x01);
+	err |= drv_write(DRV_GO, 0x01);
 	if (!err) {
 		hap_sleep(ms);
 	}
-	err |= drv_bits(DRV_GO, 0x01, 0x00);
+	err |= drv_write(DRV_GO, 0x00);
 	uint8_t st = 0;
 	(void)drv_read(DRV_STATUS, &st);
 	lck_mtx_unlock(&sweet_haptic_lock);
@@ -553,8 +576,9 @@ hap_thread(void *arg __unused, wait_result_t wr __unused)
 		goto out;
 	}
 	err = drv_config();
-	printf("SWEET HAPTIC: configured (LRA open loop, rated 109, clamp 161) -> %d\n", err);
+	printf("SWEET HAPTIC: configured (LRA open loop, rated 109, clamp 161, SE9 %u kHz) -> %d\n", hap_se9_khz, err);
 	if (!err) {
+		hap_drv_rtp = true;
 		hp.ready = true;
 		if (mode >= 2) {
 			(void)sweet_haptic_buzz(80, 127);
@@ -588,9 +612,14 @@ hap_thread(void *arg __unused, wait_result_t wr __unused)
 				int err = 0;
 				lck_mtx_lock(&sweet_haptic_lock);
 				if (!on) {
-					err |= drv_bits(DRV_MODE, 0x03, 0x00);
+					if (!hap_drv_rtp) {
+						err |= drv_bits(DRV_MODE, 0x03, 0x00);
+						if (!err) {
+							hap_drv_rtp = true;
+						}
+					}
 					err |= drv_write(DRV_RTP, (uint8_t)strength);
-					err |= drv_bits(DRV_GO, 0x01, 0x01);
+					err |= drv_write(DRV_GO, 0x01);
 					on = true;
 					on_since = now;
 					until = t;
@@ -614,7 +643,7 @@ hap_thread(void *arg __unused, wait_result_t wr __unused)
 			nanoseconds_to_absolutetime((uint64_t)HAP_MAX_ON_MS * NSEC_PER_MSEC, &max_on);
 			if (on && (now >= until || hp.dead || now - on_since >= max_on)) {
 				lck_mtx_lock(&sweet_haptic_lock);
-				(void)drv_bits(DRV_GO, 0x01, 0x00);
+				(void)drv_write(DRV_GO, 0x00);
 				lck_mtx_unlock(&sweet_haptic_lock);
 				if (now - on_since >= max_on) {
 					rest_until = now + max_on;
@@ -695,6 +724,32 @@ sysctl_sweet_haptic SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_haptic, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_haptic, "I", "SWEET vibration: write ms | strength << 16");
+
+static int
+sysctl_sweet_se9_khz SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int value = (int)hap_se9_khz;
+	int changed = 0;
+	int error = sysctl_io_number(req, value, sizeof(value), &value, &changed);
+	if (error || !changed) {
+		return error;
+	}
+	if (value != 100 && value != 400) {
+		return EINVAL;
+	}
+	lck_mtx_lock(&sweet_haptic_lock);
+	if (hp.ready && !hp.dead && hp.se != 0 && hap_wait_clear(hp.se, SE_STATUS, 1u)) {
+		hap_set_scl_khz((unsigned)value);
+		printf("SWEET HAPTIC: SE9 I2C clock set to %u kHz\n", hap_se9_khz);
+	} else {
+		hap_se9_khz = (unsigned)value;
+	}
+	lck_mtx_unlock(&sweet_haptic_lock);
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_se9_khz, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_sweet_se9_khz, "I", "SYS-08: QUPv3 SE9 I2C bus clock in kHz (100 or 400)");
 
 void
 sweet_haptic_init(void)

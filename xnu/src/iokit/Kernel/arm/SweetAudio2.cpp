@@ -989,6 +989,7 @@ IOAudio2Device::startIO(void)
 			sweet_mic_kernel_start();
 		} else if (fRole == kRoleSpeaker) {
 			fSpkYielded = 0;
+			sweet_audio_speaker_io(true);
 		} else if (fRole == kRoleBasebandVoice) {
 			bool opened = (sweet_voicedev_kernel_open() == 0);
 			if (opened) {
@@ -1051,6 +1052,9 @@ IOAudio2Device::stopIO(void)
 			}
 			SA2_LOG("Baseband Voice stop (%u Hz): dl %llu (under %llu, peak %d), ul %llu (peak %d)\n",
 			    fSampleRate, dl_frames, dl_under, dl_peak, ul_frames, ul_peak);
+		} else if (fRole == kRoleSpeaker) {
+			sweet_audio_speaker_io(false);
+			SA2_LOG("%s: StopIO\n", fUID);
 		} else {
 			SA2_LOG("%s: StopIO\n", fUID);
 		}
