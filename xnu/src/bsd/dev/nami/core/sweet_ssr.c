@@ -39,6 +39,7 @@
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/locks.h>
 #include <kern/kalloc.h>
 #include <kern/thread.h>
@@ -632,7 +633,7 @@ sysctl_mdm_crash SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mdm_crash, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_mdm_crash, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, mdm_crash, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_mdm_crash, "I",
     "redfin 1070: modem crash reason (SMEM 421), read-only: 1 watch SMP2P err-fatal/ready + item 421; write 2 (|1) = read now");
 
 static int
@@ -673,7 +674,7 @@ sysctl_ssr_notify SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ssr_notify, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_ssr_notify, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, ssr_notify, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_ssr_notify, "I",
     "redfin 1070: SSCTL notices: 1 tell adsp 'modem up/down', 2 tell modem 'adsp up/down', 4 when both up (Linux order), "
     "8 answer requests; needs sweet_ufs_recover=3 and sweet_mdm_crash&1");
 
@@ -697,7 +698,7 @@ sysctl_ssr_state SYSCTL_HANDLER_ARGS
 	    reason_copy[0] ? reason_copy : "-");
 	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ssr_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ssr_state, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, ssr_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ssr_state, "A",
     "redfin 1070: modem/adsp up state, SSCTL notice counters, last modem crash reason");
 
 void

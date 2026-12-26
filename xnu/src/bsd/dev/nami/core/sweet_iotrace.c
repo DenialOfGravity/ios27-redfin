@@ -16,6 +16,7 @@
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <libkern/OSAtomic.h>
 
 #define SIT_MAX 600
@@ -55,7 +56,7 @@ sysctl_iotrace SYSCTL_HANDLER_ARGS
 	}
 	return error;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_iotrace, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_iotrace, "A",
+SYSCTL_PROC(_nami_debug, OID_AUTO, iotrace, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_iotrace, "A",
     "process whose IOKit lookups, opens and calls are logged (empty = off)");
 
 /*
@@ -159,6 +160,6 @@ sysctl_fstrace SYSCTL_HANDLER_ARGS
 	}
 	return error;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fstrace, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_fstrace, "A",
+SYSCTL_PROC(_nami_debug, OID_AUTO, fstrace, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_fstrace, "A",
     "process whose filesystem lookups and failed opens are logged (empty = off)");
 #endif /* SWEET */

@@ -15,6 +15,7 @@
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/clock.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
@@ -205,9 +206,9 @@ ss_sleep_ms(unsigned ms)
 
 /* ---- sysctls ---- */
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_sensors_kernel, CTLFLAG_RD | CTLFLAG_LOCKED, &ss_enabled, 0,
+SYSCTL_INT(_nami_input, OID_AUTO, sensors_kernel, CTLFLAG_RD | CTLFLAG_LOCKED, &ss_enabled, 0,
     "redfin 1306: kernel ADSP SEE sensor bridge active");
-SYSCTL_INT(_kern, OID_AUTO, sweet_sensors_ready, CTLFLAG_RD | CTLFLAG_LOCKED, &ss_ready_cnt, 0,
+SYSCTL_INT(_nami_input, OID_AUTO, sensors_ready, CTLFLAG_RD | CTLFLAG_LOCKED, &ss_ready_cnt, 0,
     "redfin 1306: online SEE sensors (0..6)");
 
 static int
@@ -225,7 +226,7 @@ sysctl_gyro_deg SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gyro_deg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, gyro_deg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_gyro_deg, "I", "redfin 1510: 1 = gyro HID events in deg/s (default), 0 = rad/s");
 
 static int
@@ -243,7 +244,7 @@ sysctl_sensors_cal SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_sensors_cal, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, sensors_cal, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sensors_cal, "I", "redfin 1510: ADSP SEE cal streams (bit 0 mag_cal, bit 1 gyro_cal; default 3)");
 
 static int
@@ -269,7 +270,7 @@ sysctl_sensors_dm SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_sensors_devmotion, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, sensors_devmotion, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sensors_dm, "I", "redfin 1511: 1 = feed DeviceMotion {0xff0c,4/8} from gyro+accel+mag (2 = reset fit)");
 
 static int
@@ -290,7 +291,7 @@ sysctl_mag_zflip SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mag_zflip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mag_zflip, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_mag_zflip, "I", "redfin 1511: 1 = negate LIS2MDL Z axis for right-handed frame (default 1)");
 
 static int
@@ -308,7 +309,7 @@ sysctl_sweet_spu SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_spu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, spu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_spu, "I", "SEN-05: 1 = ADSP SEE FIFO batching + SNS_DELIVERY_NO_WAKEUP (default 1), 0 = legacy");
 
 static int
@@ -329,7 +330,7 @@ sysctl_sensors_demand SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_sensors_demand, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, sensors_demand, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sensors_demand, "I", "PWR-02: 1 = gate unconfigured streaming sensors & batch ALS to ReportInterval (default 1), 0 = legacy");
 
 /*
@@ -347,7 +348,7 @@ int sweet_als_sync = 3;
 /* Diagnostics: 1 = every raw light sample on the klog ("SWEET ALSR: ms.us clear"): with the TE2 window moved into the
  * lit part of the frame (p te2 RISE FALL) the sensor is a 90 Hz photometer of the panel itself. */
 static int sweet_als_raw = 0;
-SYSCTL_INT(_kern, OID_AUTO, sweet_als_raw, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_als_raw, 0,
+SYSCTL_INT(_nami_input, OID_AUTO, als_raw, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_als_raw, 0,
     "DSP-22: 1 = log every raw ALS sample (panel photometer, with p te2)");
 
 static int
@@ -365,7 +366,7 @@ sysctl_als_sync SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_als_sync, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, als_sync, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_als_sync, "I", "DSP-22: 1 = tell the under-display ALS the panel state/level/Hz, 2 = panel TE2 pulse for its integration window (default 3)");
 
 static int
@@ -378,7 +379,7 @@ sysctl_als_sync_state SYSCTL_HANDLER_ARGS
 	    ss.disp_sends, ss.disp_acks);
 	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_als_sync_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, als_sync_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_als_sync_state, "A", "DSP-22: display info for the ALS: current, last sent, counters");
 
 static int
@@ -423,7 +424,7 @@ sysctl_sns_stats SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, buf, (size_t)at + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_sensors_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, sensors_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sns_stats, "A", "redfin 1306/1510: kernel SEE sensor stats");
 
 /* ---- integer NanoPB ---- */

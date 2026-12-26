@@ -40,6 +40,7 @@
 #include <net/dlil.h>
 #include <sys/kern_event.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include "sweet_stall.h"    /* 1311 */
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
@@ -518,7 +519,7 @@ sysctl_sweet_usb_txbatch SYSCTL_HANDLER_ARGS
 	printf("SWEET USB: txbatch %d\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_txbatch, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, txbatch, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_usb_txbatch, "I", "SWEET USB: frames per bulk IN transfer (0/1 one, 2..16)");
 
 static int
@@ -537,12 +538,12 @@ sysctl_sweet_usb_poll_us SYSCTL_HANDLER_ARGS
 	printf("SWEET USB: poll_us %d\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_poll_us, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, poll_us, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_usb_poll_us, "I", "SWEET USB: event poll interval while busy, us (0 = 1 ms/10 ms)");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_tx_frames, CTLFLAG_RD | CTLFLAG_LOCKED, &ud.tx_frames, "");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_rx_frames, CTLFLAG_RD | CTLFLAG_LOCKED, &ud.rx_frames, "");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_tx_xfers, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_tx_xfers, "");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_tx_drops, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_tx_drops, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, tx_frames, CTLFLAG_RD | CTLFLAG_LOCKED, &ud.tx_frames, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, rx_frames, CTLFLAG_RD | CTLFLAG_LOCKED, &ud.rx_frames, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, tx_xfers, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_tx_xfers, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, tx_drops, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_tx_drops, "");
 
 /*
  * redfin 1045: USB Ethernet survives unplug/replug. Before, nothing was torn down on a bus reset:
@@ -562,9 +563,9 @@ static int ud_recover = 1;
 static uint64_t ud_resets, ud_rearms, ud_stuck, ud_stale, ud_tx_done;
 static volatile bool ud_irq_on;
 static uint64_t ud_irqs;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_pm_idle, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_pm_idle_flags, 0,
+SYSCTL_UINT(_nami_usb, OID_AUTO, pm_idle, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_pm_idle_flags, 0,
     "1299/1300 PM idle flags (1 vsync pause, 2 orient quiesce, 4 usb irq, 8 ipcc irq/backoff, 16 ipa/keys)");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_irqs, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_irqs, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, irqs, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_irqs, "");
 static uint32_t ud_cfg_count;
 static vm_offset_t ud_tx_trb;   /* first TRB of the TX transfer in flight (single or batch) */
 static uint64_t ud_tx_trb_pa;
@@ -587,11 +588,11 @@ sysctl_sweet_usb_recover SYSCTL_HANDLER_ARGS
 	printf("SWEET USB: recover %d\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_recover, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, recover, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_usb_recover, "I", "SWEET USB: reset endpoints on bus reset/reconfig + stuck watchdog (1045)");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_resets, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_resets, "");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_rearms, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_rearms, "");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_stuck, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_stuck, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, resets, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_resets, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, rearms, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_rearms, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, stuck, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_stuck, "");
 
 /*
  * USB-01: the bulk-IN wedge. TX stops completing while the host keeps sending (ARP, TCP retransmits), so 1045's
@@ -638,23 +639,23 @@ sysctl_ud_bounded_int SYSCTL_HANDLER_ARGS
 }
 #define UD_RANGE(lo, hi) (((int)(hi) << 16) | ((int)(lo) & 0xffff))
 
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_wdtx, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, wdtx, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &ud_wdtx, UD_RANGE(0, 1), sysctl_ud_bounded_int, "I",
     "USB-01: 1 = watchdog fires on TX busy without TX completion for 5 s even while RX flows");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_autoreattach, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, autoreattach, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &ud_autoreattach, UD_RANGE(0, 10), sysctl_ud_bounded_int, "I",
     "USB-01: 0 = never soft-reattach; K = at once when the TX FIFO holds frames, else after K failed re-arms");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_wd_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, wd_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &ud_wd_ms, UD_RANGE(1000, 60000), sysctl_ud_bounded_int, "I",
     "USB-01: TX busy this long without a TX completion is stuck (ms, at least 1000)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_txnrdy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, txnrdy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &ud_txnrdy, UD_RANGE(0, 1), sysctl_ud_bounded_int, "I",
     "USB-01: 1 = count bulk-IN XferNotReady (host IN tokens with no transfer started), from the next endpoint setup");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_txdiag, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, txdiag, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &ud_txdiag_req, UD_RANGE(0, 1), sysctl_ud_bounded_int, "I",
     "USB-01: write 1 to print a SWEET USB: txdiag line");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_autoreattaches, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_autoreattaches, "");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_usb_tx_nrdy, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_tx_nrdy, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, autoreattaches, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_autoreattaches, "");
+SYSCTL_QUAD(_nami_usb, OID_AUTO, tx_nrdy, CTLFLAG_RD | CTLFLAG_LOCKED, &ud_tx_nrdy, "");
 
 /*
  * SYS-08: Remote soft-reattach (kern.sweet_usb_reattach) & link/controller diagnostics
@@ -694,7 +695,7 @@ sysctl_sweet_usb_rxring SYSCTL_HANDLER_ARGS
 	printf("SWEET USB: rxring %d (apply with kern.sweet_usb_reattach=1)\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_rxring, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, rxring, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_usb_rxring, "I", "SYS-10: 1 = 16-slot RX TRB ring, 0 = legacy 1-TRB RX");
 
 static int
@@ -713,7 +714,7 @@ sysctl_sweet_usb_ss SYSCTL_HANDLER_ARGS
 	printf("SWEET USB: superspeed %d (apply with kern.sweet_usb_reattach=1)\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_ss, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, ss, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_usb_ss, "I", "SYS-09: 1 = USB 3.x SuperSpeed (with HS fallback), 0 = force HS");
 
 static void ud_hsphy_init(void);
@@ -785,7 +786,7 @@ sysctl_sweet_usb_reattach SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_reattach, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, reattach, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_usb_reattach, "I",
     "SYS-08: write 1=soft-reattach, 2=+hsphy re-init, 3=+BCR reset; read returns count");
 
@@ -814,7 +815,7 @@ sysctl_sweet_usb_state SYSCTL_HANDLER_ARGS
 	}
 	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_usb_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_usb_state, "A", "SYS-08: DWC3 link/controller state and disconnect diagnostics");
 
 static void
@@ -1807,7 +1808,7 @@ sysctl_sweet_netlog SYSCTL_HANDLER_ARGS
 	sweet_netlog = value;
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_netlog, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_netlog, "I",
+SYSCTL_PROC(_nami_usb, OID_AUTO, netlog, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_netlog, "I",
     "redfin 1313: klog as UDP to 192.168.7.1:6666 from the kernel: 1 every line (default), 2 only SWEET STALL lines, 0 off");
 
 static int
@@ -1819,7 +1820,7 @@ sysctl_sweet_netlog_stats SYSCTL_HANDLER_ARGS
 	    sweet_netlog, nl_frames, nl_polled, nl_drops, nl_pdrops, nl_bytes, nl_pos, sweet_log_position());
 	return SYSCTL_OUT(req, t, (size_t)MIN(n, (int)sizeof(t) - 1) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_netlog_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_usb, OID_AUTO, netlog_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_netlog_stats, "A", "redfin 1313: netlog counters");
 
 static errno_t
@@ -2453,7 +2454,7 @@ extern kern_return_t thread_terminate(thread_t thread);
 
 /* SYS-12: bound SWEET CMD sync() so a wedged VFS/HFS lock can never deafen UDP 5141 */
 static int sweet_reboot_sync_ms = 5000;
-SYSCTL_PROC(_kern, OID_AUTO, sweet_reboot_sync_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_usb, OID_AUTO, reboot_sync_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sweet_reboot_sync_ms, UD_RANGE(0, 30000), sysctl_ud_bounded_int, "I",
     "SYS-12: timeout (ms) for SWEET CMD sync/reboot before forcing PSCI reset (default 5000, 0 = skip sync)");
 static uint32_t ud_sync_busy;

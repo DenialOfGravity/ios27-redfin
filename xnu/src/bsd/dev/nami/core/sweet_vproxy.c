@@ -63,6 +63,7 @@
 #include <sys/errno.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/redwood_audio.h>
 
 extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, unsigned int flags);
@@ -1450,7 +1451,7 @@ sysctl_stats SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&stats_lock);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_proxy_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_stats, "A",
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_proxy_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_stats, "A",
     "redfin 1090: the voice proxy's counters (this call so far, or the last call's totals)");
 
 /* 1095 */
@@ -1471,7 +1472,7 @@ sysctl_pace SYSCTL_HANDLER_ARGS
 	    v ? "paced: one read/write per 10 ms period" : "1090: re-sent on each answer");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_proxy_pace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pace, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_proxy_pace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pace, "I",
     "redfin 1095: 1 (default) the proxy's reads/writes paced at one per 10 ms period, 0 = 1090 (re-sent on each answer)");
 
 static int
@@ -1490,9 +1491,9 @@ sysctl_gain SYSCTL_HANDLER_ARGS
 	SAY("kern.sweet_voice_proxy_gain_%s = %+d dB (live)\n", dir ? "ul" : "dl", v);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_proxy_gain_dl, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)0, 0, sysctl_gain, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_proxy_gain_dl, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)0, 0, sysctl_gain, "I",
     "redfin 1095: downlink gain in dB on the proxy path (-24..+24, default 0)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_proxy_gain_ul, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)1, 0, sysctl_gain, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_proxy_gain_ul, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, (void *)1, 0, sysctl_gain, "I",
     "redfin 1095: uplink gain in dB on the proxy path (-24..+24, default 0)");
 
 /* 1450 (TEL-04) */
@@ -1521,8 +1522,8 @@ sysctl_vp_flag SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_mute, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, &vp_mute, 0,
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_mute, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, &vp_mute, 0,
     sysctl_vp_flag, "I", "redfin 1450 (TEL-04): mute uplink (0 unmuted default, 1 muted on both CVS direct and proxy paths)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_proxy_dtmf, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &vp_ul_dtmf, 0,
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_proxy_dtmf, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &vp_ul_dtmf, 0,
     sysctl_vp_flag, "I", "redfin 1450 (TEL-04): synthesize Q.23 in-band DTMF tones onto uplink PCM (1 default, 0 off)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

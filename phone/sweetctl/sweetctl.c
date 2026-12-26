@@ -539,8 +539,8 @@ cmd_get(const char *name)
 static int
 sysctl_set(const char *name, const char *val)
 {
-	if (strncmp(name, "kern.sweet_", 11) != 0) {
-		return die("set: only kern.sweet_* (%s)", name);
+	if (strncmp(name, "nami.", 5) != 0 && strncmp(name, "kern.sweet_", 11) != 0) {
+		return die("set: only nami.* or kern.sweet_* (%s)", name);
 	}
 	int kind = CTLTYPE_INT;
 	if (sysctl_kind(name, &kind) != 0) {
@@ -1201,8 +1201,8 @@ main(int argc, char **argv)
 		return do_reboot(0);
 	}
 	if (!strcmp(c, "boot-set") && argc == 4) {
-		if (strncmp(argv[2], "kern.sweet_", 11) != 0) {
-			return die("boot-set: only kern.sweet_* (%s)", argv[2]);
+		if (strncmp(argv[2], "nami.", 5) != 0 && strncmp(argv[2], "kern.sweet_", 11) != 0) {
+			return die("boot-set: only nami.* or kern.sweet_* (%s)", argv[2]);
 		}
 		int dfd = ensure_local_dir("sweetctl", 0755);
 		if (dfd >= 0) {

@@ -31,6 +31,7 @@
 #include <libkern/libkern.h>
 #include <mach/mach_time.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/kalloc.h>
 #include "sweet_a6xx.h"
 #include "sweet_gpu_internal.h"
@@ -1137,7 +1138,7 @@ sysctl_sweet_gpu_dcvs SYSCTL_HANDLER_ARGS
 	    a6_level_khz(gpu.perf_level) / 1000);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_dcvs, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, dcvs, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_dcvs, "I", "SWEET GPU: DCVS (0 fixed level, 1 on, +2 no touch boost, +4 no SwapEnd boost)");
 
 static int
@@ -1156,7 +1157,7 @@ sysctl_sweet_gpu_dcvs_floor SYSCTL_HANDLER_ARGS
 	printf("SWEET GPU: dcvs floor %d MHz\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_dcvs_floor, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, dcvs_floor, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_dcvs_floor, "I", "SWEET GPU: DCVS floor, MHz (lowest level at or above)");
 
 static int
@@ -1175,7 +1176,7 @@ sysctl_sweet_gpu_dcvs_boost_ms SYSCTL_HANDLER_ARGS
 	printf("SWEET GPU: dcvs boost %d ms\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_dcvs_boost_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, dcvs_boost_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_dcvs_boost_ms, "I", "SWEET GPU: DCVS touch/SwapEnd boost at the top, ms (0 none)");
 
 static int
@@ -1197,7 +1198,7 @@ sysctl_sweet_gpu_off_level SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_off_level, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, off_level, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_off_level, "I", "SWEET GPU: screen-off min OPP level (default 1 = 275 MHz LOW_SVS; 0 = display-on policy)");
 /*
  * 1043: kern.sweet_gpu_mhz read 0 from boot until kern.sweet_gpu_dcvs was written (gpu_mhz_now was only set by the
@@ -1218,7 +1219,7 @@ sysctl_sweet_gpu_mhz SYSCTL_HANDLER_ARGS
 	gpu_mhz_now = mhz;
 	return sysctl_io_number(req, mhz, sizeof(mhz), NULL, NULL);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_mhz, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_mhz, "I",
+SYSCTL_PROC(_nami_gpu, OID_AUTO, mhz, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_mhz, "I",
     "SWEET GPU: level voted now, MHz (1043: the sweetgpufreq level from boot, DCVS's level while it runs)");
 
 static int
@@ -1240,7 +1241,7 @@ sysctl_sweet_gpu_hwcg SYSCTL_HANDLER_ARGS
 	printf("SWEET GPU: hwcg %s\n", on ? "on" : "off");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_hwcg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_hwcg, "I",
+SYSCTL_PROC(_nami_gpu, OID_AUTO, hwcg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_hwcg, "I",
     "SWEET GPU (GPU-39): Adreno 620 RBBM_CLOCK_CNTL* hardware clock gating (1=on, 0=off)");
 
 static int
@@ -1262,7 +1263,7 @@ sysctl_sweet_gpu_protect SYSCTL_HANDLER_ARGS
 	printf("SWEET GPU: cp_protect %s\n", on ? "on" : "off");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_protect, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_protect, "I",
+SYSCTL_PROC(_nami_gpu, OID_AUTO, protect, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_protect, "I",
     "SWEET GPU (GPU-39): Adreno 650-family CP_PROTECT register access protection (1=on, 0=off)");
 
 /* GPU-13: dual-ring preemption mode & telemetry */
@@ -1288,7 +1289,7 @@ sysctl_sweet_gpu_preempt SYSCTL_HANDLER_ARGS
 	    val, gpu.preempt_ready ? 1 : 0, gpu.cur_ring, gpu.rb[0].submits, gpu.rb[1].submits);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_preempt, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_preempt, "I",
+SYSCTL_PROC(_nami_gpu, OID_AUTO, preempt, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_preempt, "I",
     "SWEET GPU (GPU-13): A620 dual-ring preemption (0=off/single-ring, 1=L0/yield, 2=L1+GMEM, 3=L2+GMEM, 4=L1 no-GMEM)");
 
 static int
@@ -1327,7 +1328,7 @@ sysctl_sweet_gpu_preempt_stats SYSCTL_HANDLER_ARGS
 	    errs, last_err);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_preempt_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, preempt_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gpu_preempt_stats, "A", "SWEET GPU (GPU-13): A620 dual-ring preemption counters");
 
 /* ---- hangs and resets (all with sweet_gpu_lock held) ---- */
@@ -1682,7 +1683,7 @@ sysctl_sweet_gpu_tlb SYSCTL_HANDLER_ARGS
 	    value, gpu.gpu_cb, actlr, (actlr & 2) ? " (CPRE prefetch on)" : "");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_tlb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, tlb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_tlb, "I", "SWEET GPU: TLB maintenance (0 full flush, 1 per-page/skip, 2 unmap, 3 map)");
 
 /* ---- the panel ---- */
@@ -3205,7 +3206,7 @@ sysctl_sweet_gpu_cap_mb SYSCTL_HANDLER_ARGS
 	    is_cap && value == 0 ? " = no cap" : "");
 	return 0;
 }
-SYSCTL_INT(_kern, OID_AUTO, sweet_defer_pbind, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_gpu, OID_AUTO, defer_pbind, CTLFLAG_RW | CTLFLAG_LOCKED,
     &sweet_defer_pbind, 0, "GPU-36: bind hakios.metal.defer to P-cluster (CPU6/7)");
 static int
 sysctl_sweet_ui_pbind SYSCTL_HANDLER_ARGS
@@ -3218,11 +3219,11 @@ sysctl_sweet_ui_pbind SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ui_pbind, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, ui_pbind, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_ui_pbind, "I", "GPU-39: AMP P-cluster bind mask (1=display 2=rs 4=soft 8=appmain 16=waiter)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_cap_mb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, cap_mb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     (void *)1, 0, sysctl_sweet_gpu_cap_mb, "I", "SWEET GPU: v2 GPU-pool MB per non-system client (0 = no cap; boot sweetgpucap, 256)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_reserve_mb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, reserve_mb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_gpu_cap_mb, "I", "SWEET GPU: v2 GPU-pool MB kept for backboardd/SpringBoard (boot sweetgpureserve, 160)");
 
 static int
@@ -3243,7 +3244,7 @@ sysctl_sweet_gpu_pool_fit SYSCTL_HANDLER_ARGS
 	printf("SWEET GPU: pool %s fit (1097)\n", value ? "best" : "first");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_pool_fit, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, pool_fit, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_pool_fit, "I", "SWEET GPU: pool allocation 0 first fit, 1 best fit (default; boot sweetgpufit)");
 
 /* kern.sweet_gpu_pool_dump: write 1 = the pool and every v2 client into the klog; read = free MB, largest free block KB */
@@ -3261,7 +3262,7 @@ sysctl_sweet_gpu_pool_dump SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_pool_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, pool_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_pool_dump, "I", "SWEET GPU: write 1 = GPU pool state and per-client use into the klog (1097)");
 
 /* kern.sweet_gpu_pool_info (string, read-only): "used U free F largest L blocks N peak P allocs A refused R fit best|first" (KB) */
@@ -3281,7 +3282,7 @@ sysctl_sweet_gpu_pool_info SYSCTL_HANDLER_ARGS
 	    used >> 10, free_total >> 10, largest >> 10, nb, peak >> 10, allocs, sg, fails, gpool_fit_mode() ? "best" : "first");
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_pool_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, pool_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_pool_info, "A", "SWEET GPU: pool state (1097)");
 
 /* GPU-16: fast integer readout of free GPU pool MB for HakiosMetal idle/background volatile purge */
@@ -3292,7 +3293,7 @@ sysctl_sweet_gpu_pool_avail_mb SYSCTL_HANDLER_ARGS
 	int mb = (int)(sweet_gpu_pool_avail() >> 20);
 	return SYSCTL_OUT(req, &mb, sizeof(mb));
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_pool_avail_mb, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, pool_avail_mb, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_pool_avail_mb, "I", "SWEET GPU: free GPU pool in MB (GPU-16)");
 
 /* 1315: kern.sweet_gpu_pool_v2 0|1 (see gpool_v2) and kern.sweet_gpu_pool_zero (v2's state and counters, string) */
@@ -3326,7 +3327,7 @@ sysctl_sweet_gpu_pool_v2 SYSCTL_HANDLER_ARGS
 	printf("SWEET GPU: pool v2 %d (1315: 1 size-class placement + background zeroing, 0 the free list + bzero)\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_pool_v2, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, pool_v2, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_pool_v2, "I", "SWEET GPU: pool allocator, 1 size-class placement + background zeroing (1315), 0 free list + bzero");
 
 static int
@@ -3337,7 +3338,7 @@ sysctl_sweet_gpu_pool_zero SYSCTL_HANDLER_ARGS
 	sweet_gbud_info(buf, sizeof(buf));
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_pool_zero, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, pool_zero, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_pool_zero, "A", "SWEET GPU: v2 pool state and zeroing counters (1315)");
 
 /*
@@ -3345,7 +3346,7 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_pool_zero, CTLTYPE_STRING | CTLFLAG_RD | 
  * the reserve), every client's 0156 reuse cache goes back to the pool and it is tried once more (was: only its own).
  */
 uint32_t sweet_mtl_drainall = 1;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_gpu_pool_drainall, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_mtl_drainall, 0,
+SYSCTL_UINT(_nami_gpu, OID_AUTO, pool_drainall, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_mtl_drainall, 0,
     "SWEET GPU: a refused v2 allocation takes back every client's reuse cache first (1097, default 1)");
 
 /*
@@ -3370,11 +3371,11 @@ sysctl_sweet_mtl SYSCTL_HANDLER_ARGS
 	    value == 3 ? "HakiosMetal" : "SweetMetal2");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mtl, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, mtl, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_mtl, "I", "SWEET MTL: published Metal plug-in 2 SweetMetal2, 3 HakiosMetal");
 
 int sweet_gpu_pool_log = 0;
-SYSCTL_INT(_kern, OID_AUTO, sweet_gpu_pool_log, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_gpu, OID_AUTO, pool_log, CTLFLAG_RW | CTLFLAG_LOCKED,
     &sweet_gpu_pool_log, 0, "SWEET GPU: log 32 MB pool boundary crossings and v2 holds (0=quiet, 1=verbose)");
 
 void
@@ -3659,9 +3660,9 @@ sysctl_sweet_gpu_tlbva SYSCTL_HANDLER_ARGS
 	printf("SWEET GPU: %s %d (1316)\n", oidp->oid_name, value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_bigmap, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_gpu_bigmap, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, bigmap, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_gpu_bigmap, 0,
     sysctl_sweet_gpu_tlbva, "I", "SWEET GPU: v2 maps with 2 MB blocks / 64 KB contiguous groups (1316, default 1; 0 4K only)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_tlbva, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &tlbva_mode, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, tlbva, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &tlbva_mode, 0,
     sysctl_sweet_gpu_tlbva, "I", "SWEET GPU: v2 map/unmap per-VA TLB invalidates, CPRE off (1316, default 1; 0 kern.sweet_gpu_tlb)");
 
 static int
@@ -3698,7 +3699,7 @@ sysctl_sweet_gpu_llcc SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&sweet_gpu_lock);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_llcc, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_llcc, "I",
+SYSCTL_PROC(_nami_gpu, OID_AUTO, llcc, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_gpu_llcc, "I",
     "SWEET GPU: LLCC slices GPU 12 + GPUHTW 11, GBIF SCID, system-cache attribute for new v2 maps (1317, default 1)");
 
 static int
@@ -3715,11 +3716,11 @@ sysctl_sweet_gpu_llcc_info SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&sweet_gpu_lock);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_llcc_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, llcc_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gpu_llcc_info, "A", "SWEET GPU: 1317 LLCC state");
 
 extern int a6_wake_fast;                /* sweet_a6xx.c */
-SYSCTL_INT(_kern, OID_AUTO, sweet_gpu_wake_fast, CTLFLAG_RW | CTLFLAG_LOCKED, &a6_wake_fast, 0,
+SYSCTL_INT(_nami_gpu, OID_AUTO, wake_fast, CTLFLAG_RW | CTLFLAG_LOCKED, &a6_wake_fast, 0,
     "SWEET GPU: a slumber wake skips the waits that only ever time out (GPU-32, default 1)");
 
 static int
@@ -3739,7 +3740,7 @@ sysctl_sweet_gpu_slumber SYSCTL_HANDLER_ARGS
 	a6_log("slumber: cfg=%d\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_slumber, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, slumber, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gpu_slumber, "I", "SWEET GPU: 1623 Adreno 620 GMU slumber + GX/CX collapse on screen-off (0=off, 1=on)");
 
 static int
@@ -3753,12 +3754,12 @@ sysctl_sweet_gpu_slumber_stats SYSCTL_HANDLER_ARGS
 	    gpu_slumbering ? 0 : (a6_cx_up() ? 1 : 0), gpu_slumbering ? 0 : (a6_gx_up() ? 1 : 0));
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_slumber_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, slumber_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gpu_slumber_stats, "A", "SWEET GPU: 1623 GMU slumber telemetry");
-SYSCTL_INT(_kern, OID_AUTO, sweet_gpu_prewake, CTLFLAG_RW | CTLFLAG_LOCKED, &gpu_prewake_cfg, 0,
+SYSCTL_INT(_nami_gpu, OID_AUTO, prewake, CTLFLAG_RW | CTLFLAG_LOCKED, &gpu_prewake_cfg, 0,
     "SWEET GPU: GPU-07 wake the GMU on a key/touch down while the display is off (1, default) or on the first frame (0)");
 
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_tlbva_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, tlbva_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gpu_tlbva_stats, "A", "SWEET GPU: 1316 mapping / TLB counters");
 
 uint32_t sweet_scan_submit_gate(uint32_t gf);  /* 0985: SweetFramebuffer.cpp; 0989: a GPU-side wait's reference; 1104: gf */
@@ -3807,10 +3808,10 @@ static uint64_t pid_fence_seq;
  * poster runs unpaced (its own animation on a still Lock Screen). 0 = off. Counters: kern.sweet_bg_gpu_pace_stats.
  */
 static int sweet_bg_gpu_pace_ms = 200;
-SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_pace_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_pace_ms, 0,
+SYSCTL_INT(_nami_gpu, OID_AUTO, bg_gpu_pace_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_pace_ms, 0,
     "SWEET GPU: GPU-07/GPU-22 min ms between background-renderer (poster/widget) submits while backboardd is drawing (0 off)");
 static int sweet_bg_gpu_yield = 3;
-SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_yield, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_yield, 0,
+SYSCTL_INT(_nami_gpu, OID_AUTO, bg_gpu_yield, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_yield, 0,
     "SWEET GPU: GPU-22/GPU-25 bg poster/widget yield (1=wait active bb frame <=25ms, 2=defer during touch/anim <=500ms)");
 /*
  * GPU-42: both are for swipes and the animation a swipe ends in. After a wake the wallpaper's own light animation keeps
@@ -3818,10 +3819,10 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_yield, CTLFLAG_RW | CTLFLAG_LOCKED, &sw
  * sweet_bg_gpu_swipe_ms only the shorter interval sweet_bg_gpu_calm_ms applies.
  */
 static int sweet_bg_gpu_calm_ms = 33;
-SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_calm_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_calm_ms, 0,
+SYSCTL_INT(_nami_gpu, OID_AUTO, bg_gpu_calm_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_calm_ms, 0,
     "SWEET GPU: GPU-42 sweet_bg_gpu_pace_ms while nobody swipes (-1: always sweet_bg_gpu_pace_ms, as before)");
 static int sweet_bg_gpu_swipe_ms = 1500;
-SYSCTL_INT(_kern, OID_AUTO, sweet_bg_gpu_swipe_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_swipe_ms, 0,
+SYSCTL_INT(_nami_gpu, OID_AUTO, bg_gpu_swipe_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bg_gpu_swipe_ms, 0,
     "SWEET GPU: GPU-42 ms after a finger last moved that still count as a swipe");
 extern volatile uint32_t sweet_hid_touch_down;  /* GPU-24: iokit/Kernel/arm/hid/SweetHID.cpp */
 extern volatile uint64_t sweet_hid_swipe_abs;   /* GPU-42: same file */
@@ -3871,7 +3872,7 @@ sysctl_sweet_bg_gpu_pace_stats SYSCTL_HANDLER_ARGS
 	    sweet_bg_gpu_pace_ms, bg_paced, bg_depth_waits, bg_passes, bg_wait_us / 1000);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bg_gpu_pace_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, bg_gpu_pace_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_bg_gpu_pace_stats, "A", "SWEET GPU: GPU-07 background renderer pacing counters");
 
 uint32_t sweet_gpu_fence_of(int pid);
@@ -3921,7 +3922,7 @@ sysctl_sweet_gpu_ibmax SYSCTL_HANDLER_ARGS
 	printf("SWEET GPU: ibmax %d IBs per v2 submit\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_ibmax, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, ibmax, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpu_ibmax, "I", "SWEET GPU: IBs per v2 submit (1..128, default 16)");
 
 unsigned sweet_gpu_ibmax(void);
@@ -4382,7 +4383,7 @@ sysctl_sweet_gpustats SYSCTL_HANDLER_ARGS
 	printf("SWEET GPU 1159: gpustats %d (PerformanceStatistics %s)\n", value, value ? "published every 1 s" : "removed");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpustats, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, gpustats, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_gpustats, "I", "SWEET GPU: publish IOAccelerator PerformanceStatistics every 1 s (1159)");
 
 #endif

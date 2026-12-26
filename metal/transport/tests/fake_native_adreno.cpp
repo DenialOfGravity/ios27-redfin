@@ -497,7 +497,7 @@ size_t IOSurfaceGetPlaneCount(IOSurfaceRef) { return 0; }   // IOSurface's answe
 void* IOSurfaceGetBaseAddressOfPlane(IOSurfaceRef s, size_t) { return s->s.base; }
 size_t IOSurfaceGetBytesPerRowOfPlane(IOSurfaceRef s, size_t) { return s->s.rowBytes; }
 int sysctlbyname(const char* name, void* oldp, size_t* oldlenp, void*, size_t) {
-    if (!fakena::gKcoh || strcmp(name, "kern.sweet_surf_coh") != 0 || oldp == nullptr || oldlenp == nullptr || *oldlenp < sizeof(int)) {
+    if (!fakena::gKcoh || (strcmp(name, "nami.gpu.surf_coh") != 0 && strcmp(name, "kern.sweet_surf_coh") != 0) || oldp == nullptr || oldlenp == nullptr || *oldlenp < sizeof(int)) {
         errno = ENOENT;
         return -1;
     }

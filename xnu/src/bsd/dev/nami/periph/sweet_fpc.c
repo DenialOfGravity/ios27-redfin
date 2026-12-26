@@ -29,6 +29,7 @@
 #include "sweet_stall.h"
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/clock.h>
 #include <kern/thread.h>
 #include <kern/locks.h>
@@ -286,10 +287,10 @@ sysctl_sweet_fpc SYSCTL_HANDLER_ARGS
 	}
 	return sweet_fpc_kset(value);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fpc, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_input, OID_AUTO, fpc, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_fpc, "I", "1190 FPC fingerprint GPIOs: 1 reset, 2 irq, 3 both (0 = untouched)");
 
-SYSCTL_UINT(_kern, OID_AUTO, sweet_fpc_irq, CTLFLAG_RD | CTLFLAG_LOCKED, (uint32_t *)(uintptr_t)&fpc_irqs, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, fpc_irq, CTLFLAG_RD | CTLFLAG_LOCKED, (uint32_t *)(uintptr_t)&fpc_irqs, 0,
     "1190 FPC gpio112 interrupts");
 
 static int
@@ -347,7 +348,7 @@ sysctl_sweet_fpc_wait SYSCTL_HANDLER_ARGS
 	fpc_wait_last = result;
 	return SYSCTL_OUT(req, &result, sizeof(result));
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fpc_wait, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_input, OID_AUTO, fpc_wait, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_fpc_wait, "I", "1190 FPC: write N ms = wait for gpio112 high; reads 1 high / 0 timeout");
 
 /*
@@ -426,7 +427,7 @@ sysctl_sweet_fpc_wait_edge SYSCTL_HANDLER_ARGS
 	fpc_edge_last = result;
 	return SYSCTL_OUT(req, &result, sizeof(result));
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fpc_wait_edge, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_input, OID_AUTO, fpc_wait_edge, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_fpc_wait_edge, "I", "1235 FPC: write N ms = wait for gpio112 high or a new interrupt (no poll); "
     "reads 1 high / 2 irq / 3 kicked / 0 timeout; write 0 = kick the waiters");
 
@@ -450,7 +451,7 @@ sysctl_sweet_fpc_state SYSCTL_HANDLER_ARGS
 	    fpc_storm_masked ? 1 : 0);
 	return SYSCTL_OUT(req, s, strlen(s) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fpc_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, fpc_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_fpc_state, "A", "1190 FPC: gpio16 out level, gpio112 in level, irq count");
 
 /* KMV-02: direct in-kernel FPC GPIO wait helpers for sweet_fpcd.c (no sysctl overhead) */

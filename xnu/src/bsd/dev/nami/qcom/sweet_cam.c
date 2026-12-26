@@ -49,6 +49,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include "sweet_stall.h"
 #include <sys/errno.h>
 #include <kern/clock.h>
@@ -4191,9 +4192,9 @@ out:
 	thread_block(THREAD_CONTINUE_NULL);
 }
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_cam_sof3a, CTLFLAG_RW | CTLFLAG_LOCKED, &cam_sof3a, 0,
+SYSCTL_INT(_nami_cam, OID_AUTO, sof3a, CTLFLAG_RW | CTLFLAG_LOCKED, &cam_sof3a, 0,
     "KMV-06: 1 = apply sensor exposure/focus at RDI0_SOF with group hold (default 1), 0 = WM0_DONE");
-SYSCTL_INT(_kern, OID_AUTO, sweet_cam_exp_lag, CTLFLAG_RW | CTLFLAG_LOCKED, &cam_exp_lag, 0,
+SYSCTL_INT(_nami_cam, OID_AUTO, exp_lag, CTLFLAG_RW | CTLFLAG_LOCKED, &cam_exp_lag, 0,
     "KMV-06: sensor exposure pipeline lag in frames for metadata tagging (1..4, default 2)");
 
 static int
@@ -4211,10 +4212,10 @@ sysctl_sweet_cam_af SYSCTL_HANDLER_ARGS
 	if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_cam_af, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_cam, OID_AUTO, af, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_cam_af, "A", "KMV-06: camera actuator calibration, focus position, and SOF 3A counters");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_cam_pdaf_dt, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_cam_pdaf_dt, 0,
+SYSCTL_INT(_nami_cam, OID_AUTO, pdaf_dt, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_cam_pdaf_dt, 0,
     "KMV-11: CSI-2 Data Type for CSID RDI1 PDAF stream sniffer (default 0x30, 0 = off)");
 
 static int
@@ -4228,7 +4229,7 @@ sysctl_sweet_cam_pdaf SYSCTL_HANDLER_ARGS
 	if (n >= (int)sizeof(buf)) n = (int)sizeof(buf) - 1;
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_cam_pdaf, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_cam, OID_AUTO, pdaf, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_cam_pdaf, "A", "KMV-11: CSID RDI1 PDAF stream diagnostics");
 
 void

@@ -10,7 +10,8 @@
 #include <sys/errno.h>
 #include <kern/clock.h>
 #include <machine/machine_routines.h>
-#include <sys/sysctl.h>  /* 1131 */
+#include <sys/sysctl.h>
+#include "nami_sysctl.h"  /* 1131 */
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 int sweet_rpmh_vreg_enable(const char *res, unsigned mv);
@@ -163,7 +164,7 @@ sysctl_sweet_rpmh_votes SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_rpmh_votes, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, rpmh_votes, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_rpmh_votes, "A", "1131: last ACTIVE value per RPMh address sent by XNU (hex ADDR=VAL)");
 
 int sweet_rpmh_last_vote(uint32_t addr, uint32_t *val_out);
@@ -227,7 +228,7 @@ static int rh_q_tcs = -1;               /* the TCS quarantined by a clean timeou
 static bool rh_q_hard;                  /* a state bit 1 must not bypass (uncertain write, second timeout) */
 static unsigned rh_q_n;
 static uint32_t rh_q_addr, rh_q_off[4], rh_q_val[4], rh_q_irqbit;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_rpmh_recover, CTLFLAG_RW | CTLFLAG_LOCKED, &rh_recover, 0,
+SYSCTL_UINT(_nami_power, OID_AUTO, rpmh_recover, CTLFLAG_RW | CTLFLAG_LOCKED, &rh_recover, 0,
     "1135: RPMh TCS timeout handling: 0 quarantine for the boot | 1 reclaim on late completion | 2 use the other ACTIVE TCS");
 
 static uint32_t
@@ -420,9 +421,9 @@ rh_lookup(const char *res, uint32_t *address)
 static unsigned rh_tcsmode = 3, rh_tcstest;
 static unsigned rh_tcs_votes, rh_tcs_fastseen, rh_tcs_ambig, rh_tcs_retrig, rh_tcs_accept, rh_tcs_tmo, rh_tcs_gapmax;
 static uint64_t rh_fast_abs;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_rpmh_tcs, CTLFLAG_RW | CTLFLAG_LOCKED, &rh_tcsmode, 0,
+SYSCTL_UINT(_nami_power, OID_AUTO, rpmh_tcs, CTLFLAG_RW | CTLFLAG_LOCKED, &rh_tcsmode, 0,
     "1277: AMC completion: 1 trigger+first polls with IRQs off | 2 re-trigger an ambiguous end state | 4 then accept it");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_rpmh_tcs_test, CTLFLAG_RW | CTLFLAG_LOCKED, &rh_tcstest, 0,
+SYSCTL_UINT(_nami_power, OID_AUTO, rpmh_tcs_test, CTLFLAG_RW | CTLFLAG_LOCKED, &rh_tcstest, 0,
     "1277 test: busy-wait N us between the trigger and the first poll (not with kern.sweet_rpmh_tcs bit 0)");
 
 static int
@@ -443,7 +444,7 @@ sysctl_sweet_rpmh_tcs_stats SYSCTL_HANDLER_ARGS
 	    __atomic_load_n(&rh_tcs_gapmax, __ATOMIC_RELAXED));
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_rpmh_tcs_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, rpmh_tcs_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_rpmh_tcs_stats, "A", "1277: AMC completion counters");
 
 static unsigned
@@ -766,7 +767,7 @@ sweet_rpmh_agg_get(void)
 {
 	return rh_agg;
 }
-SYSCTL_UINT(_kern, OID_AUTO, sweet_rpmh_agg, CTLFLAG_RW | CTLFLAG_LOCKED, &rh_agg, 0,
+SYSCTL_UINT(_nami_power, OID_AUTO, rpmh_agg, CTLFLAG_RW | CTLFLAG_LOCKED, &rh_agg, 0,
     "1269: BCM votes: 0 last write wins | 1 per-client aggregate (sum x, max y) | 3 also skip unchanged sends");
 static struct {
 	uint32_t addr, sent;
@@ -881,7 +882,7 @@ sysctl_sweet_rpmh_agg_state SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_rpmh_agg_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, rpmh_agg_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_rpmh_agg_state, "A", "1269: per-client BCM shares and the last value sent per BCM");
 
 /* rh_send_cmds with the 1269 bookkeeping/aggregation of BCM commands. Under rh_lock, after rh_lookup. */
@@ -1402,9 +1403,9 @@ sysctl_sweet_rpmh_sw_state SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_rpmh_sw, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, rpmh_sw, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_rpmh_sw, "I", "1620 (PWR-02): RPMh sleep/wake TCS mode (0=off, 1=program SLEEP/WAKE TCS 2..7, +2=drop MC0/SH0 on screen-off)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_rpmh_sw_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, rpmh_sw_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_rpmh_sw_state, "A", "1620 (PWR-02): RPMh sleep/wake TCS programming status");
 
 #endif /* ARM64_BOARD_CONFIG_SWEET */

@@ -48,7 +48,8 @@ static int counters(struct ctr *c, int max)
 {
 	char buf[4096];
 	size_t len = sizeof(buf) - 1;
-	if (sysctlbyname("kern.sweet_gpuperf", buf, &len, NULL, 0) != 0)
+	if (sysctlbyname("nami.gpu.gpuperf", buf, &len, NULL, 0) != 0 &&
+	    sysctlbyname("kern.sweet_gpuperf", buf, &len, NULL, 0) != 0)
 		return 0;
 	buf[len < sizeof(buf) ? len : sizeof(buf) - 1] = 0;
 	int n = 0;

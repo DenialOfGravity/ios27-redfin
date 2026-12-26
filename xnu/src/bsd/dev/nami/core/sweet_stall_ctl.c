@@ -11,6 +11,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 
 extern int sweet_stall_on;
 extern int sweet_stall_cpu;
@@ -34,7 +35,7 @@ sysctl_sweet_stall SYSCTL_HANDLER_ARGS
 	}
 	return sweet_stall_set(value) == 0 ? 0 : ENXIO;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_stall, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_stall,
+SYSCTL_PROC(_nami_sched, OID_AUTO, stall, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_stall,
     "I", "redfin 1311: kernel stall detector, 1 = detect + print (default), 0 = off");
 
 static int
@@ -51,7 +52,7 @@ sysctl_sweet_stall_test SYSCTL_HANDLER_ARGS
 	}
 	return sweet_stall_test(value) == 0 ? 0 : ENXIO;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_stall_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_stall_test,
+SYSCTL_PROC(_nami_sched, OID_AUTO, stall_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_stall_test,
     "I", "redfin 1311: write N = the test heartbeat goes stale for N s (checks the SWEET STALL print path)");
 
 static int
@@ -68,13 +69,13 @@ sysctl_sweet_stall_stats SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, s, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_stall_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sched, OID_AUTO, stall_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_stall_stats, "A", "redfin 1311: stall detector counters");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_stall_cpu, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_stall_cpu, 0,
+SYSCTL_INT(_nami_sched, OID_AUTO, stall_cpu, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_stall_cpu, 0,
     "SYS-12: stuck-core IPI probe detector (default 1 = on, 0 = off)");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_stall_dbg, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_stall_dbg, 0,
+SYSCTL_INT(_nami_sched, OID_AUTO, stall_dbg, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_stall_dbg, 0,
     "redfin 1311: parts of a stall dump (default 0xf): 1 per-CPU lines, 2 pings, 4 thread/process names, 8 UFS log kick");
 
 static int
@@ -91,5 +92,5 @@ sysctl_sweet_stall_dump SYSCTL_HANDLER_ARGS
 	}
 	return sweet_stall_dump_req(value) == 0 ? 0 : ENXIO;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_stall_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_stall_dump,
+SYSCTL_PROC(_nami_sched, OID_AUTO, stall_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_stall_dump,
     "I", "redfin 1311: write 1 = one full SWEET STALL dump (every watched heartbeat) at the next check, 2 = the same as a WDT bark dump");

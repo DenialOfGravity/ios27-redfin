@@ -14,6 +14,7 @@
 #include <libkern/OSAtomic.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/clock.h>
 #include <kern/sched_prim.h>
 
@@ -54,7 +55,7 @@ sysctl_hid_resource_stats SYSCTL_HANDLER_ARGS
 	    (long long)gHidResStats.req_done);
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_hid_resource_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_input, OID_AUTO, hid_resource_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     NULL, 0, sysctl_hid_resource_stats, "A", "NET-07: IOHIDResource / IOHIDUserDevice counters");
 }
 

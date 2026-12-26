@@ -490,14 +490,14 @@ def cmd_map(pos, opts, o):
 
 
 # ------------------------------------------------------------------ sysctl registry
-SYSRX = r'SYSCTL_[A-Z0-9_]+\([ \t]*_kern[ \t]*,[ \t]*OID_AUTO[ \t]*,[ \t]*sweet_'
+SYSRX = r'SYSCTL_[A-Z0-9_]+\([ \t]*(_nami_[a-z]+|_kern)[ \t]*,[ \t]*OID_AUTO[ \t]*,[ \t]*'
 
 
 def cmd_sysctl(pos, opts, o):
     refs = resolve(opts['ref'])
     key = hashlib.sha1(' '.join(git('rev-parse', *refs).split()).encode()).hexdigest()[:12]
     os.makedirs(CACHE, exist_ok=True)
-    cf = os.path.join(CACHE, f'sysctl2-{key}.json')
+    cf = os.path.join(CACHE, f'sysctl3-{key}.json')
     if os.path.exists(cf):
         reg = json.load(open(cf))
     else:
@@ -509,22 +509,27 @@ def cmd_sysctl(pos, opts, o):
             if (ref, p) not in files:
                 _, ls = cat(p, {**opts, 'ref': [label(ref)] if label(ref) != 'run' else ['run']})
                 files[(ref, p)] = ls or []
-                for l in files[(ref, p)]:     # doc comments: " *   kern.sweet_x   what it does"
-                    m = re.match(r'^\+?\s*(\*|//|-)?\s*kern\.(sweet_\w+)\s+(.{8,})$', l)
+                for l in files[(ref, p)]:     # doc comments: " *   nami.X.Y / kern.sweet_x   what it does"
+                    m = re.match(r'^\+?\s*(\*|//|-)?\s*(nami\.\w+\.\w+|kern\.sweet_\w+)\s+(.{8,})$', l)
                     if m and not m.group(3).lstrip().startswith(('=', '(')):
-                        docs.setdefault('kern.' + m.group(2), m.group(3).strip())
+                        docs.setdefault(m.group(2), m.group(3).strip())
             ls = files[(ref, p)]
             stmt = t
             for k in range(n, min(n + 5, len(ls))):
                 if stmt.rstrip().endswith(');'): break
                 stmt += ' ' + ls[k].lstrip('+ \t')
-            m = re.search(r'OID_AUTO\s*,\s*(sweet_\w+)\s*,(.*)', stmt)
+            m = re.search(r'SYSCTL_([A-Z0-9_]+)\s*\(\s*_(\w+)\s*,\s*OID_AUTO\s*,\s*(\w+)\s*,(.*)', stmt)
             if not m: continue
-            name, rest = 'kern.' + m.group(1), m.group(2)
+            typ, parent, leaf, rest = m.group(1), m.group(2), m.group(3), m.group(4)
+            if parent.startswith('nami_'):
+                name = 'nami.' + parent[5:] + '.' + leaf
+            elif parent == 'kern' and leaf.startswith('sweet_'):
+                name = 'kern.' + leaf
+            else:
+                continue
             strs = re.findall(r'"((?:\\.|[^"\\])*)"', rest)
             desc = strs[-1] if strs and len(strs[-1]) > 2 else ''
             vm = re.search(r'&\s*([A-Za-z_]\w*)', rest)
-            typ = re.match(r'.*?SYSCTL_([A-Z0-9_]+)', t).group(1)
             if name in reg and not (reg[name]['where'].startswith('xnu/patches') and not p.startswith('xnu/patches')):
                 continue     # refs come in order: the running kernel's entry wins over hm's and main's
             reg[name] = {'type': typ, 'desc': desc, 'where': f'{p}:{n}', 'var': vm.group(1) if vm else '', 'default': '', 'ref': label(ref)}

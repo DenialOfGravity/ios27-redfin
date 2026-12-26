@@ -14,6 +14,7 @@
 #include <sys/fcntl.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/uio.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -105,7 +106,7 @@ sysctl_mdm_boot SYSCTL_HANDLER_ARGS
 	int v = mdm_boot_state;
 	return SYSCTL_OUT(req, &v, sizeof(v));
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mdm_boot, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_mdm_boot, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, mdm_boot, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_mdm_boot, "I",
     "redfin Phase 1: kernel modem boot state (0 idle, 1 booting, 2 modem ready, 3 IPCRTR+IPA done, <0 error)");
 
 static int
@@ -120,7 +121,7 @@ sysctl_mpss_stats SYSCTL_HANDLER_ARGS
 	    (unsigned long long)ipa_bytes, smp2p_last_mdm, smp2p_last_ipa_in);
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mpss_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_mpss_stats, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, mpss_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_mpss_stats, "A",
     "redfin Phase 1: kernel MPSS + IPA PAS boot status and counters");
 
 /* ---- Helpers ---- */

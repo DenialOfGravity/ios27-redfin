@@ -21,6 +21,7 @@
 #include <sys/proc.h>
 #include <sys/random.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/uio.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -5700,7 +5701,7 @@ sweet_wlan_syssleep(bool enter)
 	WLOG("scan: stopped for system sleep: %s after %llu ms", scanning ? "NO end event" : "ended", now_ms() - t0);
 }
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_wlan_sleep_filter, CTLFLAG_RW | CTLFLAG_LOCKED, &sw_slp_filter, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, wlan_sleep_filter, CTLFLAG_RW | CTLFLAG_LOCKED, &sw_slp_filter, 0,
     "PWR-22/PWR-03: firmware sleep filter: 1 bcast-except-ARP, 2 mcast-except-ICMPv6, 4 unchanged beacons, 8 ARP/NS offload (default 7)");
 
 static int
@@ -5726,10 +5727,10 @@ sysctl_wlan_wakes SYSCTL_HANDLER_ARGS
 	kfree_data(s, cap);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_wakes, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_wlan_wakes, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_wakes, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_wlan_wakes, "A",
     "PWR-22: the first Wi-Fi message after each system sleep that Wi-Fi ended, by kind");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_wlan_scan_sleep, CTLFLAG_RW | CTLFLAG_LOCKED, &sw_scan_sleep, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, wlan_scan_sleep, CTLFLAG_RW | CTLFLAG_LOCKED, &sw_scan_sleep, 0,
     "PWR-22: 1 (default) = stop a running Wi-Fi scan before system sleep and restart a lost one after it; 0 = leave it");
 
 /* ---- Entry points called by flame_wlan.c ---- */
@@ -6118,7 +6119,7 @@ sysctl_sweet_wlan_kernel SYSCTL_HANDLER_ARGS
 	int v = sweet_wlan_on() ? 1 : 0;
 	return SYSCTL_OUT(req, &v, sizeof(v));
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_kernel, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_kernel, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_wlan_kernel, "I", "redfin 1308: 1 if in-kernel WCN3990 Wi-Fi driver owns radio");
 
 static int
@@ -6157,7 +6158,7 @@ sysctl_sweet_wlan_stats SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_wlan_stats, "A", "redfin 1308: kernel Wi-Fi driver status and counters");
 
 /* 1309: poll tuning knobs; arg2 = index into sw_tune_lim (min, max). Out-of-range writes are clamped. */
@@ -6196,23 +6197,23 @@ sysctl_sweet_wlan_tune SYSCTL_HANDLER_ARGS
 	sw_kick();
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_hold_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_hold_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sw_hold_ms, 0, sysctl_sweet_wlan_tune, "I", "redfin 1309: ms of fast polling after activity (0-5000, default 50)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_busy_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_busy_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sw_busy_ms, 1, sysctl_sweet_wlan_tune, "I", "redfin 1309: poll interval while active (1-1000, default 2)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_up_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_up_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sw_up_ms, 2, sysctl_sweet_wlan_tune, "I", "redfin 1309: idle poll interval, associated, display on (1-1000, default 15)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_off_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_off_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sw_off_ms, 3, sysctl_sweet_wlan_tune, "I", "redfin 1309: idle poll interval, associated, display off (1-1000, default 50)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_act_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_act_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sw_act_mode, 4, sysctl_sweet_wlan_tune, "I", "redfin 1309: 0 any CE rx is activity (1308), 1 data path only");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_ps, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_ps, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sw_ps_cfg, 5, sysctl_sweet_wlan_tune, "I", "redfin 1622/NET-03: WMI STA_PS_MODE (0=off, 1=on when display off, 2=always on)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sw_irq_cfg, 6, sysctl_sweet_wlan_tune, "I", "NET-03: WCN3990 CE interrupt-driven RX path (1=IRQ, 0=polling fallback)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_ps_listen, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_ps_listen, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sw_ps_listen, 7, sysctl_sweet_wlan_tune, "I", "NET-03: WMI STA PS DTIM listen interval in beacons (1..10, default 3)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_ap, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_ap, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sw_ap_cfg, 8, sysctl_sweet_wlan_tune, "I", "TEL-08: WCN3990 SoftAP / Personal Hotspot support (1=on, 0=off)");
 
 static int
@@ -6231,7 +6232,7 @@ sysctl_sweet_wlan_recover SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wlan_recover, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, wlan_recover, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_wlan_recover, "I", "redfin 1560 (NET-02): read recovery count; write 1 to force Wi-Fi-only WLFW recovery");
 
 void sweet_wlan_init(void);

@@ -44,6 +44,7 @@
 #include <sys/proc.h>
 #include <sys/uio.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <miscfs/devfs/devfs.h>
 #include <kern/locks.h>
 #include <machine/machine_routines.h>
@@ -484,7 +485,7 @@ sysctl_sweet_tz SYSCTL_HANDLER_ARGS
 	    sweet_tz_stat.max_call_fn, sweet_tz_stat.unlocked, sweet_tz_stat.abandoned, sweet_tz_now);
 	return SYSCTL_OUT(req, line, strlen(line) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_tz, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_tz, "A",
+SYSCTL_PROC(_nami_debug, OID_AUTO, tz, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_tz, "A",
     "KRN-15: TrustZone calls: count, resumes, waits for the lock, longest call");
 
 /* For every driver that calls TrustZone: x0..x7 in, x0..x3 out. May sleep on the lock. */
@@ -648,7 +649,7 @@ sysctl_sweet_venus SYSCTL_HANDLER_ARGS
 	    value == 2 ? "cached" : value == 1 ? "write-combined" : "device windows");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_venus, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_debug, OID_AUTO, venus, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_venus, "I", "SWEET /dev/pmem Venus buffer window: 0 device, 1 write-combined, 2 cached");
 
 void

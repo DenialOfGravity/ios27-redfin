@@ -45,7 +45,8 @@ sh_pulse(unsigned ms, unsigned strength)
 		return;
 	}
 	int v = (int)((ms & 0xffffu) | ((strength & 0xffu) << 16));
-	(void)sysctlbyname("kern.sweet_haptic", NULL, NULL, &v, sizeof(v));
+	if (sysctlbyname("nami.audio.haptic", NULL, NULL, &v, sizeof(v)) != 0)
+		(void)sysctlbyname("kern.sweet_haptic", NULL, NULL, &v, sizeof(v));
 	if (sh_log) {
 		NSLog(@"SweetHaptics: %u ms strength %u", ms, strength);
 	}
@@ -196,7 +197,8 @@ st_read(void)
 {
 	int v = 0;
 	size_t len = sizeof(v);
-	return sysctlbyname("kern.sweet_torch", &v, &len, NULL, 0) == 0 ? v : -1;
+	return (sysctlbyname("nami.cam.torch", &v, &len, NULL, 0) == 0 ||
+	        sysctlbyname("kern.sweet_torch", &v, &len, NULL, 0) == 0) ? v : -1;
 }
 
 static int
@@ -208,7 +210,9 @@ st_write(float level)
 	} else if (v > 1000) {
 		v = 1000;
 	}
-	return sysctlbyname("kern.sweet_torch", NULL, NULL, &v, sizeof(v));
+	int rc = sysctlbyname("nami.cam.torch", NULL, NULL, &v, sizeof(v));
+	if (rc != 0) rc = sysctlbyname("kern.sweet_torch", NULL, NULL, &v, sizeof(v));
+	return rc;
 }
 
 static void

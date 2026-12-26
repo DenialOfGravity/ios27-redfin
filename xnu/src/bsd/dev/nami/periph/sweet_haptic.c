@@ -32,6 +32,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/clock.h>
 #include <kern/thread.h>
 #include <kern/locks.h>
@@ -723,7 +724,7 @@ sysctl_sweet_haptic SYSCTL_HANDLER_ARGS
 	}
 	return sweet_haptic_request((unsigned)value & 0xffffu, ((unsigned)value >> 16) & 0xffu);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_haptic, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_audio, OID_AUTO, haptic, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_haptic, "I", "SWEET vibration: write ms | strength << 16");
 
 static int
@@ -749,7 +750,7 @@ sysctl_sweet_se9_khz SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&sweet_haptic_lock);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_se9_khz, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_audio, OID_AUTO, se9_khz, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_se9_khz, "I", "SYS-08: QUPv3 SE9 I2C bus clock in kHz (100 or 400)");
 
 void

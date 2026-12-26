@@ -794,7 +794,8 @@ hm_shown(const char *name)
 						if (hmPurgedAtStep == cur) return;
 						int availMb = 9999;
 						size_t sz = sizeof(availMb);
-						if (sysctlbyname("kern.sweet_gpu_pool_avail_mb", &availMb, &sz, NULL, 0) == 0 && availMb < 384) {
+						if ((sysctlbyname("nami.gpu.pool_avail_mb", &availMb, &sz, NULL, 0) == 0 ||
+						     sysctlbyname("kern.sweet_gpu_pool_avail_mb", &availMb, &sz, NULL, 0) == 0) && availMb < 384) {
 							hmPurgedAtStep = cur;
 							unsigned purged = 0; uint64_t trimmed = 0;
 							uint64_t freed = hakios_metal_device_purge(gpuForPressure, &purged, &trimmed);
@@ -814,7 +815,8 @@ hm_shown(const char *name)
 				 * the app: once suspended, the 5s idle timer cannot wake to free pool memory for other apps. */
 				int availMb = -1;
 				size_t sz = sizeof(availMb);
-				(void)sysctlbyname("kern.sweet_gpu_pool_avail_mb", &availMb, &sz, NULL, 0);
+				if (sysctlbyname("nami.gpu.pool_avail_mb", &availMb, &sz, NULL, 0) != 0)
+					(void)sysctlbyname("kern.sweet_gpu_pool_avail_mb", &availMb, &sz, NULL, 0);
 				unsigned purged = 0;
 				uint64_t trimmed = 0;
 				uint64_t freed = hakios_metal_device_purge(gpuForPressure, &purged, &trimmed);

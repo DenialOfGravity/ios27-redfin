@@ -15,6 +15,7 @@
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <mach/mach_time.h>
 #include "sweet_spmi.h"
 
@@ -415,7 +416,7 @@ sysctl_sweet_keys_test SYSCTL_HANDLER_ARGS
 	thread_wakeup(&keys_sleep_chan);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_keys_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_keys_test, "I",
+SYSCTL_PROC(_nami_input, OID_AUTO, keys_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_keys_test, "I",
     "PWR-20: simulated power tap: N = by the PMIC RTC alarm in N s (also asleep), -1 = by KPDPWR's own interrupt now");
 
 static int
@@ -428,7 +429,7 @@ sysctl_sweet_keys_stats SYSCTL_HANDLER_ARGS
 	    keys_src[KSRC_RTC].hits, keys_foreign, keys_irq_errs, keys_taps, keys_dropped);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_keys_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_keys_stats,
+SYSCTL_PROC(_nami_input, OID_AUTO, keys_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_keys_stats,
     "A", "PWR-20: PMIC interrupt counters; missed_taps = presses seen only by the latch");
 
 /* PWR-09: lock-free SPMI observer read of PM8150 PON KPDPWR while AP sleeps on CPU0. */

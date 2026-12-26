@@ -27,6 +27,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/locks.h>
 #include <kern/clock.h>
 #include <kern/sched_prim.h>
@@ -378,7 +379,7 @@ sysctl_sweet_bcl_throttle SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&bcl_lock);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bcl_throttle, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, bcl_throttle, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_bcl_throttle, "I", "PWR-10: PM7250B BCL active CPU frequency capping (1=on, 0=off)");
 
 static int
@@ -405,7 +406,7 @@ sysctl_sweet_bcl_test SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&bcl_lock);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bcl_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, bcl_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_bcl_test, "I", "PWR-10: force synthetic BCL throttle level (0=live, 1=warn, 2=crit)");
 
 static int
@@ -426,7 +427,7 @@ sysctl_sweet_bcl_state SYSCTL_HANDLER_ARGS
 	    bcl_cap_khz[lvl][0] / 1000, bcl_cap_khz[lvl][1] / 1000, bcl_cap_khz[lvl][2] / 1000);
 	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bcl_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, bcl_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_bcl_state, "A", "PWR-10: PM7250B BCL throttling state and counters");
 
 void
@@ -974,7 +975,7 @@ sysctl_sweet_chg SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&k9_mtx);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_chg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_chg, "I",
+SYSCTL_PROC(_nami_power, OID_AUTO, chg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_chg, "I",
     "1123: 1 = kernel keeps USB charging set up (ICL from port type, FCC <= ABL, default); 0 = ABL's setup");
 
 static int
@@ -993,7 +994,7 @@ sysctl_sweet_chg_sdp_ma SYSCTL_HANDLER_ARGS
 	printf("SWEET CHG: 1123 SDP input limit %d mA%s\n", value, value > 500 ? " (above USB 2.0; AICL still on)" : "");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_sdp_ma, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_chg_sdp_ma,
+SYSCTL_PROC(_nami_power, OID_AUTO, chg_sdp_ma, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_chg_sdp_ma,
     "I", "1123: SDP (PC port) input limit with kern.sweet_chg=1: 500 (hardware) .. 900 mA (default 900)");
 
 static int
@@ -1012,7 +1013,7 @@ sysctl_sweet_chg_rp3_ma SYSCTL_HANDLER_ARGS
 	printf("SWEET CHG: PWR-04 Type-C Rp 3.0 A input limit %d mA (AICL stays on)\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_rp3_ma, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_chg_rp3_ma,
+SYSCTL_PROC(_nami_power, OID_AUTO, chg_rp3_ma, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_chg_rp3_ma,
     "I", "PWR-04: Type-C Rp 3.0 A input limit with kern.sweet_chg=1: 1500..3000 mA (default 2000)");
 
 /*
@@ -1120,7 +1121,7 @@ sysctl_sweet_chg_state SYSCTL_HANDLER_ARGS
 	    (dcin & 0x10) ? 1 : 0, dcin_icl * 50u, bcl_str);
 	return sysctl_io_string(req, buf, sizeof(buf), 0, NULL);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, chg_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_chg_state, "A", "PWR-04: PM7250B charger, Type-C, battery, and PD PHY status");
 
 static int
@@ -1155,7 +1156,7 @@ sysctl_sweet_chg_dump SYSCTL_HANDLER_ARGS
 	printf("SWEET CHG: 1123 kern.sweet_chg=%d, ABL values %s\n", k9_on, k9_saved ? "saved" : "not saved yet");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_chg_dump, "I",
+SYSCTL_PROC(_nami_power, OID_AUTO, chg_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_chg_dump, "I",
     "1123: write 1 = read-only dump of the PM7250B charger registers to the klog");
 
 static int
@@ -1177,7 +1178,7 @@ sysctl_sweet_batt SYSCTL_HANDLER_ARGS
 	size_t outlen = (n >= 0 && (size_t)n < sizeof(s)) ? (size_t)n + 1 : sizeof(s);
 	return SYSCTL_OUT(req, s, outlen);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_batt, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_batt, "A",
+SYSCTL_PROC(_nami_power, OID_AUTO, batt, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_batt, "A",
     "PM7250B battery voltage, current, and USBIN plug state");
 
 /*
@@ -1278,9 +1279,9 @@ sweet_power_external_start(void)
 	}
 }
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_power_external, CTLFLAG_RD | CTLFLAG_LOCKED, &ext_state, 0,
+SYSCTL_INT(_nami_power, OID_AUTO, external, CTLFLAG_RD | CTLFLAG_LOCKED, &ext_state, 0,
     "PWR-21: cable supplies VBUS: 1 yes, 0 no, -1 not read yet (cached, 1 s)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_power_external_changes, CTLFLAG_RD | CTLFLAG_LOCKED, &ext_changes, 0,
+SYSCTL_UINT(_nami_power, OID_AUTO, external_changes, CTLFLAG_RD | CTLFLAG_LOCKED, &ext_changes, 0,
     "PWR-21: times kern.sweet_power_external changed, first reading included");
 
 /* PWR-21: discharge tests with the cable in; both end by themselves (chg_test_poll). */
@@ -1332,12 +1333,12 @@ sysctl_sweet_chg_test SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&k9_mtx);
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_suspend_s, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0x1340,
+SYSCTL_PROC(_nami_power, OID_AUTO, chg_suspend_s, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0x1340,
     sysctl_sweet_chg_test, "I", "PWR-21: run from the battery with the cable in for N s (test; ends below 30 % etc.; 0 = stop)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_chg_pause_s, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0x1042,
+SYSCTL_PROC(_nami_power, OID_AUTO, chg_pause_s, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0x1042,
     sysctl_sweet_chg_test, "I", "PWR-21: do not charge for N s, the phone runs from USB (test; 0 = stop)");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_batt_temp_test, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_test, 0,
+SYSCTL_INT(_nami_power, OID_AUTO, batt_temp_test, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_test, 0,
     "PWR-21: test: pretend this battery temperature, 0.01 C (0 = the real one)");
 
 static int
@@ -1358,7 +1359,7 @@ sysctl_sweet_batt_adc SYSCTL_HANDLER_ARGS
 	    vok ? "ok" : "bad", mv, ma, usb * 16, uok ? "ok" : "bad", bt.reads, bt.fails);
 	return SYSCTL_OUT(req, s, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_batt_adc, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_batt_adc,
+SYSCTL_PROC(_nami_power, OID_AUTO, batt_adc, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_batt_adc,
     "A", "PWR-21: battery thermistor, battery and USB voltage measured now by the PM7250B ADC5");
 
 /*
@@ -1366,7 +1367,7 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_batt_adc, CTLTYPE_STRING | CTLFLAG_RD | CTLFL
  * kern.sweet_pmic_regs (256 bytes, 16 rows). Peripherals outside sweet_spmi_read()'s list show "??".
  */
 static int pmic_page = 0x10;
-SYSCTL_INT(_kern, OID_AUTO, sweet_pmic_page, CTLFLAG_RW | CTLFLAG_LOCKED, &pmic_page, 0,
+SYSCTL_INT(_nami_power, OID_AUTO, pmic_page, CTLFLAG_RW | CTLFLAG_LOCKED, &pmic_page, 0,
     "PWR-21: PM7250B peripheral (address bits 15:8) shown by kern.sweet_pmic_regs");
 
 static int
@@ -1395,6 +1396,6 @@ sysctl_sweet_pmic_regs SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&k9_mtx);
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pmic_regs, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, pmic_regs, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_pmic_regs, "A", "PWR-21: read-only dump of the PM7250B peripheral in kern.sweet_pmic_page");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

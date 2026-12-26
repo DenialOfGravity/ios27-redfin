@@ -27,6 +27,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/kalloc.h>
 #include <libkern/libkern.h>
 
@@ -59,7 +60,7 @@ sysctl_sweet_wake_prof SYSCTL_HANDLER_ARGS
 	printf("SWEET WAKE: profiler %s\n", value ? "on (counts cleared)" : "off (counts kept)");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wake_prof, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_wake_prof,
+SYSCTL_PROC(_nami_power, OID_AUTO, wake_prof, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_wake_prof,
     "I", "redfin 1310: 1 = count kernel_task wakeups by wait event/caller and IRQs by INTID (default 0)");
 
 static int
@@ -76,7 +77,7 @@ sysctl_sweet_wake_reset SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wake_reset, CTLTYPE_INT | CTLFLAG_WR | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_wake_reset,
+SYSCTL_PROC(_nami_power, OID_AUTO, wake_reset, CTLTYPE_INT | CTLFLAG_WR | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_wake_reset,
     "I", "redfin 1310: write 1 = clear kern.sweet_wake_top and kern.sweet_irq_top");
 
 #define SWEET_WAKE_BUF  8192
@@ -100,9 +101,9 @@ sysctl_sweet_wake_top SYSCTL_HANDLER_ARGS
 	kfree_data(s, SWEET_WAKE_BUF);
 	return error;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wake_top, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, wake_top, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_wake_top, "A", "redfin 1310: top 32 kernel_task wakeups: event cont awakened timedout other tid bt");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_irq_top, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, (void *)1, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, irq_top, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, (void *)1, 0,
     sysctl_sweet_wake_top, "A", "redfin 1310: top 24 GIC INTIDs: intid count");
 
 static int
@@ -122,7 +123,7 @@ sysctl_sweet_wake_opt SYSCTL_HANDLER_ARGS
 	    "20 gov 100ms idle, 40 ipa data idle 100ms)\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wake_opt, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_wake_opt,
+SYSCTL_PROC(_nami_power, OID_AUTO, wake_opt, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_wake_opt,
     "I", "redfin 1310/1610: idle timer gates MASK (default 0x7b; see bsd/dev/sweet_wakeprof.c)");
 
 static int
@@ -140,7 +141,7 @@ sysctl_sweet_vsync_idle_ms SYSCTL_HANDLER_ARGS
 	sweet_vsync_idle_ms = (uint32_t)value;
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_vsync_idle_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, vsync_idle_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_vsync_idle_ms, "I", "redfin 1310: kern.sweet_wake_opt 0x4: ms without a swap before the vsync timer stops (default 100)");
 
 static int
@@ -152,5 +153,5 @@ sysctl_sweet_vsync_idle_stats SYSCTL_HANDLER_ARGS
 	    sweet_wake_opt, sweet_vsync_idle_ms, sweet_vsync_idle_pauses, sweet_vsync_idle_resumes, sweet_vsync_idle_held);
 	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_vsync_idle_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, vsync_idle_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_vsync_idle_stats, "A", "redfin 1310: vsync idle stop counters");

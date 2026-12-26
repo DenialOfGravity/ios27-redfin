@@ -10,6 +10,7 @@
 #include <sys/fcntl.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/uio.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -56,7 +57,7 @@ sysctl_sweet_pdmap_adsp SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pdmap_adsp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_net, OID_AUTO, pdmap_adsp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_pdmap_adsp, "I",
     "redfin Phase 3: pd-mapper includes ADSP/CDSP protection domains (default from adsp boot-arg)");
 
@@ -77,7 +78,7 @@ sysctl_sweet_tftp_blksize SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_tftp_blksize, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_net, OID_AUTO, tftp_blksize, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_tftp_blksize, "IU",
     "redfin Phase 3: max TFTP blksize offered to modem (128..8192, default 1024 for reusable GLINK intents)");
 
@@ -1296,6 +1297,6 @@ sysctl_efs_stats SYSCTL_HANDLER_ARGS
 	kfree_data(s, cap);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_efs_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_net, OID_AUTO, efs_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_efs_stats, "A", "redfin Phase 3: kernel pd-mapper, rmtfs and tftp service counters");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

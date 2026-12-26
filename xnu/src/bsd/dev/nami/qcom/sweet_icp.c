@@ -28,6 +28,7 @@
 #include <sys/fcntl.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/uio.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -1823,7 +1824,7 @@ sysctl_sweet_icp SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&sweet_icp_lock);
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_icp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, icp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_icp, "I",
     "MED-04b: Titan 175 ICP A5 (0=off, 1=M1 probe+teardown, 2=M1 alive)");
 
@@ -1837,14 +1838,14 @@ sysctl_sweet_icp_state SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&sweet_icp_lock);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_icp_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, icp_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_icp_state, "A",
     "MED-04b: Titan 175 ICP M1 status");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_icp_irq, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_cam, OID_AUTO, icp_irq, CTLFLAG_RW | CTLFLAG_LOCKED,
     &icp_use_irq, 0, "MED-04b: use GIC SPI 463 IRQ (1) or 1 ms poll (0)");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_icp_dbg, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_cam, OID_AUTO, icp_dbg, CTLFLAG_RW | CTLFLAG_LOCKED,
     &icp_dbg_mask, 0, "MED-04b: ICP firmware debug queue mask");
 
 static int
@@ -1872,7 +1873,7 @@ sysctl_sweet_icp_m2 SYSCTL_HANDLER_ARGS
 	return ENOTSUP;
 #endif
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_icp_m2, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, icp_m2, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_icp_m2, "I",
     "MED-04c/d: Titan 175 IPE self-test (1=M2 copy+scale, 2=M2 dual, 3=M3 1:1+IQ+live-res)");
 
@@ -1886,7 +1887,7 @@ sysctl_sweet_icp_m2_state SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&sweet_icp_lock);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_icp_m2_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, icp_m2_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_icp_m2_state, "A",
     "MED-04c/d: Titan 175 IPE self-test result");
 
@@ -1971,7 +1972,7 @@ sysctl_sweet_icp_pipe SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&sweet_icp_lock);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_icp_pipe, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, icp_pipe, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_icp_pipe, "I",
     "MED-04d: live IFE->IPE pipeline (0=IFE-only, 1=IFE+IPE IQ, 2=IFE+IPE 1:1 bypass)");
 
@@ -1990,15 +1991,15 @@ sysctl_sweet_icp_pipe_state SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&sweet_icp_lock);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_icp_pipe_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, icp_pipe_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_icp_pipe_state, "A",
     "MED-04d: live IFE->IPE pipeline stats");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_icp_iq, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_cam, OID_AUTO, icp_iq, CTLFLAG_RW | CTLFLAG_LOCKED,
     &icp_iq_mask, 0, "MED-04d: IPE IQ bitmask (bit0=CST12, bit1=ASF30, bit2=ANR10, bit3=CE12)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_icp_sharp, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_cam, OID_AUTO, icp_sharp, CTLFLAG_RW | CTLFLAG_LOCKED,
     &icp_sharp_strength, 0, "MED-04d: IPE ASF30 sharpening strength (0..100)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_icp_nr, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_cam, OID_AUTO, icp_nr, CTLFLAG_RW | CTLFLAG_LOCKED,
     &icp_nr_strength, 0, "MED-04d: IPE noise-coring / ANR strength (0..100)");
 
 /* ---- Boot self-test thread (runs when kern.sweet_icp default >= 1) ---- */

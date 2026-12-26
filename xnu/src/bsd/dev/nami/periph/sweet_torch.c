@@ -46,6 +46,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/clock.h>
 #include <kern/thread.h>
 #include <kern/locks.h>
@@ -760,7 +761,7 @@ sysctl_sweet_torch SYSCTL_HANDLER_ARGS
 	unsigned ma = value == 0 ? 0 : (tc_cap_ma() * (unsigned)value + 999u) / 1000u;
 	return sweet_torch_set(ma, 0);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_torch, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, torch, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_torch, "I", "SWEET flashlight: level 0..1000 (0 off)");
 
 /* 1062: write 1 = probe the temperature alarm again; if the driver had stopped, start it again (no 6 s wait) */
@@ -803,9 +804,9 @@ sysctl_sweet_torch_reinit SYSCTL_HANDLER_ARGS
 	thread_deallocate(t);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_torch_reinit, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, torch_reinit, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_torch_reinit, "I", "1062: 1 = probe the temperature alarm again / restart the torch driver");
-SYSCTL_INT(_kern, OID_AUTO, sweet_torch_alarm, CTLFLAG_RD | CTLFLAG_LOCKED, &torch_alarm_pub, 0,
+SYSCTL_INT(_nami_cam, OID_AUTO, torch_alarm, CTLFLAG_RD | CTLFLAG_LOCKED, &torch_alarm_pub, 0,
     "1062: 1 = the PMIC temperature alarm is in use");
 
 void

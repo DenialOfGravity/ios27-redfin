@@ -45,6 +45,7 @@
 #include <sys/redwood_sta.h>
 #include <sys/sockio.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/systm.h>
 
 #define SIOCSA80211             0x802869c8u     /* _IOW('i', 200, struct apple80211req) */
@@ -345,13 +346,13 @@ static char country[3] = "XX";
 static int wifi_sig = 35;	/* default 35 (0x23: RSSI_BOUNDS on before boot.conf for kernel sweet_wlan) */
 static bool wifi_sig_read;
 static int wifi_live_rssi;                      /* the joined network's last signal from wland (0: none since the link came) */
-SYSCTL_INT(_kern, OID_AUTO, sweet_wifi_sig, CTLFLAG_RW | CTLFLAG_LOCKED, &wifi_sig, 0, "redfin 1051: Wi-Fi signal for wifid (bits)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_wifi_live_rssi, CTLFLAG_RD | CTLFLAG_LOCKED, &wifi_live_rssi, 0, "redfin 1051: last signal, dBm");
+SYSCTL_INT(_nami_net, OID_AUTO, wifi_sig, CTLFLAG_RW | CTLFLAG_LOCKED, &wifi_sig, 0, "redfin 1051: Wi-Fi signal for wifid (bits)");
+SYSCTL_INT(_nami_net, OID_AUTO, wifi_live_rssi, CTLFLAG_RD | CTLFLAG_LOCKED, &wifi_live_rssi, 0, "redfin 1051: last signal, dBm");
 /* redfin 1143: RSSI_BOUNDS (106) answer, only with kern.sweet_wifi_sig & 0x20 (dBm; RSSI_THRESHOLD = the floor for joins) */
 static int wifi_rssi_min = -100, wifi_rssi_max = -20, wifi_rssi_thr = -80;
-SYSCTL_INT(_kern, OID_AUTO, sweet_wifi_rssi_min, CTLFLAG_RW | CTLFLAG_LOCKED, &wifi_rssi_min, 0, "redfin 1143: RSSI_BOUNDS min, dBm");
-SYSCTL_INT(_kern, OID_AUTO, sweet_wifi_rssi_max, CTLFLAG_RW | CTLFLAG_LOCKED, &wifi_rssi_max, 0, "redfin 1143: RSSI_BOUNDS max, dBm");
-SYSCTL_INT(_kern, OID_AUTO, sweet_wifi_rssi_thr, CTLFLAG_RW | CTLFLAG_LOCKED, &wifi_rssi_thr, 0, "redfin 1143: RSSI_BOUNDS threshold, dBm");
+SYSCTL_INT(_nami_net, OID_AUTO, wifi_rssi_min, CTLFLAG_RW | CTLFLAG_LOCKED, &wifi_rssi_min, 0, "redfin 1143: RSSI_BOUNDS min, dBm");
+SYSCTL_INT(_nami_net, OID_AUTO, wifi_rssi_max, CTLFLAG_RW | CTLFLAG_LOCKED, &wifi_rssi_max, 0, "redfin 1143: RSSI_BOUNDS max, dBm");
+SYSCTL_INT(_nami_net, OID_AUTO, wifi_rssi_thr, CTLFLAG_RW | CTLFLAG_LOCKED, &wifi_rssi_thr, 0, "redfin 1143: RSSI_BOUNDS threshold, dBm");
 
 int redwood_apple80211_sig(void);
 int

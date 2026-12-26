@@ -29,6 +29,7 @@
 #include <sys/kern_control.h>
 #include <sys/kpi_mbuf.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/locks.h>
 #include <IOKit/IOBSD.h>        /* IOTaskHasEntitlement */
 #include <pexpert/pexpert.h>
@@ -739,7 +740,7 @@ sweet_btbridge_to_host(const uint8_t *buf, unsigned len)
  * stays registered as a fallback.
  */
 static int bt_skywalk_on = 1;
-SYSCTL_INT(_kern, OID_AUTO, sweet_bt_skywalk, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_skywalk_on, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, bt_skywalk, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_skywalk_on, 0,
     "NET-06: native Skywalk com.apple.uart.sk.bluetooth transport (1 default on, 0 off)");
 
 #if CONFIG_NEXUS_KERNEL_PIPE
@@ -789,7 +790,7 @@ sysctl_bt_sk_stats SYSCTL_HANDLER_ARGS
 	    br_sk.errs);
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bt_sk_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_net, OID_AUTO, bt_sk_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_bt_sk_stats, "A", "NET-06: Skywalk com.apple.uart.sk.bluetooth counters");
 
 static errno_t

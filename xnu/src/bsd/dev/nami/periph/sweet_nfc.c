@@ -57,6 +57,7 @@ extern kern_return_t vm_shared_region_start_address(vm_shared_region_t, mach_vm_
 #include <sys/errno.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/proc.h>
 #include <sys/kern_control.h>
 #include <sys/kpi_mbuf.h>
@@ -527,9 +528,9 @@ sysctl_nfc_str SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&nfc_lock);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, (void *)0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, (void *)0, 0,
     sysctl_nfc_str, "A", "redfin 1115: NFC P0 probe state (off/probing/router/loader/error:...)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_ver, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, (void *)1, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_ver, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, (void *)1, 0,
     sysctl_nfc_str, "A", "redfin 1115: ST54J versions from CORE_RESET_NTF");
 
 static int
@@ -544,7 +545,7 @@ sysctl_nfc_probe SYSCTL_HANDLER_ARGS
 	}
 	return value == 1 ? nfc_start(false) : EINVAL;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_probe, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_probe, "I",
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_probe, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_probe, "I",
     "redfin 1117: write 1 to run the read-only NFC probe now (no boot-arg needed; never after loader mode)");
 
 void
@@ -3492,7 +3493,7 @@ sysctl_nfc_reader SYSCTL_HANDLER_ARGS
 	    (value & 1) ? "hybrid reader on" : "off", (nfc_fwif_fmt & 0x400000) ? "set" : "NOT set");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_reader, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_reader, "I",
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_reader, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_reader, "I",
     "redfin 1152: NFC hybrid reader (with kern.sweet_nfc_fwif_fmt 0x400000): bit 0 on, bit 1 = PROP_NFC_MODE_SET ON only if "
     "CORE_INIT is rejected, bit 2 = send packets over 8 bytes as NCI segments (default 0)");
 
@@ -3507,7 +3508,7 @@ sysctl_nfc_rdr SYSCTL_HANDLER_ARGS
 	    rdr_tx_n, rdr_seg_n, rdr_up_n, rdr_drop_n, rdr_refused, rdr_trim_n, rdr_xlat_n, rdr_local_n, rdr_last_err);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_rdr, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_rdr, "A",
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_rdr, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_rdr, "A",
     "redfin 1152: hybrid reader counters");
 
 /* ---- the kernel control com.apple.uart.stockholm ---------------------------------------------------------------- */
@@ -4254,7 +4255,7 @@ sysctl_nfc_p1 SYSCTL_HANDLER_ARGS
 	}
 	return nfc_p1_set((uint32_t)value, value ? "kern.sweet_nfc_p1=1" : "kern.sweet_nfc_p1=0");
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_p1, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_p1, "I",
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_p1, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_p1, "I",
     "redfin 1119: 1 = publish AppleStockholmControl + com.apple.uart.stockholm (default 0: nothing published)");
 
 static int
@@ -4279,24 +4280,24 @@ sysctl_nfc_gw SYSCTL_HANDLER_ARGS
 	    " (log + reject, nothing reaches the chip)");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_gw, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_gw, "I",
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_gw, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_gw, "I",
     "redfin 1119: NFC gateway mode (0 = log and reject, nothing to the chip; 1 = filtered pass-through)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_nfc_id, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_id_bits, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, nfc_id, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_id_bits, 0,
     "redfin 1119/1125: bit 0 = CORE_RESET_NTF after the local RSP (default 1); bit 1 = local CORE_INIT_RSP in mode 0; "
     "bit 2 = PN80V persona in mode 0 (whole NXP init sequence answered locally, no NTF; default off)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_nfc_id_info, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_id_info, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, nfc_id_info, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_id_info, 0,
     "redfin 1119/1125: identity bytes hw.rom.fwmajor.fwminor (default 0x4202016a = PN80V, ROM 2, PN552 FW 02.01.6A)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_nfc_fwif, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_fwif, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, nfc_fwif, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_fwif, 0,
     "redfin 1125/1127: persona answer to NXP 2F 19 GetFwInterfaceVersion, big endian (default 0x15, what hw 0x42 needs)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_nfc_mwlog, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_mwlog, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, nfc_mwlog, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_mwlog, 0,
     "redfin 1141: N > 0 = raise nfcd's libNFC_Comet middleware log tables to N (1..4) at the first CORE_RESET of a session");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_nfc_apdu_sw, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_apdu_sw, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, nfc_apdu_sw, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_apdu_sw, 0,
     "1151: status word the virtual eSE returns to every C-APDU (EVT_TRANSMIT_DATA) with fwif_fmt 0x200000; default 0x6a82");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_nfc_dl_ver, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_dl_ver, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, nfc_dl_ver, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_dl_ver, 0,
     "1150: firmware version the NFC persona reports in download mode (HDLL GET_VERSION data[7]=hi, data[8]=lo; default 0x015a)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_nfc_ntf_delay_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_ntf_delay_ms, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, nfc_ntf_delay_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_ntf_delay_ms, 0,
     "redfin 1140: delay of the persona's deferred NTF after NFCEE_MODE_SET C0 (fwif_fmt 0x10000), ms, 0..1500 (default 100)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_nfc_fwif_fmt, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_fwif_fmt, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, nfc_fwif_fmt, CTLFLAG_RW | CTLFLAG_LOCKED, &nfc_fwif_fmt, 0,
     "redfin 1127: persona variants: bits 0-1 reply CRC16 (0 mirror the host, 1 never, 2 always once seen/IO_STOCKHOLM_CRC); "
     "4 = 1125 answers to 2F xx; 8 = GetFwType type 1; 1128: 0x10 = SET_CONFIG A0xx kept as GET values (EEPROM mirror), "
     "0x20 = 1127 GET_CONFIG answer (each id one zero byte); 1132: 0x40 = ignore SET_CONFIG A0 BF (no chip CRC), "
@@ -4401,7 +4402,7 @@ sysctl_nfc_cfg_set SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_cfg_set, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_cfg_set,
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_cfg_set, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_cfg_set,
     "A", "redfin 1128: persona GET_CONFIG values: \"A00F=<hex>,A0EC=<hex>\" set, \"A0EC=\" drop, \"clear\"; read = overrides");
 
 static int
@@ -4420,9 +4421,9 @@ sysctl_nfc_persona SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_persona, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_persona,
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_persona, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_persona,
     "A", "redfin 1125: commands answered by the PN80V persona, gid<<8|oid:count (0200 = NFCEE_DISCOVER = end of init); 1132: | crc on/off");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_nfc_host_pkts, CTLFLAG_RD | CTLFLAG_LOCKED, &gw_host_pkts, 0,
+SYSCTL_UINT(_nami_input, OID_AUTO, nfc_host_pkts, CTLFLAG_RD | CTLFLAG_LOCKED, &gw_host_pkts, 0,
     "redfin 1119: NCI packets received from the host on com.apple.uart.stockholm");
 
 static int
@@ -4438,6 +4439,6 @@ sysctl_nfc_refused SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_nfc_refused, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_refused, "A",
+SYSCTL_PROC(_nami_input, OID_AUTO, nfc_refused, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_nfc_refused, "A",
     "redfin 1119: refused / stripped host traffic by reason (bus = writes the SE7 bus check refused)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

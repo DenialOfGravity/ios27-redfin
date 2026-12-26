@@ -23,6 +23,7 @@
 #include <sys/fcntl.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/uio.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -101,17 +102,17 @@ static uint32_t sv_in_kb       = 1024;  /* decoder input buffer floor in KB */
 static uint32_t sv_tick_ms     = 4;     /* HFI poll tick while session active */
 static uint32_t sv_pc_skip_max = 10;    /* max consecutive PC_PREP skips before full down */
 
-SYSCTL_UINT(_kern, OID_AUTO, sweet_venus_pc_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_pc_ms, 0,
+SYSCTL_UINT(_nami_cam, OID_AUTO, venus_pc_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_pc_ms, 0,
     "KMV-01: Venus power collapse idle delay in ms (0=off, default 1500)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_venus_idle_s, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_idle_s, 0,
+SYSCTL_UINT(_nami_cam, OID_AUTO, venus_idle_s, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_idle_s, 0,
     "KMV-01: Venus full PAS shutdown idle delay in s (0=collapse only)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_venus_debug, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_debug_mask, 0,
+SYSCTL_UINT(_nami_cam, OID_AUTO, venus_debug, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_debug_mask, 0,
     "KMV-01: Venus firmware HFI debug mask (default 0x18)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_venus_verbose, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_verbose, 0,
+SYSCTL_INT(_nami_cam, OID_AUTO, venus_verbose, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_verbose, 0,
     "KMV-01: Venus verbose kernel logging (0/1)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_venus_bus, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_bus_on, 0,
+SYSCTL_INT(_nami_cam, OID_AUTO, venus_bus, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_bus_on, 0,
     "KMV-01: Venus RPMh BCM client-4 bus voting (0/1, default 1)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_venus_hevc10, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_hevc10_on, 0,
+SYSCTL_INT(_nami_cam, OID_AUTO, venus_hevc10, CTLFLAG_RW | CTLFLAG_LOCKED, &sv_hevc10_on, 0,
     "DSP-10: Venus 10-bit HEVC Main10 P010 decode (0/1, default 1)");
 
 /* ---- Hardware addresses & constants (SM7250 lito / IRIS1) ---- */
@@ -4552,7 +4553,7 @@ sysctl_sweet_venus_kernel SYSCTL_HANDLER_ARGS
 	SV_SAY("kern.sweet_venus_kernel=%d\n", val);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_venus_kernel, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, venus_kernel, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_venus_kernel, "I",
     "KMV-01: in-kernel Venus video codec driver (0=userland venusd, 1=kernel SweetVenus)");
 
@@ -4574,7 +4575,7 @@ sysctl_sweet_venus_state SYSCTL_HANDLER_ARGS
 	    info.frames_total, info.last_err, vmaps, vbytes >> 10, fsr);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_venus_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, venus_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_venus_state, "A", "KMV-01: kernel Venus driver state");
 
 void

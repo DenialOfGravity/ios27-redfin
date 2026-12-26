@@ -9,6 +9,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/startup.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/arm64/boot.h>
@@ -51,7 +52,7 @@ sysctl_sweet_shimlog SYSCTL_HANDLER_ARGS
 	int error = SYSCTL_OUT(req, h->text, h->len);
 	return error ? error : SYSCTL_OUT(req, "", 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_shimlog, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_debug, OID_AUTO, shimlog, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_shimlog, "A", "KRN-16: the boot shim's log of this boot");
 
 static int
@@ -65,7 +66,7 @@ sysctl_sweet_shimlog_times SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_shimlog_times, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_debug, OID_AUTO, shimlog_times, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_shimlog_times, "A", "KRN-16: shim entered, XNU started (ms since reset)");
 
 static void

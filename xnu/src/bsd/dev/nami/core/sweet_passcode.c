@@ -25,6 +25,7 @@
 #include <sys/vnode_internal.h>
 #include <sys/kernel.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/proc.h>
 #include <sys/random.h>
 #include <sys/uio.h>
@@ -1134,7 +1135,7 @@ sysctl_sweet_passcode_bio_buzz(__unused struct sysctl_oid *oidp, __unused void *
 	}
 	return sweet_passcode_bio_buzz_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_passcode_bio_buzz, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, passcode_bio_buzz, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_passcode_bio_buzz, "I", "redfin 1217 (non-native): ms | strength << 16 = one vibration pulse when "
     "Touch ID unlocks the keybag; 0 = off (default)");
 
@@ -1170,7 +1171,7 @@ sysctl_sweet_passcode_biostate(__unused struct sysctl_oid *oidp, __unused void *
 	}
 	return sweet_passcode_biostate_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_passcode_biostate, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, passcode_biostate, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_passcode_biostate, "I", "redfin 1214: 1 = extended lock state 7 (InBioUnlock) after a Touch ID "
     "unlock until SpringBoard confirms it (default 0)");
 
@@ -1188,7 +1189,7 @@ sysctl_sweet_passcode_bio(__unused struct sysctl_oid *oidp, __unused void *arg1,
 	lck_mtx_unlock(&sweet_pc_lck);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_passcode_bio, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, passcode_bio, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_passcode_bio, "A", "redfin 1198: Touch ID unlock rule state");
 
 /* ---- sysctls ---- */
@@ -1236,7 +1237,7 @@ sysctl_sweet_passcode(__unused struct sysctl_oid *oidp, __unused void *arg1, __u
 	}
 	return sweet_passcode_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_passcode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, passcode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_passcode, "I",
     "redfin 1195: 0 off (no passcode, as before), 1 passcode + lock state, 2 passcode never locked, 3 = 1 locked at boot");
 
@@ -1275,7 +1276,7 @@ sysctl_sweet_passcode_reset(__unused struct sysctl_oid *oidp, __unused void *arg
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_passcode_reset, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, passcode_reset, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_passcode_reset, "I", "redfin 1195: write 1 (root) to store 'no passcode' and clear lock/backoff");
 
 /*
@@ -1304,7 +1305,7 @@ sysctl_sweet_passcode_notify(__unused struct sysctl_oid *oidp, __unused void *ar
 	pc_notify("sysctl");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_passcode_notify, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, passcode_notify, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_passcode_notify, "I", "redfin 1196: 1 = send a keybag status event, 2 = lock now (mode != 0)");
 
 static int
@@ -1324,6 +1325,6 @@ sysctl_sweet_passcode_state(__unused struct sysctl_oid *oidp, __unused void *arg
 	lck_mtx_unlock(&sweet_pc_lck);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_passcode_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, passcode_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_passcode_state, "A", "redfin 1195: passcode state");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

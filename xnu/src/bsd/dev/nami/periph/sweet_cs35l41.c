@@ -38,6 +38,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/redwood_audio.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
@@ -1256,7 +1257,7 @@ sysctl_sweet_amp_dsp SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_amp_dsp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_amp_dsp, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, amp_dsp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_amp_dsp, "I",
     "CS35L41 Halo DSP firmware (0=ASP bypass, 1=Halo spk-prot)");
 
 static int
@@ -1280,6 +1281,6 @@ sysctl_sweet_amp_top_gain SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_amp_top_gain, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_amp_top_gain, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, amp_top_gain, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_amp_top_gain, "I",
     "CS35L41 0x40 (top) ASP bypass analog PCM gain (0..20, 1 dB steps, default 5)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

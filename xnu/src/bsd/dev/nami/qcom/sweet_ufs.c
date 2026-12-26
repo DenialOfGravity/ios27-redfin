@@ -40,6 +40,7 @@
 #include <sys/proc.h>
 #include <sys/uio.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/kalloc.h>
 #include <miscfs/devfs/devfs.h>
 #include <kern/locks.h>
@@ -188,9 +189,9 @@ sysctl_sweet_ufs_guard SYSCTL_HANDLER_ARGS
 	    value == 2 ? "enforce" : value == 1 ? "log" : "off");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_guard, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, guard, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_ufs_guard, "I", "SWEET UFS write guard: 0 off, 1 log, 2 enforce");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_ufs_guard_hits, CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_UINT(_nami_ufs, OID_AUTO, guard_hits, CTLFLAG_RD | CTLFLAG_LOCKED,
     &sweet_ufs_guard_hits, 0, "SWEET UFS write guard violations since boot");
 
 /* HFS+/HFSX volume header (byte 1024, BE) or APFS NXSB superblock (byte 32, LE). */
@@ -411,7 +412,7 @@ sysctl_sweet_ufs_irq SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_ufs_irq, "I", "FS-06: UFS completion by UTRCS IRQ (0=poll, 1=spin+IRQ)");
 
 static int
@@ -428,7 +429,7 @@ sysctl_sweet_ufs_irq_spin_us SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_irq_spin_us, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, irq_spin_us, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_ufs_irq_spin_us, "I", "FS-06: UFS spin duration in us before sleeping on UTRCS IRQ");
 
 static int
@@ -453,7 +454,7 @@ sysctl_sweet_ufs_irq_stats SYSCTL_HANDLER_ARGS
 	    os_atomic_load(&ufs_irq_storm_off, relaxed));
 	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_irq_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, irq_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_ufs_irq_stats, "A", "FS-06: UFS UTRCS IRQ counters");
 
 static int
@@ -1195,7 +1196,7 @@ sysctl_sweet_rpmb SYSCTL_HANDLER_ARGS
 	}
 	return sweet_rpmb_kset(value);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_rpmb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_rpmb, "I",
+SYSCTL_PROC(_nami_ufs, OID_AUTO, rpmb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_rpmb, "I",
     "redfin 1191: RPMB relay 0 off, 1 read-only, 2 read/write (key programming never)");
 
 static int
@@ -1218,7 +1219,7 @@ sysctl_sweet_rpmb_info SYSCTL_HANDLER_ARGS
 	    rpmb.refused, rpmb.errors, rpmb.have_counter ? "" : "unread:", rpmb.last_counter);
 	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_rpmb_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_rpmb_info,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, rpmb_info, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_rpmb_info,
     "A", "redfin 1191: RPMB unit (UFS descriptors), mode, counters");
 
 /* SECURITY PROTOCOL OUT (0xB5) / IN (0xA2), protocol 0xEC, SPSP 0x0001, byte length. */
@@ -1381,7 +1382,7 @@ sysctl_sweet_rpmb_xfer SYSCTL_HANDLER_ARGS
 	kfree_data(buf, MAX((size_t)in_frames * RPMB_FRAME, olen));
 	return error;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_rpmb_xfer, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_rpmb_xfer,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, rpmb_xfer, CTLTYPE_OPAQUE | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_rpmb_xfer,
     "S", "redfin 1191: RPMB frame pass-through (root, kern.sweet_rpmb >= 1)");
 
 /* KMV-02: in-kernel RPMB helpers for sweet_qsee.c (same filter, mode checks, and sweet_ufs_lock as sysctl) */
@@ -1559,7 +1560,7 @@ sysctl_sweet_ufs_recover SYSCTL_HANDLER_ARGS
 	    value == 1 ? "log" : "off");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_recover, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_ufs_recover, "I",
+SYSCTL_PROC(_nami_ufs, OID_AUTO, recover, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_ufs_recover, "I",
     "redfin 1069: UFS errors: 0 off (as before), 1 log error bits, 2 + retry the request, 3 + host reset and retry");
 
 static int
@@ -1596,7 +1597,7 @@ sysctl_sweet_ufs_recover_test SYSCTL_HANDLER_ARGS
 	}
 	return EINVAL;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_recover_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_ufs_recover_test,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, recover_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_ufs_recover_test,
     "I", "redfin 1069: write 1 = next UFS command fails without being sent (needs recover >= 2); 2 = host reset now (recover 3)");
 
 static int
@@ -1609,7 +1610,7 @@ sysctl_sweet_ufs_recover_stats SYSCTL_HANDLER_ARGS
 	    ufs_ur.retry_ok, ufs_ur.resets, ufs_ur.reset_ok, ufs_ur.reset_fail, ufs_ur.fail_streak, ufs_ur.gave_up, ufs_ur.sim, ufs_pm.have, ufs_pm.pwrmode);
 	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_recover_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, recover_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_ufs_recover_stats, "A", "redfin 1069: UFS error handling counters");
 
 /*
@@ -2084,9 +2085,9 @@ sysctl_sweet_ufs_diag SYSCTL_HANDLER_ARGS
 	printf("SWEET UFSDIAG: mode %d\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_diag, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_ufs_diag, "I",
+SYSCTL_PROC(_nami_ufs, OID_AUTO, diag, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_ufs_diag, "I",
     "redfin 1077: UFS diagnostics: 0 off, 1 dump at the first timeout, 2 (write) dump now, 3 = 1 + 1 Hz watcher");
-SYSCTL_INT(_kern, OID_AUTO, sweet_ufs_diag_phy, CTLFLAG_RW | CTLFLAG_LOCKED, &udx_phy_on, 0,
+SYSCTL_INT(_nami_ufs, OID_AUTO, diag_phy, CTLFLAG_RW | CTLFLAG_LOCKED, &udx_phy_on, 0,
     "redfin 1077: 0 = the UFS diagnostics skip the PHY registers");
 
 
@@ -2188,7 +2189,7 @@ sysctl_sweet_ufs_pwr SYSCTL_HANDLER_ARGS
 #pragma unused(oidp, arg1, arg2)
 	return SYSCTL_OUT(req, ufs_pwr_state, strlen(ufs_pwr_state) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_pwr, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_ufs_pwr, "A",
+SYSCTL_PROC(_nami_ufs, OID_AUTO, pwr, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_ufs_pwr, "A",
     "redfin 1078: UFS power votes held by the kernel (boot-arg sweetufs & 4)");
 
 /* boot-arg sweetufs (1077/1078/1083): 1 diag first-timeout dump + boot snapshot, 2 diag watcher, 4 power votes,
@@ -2597,7 +2598,7 @@ sysctl_sweet_ufs_async SYSCTL_HANDLER_ARGS
 	return err;
 }
 
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_async, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, async, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_ufs_async, "I",
     "FS-04: B_ASYNC requests served by the driver worker: 1 reads, 2 writes, 0 none");
 
@@ -2627,7 +2628,7 @@ sysctl_sweet_ufs_async_stats SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&ufs_q_lock);
 	return SYSCTL_OUT(req, s, (size_t)MIN(n, (int)sizeof(s) - 1) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ufs_async_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, async_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_ufs_async_stats, "A", "FS-04: async worker counters");
 
 static int
@@ -3049,7 +3050,7 @@ static volatile struct sweet_ll_header *sweet_ll_hdr;
 static volatile char *sweet_ll_ring;
 static uint64_t sweet_ll_pos;
 static char sweet_ll_prev[256] = "no previous boot in the lastlog region";
-SYSCTL_STRING(_kern, OID_AUTO, sweet_lastlog, CTLFLAG_RD | CTLFLAG_LOCKED, sweet_ll_prev, sizeof(sweet_ll_prev),
+SYSCTL_STRING(_nami_ufs, OID_AUTO, lastlog, CTLFLAG_RD | CTLFLAG_LOCKED, sweet_ll_prev, sizeof(sweet_ll_prev),
     "1311: previous boot's klog copy in alt_ramoops (pa, len, wrapped, boot, uuid, end uptime)");
 
 static void
@@ -3100,7 +3101,7 @@ void sweet_log_mirror_start(void);
  * mirror's own header (SWEETMIR + total) is checked the same way before it is rewritten.
  */
 static char sweet_canary_line[300] = "SWEET CANARY: not run";
-SYSCTL_STRING(_kern, OID_AUTO, sweet_canary, CTLFLAG_RD | CTLFLAG_LOCKED, sweet_canary_line, sizeof(sweet_canary_line),
+SYSCTL_STRING(_nami_ufs, OID_AUTO, canary, CTLFLAG_RD | CTLFLAG_LOCKED, sweet_canary_line, sizeof(sweet_canary_line),
     "1313: which boot-time canaries of the previous boot survived the reset");
 
 extern int sweet_tb24;
@@ -3351,7 +3352,7 @@ struct sweet_log_header {
 static char sweet_prevlog_text[SWEET_PREVLOG_MAX + 1];
 static uint32_t sweet_prevlog_len;
 static char sweet_prevlog[160] = "no log of the previous boot";
-SYSCTL_STRING(_kern, OID_AUTO, sweet_prevlog, CTLFLAG_RD | CTLFLAG_LOCKED, sweet_prevlog, sizeof(sweet_prevlog),
+SYSCTL_STRING(_nami_ufs, OID_AUTO, prevlog, CTLFLAG_RD | CTLFLAG_LOCKED, sweet_prevlog, sizeof(sweet_prevlog),
     "KRN-15: the previous boot's console log on UFS, as it was last flushed (text: kern.sweet_prevlog_text)");
 
 static int
@@ -3360,7 +3361,7 @@ sysctl_sweet_prevlog_text SYSCTL_HANDLER_ARGS
 #pragma unused(oidp, arg1, arg2)
 	return SYSCTL_OUT(req, sweet_prevlog_text, sweet_prevlog_len + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_prevlog_text, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, prevlog_text, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_prevlog_text, "A", "KRN-15: the last 64 KiB of the previous boot's console log");
 
 static void
@@ -3612,7 +3613,7 @@ sysctl_sweet_lastlog_text SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, sweet_crash_prev_text, sweet_crash_prev_len + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_lastlog_text, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, lastlog_text, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_lastlog_text, "A",
     "1400 (SYS-01): previous boot's UFS crash record text (up to 64 KiB)");
 
@@ -3627,7 +3628,7 @@ sysctl_sweet_crash_flush SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_crash_flush, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, crash_flush, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_crash_flush, "I",
     "1400 (SYS-01): write 1 to flush last 64 KiB of klog to UFS crash slot now");
 
