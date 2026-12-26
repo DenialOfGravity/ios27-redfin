@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | USR-14/gemini |
 | Branch | `task/USR-14` (worktree `~/wt27/USR-14`) |
 | Priority | tier 2 of 4 |
 | Value / complexity | 4/5 (App Store artwork, Photos/UI HEIC thumbnails and images currently render blank) / 1/5 |
@@ -43,4 +43,4 @@ Restore HEIC image decoding across `@ui` apps (`AppStore`, `SpringBoard`, `Photo
 - Weak-linking `CMPhoto` in `SweetFPS.dylib` breaks `dyld` loading in any `@ui` app.
 
 ## Result log
-
+- 2026-12-26 04:01 USR-14/gemini [rtr-0011 (44B61280)]: Starting USR-14 (HEIC decode via CMPhoto UseVTDecompression in SweetFPS.dylib). Read: shims L1, macho L1-L3, userland L63 L66 L70, tooling L45. Live phone reachable over Wi-Fi (192.168.1.90, rtr-0011); USR-13 live state confirmed intact. Next: verify 24C69 CMPhoto/ImageIO symbols and reproduce HEIC decode failure/fix on cached App Store ftypheic.
