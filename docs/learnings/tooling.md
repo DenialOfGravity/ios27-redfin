@@ -261,3 +261,7 @@ Evidence: installer/builder.py + installer/twrp.py + pytest installer/tests/test
 ### L64 · 2026-12-26 12:26 · AGT-11/antigravity · r27-staged-1 (F6541C6D) · observed
 tools/mcp/server.py fs_write/fs_edit/fs_manage previously bypassed _bash_guard().check_edit() and protected-dir checks and _check_safe_shell() omitted cwd_path; in tools/agent/pa, pa_framecap trap RETURN never fired on SIGINT/SIGTERM and _framecap_on_exit must save/restore exit code before cap_done.
 Evidence: tools/mcp/server.py + tools/agent/pa + pytest (61/61 passed) in e6d3786
+
+### L65 · 2026-12-26 17:55 · SYS-10/antigravity · r27-sys10-5 (FF1E58CF) · observed
+tools/agent/sweetstate.sh must check sctl nami.board.codename once and run sweetstate -S nami. (not both -S nami. and -S kern.sweet_), otherwise NamiOS kernels emit a spurious E 'no sysctl under kern.sweet_' and duplicate process/map dumps; phone/tools/sweetstate.c interesting() must include strstr(path, "Nami") so -M reports NamiMetal.bundle mappings; tools/agent/track.py now scans both tasks/*.md and tasks/archive/*.md so closed done tasks can live in tasks/archive/ without breaking pa27 tasks, pa27 index, or task ID collision checks.
+Evidence: Phase 4 live pa27 state diff on r27-sys10-5 (FF1E58CF, 0 boot/missing/sysctl/dump drift across 25 nami.* [sysctl_expect] keys) and 47/47 tools/agent unit tests passing
