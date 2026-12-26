@@ -35,3 +35,7 @@ Evidence: r27-next-2 logs/pwr22-wlan-filter syssleep_log: next sleep after a 113
 ### L8 · 2026-12-24 17:31 · AGT-10/claude · r27-usb02-1 (F2870873) · observed
 With the USB cable in, nettest's 'HTTP 200' says nothing about Wi-Fi: it also succeeds while en0 is 'status: inactive', so the request goes out over USB. Proof of a join is the driver's klog line 'net: the link (wcn3990) is up' (about 20 s after the kernel starts) or 'ifconfig en0' with status active and an inet address. Turning on Personal Hotspot makes wifid leave the network ('wifid sets 22 (DISASSOCIATE)', then ap1 active): that is not a fault.
 Evidence: r27-usb02-1 2026-12-24: en0 inactive after 1327.462 s, nettest HTTP 200 at 17:30; link up at 35.256 s; 'SWEET WLAN: ap: STA leave' at 1351 s
+
+### L9 · 2026-12-26 12:26 · PWR-03/antigravity · r27-staged-1 (F6541C6D) · observed
+WCN3990 WMI_HW_DATA_FILTER_CMDID (0x3b001) explicitly exempts ARP and ICMPv6 ND packets in firmware; offloading them requires WMI_SET_ARP_NS_OFFLOAD_CMDID (0x17001, 232 B: TLV 0x7b + 2x 0x7d NS + 2x 0x7c ARP, gated on wmi_svc(36)), enabled via opt-in kern.sweet_wlan_sleep_filter bit 8.
+Evidence: Pixel 5 wlan.ko disassembly (~/redfin27-work/re/wlan-ko/ANALYSIS.md) + live toggle 7->15->7 on r27-staged-1 (1d91c32)
