@@ -71,3 +71,4 @@ Carrying legacy `sweet` naming everywhere confuses contributors/users about what
 ## Result log
 
 - 2026-12-26: Created to plan and execute the clean break/decoupling from legacy `ios-sweet` (`SWEET` / `Sweet*` / `sweet_*` — currently 335 files, 469 `kern.sweet_*` sysctls, 26 `Sweet*` IOKit classes, and `MASTER.arm64.sweet.MacOSX`) while preserving accurate attribution in `CREDITS.md`.
+- 2026-12-26 16:32 SYS-10/antigravity [r27-sys09-2 (A052FEF6)]: NamiOS blueprint locked in docs/namios-architecture.md & tasks/SYS-10.md; read build L1-L4, hmetal L1-L26/L89-L95, state L1/L6, tooling L40/L45/L47/L63 / next: Phase 1 dead code removal (SWEET_HFS, SweetMetal2/m2shim, dead HakiOS stubs) and promote phone/hmetal -> metal/
