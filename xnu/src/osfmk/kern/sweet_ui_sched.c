@@ -212,6 +212,11 @@ sweet_ui_choose_processor(processor_set_t pset, processor_t *hint, thread_t thre
 }
 
 extern int sweet_edge_p_pin;
+#if defined(SWEET_AMP) && SWEET_AMP
+extern void sweet_clpc_task_fg(task_t task, bool fg, bool is_sb);
+#else
+static inline void sweet_clpc_task_fg(task_t task __unused, bool fg __unused, bool is_sb __unused) {}
+#endif
 
 static bool
 sweet_ui_is_non_app_fg(const char *name)
@@ -239,20 +244,22 @@ sweet_ui_appmain_task_locked(task_t task, const char *why, bool sweep)
 	if (task == TASK_NULL || task == kernel_task) {
 		return;
 	}
+	void *bp = get_bsdtask_info(task);
+	const char *name = bp != NULL ? proc_name_address((struct proc *)bp) : "?";
+	int role = task->effective_policy.tep_role;
+	bool is_sb = bp != NULL && strncmp(name, "SpringBoard", sizeof("SpringBoard")) == 0;
+	bool is_fg_app = task->active && bp != NULL &&
+	    (is_sb || (role == TASK_FOREGROUND_APPLICATION && !sweet_ui_is_non_app_fg(name)));
+	sweet_clpc_task_fg(task, is_fg_app, is_sb);
 	int mode = os_atomic_load(&sweet_ui_bigcore, relaxed);
 	bool ppin_am = (__atomic_load_n(&sweet_edge_p_pin, __ATOMIC_RELAXED) & 4) != 0;
 	if (!(mode & 64) && !ppin_am && !sweep) {
 		return;
 	}
-	void *bp = get_bsdtask_info(task);
-	const char *name = bp != NULL ? proc_name_address((struct proc *)bp) : "?";
-	int role = task->effective_policy.tep_role;
 	bool want_bc = (mode & 64) &&
 	    ((role == TASK_FOREGROUND_APPLICATION && !(mode & 128)) ||
 	    strncmp(name, "SpringBoard", sizeof("SpringBoard")) == 0);
-	bool want_ppin = ppin_am &&
-	    (strncmp(name, "SpringBoard", sizeof("SpringBoard")) == 0 ||
-	    (role == TASK_FOREGROUND_APPLICATION && !sweet_ui_is_non_app_fg(name)));
+	bool want_ppin = ppin_am && is_fg_app;
 	bool want = task->active && bp != NULL && (want_bc || want_ppin);
 	bool first = true;
 	thread_t t;
