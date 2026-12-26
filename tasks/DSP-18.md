@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | paused |
 | Owner | unassigned |
 | Branch | `task/DSP-18` (worktree `~/wt27/DSP-18`) |
 | Priority | tier 3 of 4 (future improvement / optimisation: the mechanism is built and merged, only off by default) |
@@ -83,3 +83,4 @@ and close.
   Apple binaries).
 
 ## Result log
+- 2026-12-26 12:27 DSP-18/antigravity [r27-staged-1 (F6541C6D)]: landed kernel seqlock + reqT shift + opt-in bits 256/512 (TE-PLL + req=pres) on main (1d91c32) and completed 24C69 QuartzCore RE (~/redfin27-work/re/quartzcore/ANALYSIS.md). verified (driver) on r27-staged-1: kern.sweet_frame_info 51->819->51 clean at 90 Hz. Remaining: transition-bench.py A/B to decide default.
