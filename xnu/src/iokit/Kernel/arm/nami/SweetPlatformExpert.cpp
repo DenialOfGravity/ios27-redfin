@@ -18,8 +18,8 @@ extern "C" void sweet_syssleep_set_alarm_rel(uint32_t secs);
 extern "C" void sweet_syssleep_set_alarm_delta(uint32_t delta_s);
 extern "C" void sweet_syssleep_clear_alarm(void);
 
-class SweetPlatformExpert : public IODTPlatformExpert {
-	OSDeclareDefaultStructors(SweetPlatformExpert);
+class NamiPlatformExpert : public IODTPlatformExpert {
+	OSDeclareDefaultStructors(NamiPlatformExpert);
 	OSObject *pmSettingHandle = NULL;
 
 public:
@@ -35,7 +35,7 @@ public:
 	    OSObject *val, uintptr_t refcon);
 };
 
-OSDefineMetaClassAndStructors(SweetPlatformExpert, IODTPlatformExpert);
+OSDefineMetaClassAndStructors(NamiPlatformExpert, IODTPlatformExpert);
 
 /*
  * flame: the shim arms the APSS watchdog (qcom,wdt@17c10000, ~30 s bite)
@@ -161,7 +161,7 @@ sweet_rtc_seconds(uint32_t *secs)
 }
 
 long
-SweetPlatformExpert::getGMTTimeOfDay(void)
+NamiPlatformExpert::getGMTTimeOfDay(void)
 {
 	uint32_t rtc = 0;
 	uint64_t off = 0;
@@ -173,7 +173,7 @@ SweetPlatformExpert::getGMTTimeOfDay(void)
 }
 
 void
-SweetPlatformExpert::setGMTTimeOfDay(long secs)
+NamiPlatformExpert::setGMTTimeOfDay(long secs)
 {
 	uint32_t rtc = 0;
 	if (sweet_rtc_read(&rtc) == 0) {
@@ -269,7 +269,7 @@ sweet_halt_restart(unsigned int type)
 }
 
 bool
-SweetPlatformExpert::start(IOService *provider)
+NamiPlatformExpert::start(IOService *provider)
 {
 	sweet_log_mirror_start();       /* crash rescue: bsd/dev/sweet_ufs.c */
 	sweet_stall_start();            /* kernel stall detector: osfmk/arm64/sweet_stall.c */
@@ -383,7 +383,7 @@ SweetPlatformExpert::start(IOService *provider)
 			NULL
 		};
 		IOReturn sret = rd->registerPMSettingController(settings,
-		    &SweetPlatformExpert::handlePMSetting, this, 0, &pmSettingHandle);
+		    &NamiPlatformExpert::handlePMSetting, this, 0, &pmSettingHandle);
 		IOLog("SWEET POWER: registered PMSettingController for wake alarms rc=0x%x\n", sret);
 		for (unsigned i = 0; settings[i] != NULL; i++) {
 			settings[i]->release();
@@ -416,7 +416,7 @@ sweet_cal_to_utc_secs(const IOPMCalendarStruct *cs)
 }
 
 IOReturn
-SweetPlatformExpert::handlePMSetting(OSObject *target __unused, const OSSymbol *type,
+NamiPlatformExpert::handlePMSetting(OSObject *target __unused, const OSSymbol *type,
     OSObject *val, uintptr_t refcon __unused)
 {
 	if (type == NULL || val == NULL) {
@@ -460,7 +460,7 @@ SweetPlatformExpert::handlePMSetting(OSObject *target __unused, const OSSymbol *
 }
 
 IOReturn
-SweetPlatformExpert::callPlatformFunction(const OSSymbol *functionName, bool waitForFunction,
+NamiPlatformExpert::callPlatformFunction(const OSSymbol *functionName, bool waitForFunction,
     void *param1, void *param2, void *param3, void *param4)
 {
 	if (functionName != NULL && functionName->isEqualTo("IOPMSetSleepSupported")) {
@@ -471,19 +471,19 @@ SweetPlatformExpert::callPlatformFunction(const OSSymbol *functionName, bool wai
 }
 
 const char *
-SweetPlatformExpert::deleteList(void)
+NamiPlatformExpert::deleteList(void)
 {
 	return "()";
 }
 
 const char *
-SweetPlatformExpert::excludeList(void)
+NamiPlatformExpert::excludeList(void)
 {
 	return "('chosen', 'defaults', 'cpus', 'options', 'baseband')";
 }
 
 void
-SweetPlatformExpert::processTopLevel(IORegistryEntry *root)
+NamiPlatformExpert::processTopLevel(IORegistryEntry *root)
 {
 	/*
 	 * The stock implementation requires an Apple NVRAM /options node.

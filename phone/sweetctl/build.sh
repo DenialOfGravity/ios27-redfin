@@ -13,9 +13,9 @@ CC=../../work/userland/bin/ios-cc
 [ -x "$CC" ] || CC="$HOME/redfin-build/toolchain/lb-bin/ios-cc"
 [ -x "$CC" ] || CC="$HOME/redfin27-build/toolchain/lb-bin/ios-cc"
 rm -rf out; mkdir -p out/SweetControl.app
-$CC -O2 -Wall -Wextra -Werror -Wno-unused-parameter -o out/sweetctl sweetctl.c \
+$CC -O2 -Wall -Wextra -Werror -Wno-unused-parameter -o out/namictl sweetctl.c \
 	-framework IOKit -framework CoreFoundation
-codesign -f -s - out/sweetctl
+codesign -f -s - out/namictl
 $CC -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fobjc-arc -o out/SweetControl.app/SweetControl app/main.m \
 	-framework Foundation -framework UIKit -framework QuartzCore -framework IOKit
 cp app/Info.plist app/Knobs.json app/AppIcon60x60@2x.png app/AppIcon60x60@3x.png out/SweetControl.app/

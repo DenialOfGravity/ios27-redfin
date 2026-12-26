@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build SweetHaptics.dylib for iOS 27.3 (arm64e + 8-byte LC_SYMTAB.stroff + ad-hoc signed) into phone/haptics/out.
+# Build NamiHaptics.dylib for iOS 27.3 (arm64e + 8-byte LC_SYMTAB.stroff + ad-hoc signed) into phone/haptics/out.
 set -e
 cd "$(dirname "$0")"
 ROOT=$(cd ../.. && pwd)
@@ -9,11 +9,11 @@ CC="${IOS_CC:-$ROOT/work/userland/bin/ios-cc}"
 LDID="${LDID:-$(command -v ldid || echo "$HOME/redfin-build/toolchain/bin/ldid")}"
 mkdir -p out
 "$CC" -O2 -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations -fobjc-arc -dynamiclib \
-	-install_name /var/local/lib/SweetHaptics.dylib \
+	-install_name /var/local/lib/NamiHaptics.dylib \
 	-framework Foundation -framework UIKit -framework AudioToolbox \
-	-o out/SweetHaptics.dylib SweetHaptics.m 2>&1 | grep -v "was built for newer 'iOS' version" || true
-[ -f out/SweetHaptics.dylib ]
-python3 - out/SweetHaptics.dylib <<'PYEOF'
+	-o out/NamiHaptics.dylib SweetHaptics.m 2>&1 | grep -v "was built for newer 'iOS' version" || true
+[ -f out/NamiHaptics.dylib ]
+python3 - out/NamiHaptics.dylib <<'PYEOF'
 import struct, sys
 p = sys.argv[1]
 d = bytearray(open(p, 'rb').read())
@@ -49,8 +49,8 @@ struct.pack_into('<I', d, 8, 0x80000002)
 open(p, 'wb').write(d)
 PYEOF
 if [ -x "$LDID" ]; then
-	"$LDID" -Cadhoc -S out/SweetHaptics.dylib
+	"$LDID" -Cadhoc -S out/NamiHaptics.dylib
 else
-	codesign -f -s - out/SweetHaptics.dylib
+	codesign -f -s - out/NamiHaptics.dylib
 fi
-ls -la out/SweetHaptics.dylib
+ls -la out/NamiHaptics.dylib

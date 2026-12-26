@@ -443,7 +443,7 @@ public:
 	uint8_t      *fCornerCov;       /* fCornerExt^2 coverage, top-left corner (CPU copy) */
 	uintptr_t     fPixels;          /* kernel mapping of the panel memory */
 	IOMemoryMap  *fMap;
-	SweetSurface *fSurface;         /* the panel memory as an IOSurface */
+	NamiSurface *fSurface;         /* the panel memory as an IOSurface */
 	IOLock       *fLock;            /* swaps and client list */
 	OSArray      *fClients;
 	uint32_t      fSwapID;
@@ -488,7 +488,7 @@ public:
 	bool          setHz(uint32_t hz, bool tc);
 	void          te2Update(uint32_t hz);    /* DSP-22 */
 	bool          dsiSend(const uint8_t *pkt, uint32_t size);
-	bool          cpuWrote(SweetSurface *s);
+	bool          cpuWrote(NamiSurface *s);
 	void          statShown(uint64_t swapAbs);
 	void          statLine(uint64_t now);
 	void          fbCmd(const char *s, const char *end);
@@ -520,7 +520,7 @@ public:
 	void          vsyncPhaseLine(void);
 	bool          presentCPU(const uint8_t *rec);
 	uintptr_t     cpuBuffer(uint64_t pa);
-	uintptr_t     cpuSource(SweetSurface *s);       /* 0978 */
+	uintptr_t     cpuSource(NamiSurface *s);       /* 0978 */
 	struct { IOMemoryDescriptor *md; IOMemoryMap *map; } fCpuSrc[4];
 	uint32_t      fCpuSrcNext;
 	/* 0944 (sweetfbx & 4): frames queued at SwapEnd for the present thread, ticks phased to the TE (fLock) */
@@ -568,7 +568,7 @@ public:
 	uint32_t      fYuvStageCap[SWEET_FB_LAYERS];
 	bool          fYuvStagePrep[SWEET_FB_LAYERS];
 	uint32_t     *fYuvX;
-	bool          stageYuvLayer(uint32_t idx, SweetSurface *s, uint32_t sx, uint32_t sy, uint32_t sw, uint32_t sh,
+	bool          stageYuvLayer(uint32_t idx, NamiSurface *s, uint32_t sx, uint32_t sy, uint32_t sw, uint32_t sh,
 	    uint32_t dx, uint32_t dy, uint32_t dw, uint32_t dh, bool fullPanel,
 	    IOBufferMemoryDescriptor **outMd, uint64_t *outKey, uint32_t *outPitch, uint32_t *outW, uint32_t *outH,
 	    uintptr_t *outKva);
@@ -718,7 +718,7 @@ OSDefineMetaClassAndStructors(IOMobileFramebufferUserClient, IOUserClient);
  *   bit 2  the ALS sends a neutral 100 lux sample at its client's ReportInterval until sensd's first sample
  *          (SweetHID.cpp), so CoreBrightness starts with ALS samples flowing, as after a backboardd restart.
  *   bit 3  publish backlight-calibration-parameters (500/155/2 nits).
- *   bit 4  fast wake & initial ALS delivery (<250 ms FirstALSSampleTimeout) in SweetHIDALS.
+ *   bit 4  fast wake & initial ALS delivery (<250 ms FirstALSSampleTimeout) in NamiHIDALS.
  *   bit 5  True Tone color ALS (crgb, ColorSupport, ALSSensorType=8, XYZHIDEvent) + AppleARMBacklight truetone-*, blr-cct-warning, crgb.
  *   bit 6  (DSP-20, opt-in) publish D421AP AAB architecture/constraint/cap tables scaled to S6E3HC2 500 nits on AppleARMBacklight.
  */
@@ -1722,7 +1722,7 @@ AppleARMBacklight::publishTrueTone(void)
 			setProperty("blr-cct-warning", bwd);
 			bwd->release();
 		}
-		/* DSP-20: AABC::open searches IOService parents from AppleARMBacklight for "crgb" (not SweetHIDALS). */
+		/* DSP-20: AABC::open searches IOService parents from AppleARMBacklight for "crgb" (not NamiHIDALS). */
 		setProperty("crgb", 1ULL, 32);
 		IOLog("SWEET BL: 1298/DSP-20 True Tone & Night Shift properties published (kern.sweet_bl_fix & 32)\n");
 	}
@@ -1992,7 +1992,7 @@ sweet_edr_seen(uint64_t now)
 
 /* The VIG matrix gain for a layer over S (512 = 1) */
 static uint16_t
-sweet_edr_layer_gain(const SweetSurface *s)
+sweet_edr_layer_gain(const NamiSurface *s)
 {
 	if (sweet_edr == 0 || s == NULL || !sweet_edr_st.active || __atomic_load_n(&s->edrLayer, __ATOMIC_ACQUIRE) != 1) {
 		return 512;
@@ -3428,7 +3428,7 @@ AppleCLCD::statLine(uint64_t now)
 
 /* sweetfbx & 2: has the CPU locked the surface for writing (IOSurface seed bumped) since its last present? */
 bool
-AppleCLCD::cpuWrote(SweetSurface *s)
+AppleCLCD::cpuWrote(NamiSurface *s)
 {
 	/* the seed: u32 at +0xc of the shared state page (SweetSurface.cpp SWEET_SURFACE_STATE_SEED), bumped by
 	 * every unlock that was not read-only */
@@ -5129,7 +5129,7 @@ sweet_ubwc_err_boot(void)
 
 /* The pipes' format registers for surface s compressed (on) or back to what they were (off). */
 static void
-sweet_mdp_ubwc_fmt(bool on, SweetSurface *s)
+sweet_mdp_ubwc_fmt(bool on, NamiSurface *s)
 {
 	static const uint16_t r[7] = { SSPP_SRC2, SSPP_YSTRIDE1, SSPP_FORMAT, SSPP_UNPACK, SSPP_OP_MODE, SSPP_UBWC_STATIC,
 		                       SSPP_FETCH_CONFIG };
@@ -5190,7 +5190,7 @@ sweet_mdp_ubwc_fmt(bool on, SweetSurface *s)
  * flip, and a linear surface still gets exactly that (the format registers go back first if the last one was UBWC).
  */
 static void
-sweet_mdp_scan_addr(SweetSurface *s)
+sweet_mdp_scan_addr(NamiSurface *s)
 {
 	bool u = s->ubwcLive != 0;
 	if (u || sweet_mdp.ufmt) {
@@ -5744,7 +5744,7 @@ sweet_mdp_scale(void)
  * pipe's scaled output seamlessly across both DSC halves with zero DSC/PP/panel timing changes.
  */
 struct sweet_scan_ly {
-	SweetSurface *s;                /* retained, displayUse held (for l0 in 2-layer; primary holds top layer) */
+	NamiSurface *s;                /* retained, displayUse held (for l0 in 2-layer; primary holds top layer) */
 	int           mmuSlot;          /* >= 0 if mapped via sweet_mdpmmu, -1 if identity scanPA */
 	uint32_t      iova;             /* 32-bit MDP address (SMMU slot or scanPA) */
 	uint32_t      sx, sy, sw, sh;   /* source rect in surface pixels */
@@ -5758,7 +5758,7 @@ struct sweet_scan_ly {
 
 /* DSP-07 B.1 / DSP-09 B: select BT.601 (0) / BT.709 (1) / BT.2020 (2) and limited/full range from IOSurface metadata */
 static inline void
-sweet_yuv_pick_csc(const SweetSurface *s, bool *full_out, uint8_t *std_out)
+sweet_yuv_pick_csc(const NamiSurface *s, bool *full_out, uint8_t *std_out)
 {
 	bool full = (s->pixelFormat == SWEET_FB_FORMAT_420F || s->pixelFormat == SWEET_FB_FORMAT_XF20);
 	uint8_t m = __atomic_load_n(&s->ycbcrMatrix, __ATOMIC_ACQUIRE);
@@ -5862,7 +5862,7 @@ sweet_mdp_ssplit_stage(uint32_t mode, uint32_t ctl0 = 0, uint32_t ctl1 = 0, uint
 
 /* Transition cleanly from Source Split back to ABL's dual-VIG 1-layer geometry for slot surface s. */
 static uint32_t
-sweet_mdp_ssplit_exit_to_dual(SweetSurface *s)
+sweet_mdp_ssplit_exit_to_dual(NamiSurface *s)
 {
 	static const uint16_t uregs[7] = { SSPP_SRC2, SSPP_YSTRIDE1, SSPP_FORMAT, SSPP_UNPACK, SSPP_OP_MODE,
 		                           SSPP_UBWC_STATIC, SSPP_FETCH_CONFIG };
@@ -6024,7 +6024,7 @@ sweet_mdp_vig_csc10_w30r(uint32_t b, uint16_t gainQ9)
 static void
 sweet_mdp_pipe_cfg(uint32_t p, const sweet_scan_ly *ly, bool alpha)
 {
-	SweetSurface *s = ly->s;
+	NamiSurface *s = ly->s;
 	bool is_dma = p >= MDP_PIPE_DMA0;
 	uint32_t ref = is_dma ? 0u : p;
 	uint32_t b = sweet_mdp_pipe_base(p);
@@ -6198,7 +6198,7 @@ sweet_mdp_ssplit_test(void)
 	uint32_t dw = sweet_mdp_ds_mode ? SWEET_FB_LOGICAL_W : pw;
 	uint32_t dh = sweet_mdp_ds_mode ? SWEET_FB_LOGICAL_H : ph;
 	uint64_t pa = 0;
-	SweetSurface *held = sweet_surface_scan_copy(0, &pa);
+	NamiSurface *held = sweet_surface_scan_copy(0, &pa);
 	if (held != NULL) {
 		sweet_scan_ly ly;
 		bzero(&ly, sizeof(ly));
@@ -6283,7 +6283,7 @@ sweet_mdp_dma_test(bool force_linear)
 	uint32_t dw = sweet_mdp_ds_mode ? SWEET_FB_LOGICAL_W : pw;
 	uint32_t dh = sweet_mdp_ds_mode ? SWEET_FB_LOGICAL_H : ph;
 	uint64_t pa = 0;
-	SweetSurface *held = force_linear ? NULL : sweet_surface_scan_copy(0, &pa);
+	NamiSurface *held = force_linear ? NULL : sweet_surface_scan_copy(0, &pa);
 	if (held != NULL && held->width == dw && held->height == dh) {
 		sweet_scan_ly ly;
 		bzero(&ly, sizeof(ly));
@@ -6351,7 +6351,7 @@ static bool
 sweet_mdp_ca(uint32_t slot)
 {
 	uint64_t pa = 0;
-	SweetSurface *s = sweet_surface_scan_copy(slot, &pa);
+	NamiSurface *s = sweet_surface_scan_copy(slot, &pa);
 	if (s == NULL) {
 		/* 0979: an empty slot shows the test pattern from its own memory (does the MDP read this RAM?) */
 		IOMemoryDescriptor *md = sweet_surface_scan_md(slot, &pa);
@@ -6798,7 +6798,7 @@ AppleCLCD::mdpCmd(const char *s, const char *end)
 		bool dmalin = wl == 6 && !strncmp(w, "dmalin", 6);
 		const char *what = ca ? "ca" : dma ? (dmalin ? "dmalin" : "dma") : ssplit ? "ssplit" : scale ? "scale" : "test";
 		uint64_t slot0 = 0;
-		SweetSurface *held = (ca || ssplit || dma) ? NULL : sweet_surface_scan_copy(0, &slot0);
+		NamiSurface *held = (ca || ssplit || dma) ? NULL : sweet_surface_scan_copy(0, &slot0);
 		if (held != NULL) {
 			/* 0975: the test pattern would draw over CA's surface in scanout slot 0 (same memory) */
 			IOLog("SWEET MDP: %s: scanout slot 0 (%#llx) holds surface %u: use p mdp ca\n", what, slot0, held->id);
@@ -6916,9 +6916,9 @@ static struct {
 	bool          entering;
 	bool          thread;
 	uint32_t      stride;           /* rows of the surfaces the geometry was set for */
-	SweetSurface *next, *flipping, *shown;  /* retained, displayUse held (fLock) */
+	NamiSurface *next, *flipping, *shown;  /* retained, displayUse held (fLock) */
 	sweet_scan_aux nextAux, flipAux, shownAux;      /* DSP-01: 2-layer / Source Split metadata */
-	struct { SweetSurface *s; sweet_scan_aux aux; uint32_t fence, swap; uint64_t seq, abs; } later[3];  /* 0991: gate 2 queue after next */
+	struct { NamiSurface *s; sweet_scan_aux aux; uint32_t fence, swap; uint64_t seq, abs; } later[3];  /* 0991: gate 2 queue after next */
 	uint32_t      laterN, stQueued, stOverflow;
 	uint32_t      nextFence, nextSwap, flipSwap, flipFrame, flipFlushMask, shownSwap;
 	uint64_t      nextSeq, flipSeq, shownSeq, seq, flipVirqN;
@@ -7647,7 +7647,7 @@ sweet_mdp_lock_ready(void)
 }
 
 static void
-sweet_scan_hold(SweetSurface *s)
+sweet_scan_hold(NamiSurface *s)
 {
 	s->retain();
 	OSIncrementAtomic(&s->displayUse);
@@ -7655,7 +7655,7 @@ sweet_scan_hold(SweetSurface *s)
 }
 
 static void
-sweet_scan_drop(SweetSurface **sp)
+sweet_scan_drop(NamiSurface **sp)
 {
 	if (*sp != NULL) {
 		OSDecrementAtomic(&(*sp)->displayUse);
@@ -7675,7 +7675,7 @@ sweet_scan_aux_clear(sweet_scan_aux *aux)
 }
 
 static void
-sweet_scan_drop_frame(SweetSurface **sp, sweet_scan_aux *aux)
+sweet_scan_drop_frame(NamiSurface **sp, sweet_scan_aux *aux)
 {
 	sweet_scan_drop(sp);
 	if (aux != NULL && aux->nl != 0) {
@@ -7880,7 +7880,7 @@ sweet_mdp_pp_dither_apply(bool enable)
 
 /* Program 1..3 Source Split layers onto their assigned pipes (+ optional DMA2 SmartDMA corners) and return the CTL0 flush mask. */
 static uint32_t
-sweet_mdp_stage_layers(AppleCLCD *fb, SweetSurface *s, const sweet_scan_aux *aux, uint32_t *dma_cnt, uint32_t *vig_cnt)
+sweet_mdp_stage_layers(AppleCLCD *fb, NamiSurface *s, const sweet_scan_aux *aux, uint32_t *dma_cnt, uint32_t *vig_cnt)
 {
 	uint32_t nl = aux->nl;
 	uint32_t ctl0 = 0x01000000u, ctl1 = 0x01000000u;
@@ -8035,7 +8035,7 @@ sweet_scan_count_ssplit_locked(uint32_t nl, uint32_t ndma, uint32_t nvig)
 
 /* The pipes into the direct geometry, showing surface s (and aux if Source Split / 1..3 layers; fence has landed). Without fLock. */
 static bool
-sweet_scan_enter(AppleCLCD *fb, SweetSurface *s, const sweet_scan_aux *aux)
+sweet_scan_enter(AppleCLCD *fb, NamiSurface *s, const sweet_scan_aux *aux)
 {
 	if (!sweet_mdp_lock_ready()) {
 		return false;
@@ -8185,7 +8185,7 @@ static uint32_t sweet_scan_surf_busy_locked(uint32_t id);      /* 1105 */
 
 /* DSP-01: validate one SwapEnd layer and resolve its 32-bit MDP IOVA (scanSlot identity or sweet_mdpmmu). Without fLock. */
 static bool
-sweet_scan_prep_layer(AppleCLCD *fb, const uint8_t *rec, uint32_t l, SweetSurface *s, sweet_scan_ly *out, const char **why)
+sweet_scan_prep_layer(AppleCLCD *fb, const uint8_t *rec, uint32_t l, NamiSurface *s, sweet_scan_ly *out, const char **why)
 {
 	bzero(out, sizeof(*out));
 	out->mmuSlot = -1;
@@ -8342,7 +8342,7 @@ sweet_scan_swap(AppleCLCD *fb, const uint8_t *rec, uint64_t now, uint32_t fence)
 	if (mask == 0) {
 		return sweet_scan.geom;         /* changes no layer: the frame on screen stays */
 	}
-	SweetSurface *s = NULL;
+	NamiSurface *s = NULL;
 	sweet_scan_aux aux;
 	sweet_scan_aux_clear(&aux);
 	uint32_t nbits = (uint32_t)__builtin_popcount(mask);
@@ -8381,7 +8381,7 @@ sweet_scan_swap(AppleCLCD *fb, const uint8_t *rec, uint64_t now, uint32_t fence)
 	} else if ((nbits == 2 && (sweet_mdp_layers & 1u)) || (nbits == 3 && (sweet_mdp_layers & 16u))) {
 		uint32_t lid[SWEET_SCAN_MAX_LAYERS] = { 0, 0, 0 };
 		uint32_t sid[SWEET_SCAN_MAX_LAYERS] = { 0, 0, 0 };
-		SweetSurface *sv[SWEET_SCAN_MAX_LAYERS] = { NULL, NULL, NULL };
+		NamiSurface *sv[SWEET_SCAN_MAX_LAYERS] = { NULL, NULL, NULL };
 		uint32_t rem = mask;
 		for (uint32_t i = 0; i < nbits; i++) {
 			lid[i] = (uint32_t)__builtin_ctz(rem);
@@ -8479,7 +8479,7 @@ sweet_scan_swap(AppleCLCD *fb, const uint8_t *rec, uint64_t now, uint32_t fence)
 		return false;
 	}
 	for (uint32_t i = 0; i < aux.nl; i++) {
-		SweetSurface *ls = (i + 1 == aux.nl) ? s : aux.ly[i].s;
+		NamiSurface *ls = (i + 1 == aux.nl) ? s : aux.ly[i].s;
 		if (aux.ly[i].mmuSlot >= 0 && ls != NULL && !ls->ubwcLive) {
 			aux.ly[i].needClean = !((sweet_fbx & SWEET_FBX_NOCLEAN) && !fb->cpuWrote(ls));
 		}
@@ -8975,7 +8975,7 @@ sweet_scan_poll(AppleCLCD *fb, uint32_t id)
  * about 4 x 0.21 x ext^2 writes and 4 x 2 x ext reads. CA does not draw into a frame it has swapped.
  */
 static void
-sweet_scan_corners(AppleCLCD *fb, SweetSurface *s)
+sweet_scan_corners(AppleCLCD *fb, NamiSurface *s)
 {
 	uint32_t e = fb->fCornerExt, W = s->width, H = s->height, bpr = s->bytesPerRow;
 	uintptr_t va = s->kernelAddress();
@@ -10087,7 +10087,7 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		}
 		IOLockWakeup(fb->fLock, &sweet_scan.shownSeq, false);
 	}
-	SweetSurface *s = sweet_scan.next;
+	NamiSurface *s = sweet_scan.next;
 	if (s == NULL) {
 		return false;
 	}
@@ -10135,7 +10135,7 @@ sweet_scan_step_locked(AppleCLCD *fb, uint64_t now)
 		}
 	}
 	for (uint32_t ci = 0; ci + 1 < sAux.nl; ci++) {
-		SweetSurface *s0 = sAux.ly[ci].s;
+		NamiSurface *s0 = sAux.ly[ci].s;
 		if (s0 == NULL) {
 			continue;
 		}
@@ -10499,7 +10499,7 @@ sweet_scan_auto(AppleCLCD *fb, const uint8_t *rec)
 	}
 	uint32_t l = (uint32_t)__builtin_ctz(mask);
 	uint32_t id = l < SWEET_FB_LAYERS ? get32(rec, 0x54 + 4 * l) : 0;
-	SweetSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
+	NamiSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
 	if (s == NULL) {
 		return;
 	}
@@ -10670,7 +10670,7 @@ sweet_scan_set(AppleCLCD *fb, bool on, const char *why)
 	uint64_t pa = 0;
 	uint32_t held = 0;
 	for (uint32_t n = 0; n < SWEET_SCAN_SLOTS; n++) {
-		SweetSurface *s = sweet_surface_scan_copy(n, &pa);
+		NamiSurface *s = sweet_surface_scan_copy(n, &pa);
 		if (s != NULL) {
 			IOLog("SWEET SCANOUT: slot %u PA %#llx: surface %u, display use %d, client use %d\n", n, pa, s->id,
 			    (int)s->displayUse, (int)s->clientUse);
@@ -11273,13 +11273,13 @@ AppleCLCD::queueSwap(const uint8_t *rec, uint64_t now)
  * path as before.
  */
 /*
- * 0978: the source frame through a cacheable kernel mapping. SweetSurface::kernelAddress() maps a surface that is
+ * 0978: the source frame through a cacheable kernel mapping. NamiSurface::kernelAddress() maps a surface that is
  * not a kernel buffer (CA's, every other one on r36a) write-combined, i.e. uncached: the scaled copy read it at
  * 41 ms a frame against 4.3 ms for the cacheable one. Kept for the last 4 surfaces' memory (the map holds it);
  * the copy cleans+invalidates the lines first, as before.
  */
 uintptr_t
-AppleCLCD::cpuSource(SweetSurface *s)
+AppleCLCD::cpuSource(NamiSurface *s)
 {
 	if (OSDynamicCast(IOBufferMemoryDescriptor, s->memory) != NULL) {
 		return s->kernelAddress();      /* already a cacheable kernel buffer */
@@ -11413,7 +11413,7 @@ AppleCLCD::presentCPU(const uint8_t *rec)
 	uint32_t mask = sweet_swap_mask(rec), layer = 0, why = 0;
 	bool isYuv = false, isP010 = false, isW30r = false, yuvFull = false;
 	uint8_t yuvStd = 1u;
-	SweetSurface *s = NULL;
+	NamiSurface *s = NULL;
 	uintptr_t src = 0;
 	if (mask == 0 || (mask & (mask - 1))) {
 		why = 1;
@@ -12008,7 +12008,7 @@ sweet_fb_map_md(uint64_t key, IOMemoryDescriptor *md, int *out_slot, bool *prepa
 }
 
 static int
-sweet_fb_map_surface(uint32_t id, SweetSurface *s, int *out_slot, uint64_t *out_key, bool *prepared_here)
+sweet_fb_map_surface(uint32_t id, NamiSurface *s, int *out_slot, uint64_t *out_key, bool *prepared_here)
 {
 	uint64_t key = ((uint64_t)id << 48) ^ (uint64_t)(uintptr_t)s->memory;
 	*out_key = key;
@@ -12017,7 +12017,7 @@ sweet_fb_map_surface(uint32_t id, SweetSurface *s, int *out_slot, uint64_t *out_
 
 /* DSP-07 B.2: convert one NV12 ('420v'/'420f') layer into a cached BGRA staging buffer for presentGPULayers */
 bool
-AppleCLCD::stageYuvLayer(uint32_t idx, SweetSurface *s, uint32_t sx, uint32_t sy, uint32_t sw, uint32_t sh,
+AppleCLCD::stageYuvLayer(uint32_t idx, NamiSurface *s, uint32_t sx, uint32_t sy, uint32_t sw, uint32_t sh,
     uint32_t dx, uint32_t dy, uint32_t dw, uint32_t dh, bool fullPanel,
     IOBufferMemoryDescriptor **outMd, uint64_t *outKey, uint32_t *outPitch, uint32_t *outW, uint32_t *outH,
     uintptr_t *outKva)
@@ -12175,7 +12175,7 @@ AppleCLCD::presentGPU(const uint8_t *rec)
 		return gpu_fallback(1, "layer out of range");
 	}
 	uint32_t id = get32(rec, 0x54 + 4 * layer);
-	SweetSurface *s = id ? sweet_surface_copy(id) : NULL;
+	NamiSurface *s = id ? sweet_surface_copy(id) : NULL;
 	if (s == NULL || s == fSurface || s->memory == NULL) {
 		OSSafeReleaseNULL(s);
 		return gpu_fallback(2, "no surface (or the panel's own)");
@@ -12244,7 +12244,7 @@ bool
 AppleCLCD::presentGPULayers(const uint8_t *rec, uint32_t mask)
 {
 	struct sweet_gpu_layer ly[SWEET_FB_LAYERS];
-	SweetSurface *held[SWEET_FB_LAYERS];
+	NamiSurface *held[SWEET_FB_LAYERS];
 	uint32_t held_id[SWEET_FB_LAYERS];
 	IOBufferMemoryDescriptor *stage_md[SWEET_FB_LAYERS];
 	uint64_t stage_key[SWEET_FB_LAYERS];
@@ -12262,7 +12262,7 @@ AppleCLCD::presentGPULayers(const uint8_t *rec, uint32_t mask)
 			continue;
 		}
 		uint32_t id = get32(rec, 0x54 + 4 * l);
-		SweetSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
+		NamiSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
 		if (s == NULL || s == fSurface || s->memory == NULL) {
 			OSSafeReleaseNULL(s);
 			continue;
@@ -12509,7 +12509,7 @@ AppleCLCD::presentLayoutLog(const uint8_t *rec)
 		if (!(mask & (1u << l))) {
 			continue;
 		}
-		SweetSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
+		NamiSurface *s = id != 0 ? sweet_surface_copy(id) : NULL;
 		uint32_t k = s == NULL ? 1 : (s->width * 31 + s->height) ^ (s->pixelFormat * 7) ^ (s->scanSlot ? 0x100000 : 0) ^
 		    (s->ubwcLive ? 0x200000 : 0) ^ (s == fSurface ? 0x400000 : 0);
 		sig = sig * 1000003ULL ^ k;
@@ -12558,7 +12558,7 @@ AppleCLCD::presentInner(const uint8_t *rec)
 	if (!sweet_gpu_ready()) {
 		for (uint32_t l = 0; sweet_surface_ubwc_boot() != 0 && mask != 0 && l < SWEET_FB_LAYERS; l++) {
 			uint32_t id = (mask & (1u << l)) ? get32(rec, 0x54 + 4 * l) : 0;
-			SweetSurface *u = id != 0 ? sweet_surface_copy(id) : NULL;
+			NamiSurface *u = id != 0 ? sweet_surface_copy(id) : NULL;
 			bool live = u != NULL && u->ubwcLive;
 			OSSafeReleaseNULL(u);
 			if (live) {
@@ -12642,7 +12642,7 @@ AppleCLCD::presentInner(const uint8_t *rec)
 		if (!(mask & (1u << layer)) || id == 0) {
 			continue;
 		}
-		SweetSurface *s = sweet_surface_copy(id);
+		NamiSurface *s = sweet_surface_copy(id);
 		if (sweet_fb_swaps_logged < 16) {
 			sweet_fb_swaps_logged++;
 			IOLog("SWEET FB: swap %u layer %u surface %u %ux%u fmt 0x%x bpr %u a %d,%d %ux%u b %d,%d %dx%d\n",

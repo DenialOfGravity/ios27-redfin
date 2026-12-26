@@ -64,7 +64,7 @@
 - (BOOL)conformsToProtocol:(Protocol *)p { return [super conformsToProtocol:p] || [_base conformsToProtocol:p]; }
 @end
 
-@implementation HakiosMetalDevice
+@implementation NamiMetalDevice
 
 /* Declared at +load because Metal loads this bundle and is therefore already in the process; -initWithAcceleratorPort:
  * declares it again for a process that loaded the bundle by hand before asking Metal anything. */
@@ -110,7 +110,7 @@ hm_function_argument_encoder(id function, NSUInteger index)
 			return nil;
 		}
 	}
-	id encoder = [[HakiosMetalArgumentEncoder alloc] initWithDevice:[(id<MTLFunction>)function device] ids:ids offsets:offsets
+	id encoder = [[NamiMetalArgumentEncoder alloc] initWithDevice:[(id<MTLFunction>)function device] ids:ids offsets:offsets
 								     count:(NSUInteger)n];
 	char source[96];
 
@@ -146,14 +146,14 @@ hm_functions_encode_from_metadata(void)
 		if ((m = class_getInstanceMethod(c, plain)) != NULL) {
 			id (*original)(id, SEL, NSUInteger) = (id (*)(id, SEL, NSUInteger))method_getImplementation(m);
 			method_setImplementation(m, imp_implementationWithBlock(^id(id self, NSUInteger index) {
-				if (![[(id<MTLFunction>)self device] isKindOfClass:[HakiosMetalDevice class]]) return original(self, plain, index);
+				if (![[(id<MTLFunction>)self device] isKindOfClass:[NamiMetalDevice class]]) return original(self, plain, index);
 				return hm_function_argument_encoder(self, index);
 			}));
 		}
 		if ((m = class_getInstanceMethod(c, reflected)) != NULL) {
 			id (*original)(id, SEL, NSUInteger, id *) = (id (*)(id, SEL, NSUInteger, id *))method_getImplementation(m);
 			method_setImplementation(m, imp_implementationWithBlock(^id(id self, NSUInteger index, id *reflection) {
-				if (![[(id<MTLFunction>)self device] isKindOfClass:[HakiosMetalDevice class]]) {
+				if (![[(id<MTLFunction>)self device] isKindOfClass:[NamiMetalDevice class]]) {
 					return original(self, reflected, index, reflection);
 				}
 				if (reflection != NULL) *reflection = nil;   /* no reflection here: the encoder is the whole answer */
@@ -760,7 +760,7 @@ hm_shown(const char *name)
 	}
 	/* Without this the device inherits _MTLDevice's own name, "Apple GPU": true of the code, false of the hardware.
 	 * The chip id is asked of the kernel (hakios-metal reads it off the GPU's parameters), not written down. */
-	_name = [[NSString alloc] initWithFormat:@"Adreno (hakios-metal, chip %#llx)", (unsigned long long)hakios_metal_gpu_id(_gpu)];
+	_name = [[NSString alloc] initWithFormat:@"Adreno (NamiMetal, chip %#llx)", (unsigned long long)hakios_metal_gpu_id(_gpu)];
 	{   /* (GPU-11, ref 46fdc91) immortal memory-pressure source: purge idle Volatile resources + trim BO caches/slabs */
 		static dispatch_once_t hmPressureOnce;
 		static dispatch_source_t hmPressureSrc;
@@ -932,7 +932,7 @@ hm_shown(const char *name)
 	return _architecture;
 }
 
-- (NSString *)name { return _name != nil ? _name : @"Adreno (hakios-metal; no GPU)"; }
+- (NSString *)name { return _name != nil ? _name : @"Adreno (NamiMetal; no GPU)"; }
 
 /* what, then the images and offsets of the calls that led here: for finding whose object a refusal or a free is */
 void
@@ -1046,7 +1046,7 @@ hm_print_callers(const char *what)
 		HM_ONCE("HM_CA_B3A8=1: QuartzCore asked for MTLGPUFamilyApple3: YES (its Metal context then takes 'b3a8' surfaces; RGB10A8_2P_XR10 is served as BGR10_XR over the colour plane)\n");
 		return YES;
 	}
-	struct objc_super sup = { self, class_getSuperclass([HakiosMetalDevice class]) };
+	struct objc_super sup = { self, class_getSuperclass([NamiMetalDevice class]) };
 	return ((BOOL (*)(struct objc_super *, SEL, MTLGPUFamily))objc_msgSendSuper)(&sup, _cmd, family);
 }
 
@@ -1145,7 +1145,7 @@ hm_print_callers(const char *what)
 			return nil;
 		}
 	}
-	return [[HakiosMetalCommandQueue alloc] initWithHakiosDevice:self descriptor:use];
+	return [[NamiMetalCommandQueue alloc] initWithHakiosDevice:self descriptor:use];
 }
 
 - (id)newCommandQueue { return [self newCommandQueueWithDescriptor:nil]; }
@@ -1171,12 +1171,12 @@ hm_print_callers(const char *what)
 		HM_ONCE("a buffer was asked for with private storage; every buffer here is shared memory, and that is what "
 			"is given (the GPU reads the same pages the processor maps)\n");
 	}
-	return [[HakiosMetalBuffer alloc] initWithHakiosDevice:self length:length];
+	return [[NamiMetalBuffer alloc] initWithHakiosDevice:self length:length];
 }
 
 - (id)newBufferWithBytes:(const void *)bytes length:(NSUInteger)length options:(MTLResourceOptions)options
 {
-	HakiosMetalBuffer *buffer = [self newBufferWithLength:length options:options];
+	NamiMetalBuffer *buffer = [self newBufferWithLength:length options:options];
 
 	if (buffer != nil && bytes != NULL && [buffer contents] != NULL) {
 		memcpy([buffer contents], bytes, length);
@@ -1234,7 +1234,7 @@ BOOL hm_probe_writable(void *bytes, NSUInteger length)
 		}
 		hakios_metal_buffer *ub = hakios_metal_buffer_new_user_memory([self hakiosDevice], bytes, length, writable ? 0u : 1u, ctx ? hm_nocopy_on_free : NULL, ctx);
 		if (ub != NULL) {
-			HakiosMetalBuffer *zb = [[HakiosMetalBuffer alloc] initWithHakiosDevice:self existingBuffer:ub callerBytes:bytes length:length writable:writable];
+			NamiMetalBuffer *zb = [[NamiMetalBuffer alloc] initWithHakiosDevice:self existingBuffer:ub callerBytes:bytes length:length writable:writable];
 			if (zb != nil) {
 				HM_ONCE("GPU-25: zero-copy SMMU-mapped no-copy buffer active (HM_NOCOPY_MAP=1)\n");
 				return zb;
@@ -1244,7 +1244,7 @@ BOOL hm_probe_writable(void *bytes, NSUInteger length)
 		}
 		if (ctx != NULL) { [ctx->block release]; free(ctx); }
 	}
-	HakiosMetalBuffer *buffer = [self newBufferWithLength:length options:options];
+	NamiMetalBuffer *buffer = [self newBufferWithLength:length options:options];
 
 	if (buffer != nil && bytes != NULL && length != 0) {
 		void *gpu = hakios_metal_buffer_contents([buffer hakiosBuffer]);
@@ -1257,7 +1257,7 @@ BOOL hm_probe_writable(void *bytes, NSUInteger length)
 	return buffer;
 }
 
-/* the layout of a texture's bytes as -newTextureWithBytesNoCopy: here reads them (HakiosMetalTextureLayout says what) */
+/* the layout of a texture's bytes as -newTextureWithBytesNoCopy: here reads them (NamiMetalTextureLayout says what) */
 - (id)newTextureLayoutWithDescriptor:(MTLTextureDescriptor *)descriptor isHeapOrBufferBacked:(BOOL)backed
 {
 	unsigned bw, bh, bytes;
@@ -1270,7 +1270,7 @@ BOOL hm_probe_writable(void *bytes, NSUInteger length)
 			 (unsigned long)[descriptor pixelFormat], (unsigned long)[descriptor textureType]);
 		return nil;
 	}
-	return [[HakiosMetalTextureLayout alloc] initWithDescriptor:descriptor blockW:bw blockH:bh bytes:bytes];
+	return [[NamiMetalTextureLayout alloc] initWithDescriptor:descriptor blockW:bw blockH:bh bytes:bytes];
 }
 
 /* A texture over the caller's bytes (QuartzCore's, for an image it already holds in memory): copied into a texture of
@@ -1279,7 +1279,7 @@ BOOL hm_probe_writable(void *bytes, NSUInteger length)
 - (id)newTextureWithBytesNoCopy:(void *)bytes length:(NSUInteger)length descriptor:(MTLTextureDescriptor *)descriptor
 		   deallocator:(void (^)(void *, NSUInteger))deallocator
 {
-	HakiosMetalTexture *texture = [self newTextureWithDescriptor:descriptor];
+	NamiMetalTexture *texture = [self newTextureWithDescriptor:descriptor];
 	NSUInteger height = [descriptor height], width = [descriptor width];
 	NSUInteger pitch = height != 0 ? length / height : 0;
 	unsigned bw = 1, bh = 1, bytesPer = 0;
@@ -1671,7 +1671,7 @@ hm_fn_cache_record(NSData *key, id specializedFn)
 {
 	hm_print("refused: %s: %s\n", what, [why UTF8String]);
 	if (error != NULL) {
-		*error = [NSError errorWithDomain:@"HakiosMetal" code:1 userInfo:@{ NSLocalizedDescriptionKey: why }];
+		*error = [NSError errorWithDomain:@"NamiMetal" code:1 userInfo:@{ NSLocalizedDescriptionKey: why }];
 	}
 	return nil;
 }
@@ -1748,7 +1748,7 @@ hm_stage_in(id descriptor, hakios_metal_constant *out, unsigned count, unsigned 
 	hm_print("compiled %s: %u resources, %u threads a threadgroup at most, execution width %u, %u bytes of threadgroup memory\n",
 		 hakios_metal_kernel_name(kernel), hakios_metal_kernel_resource_count(kernel), hakios_metal_kernel_max_threads(kernel),
 		 hakios_metal_kernel_execution_width(kernel), hakios_metal_kernel_threadgroup_memory(kernel));
-	return [[HakiosMetalComputePipelineState alloc] initWithHakiosDevice:self kernel:kernel descriptor:descriptor];
+	return [[NamiMetalComputePipelineState alloc] initWithHakiosDevice:self kernel:kernel descriptor:descriptor];
 }
 
 /* The base class demands a descriptor; Apple's own -newComputePipelineStateWithFunction: builds a
@@ -2249,7 +2249,7 @@ hm_linked_of(MTLRenderPipelineDescriptor *d, NSString *label, hakios_metal_linke
 		}
 	}
 	{
-		HakiosMetalRenderPipelineState *state = [[HakiosMetalRenderPipelineState alloc] initWithHakiosDevice:self program:program descriptor:descriptor];
+		NamiMetalRenderPipelineState *state = [[NamiMetalRenderPipelineState alloc] initWithHakiosDevice:self program:program descriptor:descriptor];
 		hakios_metal_constant fc[64];
 		unsigned count = fs != nil ? hm_function_constants(fs, fc, 64) : 0;
 
@@ -2719,7 +2719,7 @@ hm_compress(MTLTextureDescriptor *descriptor, MTLTextureUsage usage)
 							    (unsigned long)usage, hakios_metal_error()]);
 	}
 	{
-		HakiosMetalTexture *made = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
+		NamiMetalTexture *made = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
 		if (made != nil && [descriptor storageMode] == MTLStorageModeMemoryless) {   /* (redfin memless) */
 			hakios_metal_texture_set_memoryless(texture, 1);
 			static int said;
@@ -2878,7 +2878,7 @@ hm_plane_shadow_on(void)
 	}
 	MTLTextureUsage usage;
 	hakios_metal_texture *texture;
-	HakiosMetalTexture *t;
+	NamiMetalTexture *t;
 
 	/* The kernel hands the surface's memory to the GPU by its ID (hakios-metal: Texture::wrapSurface), so the texture's
 	 * rows are the surface's: what the display or another process reads is what is drawn. Only the descriptor's shape is
@@ -2927,7 +2927,7 @@ hm_plane_shadow_on(void)
 				if (hm_rot_direct_on() && upright != NULL) {   /* (DSP-15) direct rotated rasterization */
 					HM_ONCE("DSP-15: rotated framebuffer over surface %u (%zux%zu -> %lux%lu, rot %lu) drawn directly (HM_ROT_DIRECT=0 restores turn copies)\n",
 						IOSurfaceGetID(surface), sw, sh, (unsigned long)[descriptor width], (unsigned long)[descriptor height], (unsigned long)rotation);
-					HakiosMetalTexture *dt = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:upright descriptor:descriptor
+					NamiMetalTexture *dt = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:upright descriptor:descriptor
 										usage:(MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget)];
 					[dt hakiosSetIOSurface:surface plane:0];
 					[dt hakiosSetDirectRotation:(unsigned)rotation];
@@ -2942,7 +2942,7 @@ hm_plane_shadow_on(void)
 					HM_ONCE("a framebuffer turned by rotation %lu over IOSurface %u (%zux%zu) is drawn %lux%lu and turned into the "
 						"surface by the 2D engine at each commit\n", (unsigned long)rotation, IOSurfaceGetID(surface), sw, sh,
 						(unsigned long)[descriptor width], (unsigned long)[descriptor height]);
-					t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:drawn descriptor:descriptor
+					t = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:drawn descriptor:descriptor
 										       usage:MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget];
 					[t hakiosSetIOSurface:surface plane:0];
 					/* Metal's rotation n is the 2D engine's a6xx_rotation n (a guess the display settles: see the
@@ -2983,7 +2983,7 @@ hm_plane_shadow_on(void)
 				HM_ONCE("DSP-13: 10-bit P010 surface ('%c%c%c%c') sampled as format 543 via GPU p010_decode (HM_YCBCR=native)\n",
 					(char)(IOSurfaceGetPixelFormat(surface) >> 24), (char)(IOSurfaceGetPixelFormat(surface) >> 16),
 					(char)(IOSurfaceGetPixelFormat(surface) >> 8), (char)IOSurfaceGetPixelFormat(surface));
-				t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:yt descriptor:descriptor usage:MTLTextureUsageShaderRead];
+				t = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:yt descriptor:descriptor usage:MTLTextureUsageShaderRead];
 				[t hakiosYCbCrNative:surface format:[descriptor pixelFormat]];
 				return t;
 			}
@@ -3009,7 +3009,7 @@ hm_plane_shadow_on(void)
 				copy = z;
 			}
 		}
-		t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:MTLTextureUsageShaderRead];
+		t = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:MTLTextureUsageShaderRead];
 		[t hakiosShadowYCbCr:surface format:[descriptor pixelFormat]];
 		return t;
 	}
@@ -3080,7 +3080,7 @@ hm_plane_shadow_on(void)
 				}
 				HM_ONCE("a two-plane YCbCr surface sampled as format %lu is converted on the GPU from its planes, again when the "
 					"surface changes (HM_YCBCR=native)\n", (unsigned long)[descriptor pixelFormat]);
-				t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:yt descriptor:descriptor usage:MTLTextureUsageShaderRead];
+				t = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:yt descriptor:descriptor usage:MTLTextureUsageShaderRead];
 				[t hakiosYCbCrNative:surface format:[descriptor pixelFormat]];
 				return t;
 			}
@@ -3108,7 +3108,7 @@ hm_plane_shadow_on(void)
 		}
 		HM_ONCE("a two-plane YCbCr surface sampled as format %lu is read through an RGBA8 copy converted from it, made again "
 			"when the surface changes\n", (unsigned long)[descriptor pixelFormat]);
-		t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:MTLTextureUsageShaderRead];
+		t = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:MTLTextureUsageShaderRead];
 		[t hakiosShadowYCbCr:surface format:[descriptor pixelFormat]];
 		return t;
 	} else {
@@ -3150,7 +3150,7 @@ hm_plane_shadow_on(void)
 				HM_ONCE("HM_PLANE_NATIVE: a texture over plane %lu of a %zu-plane surface (format %lu, usage %#lx) is the plane's rows in "
 					"place\n", (unsigned long)plane, IOSurfaceGetPlaneCount(surface), (unsigned long)[descriptor pixelFormat],
 					(unsigned long)[descriptor usage]);
-				t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
+				t = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
 				[t hakiosSetIOSurface:surface plane:plane];
 				[t hmSetPlaneNative];
 				return t;
@@ -3200,7 +3200,7 @@ hm_plane_shadow_on(void)
 			HM_ONCE("HM_PLANE_SHADOW: a texture over plane %lu of a %zu-plane surface (format %lu, usage %#lx) is a copy of the plane's rows, "
 				"written back when a buffer that wrote it completes\n", (unsigned long)plane, IOSurfaceGetPlaneCount(surface),
 				(unsigned long)[descriptor pixelFormat], (unsigned long)[descriptor usage]);
-			t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:copyUsage];
+			t = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:copyUsage];
 			[t hmShadowPlane:surface plane:plane];
 			return t;
 		}
@@ -3228,7 +3228,7 @@ hm_plane_shadow_on(void)
 		if (copy != NULL) {
 			HM_ONCE("a texture over an IOSurface of rows the GPU cannot take (%zu bytes) is a copy of them, made again when the "
 				"surface changes\n", IOSurfaceGetBytesPerRow(surface));
-			t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:copyUsage];
+			t = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:copy descriptor:descriptor usage:copyUsage];
 			[t hakiosShadow:surface];
 			return t;
 		}
@@ -3264,7 +3264,7 @@ hm_plane_shadow_on(void)
 								    IOSurfaceGetID(surface), shape, (unsigned long)plane, (unsigned long)[descriptor usage], named,
 								    rotation, hakios_metal_error()]);
 	}
-	t = [[HakiosMetalTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
+	t = [[NamiMetalTexture alloc] initWithHakiosDevice:self texture:texture descriptor:descriptor usage:usage];
 	[t hakiosSetIOSurface:surface plane:plane];
 	return t;
 }
@@ -3340,7 +3340,7 @@ hm_refuse_sampler(NSString *why)
 							    desc.t_address, desc.r_address, desc.border_color, desc.compare_function,
 							    desc.max_anisotropy, hakios_metal_error()]);
 	}
-	return [[HakiosMetalSamplerState alloc] initWithHakiosDevice:self sampler:sampler descriptor:descriptor];
+	return [[NamiMetalSamplerState alloc] initWithHakiosDevice:self sampler:sampler descriptor:descriptor];
 }
 
 /* Both halves of a depth/stencil state are served (hakios-metal's DepthState and StencilState): the faces are read into
@@ -3351,13 +3351,13 @@ hm_refuse_sampler(NSString *why)
 		hm_refusal(self, _cmd, "was given no MTLDepthStencilDescriptor; it returns nil");
 		return nil;
 	}
-	return [[HakiosMetalDepthStencilState alloc] initWithDevice:(id<MTLDevice>)self descriptor:descriptor];
+	return [[NamiMetalDepthStencilState alloc] initWithDevice:(id<MTLDevice>)self descriptor:descriptor];
 }
 
-/* MTLArgumentDescriptor members, in the layout the front end reads back (HakiosMetalArgumentEncoder) */
+/* MTLArgumentDescriptor members, in the layout the front end reads back (NamiMetalArgumentEncoder) */
 - (id)newArgumentEncoderWithArguments:(NSArray *)arguments
 {
-	return [[HakiosMetalArgumentEncoder alloc] initWithDevice:self arguments:arguments];
+	return [[NamiMetalArgumentEncoder alloc] initWithDevice:self arguments:arguments];
 }
 
 /* a set as a pipeline's reflection lays it out (hm_refl_bindings): VFX encodes its materials' sets so */
@@ -3368,7 +3368,7 @@ hm_refuse_sampler(NSString *why)
 
 /* What a heap has to hold a texture or a buffer made from it: the core's plan of the texture, the same one creation
  * allocates by, so a heap sized from these (MPS sizes its temporary-texture heaps so) has room for what it is then asked
- * to make; HakiosMetalHeap counts each resource's allocatedSize, which is the same number. 4 KiB alignment: every
+ * to make; NamiMetalHeap counts each resource's allocatedSize, which is the same number. 4 KiB alignment: every
  * layout here starts on a page. */
 - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)descriptor
 {
@@ -3411,7 +3411,7 @@ hm_refuse_sampler(NSString *why)
 		hm_print("refused: a heap without a descriptor; it returns nil\n");
 		return nil;
 	}
-	return [[HakiosMetalHeap alloc] initWithDevice:self descriptor:descriptor];
+	return [[NamiMetalHeap alloc] initWithDevice:self descriptor:descriptor];
 }
 
 /* A resource group is a residency set of Apple's GPU drivers: what it names is made resident together through the
@@ -3426,17 +3426,17 @@ hm_refuse_sampler(NSString *why)
 
 - (id)newFence
 {
-	return [[HakiosMetalFence alloc] initWithDevice:(id<MTLDevice>)self];
+	return [[NamiMetalFence alloc] initWithDevice:(id<MTLDevice>)self];
 }
 
 - (id)newEvent
 {
-	return [[HakiosMetalEvent alloc] initWithDevice:(id<MTLDevice>)self];
+	return [[NamiMetalEvent alloc] initWithDevice:(id<MTLDevice>)self];
 }
 
 - (id)newSharedEvent
 {
-	return [[HakiosMetalEvent alloc] initWithDevice:(id<MTLDevice>)self];
+	return [[NamiMetalEvent alloc] initWithDevice:(id<MTLDevice>)self];
 }
 
 @end

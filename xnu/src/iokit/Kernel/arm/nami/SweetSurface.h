@@ -26,8 +26,8 @@ struct sweet_surface_plane {
 	uint8_t  elementWidth, elementHeight;
 };
 
-class SweetSurface : public OSObject {
-	OSDeclareDefaultStructors(SweetSurface);
+class NamiSurface : public OSObject {
+	OSDeclareDefaultStructors(NamiSurface);
 
 public:
 	uint32_t id;
@@ -84,8 +84,8 @@ public:
 	volatile SInt32           lockCount;        /* active trapLock holds */
 	uint32_t                  purgeableState;   /* kIOSurfacePurgeableNonVolatile(0) / Volatile(1) / Empty(2) */
 	task_t                    ownerTask;        /* task charged in task_ledgers (NULL if unbilled/disowned) */
-	SweetSurface             *ownerPrev;        /* doubly-linked list under sweet_owner_lock */
-	SweetSurface             *ownerNext;
+	NamiSurface             *ownerPrev;        /* doubly-linked list under sweet_owner_lock */
+	NamiSurface             *ownerNext;
 	int                       ownerLedgerTag;   /* VM_LEDGER_TAG_DEFAULT..NEURAL (1..5) */
 	uint8_t                   ownerNoFootprint; /* 1 if VM_LEDGER_FLAG_NO_FOOTPRINT */
 	uint8_t                   ownerCharged;     /* 1 while allocSize is credited to ownerTask->ledger */
@@ -99,9 +99,9 @@ public:
 };
 
 /* Retained surface for an id, or NULL. */
-SweetSurface *sweet_surface_copy(uint32_t id);
-IOMemoryDescriptor *sweet_surface_pin_memory(SweetSurface *s);
-void sweet_surface_unpin_memory(SweetSurface *s, IOMemoryDescriptor *md);
+NamiSurface *sweet_surface_copy(uint32_t id);
+IOMemoryDescriptor *sweet_surface_pin_memory(NamiSurface *s);
+void sweet_surface_unpin_memory(NamiSurface *s, IOMemoryDescriptor *md);
 
 /*
  * 0975: scanout slots (boot-arg sweetscanout, SweetSurface.cpp). The surface in slot n, retained, and the slot's
@@ -121,14 +121,14 @@ extern "C" void sweet_fb_logical_size(uint32_t *w, uint32_t *h);
 uint32_t sweet_surface_ubwc_boot(void);
 extern "C" int sweet_ubwc_disp;       /* 1111: kern.sweet_ubwc_disp (bsd/dev/sweet_gpu.c) */
 /*
- * 1111: the scanout-slot surface whose memory starts at physical address pa (retained), or NULL: SweetAccelerator's
+ * 1111: the scanout-slot surface whose memory starts at physical address pa (retained), or NULL: NamiAccelerator's
  * GetMetadata finds the display surface behind an imported BO this way.
  */
-SweetSurface *sweet_surface_scan_find_pa(uint64_t pa);
+NamiSurface *sweet_surface_scan_find_pa(uint64_t pa);
 #define SWEET_UBWC_VERSION              3       /* SM7250: Adreno 620 UBWC 3 */
-#define SWEET_UBWC_HBB                  14      /* SweetAccelerator GetDeviceInfo highest_bank_bit */
+#define SWEET_UBWC_HBB                  14      /* NamiAccelerator GetDeviceInfo highest_bank_bit */
 uint32_t sweet_surface_scan_mode(void);
-SweetSurface *sweet_surface_scan_copy(uint32_t slot, uint64_t *pa);
+NamiSurface *sweet_surface_scan_copy(uint32_t slot, uint64_t *pa);
 /* 0979: the slots' memory made at boot (AppleCLCD::start, before userland fragments RAM); a slot's memory (retained) */
 void sweet_surface_scan_reserve(void);
 /*
@@ -136,12 +136,12 @@ void sweet_surface_scan_reserve(void);
  * IOSurfaceIsInUse reads them: category 0 = userland's + the frames the display holds. CA's swap chain then sees
  * the surface on screen as in use, as on an iPhone (IOMFB keeps a use count on what it scans out).
  */
-void sweet_surface_publish_use(SweetSurface *s);
+void sweet_surface_publish_use(NamiSurface *s);
 /*
  * 1258: kern.sweet_surf_inuse (boot-arg sweetsurfinuse, default 0 = 0983 exactly). Non-zero: every surface publishes
  * clientUse + displayUse + gpuHold at state page +0x18 (what IOSurfaceIsInUse reads); bit 1 (2) a 5 s klog line,
  * bit 2 (4) no GPU holds (use counts only), bit 3 (8) IOSurfaceLock waits for the GPU jobs that use the surface.
- * GPU imports (SweetAccelerator v2 BoImport) are matched to a surface by the physical address of their first byte.
+ * GPU imports (NamiAccelerator v2 BoImport) are matched to a surface by the physical address of their first byte.
  */
 extern "C" int sweet_surface_inuse_mode(void);
 uint32_t sweet_surface_find_pa(uint64_t pa);    /* id of the surface whose byte 0 is at pa, else 0 */
@@ -165,19 +165,19 @@ extern "C" int sweet_surf_coh_get(void);    /* 1318: kern.sweet_surf_coh, start 
 void sweet_surface_coh_before(const uint32_t *ids, const uint64_t *pas, uint32_t n);
 void sweet_surface_xring_wait(const uint32_t *ids, const uint64_t *pas, const uint8_t *writes, uint32_t n); /* GPU-42 */
 void sweet_surface_coh_after(const uint32_t *ids, const uint64_t *pas, const uint8_t *writes, uint32_t n, uint32_t fence);
-void sweet_surface_coh_lock(SweetSurface *s, uint32_t options);   /* IOSurfaceLock's options */
-void sweet_surface_coh_unlock(SweetSurface *s, bool readOnly);
+void sweet_surface_coh_lock(NamiSurface *s, uint32_t options);   /* IOSurfaceLock's options */
+void sweet_surface_coh_unlock(NamiSurface *s, bool readOnly);
 
 /*
  * Publish physical memory (the panel framebuffer) as a surface. Returns a
  * retained surface that stays in the id table until released by the caller
  * and every user.
  */
-SweetSurface *sweet_surface_create_physical(uint64_t phys, uint32_t width,
+NamiSurface *sweet_surface_create_physical(uint64_t phys, uint32_t width,
     uint32_t height, uint32_t bytesPerRow, uint32_t pixelFormat);
 
 /* Send right for the surface in task (IOSurfaceLookupFromMachPort). */
-mach_port_name_t sweet_surface_port_in_task(SweetSurface *surface, task_t task);
+mach_port_name_t sweet_surface_port_in_task(NamiSurface *surface, task_t task);
 
 /* GPU-23: purgeable eviction, task exit disown, and stats hooks */
 uint32_t sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa, uint64_t token);

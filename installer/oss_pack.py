@@ -51,10 +51,14 @@ KERNEL_FILENAMES = (
     "kernel.release.sweet",
 )
 
-# Open-source userland files installed into rootfs (relative to rootfs /); kernel checked via find_staged_kernel()
+METAL_BUNDLES = (
+    ("NamiMetal.bundle", "NamiMetal"),
+    ("HakiosMetal.bundle", "HakiosMetal"),
+)
+
+# Open-source userland files installed into rootfs (relative to rootfs /); kernel & Metal checked via helpers
 OSS_REQUIRED_COMPONENTS = (
     "shim/shim-Image.lz4",
-    "rootfs/System/Library/Extensions/HakiosMetal.bundle/HakiosMetal",
     "rootfs/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver/RedwoodAudio",
 )
 
@@ -63,6 +67,15 @@ def find_staged_kernel(oss_root: Path) -> Path | None:
     kdir = oss_root / "kernel"
     for name in KERNEL_FILENAMES:
         p = kdir / name
+        if p.is_file():
+            return p
+    return None
+
+
+def find_staged_metal(oss_root: Path) -> Path | None:
+    ext = oss_root / "rootfs" / "System" / "Library" / "Extensions"
+    for bname, exe in METAL_BUNDLES:
+        p = ext / bname / exe
         if p.is_file():
             return p
     return None
@@ -114,6 +127,8 @@ OSS_BIN_ALLOWLIST = {
     "toybox",
     "toybox-full",
     "bluetool",
+    "namictl",
+    "namifpcd",
     "sweetctl",
     "sweetmon",
     "sweettrace",
@@ -153,6 +168,8 @@ OSS_BIN_ALLOWLIST = {
 }
 
 OSS_LIB_ALLOWLIST = {
+    "NamiHaptics.dylib",
+    "NamiFPS.dylib",
     "SweetHaptics.dylib",
     "SweetFPS.dylib",
     "ios27-shims/sweet_backlight_shim.dylib",
@@ -261,16 +278,20 @@ def discover_local_oss_sources(
                     shim_fallback_img = cand
                     break
 
-    # 3. HakiosMetal.bundle & RedwoodAudio.driver
+    # 3. NamiMetal.bundle (or legacy HakiosMetal.bundle) & RedwoodAudio.driver
     hmetal_dir: Path | None = None
     audio_dir: Path | None = None
     for b in state_data.get("bundle", []):
         p = b.get("path", "")
         src = b.get("source", "")
-        if p == "/System/Library/Extensions/HakiosMetal.bundle" and src and (pf / src).is_dir():
+        if p == "/System/Library/Extensions/NamiMetal.bundle" and src and (pf / src).is_dir():
+            hmetal_dir = pf / src
+        elif p == "/System/Library/Extensions/HakiosMetal.bundle" and src and (pf / src).is_dir() and hmetal_dir is None:
             hmetal_dir = pf / src
         elif p == "/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver" and src and (pf / src).is_dir():
             audio_dir = pf / src
+    if hmetal_dir is None:
+        hmetal_dir = _newest_match(pf / "builds" / "hmetal-mesa", "*/bench/NamiMetal.bundle")
     if hmetal_dir is None:
         hmetal_dir = _newest_match(pf / "builds" / "hmetal-mesa", "*/bench/HakiosMetal.bundle")
     if audio_dir is None:
@@ -442,10 +463,12 @@ def pack_oss_bundle(
                 raise InstallerError("Failed to extract shim-Image.lz4 from local boot image.")
         log(f"  + shim/shim-Image.lz4 ({sdst.stat().st_size // 1024} KiB)")
 
-        # 3. HakiosMetal.bundle & RedwoodAudio.driver
-        hm_dst = stage / "rootfs" / "System" / "Library" / "Extensions" / "HakiosMetal.bundle"
-        shutil.copytree(Path(info["hakios_metal"]), hm_dst)
-        log("  + rootfs/System/Library/Extensions/HakiosMetal.bundle")
+        # 3. NamiMetal.bundle (or legacy HakiosMetal.bundle) & RedwoodAudio.driver
+        hm_src = Path(info["hakios_metal"])
+        hm_bname = hm_src.name if hm_src.name.endswith(".bundle") else "NamiMetal.bundle"
+        hm_dst = stage / "rootfs" / "System" / "Library" / "Extensions" / hm_bname
+        shutil.copytree(hm_src, hm_dst)
+        log(f"  + rootfs/System/Library/Extensions/{hm_bname}")
 
         au_dst = stage / "rootfs" / "System" / "Library" / "Audio" / "Plug-Ins" / "HAL" / "RedwoodAudio.driver"
         shutil.copytree(Path(info["redwood_audio"]), au_dst)
@@ -577,6 +600,8 @@ def resolve_oss_bundle(
                 raise InstallerError(f"Open-source bundle SHA-256 mismatch for {rel}: {got} != {meta['sha256']}")
         if find_staged_kernel(root) is None:
             raise InstallerError("Open-source bundle missing required component: kernel/kernel.{development,release}.{nami,sweet}")
+        if find_staged_metal(root) is None:
+            raise InstallerError("Open-source bundle missing required component: rootfs/System/Library/Extensions/{NamiMetal,HakiosMetal}.bundle")
         for req in OSS_REQUIRED_COMPONENTS:
             if not (root / req).is_file():
                 raise InstallerError(f"Open-source bundle missing required component: {req}")
@@ -617,7 +642,9 @@ def resolve_oss_bundle(
         if not _extract_shim_from_boot_img(Path(info["shim_fallback_img"]), sdst):
             raise InstallerError("Failed to extract shim-Image.lz4 from local boot image.")
 
-    shutil.copytree(Path(info["hakios_metal"]), stage / "rootfs" / "System" / "Library" / "Extensions" / "HakiosMetal.bundle")
+    hm_src = Path(info["hakios_metal"])
+    hm_bname = hm_src.name if hm_src.name.endswith(".bundle") else "NamiMetal.bundle"
+    shutil.copytree(hm_src, stage / "rootfs" / "System" / "Library" / "Extensions" / hm_bname)
     shutil.copytree(
         Path(info["redwood_audio"]),
         stage / "rootfs" / "System" / "Library" / "Audio" / "Plug-Ins" / "HAL" / "RedwoodAudio.driver",

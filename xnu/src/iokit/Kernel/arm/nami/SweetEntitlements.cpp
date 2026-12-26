@@ -3,7 +3,7 @@
  *
  * Apple's AMFI keeps a CoreEntitlements context per code signature; that
  * library is closed. Here each signature with an XML entitlements blob gets
- * a SweetEntitlements object: the blob parsed into an OSDictionary (the
+ * a NamiEntitlements object: the blob parsed into an OSDictionary (the
  * representation IOKit and the kernel KPIs hand out) plus the original XML,
  * which csops(CS_OPS_ENTITLEMENTS_BLOB) returns. The blob was already
  * checked against the code directory by csblob_get_entitlements().
@@ -19,8 +19,8 @@
 #include <libkern/c++/OSUnserialize.h>
 #include <kern/cs_blobs.h>
 
-class SweetEntitlements : public OSObject {
-	OSDeclareDefaultStructors(SweetEntitlements);
+class NamiEntitlements : public OSObject {
+	OSDeclareDefaultStructors(NamiEntitlements);
 
 public:
 	OSDictionary *dict;
@@ -31,16 +31,16 @@ public:
 	void free(void) APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(SweetEntitlements, OSObject);
+OSDefineMetaClassAndStructors(NamiEntitlements, OSObject);
 
 bool
-SweetEntitlements::init(void)
+NamiEntitlements::init(void)
 {
 	return OSObject::init();
 }
 
 void
-SweetEntitlements::free(void)
+NamiEntitlements::free(void)
 {
 	OSSafeReleaseNULL(dict);
 	if (xml) {
@@ -50,10 +50,10 @@ SweetEntitlements::free(void)
 	OSObject::free();
 }
 
-static SweetEntitlements *
+static NamiEntitlements *
 sweet_ent(const void *obj)
 {
-	return OSDynamicCast(SweetEntitlements, (OSObject *)(uintptr_t)obj);
+	return OSDynamicCast(NamiEntitlements, (OSObject *)(uintptr_t)obj);
 }
 
 extern "C" {
@@ -84,7 +84,7 @@ sweet_entitlements_create(const CS_GenericBlob *blob, size_t blob_len)
 		return NULL;
 	}
 
-	SweetEntitlements *ent = OSTypeAlloc(SweetEntitlements);
+	NamiEntitlements *ent = OSTypeAlloc(NamiEntitlements);
 	CS_GenericBlob *xml = (CS_GenericBlob *)kalloc_data(blob_len, Z_WAITOK);
 	if (ent == NULL || !ent->init() || xml == NULL) {
 		OSSafeReleaseNULL(ent);
@@ -105,7 +105,7 @@ sweet_entitlements_create(const CS_GenericBlob *blob, size_t blob_len)
 void *
 sweet_entitlements_copy_dict(const void *obj)
 {
-	SweetEntitlements *ent = sweet_ent(obj);
+	NamiEntitlements *ent = sweet_ent(obj);
 	if (ent == NULL) {
 		return NULL;
 	}
@@ -117,7 +117,7 @@ sweet_entitlements_copy_dict(const void *obj)
 bool
 sweet_entitlements_copy_xml(const void *obj, CS_GenericBlob **out)
 {
-	SweetEntitlements *ent = sweet_ent(obj);
+	NamiEntitlements *ent = sweet_ent(obj);
 	if (ent == NULL) {
 		return false;
 	}
@@ -134,7 +134,7 @@ sweet_entitlements_copy_xml(const void *obj, CS_GenericBlob **out)
 bool
 sweet_entitlements_bool(const void *obj, const char *name)
 {
-	SweetEntitlements *ent = sweet_ent(obj);
+	NamiEntitlements *ent = sweet_ent(obj);
 	return ent != NULL && ent->dict->getObject(name) == kOSBooleanTrue;
 }
 
@@ -142,7 +142,7 @@ sweet_entitlements_bool(const void *obj, const char *name)
 bool
 sweet_entitlements_string(const void *obj, const char *name, const char *value)
 {
-	SweetEntitlements *ent = sweet_ent(obj);
+	NamiEntitlements *ent = sweet_ent(obj);
 	if (ent == NULL || value == NULL) {
 		return false;
 	}
@@ -165,7 +165,7 @@ sweet_entitlements_string(const void *obj, const char *name, const char *value)
 unsigned int
 sweet_entitlements_count(const void *obj)
 {
-	SweetEntitlements *ent = sweet_ent(obj);
+	NamiEntitlements *ent = sweet_ent(obj);
 	return ent != NULL ? ent->dict->getCount() : 0;
 }
 
@@ -173,7 +173,7 @@ sweet_entitlements_count(const void *obj)
 void *
 sweet_entitlements_copy_object(const void *obj, const char *name)
 {
-	SweetEntitlements *ent = sweet_ent(obj);
+	NamiEntitlements *ent = sweet_ent(obj);
 	OSObject *v = ent != NULL ? ent->dict->getObject(name) : NULL;
 	if (v != NULL) {
 		v->retain();

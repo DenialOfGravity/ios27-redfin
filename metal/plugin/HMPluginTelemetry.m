@@ -1020,7 +1020,7 @@ hmt_buf_add(struct hmt_buf *b, const char *fmt, ...)
 	}
 }
 
-/* a command buffer's record (HakiosMetalCommandBuffer's _hmt): written by the thread encoding it, then by the commit
+/* a command buffer's record (NamiMetalCommandBuffer's _hmt): written by the thread encoding it, then by the commit
  * and the completion; emitted by whichever of those two comes second (gates), freed with the buffer */
 /* the ring: two halves of HM_TRACE_RING_KB / 2 */
 static struct {

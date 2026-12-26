@@ -282,7 +282,7 @@ m2_fmt_is_full_yuv(uint32_t fmt)
 }
 
 static inline enum m2_csc_kind
-m2_pick_csc(uint32_t yuvFmt, uint32_t w, uint32_t h, const SweetSurface *s = NULL)
+m2_pick_csc(uint32_t yuvFmt, uint32_t w, uint32_t h, const NamiSurface *s = NULL)
 {
 	bool full = m2_fmt_is_full_yuv(yuvFmt);
 	uint8_t ym = s != NULL ? __atomic_load_n(&s->ycbcrMatrix, __ATOMIC_ACQUIRE) : 0u;
@@ -379,7 +379,7 @@ m2_write_cdm_csc(bool enable, enum m2_csc_kind kind)
 
 /* ---- Cache & GPU fence synchronization ---- */
 static void
-m2_wait_gpu_fence(SweetSurface *s)
+m2_wait_gpu_fence(NamiSurface *s)
 {
 	uint32_t f0 = __atomic_load_n(&s->cohWriteFence[0], __ATOMIC_ACQUIRE);
 	if (f0 != 0 && !sweet_gpu_fence_done(f0)) {
@@ -398,7 +398,7 @@ m2_wait_gpu_fence(SweetSurface *s)
 }
 
 static void
-m2_clean_surface_poc(SweetSurface *s)
+m2_clean_surface_poc(NamiSurface *s)
 {
 	uintptr_t va = s->kernelAddress();
 	uint64_t len = s->memory != NULL ? s->memory->getLength() : 0;
@@ -413,7 +413,7 @@ m2_clean_surface_poc(SweetSurface *s)
 }
 
 static void
-m2_flush_surface_poc(SweetSurface *s)
+m2_flush_surface_poc(NamiSurface *s)
 {
 	uintptr_t va = s->kernelAddress();
 	uint64_t len = s->memory != NULL ? s->memory->getLength() : 0;
@@ -428,7 +428,7 @@ m2_flush_surface_poc(SweetSurface *s)
 }
 
 static inline void
-m2_bump_seed(SweetSurface *s)
+m2_bump_seed(NamiSurface *s)
 {
 	if (s->state != NULL && s->state->getBytesNoCopy() != NULL) {
 		volatile uint32_t *seed = (volatile uint32_t *)((uint8_t *)s->state->getBytesNoCopy() + 0xcu);
@@ -451,7 +451,7 @@ struct m2_surf_geom {
 };
 
 static bool
-m2_get_geom(SweetSurface *s, struct m2_surf_geom *g)
+m2_get_geom(NamiSurface *s, struct m2_surf_geom *g)
 {
 	bzero(g, sizeof(*g));
 	if (s == NULL || s->memory == NULL || s->width == 0 || s->height == 0) {
@@ -873,8 +873,8 @@ m2_apply_border_fill(uint8_t *dstBase, const struct m2_surf_geom *dg, const stru
 #define M2_MAX_STRIPE_W         1920u
 
 static bool
-m2_try_hw(SweetSurface *src, const struct m2_surf_geom *sg,
-    SweetSurface *dst, const struct m2_surf_geom *dg,
+m2_try_hw(NamiSurface *src, const struct m2_surf_geom *sg,
+    NamiSurface *dst, const struct m2_surf_geom *dg,
     const struct m2_transform_req *req,
     uint64_t srcX16, uint64_t srcY16, uint64_t srcW16, uint64_t srcH16,
     uint32_t dstX, uint32_t dstY, uint32_t dstW, uint32_t dstH)
@@ -1302,8 +1302,8 @@ m2_sample_src(const uint8_t *base, const struct m2_surf_geom *sg, uint32_t sx, u
 }
 
 static IOReturn
-m2_cpu_fallback(SweetSurface *src, const struct m2_surf_geom *sg,
-    SweetSurface *dst, const struct m2_surf_geom *dg,
+m2_cpu_fallback(NamiSurface *src, const struct m2_surf_geom *sg,
+    NamiSurface *dst, const struct m2_surf_geom *dg,
     const struct m2_transform_req *req,
     uint64_t srcX16, uint64_t srcY16, uint64_t srcW16, uint64_t srcH16,
     uint32_t dstX, uint32_t dstY, uint32_t dstW, uint32_t dstH)
@@ -1940,8 +1940,8 @@ AppleM2ScalerCSCUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 		size_t copyLen = args->structureInputSize < sizeof(req) ? args->structureInputSize : sizeof(req);
 		memcpy(&req, args->structureInput, copyLen);
 
-		SweetSurface *src = sweet_surface_copy(req.srcSurfaceID);
-		SweetSurface *dst = sweet_surface_copy(req.dstSurfaceID);
+		NamiSurface *src = sweet_surface_copy(req.srcSurfaceID);
+		NamiSurface *dst = sweet_surface_copy(req.dstSurfaceID);
 		if (src == NULL || dst == NULL) {
 			OSSafeReleaseNULL(src);
 			OSSafeReleaseNULL(dst);

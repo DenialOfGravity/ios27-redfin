@@ -48,8 +48,8 @@ extern "C" int sweet_rtc_seconds(uint32_t *secs);       /* SweetPlatformExpert.c
 extern "C" void sweet_battery_kick(void);
 extern "C" void sweet_power_external_start(void);
 
-class SweetBattery : public IOPMPowerSource {
-	OSDeclareDefaultStructors(SweetBattery);
+class NamiBattery : public IOPMPowerSource {
+	OSDeclareDefaultStructors(NamiBattery);
 public:
 	bool init(OSDictionary *dictionary = NULL) APPLE_KEXT_OVERRIDE;
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
@@ -119,12 +119,12 @@ private:
 public:
 	void kick(void);
 };
-OSDefineMetaClassAndStructors(SweetBattery, IOPMPowerSource);
+OSDefineMetaClassAndStructors(NamiBattery, IOPMPowerSource);
 
-static SweetBattery *sSweetBattery;     /* set once, never freed: the service is built in */
+static NamiBattery *sSweetBattery;     /* set once, never freed: the service is built in */
 
 bool
-SweetBattery::init(OSDictionary *dictionary)
+NamiBattery::init(OSDictionary *dictionary)
 {
 	/* IOCatalogue calls init(dictionary). This XNU's IOPMPowerSource only
 	 * overrides init(void): explicitly run it to allocate its PS dictionary
@@ -167,7 +167,7 @@ SweetBattery::init(OSDictionary *dictionary)
 }
 
 void
-SweetBattery::putNumber(const char *key, UInt32 value)
+NamiBattery::putNumber(const char *key, UInt32 value)
 {
 	const OSSymbol *symbol = OSSymbol::withCString(key);
 	OSNumber *number = OSNumber::withNumber(value, 32);
@@ -179,7 +179,7 @@ SweetBattery::putNumber(const char *key, UInt32 value)
 }
 
 void
-SweetBattery::putBool(const char *key, bool value)
+NamiBattery::putBool(const char *key, bool value)
 {
 	const OSSymbol *symbol = OSSymbol::withCString(key);
 	if (symbol) {
@@ -189,7 +189,7 @@ SweetBattery::putBool(const char *key, bool value)
 }
 
 void
-SweetBattery::publish(int percent, unsigned mv, int ma, int instantMa, bool external, bool capable, bool charging,
+NamiBattery::publish(int percent, unsigned mv, int ma, int instantMa, bool external, bool capable, bool charging,
     bool full, bool measured)
 {
 	/* Apple's own gauges publish CurrentCapacity in percent of MaxCapacity = 100, and mAh in AppleRaw*. */
@@ -298,7 +298,7 @@ SweetBattery::publish(int percent, unsigned mv, int ma, int instantMa, bool exte
  * words to reject most torn ADC samples without writing the QG HOLD bit.
  * This is a bounded consistency check, not a hardware snapshot guarantee. */
 bool
-SweetBattery::readWord(unsigned address, uint16_t *value)
+NamiBattery::readWord(unsigned address, uint16_t *value)
 {
 	uint16_t previous = 0;
 	for (unsigned attempt = 0; attempt < 4; ++attempt) {
@@ -319,7 +319,7 @@ SweetBattery::readWord(unsigned address, uint16_t *value)
 
 /* Raw QG current (negative = charging) -> uA, positive = charging, zero error not removed. LSB by QG subtype. */
 int
-SweetBattery::rawToUa(int64_t raw) const
+NamiBattery::rawToUa(int64_t raw) const
 {
 	return (int)(-(raw * 305176) / 1000);
 }
@@ -329,7 +329,7 @@ SweetBattery::rawToUa(int64_t raw) const
  * position of the ring. Read twice until position and count agree around the sums.
  */
 bool
-SweetBattery::readGauge(unsigned *fifo, unsigned *n, int64_t *sumI, int64_t *sumV)
+NamiBattery::readGauge(unsigned *fifo, unsigned *n, int64_t *sumI, int64_t *sumV)
 {
 	for (unsigned attempt = 0; attempt < 4; ++attempt) {
 		uint8_t f0, f1, b[8], n0;
@@ -355,7 +355,7 @@ SweetBattery::readGauge(unsigned *fifo, unsigned *n, int64_t *sumI, int64_t *sum
 
 /* Mean of the last `entries` 76.8 s averages of the ring, uA; returns how many were usable. */
 int
-SweetBattery::ringMean(unsigned fifo, unsigned entries, int *ua)
+NamiBattery::ringMean(unsigned fifo, unsigned entries, int *ua)
 {
 	int64_t sum = 0;
 	int used = 0;
@@ -375,7 +375,7 @@ SweetBattery::ringMean(unsigned fifo, unsigned entries, int *ua)
 
 /* Mean current and voltage since the last poll, `ms` ago. Zero error removed from the current. */
 void
-SweetBattery::sampleQg(uint64_t ms, int *meanMa, int *meanMv)
+NamiBattery::sampleQg(uint64_t ms, int *meanMa, int *meanMv)
 {
 	unsigned fifo, n;
 	int64_t sumI, sumV;
@@ -412,7 +412,7 @@ SweetBattery::sampleQg(uint64_t ms, int *meanMa, int *meanMv)
 
 /* What Android's gauge left in the QG SDAM: learned capacity, cycle buckets, and a checksum of its live state. */
 void
-SweetBattery::readSdamHealth(void)
+NamiBattery::readSdamHealth(void)
 {
 	uint8_t valid = 0, b[18], live[18];
 	for (unsigned i = 0; i < sizeof(live); ++i) {
@@ -454,7 +454,7 @@ SweetBattery::readSdamHealth(void)
 static const unsigned kSaveBase = 0xb1a5, kSaveLen = sweetbatt::kRecordLen;
 
 void
-SweetBattery::save(bool force)
+NamiBattery::save(bool force)
 {
 	int soc = fGauge.soc();
 	uint64_t ns = 0;
@@ -482,7 +482,7 @@ SweetBattery::save(bool force)
 
 /* The first charge value after boot. */
 void
-SweetBattery::seed(int ocvMv, int ma, bool charging)
+NamiBattery::seed(int ocvMv, int ma, bool charging)
 {
 	readSdamHealth();
 	fGauge.capUah = (int64_t)fNominalCapMah * 1000;
@@ -553,7 +553,7 @@ SweetBattery::seed(int ocvMv, int ma, bool charging)
 }
 
 void
-SweetBattery::poll(void)
+NamiBattery::poll(void)
 {
 	uint8_t type, sub, present, usb, path, charger, error, zone, icl;
 	uint16_t rawVoltage, rawCurrent;
@@ -695,9 +695,9 @@ SweetBattery::poll(void)
 
 /* A cable came or went: publish it now instead of at the next poll. Thread context. */
 IOReturn
-SweetBattery::kicked(OSObject *owner, void *, void *, void *, void *)
+NamiBattery::kicked(OSObject *owner, void *, void *, void *, void *)
 {
-	SweetBattery *self = OSDynamicCast(SweetBattery, owner);
+	NamiBattery *self = OSDynamicCast(NamiBattery, owner);
 	if (self && self->fRunning) {
 		self->poll();
 		self->fTimer->setTimeoutMS(kPollMs);
@@ -706,10 +706,10 @@ SweetBattery::kicked(OSObject *owner, void *, void *, void *, void *)
 }
 
 void
-SweetBattery::kick(void)
+NamiBattery::kick(void)
 {
 	if (fLoop && fTimerAdded) {
-		(void)fLoop->runAction(&SweetBattery::kicked, this);
+		(void)fLoop->runAction(&NamiBattery::kicked, this);
 	}
 }
 
@@ -722,9 +722,9 @@ sweet_battery_kick(void)
 }
 
 void
-SweetBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
+NamiBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
 {
-	SweetBattery *self = OSDynamicCast(SweetBattery, owner);
+	NamiBattery *self = OSDynamicCast(NamiBattery, owner);
 	if (self && self->fRunning) {
 		self->poll();
 		sender->setTimeoutMS(kPollMs);
@@ -732,7 +732,7 @@ SweetBattery::timerFired(OSObject *owner, IOTimerEventSource *sender)
 }
 
 bool
-SweetBattery::start(IOService *provider)
+NamiBattery::start(IOService *provider)
 {
 	if (!IOPMPowerSource::start(provider)) {
 		return false;
@@ -752,7 +752,7 @@ SweetBattery::start(IOService *provider)
 	poll();
 	if (fReal) {
 		fLoop = IOWorkLoop::workLoop();
-		fTimer = IOTimerEventSource::timerEventSource(this, &SweetBattery::timerFired);
+		fTimer = IOTimerEventSource::timerEventSource(this, &NamiBattery::timerFired);
 		if (fLoop && fTimer && fLoop->addEventSource(fTimer) == kIOReturnSuccess) {
 			fTimerAdded = true;
 			fRunning = true;
@@ -773,11 +773,11 @@ SweetBattery::start(IOService *provider)
 }
 
 void
-SweetBattery::stop(IOService *provider)
+NamiBattery::stop(IOService *provider)
 {
 	if (fLoop && fTimerAdded) {
 		/* Serialize against a running timer callback, including rearming. */
-		(void)fLoop->runAction(&SweetBattery::stopPolling, this);
+		(void)fLoop->runAction(&NamiBattery::stopPolling, this);
 		fLoop->removeEventSource(fTimer);
 		fTimerAdded = false;
 	}
@@ -785,9 +785,9 @@ SweetBattery::stop(IOService *provider)
 }
 
 IOReturn
-SweetBattery::stopPolling(OSObject *owner, void *, void *, void *, void *)
+NamiBattery::stopPolling(OSObject *owner, void *, void *, void *, void *)
 {
-	SweetBattery *self = OSDynamicCast(SweetBattery, owner);
+	NamiBattery *self = OSDynamicCast(NamiBattery, owner);
 	if (!self) {
 		return kIOReturnBadArgument;
 	}
@@ -798,7 +798,7 @@ SweetBattery::stopPolling(OSObject *owner, void *, void *, void *, void *)
 }
 
 void
-SweetBattery::free(void)
+NamiBattery::free(void)
 {
 	OSSafeReleaseNULL(fTimer);
 	OSSafeReleaseNULL(fLoop);

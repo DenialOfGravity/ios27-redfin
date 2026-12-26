@@ -95,11 +95,11 @@ say "Building sweetfpdecrypt (STR-01 FairPlay decryptor)"
 fix_ios27_macho "$OUT/sweetfpdecrypt" 1
 "$LDID" -Cadhoc -S "$OUT/sweetfpdecrypt"
 
-say "Building sweetfpcd (STR-01 auto-decrypt daemon)"
+say "Building namifpcd (STR-01 auto-decrypt daemon)"
 "$IOS_CC" -O2 -Wall -Wextra -Werror -Wno-format-truncation -fPIC \
-	-o "$OUT/sweetfpcd" "$DIR/sweetfpcd.c"
-fix_ios27_macho "$OUT/sweetfpcd" 1
-"$LDID" -Cadhoc -S "$OUT/sweetfpcd"
+	-o "$OUT/namifpcd" "$DIR/sweetfpcd.c"
+fix_ios27_macho "$OUT/namifpcd" 1
+"$LDID" -Cadhoc -S "$OUT/namifpcd"
 
 say "Building runmobile (STR-01 run-as-mobile launcher)"
 "$IOS_CC" -O2 -Wall -Wextra -Werror -fPIC -o "$OUT/runmobile" "$DIR/runmobile.c"
@@ -116,4 +116,4 @@ fix_ios27_macho "$OUT/sweet_mescal_shim.dylib" 1
 
 say "Built store helpers in $OUT:"
 ls -lh "$OUT/sapd-ios" "$OUT/appleid-construct" "$OUT/sweet_mescal_shim.dylib" \
-	"$OUT/sweetfpdecrypt" "$OUT/sweetfpcd" "$OUT/runmobile"
+	"$OUT/sweetfpdecrypt" "$OUT/namifpcd" "$OUT/runmobile"

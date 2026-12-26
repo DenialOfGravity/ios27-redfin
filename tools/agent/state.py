@@ -394,12 +394,12 @@ class MockTransport:
             palock.atomic_save_json(self.sctl_file, sc)
             old_s = f'{old} -> ' if old is not None else '-> '
             return 0, f"{m_set.group(1)}: {old_s}{sc[m_set.group(1)]}\n"
-        m_get = re.fullmatch(r'/var/local/bin/sctl\s+((?:kern|vm|debug)\.[A-Za-z0-9_.]+)', cmd.strip())
+        m_get = re.fullmatch(r'/var/local/bin/sctl\s+((?:nami|kern|vm|debug)\.[A-Za-z0-9_.]+)', cmd.strip())
         if m_get:
             sc = self._sysctls()
             k = m_get.group(1)
             return (0, f'{k}: {sc[k]}\n') if k in sc else (1, '')
-        if 'psx -k' in cmd or 'sweetctl' in cmd:
+        if 'psx -k' in cmd or 'sweetctl' in cmd or 'namictl' in cmd:
             with open(self.restart_log, 'a') as f:
                 f.write(cmd.strip() + '\n')
             return 0, 'restarted\n'
@@ -1294,12 +1294,15 @@ RESTART = [  # (glob on the phone path, process names restarted when it changes)
     ('/var/local/bin/sensd', 'sensd'), ('/var/local/bin/fastrpcd', 'fastrpcd'), ('/var/local/bin/btd-bridge', 'btd-bridge'),
     ('/var/local/bin/sweetmon', 'sweetmon'),
     ('/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver', 'audiomxd'), ('/var/local/redwood-call-route', 'audiomxd'),
+    ('/System/Library/Extensions/NamiMetal.bundle', 'backboardd'), ('/System/Library/Extensions/NamiMetal.bundle/*', 'backboardd'),
     ('/System/Library/Extensions/HakiosMetal.bundle', 'backboardd'), ('/System/Library/Extensions/HakiosMetal.bundle/*', 'backboardd'),
     ('/System/Library/Extensions/SweetMetal2.bundle', 'backboardd'), ('/var/local/hmetal/lib/*', 'backboardd'),
     ('/var/local/hmetal/env', 'backboardd'),
     ('/var/local/hmetal/ca/env', 'backboardd'), ('/var/local/hmetal/hm-only', 'backboardd'),
     ('/var/local/hmetal/m2-procs', 'backboardd'), ('/var/local/hmetal/m2-fallback', 'backboardd'),
     ('/var/local/mtl2-env', 'backboardd'), ('/var/local/mtl2-clients', 'backboardd'),
+    ('/var/local/lib/NamiHaptics.dylib', 'SpringBoard'),
+    ('/var/local/lib/NamiFPS.dylib', 'SpringBoard'),
     ('/var/local/lib/SweetHaptics.dylib', 'SpringBoard'),
     ('/var/local/lib/SweetFPS.dylib', 'SpringBoard'), ('/var/local/sweethud', 'SpringBoard'),
     ('/var/local/sweetfps', 'SpringBoard'), ('/var/local/sweetcell.conf', 'SpringBoard'),
@@ -1360,7 +1363,8 @@ def restart_of(p):
 
 
 DEFAULT_MANAGED = {
-    'roots': ['/var/local', '/System/Library/Extensions/HakiosMetal.bundle',
+    'roots': ['/var/local', '/System/Library/Extensions/NamiMetal.bundle',
+              '/System/Library/Extensions/HakiosMetal.bundle',
               '/System/Library/Extensions/SweetMetal2.bundle',
               '/System/Library/Audio/Plug-Ins/HAL/RedwoodAudio.driver',
               '/System/Library/xpc', '/Applications/SweetControl.app',

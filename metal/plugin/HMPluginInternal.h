@@ -170,21 +170,21 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 
 /* --- the classes ------------------------------------------------------------------------------------------- */
 
-@class HakiosMetalCommandQueue;
-@class HakiosMetalCommandBuffer;
+@class NamiMetalCommandQueue;
+@class NamiMetalCommandBuffer;
 
 /* _MTLDevice answers this one itself (it sends the source to MTLCompilerService); the SDK's headers do not say so */
-@interface _MTLDevice (HakiosMetalSource)
+@interface _MTLDevice (NamiMetalSource)
 - (id)newLibraryWithSource:(NSString *)source options:(MTLCompileOptions *)options error:(NSError **)error;
 @end
 
 /* and this one (MTLPipelineLibraryBuilder::newLibraryWithFile), reading the .pipelinelib directory */
-@interface _MTLDevice (HakiosMetalPipelineLibrary)
+@interface _MTLDevice (NamiMetalPipelineLibrary)
 - (id)newPipelineLibraryWithFilePath:(NSString *)path error:(NSError **)error;
 @end
 
 /* (GPU-44) the capability table's answers (_MTLDevice's own), which HM_3D_CAPS=0 falls back to */
-@interface _MTLDevice (HakiosMetalCaps)
+@interface _MTLDevice (NamiMetalCaps)
 - (BOOL)supportsBaseVertexInstanceDrawing;
 - (BOOL)supportsTextureSwizzle;
 - (BOOL)supportsTextureCubeArray;
@@ -195,7 +195,7 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (NSUInteger)maxViewportCount;
 @end
 
-@interface HakiosMetalDevice : _MTLDevice {
+@interface NamiMetalDevice : _MTLDevice {
 	io_service_t _acceleratorService;        /* the IOAcceleratorES service Metal handed us */
 	hakios_metal_device *_gpu;               /* hakios-metal's device: the kernel's HakiosGPU client */
 	struct MTLTargetDeviceArch _target;      /* answered by pointer: see -targetDeviceInfo */
@@ -206,8 +206,8 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 - (hakios_metal_device *)hakiosDevice;
 @end
 
-@interface HakiosMetalBuffer : _MTLResource {
-	HakiosMetalDevice *_device;
+@interface NamiMetalBuffer : _MTLResource {
+	NamiMetalDevice *_device;
 	hakios_metal_buffer *_buffer;
 	/* a no-copy buffer's own pages and the block Metal promises to call when the buffer goes (see
 	 * -newBufferWithBytesNoCopy:...) */
@@ -218,8 +218,8 @@ _Static_assert(sizeof(struct MTLTargetDeviceArch) == 24 && __builtin_offsetof(st
 	BOOL _zeroCopy;
 	int _gpuInflight;
 }
-- (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device length:(NSUInteger)length;
-- (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device existingBuffer:(hakios_metal_buffer *)buf callerBytes:(void *)bytes length:(NSUInteger)length writable:(BOOL)writable;
+- (instancetype)initWithHakiosDevice:(NamiMetalDevice *)device length:(NSUInteger)length;
+- (instancetype)initWithHakiosDevice:(NamiMetalDevice *)device existingBuffer:(hakios_metal_buffer *)buf callerBytes:(void *)bytes length:(NSUInteger)length writable:(BOOL)writable;
 - (void)hakiosSetDeallocator:(void (^)(void *, NSUInteger))deallocator bytes:(void *)bytes length:(NSUInteger)length;
 - (BOOL)hakiosHasCallerBytes;
 - (void)hakiosBeginUseOn:(id)commandBuffer;
@@ -286,9 +286,9 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 	}
 	return (h ^ (h >> 4)) & (HM_FAST_PROG_N - 1);
 }
-@class HakiosMetalHeap;
-@interface HakiosMetalTexture : _MTLResource {
-	HakiosMetalDevice *_device;
+@class NamiMetalHeap;
+@interface NamiMetalTexture : _MTLResource {
+	NamiMetalDevice *_device;
 	hakios_metal_texture *_texture;
 	MTLTextureUsage _usage;             /* what hakios-metal was given: ShaderRead, ShaderWrite, or both */
 	NSUInteger _hmMsWanted;             /* (ws-hm-camfix) HM_MSAA_FALLBACK: the samples asked for, made as one (0: as made) */
@@ -313,11 +313,11 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 	unsigned _directRot;                 /* (DSP-15) direct rotated rasterization (0..3) into upright _texture */
 	hakios_metal_texture *_transposedTex; /* (DSP-15) lazy (H x W) companion for quarter-turn direct passes */
 	unsigned _turn;                     /* ... by this a6xx_rotation (the 2D engine's, probe "2D rotation") */
-	HakiosMetalTexture *_parent;        /* a view: _texture is the parent's and is freed with it, not with the view... */
+	NamiMetalTexture *_parent;        /* a view: _texture is the parent's and is freed with it, not with the view... */
 	BOOL _ownsView;                     /* ...unless the view names a level or slices of it: then _texture is the core's
 	                                     * own view of the parent's memory (Texture::view), and is the view's to free */
 	NSUInteger _parentLevel, _parentSlice;
-	HakiosMetalHeap *_heap;             /* (USR-12) HM_HEAP_ALIAS: the heap whose memory it lies in (retained), nil: its own */
+	NamiMetalHeap *_heap;             /* (USR-12) HM_HEAP_ALIAS: the heap whose memory it lies in (retained), nil: its own */
 	NSUInteger _heapOffset, _heapBytes;
 	BOOL _heapAliasable;                /* ... and -makeAliasable was sent: its bytes are the heap's to give again */
 	BOOL _swizzled;                     /* a swizzled view: _texture is the core's, read through _swizzle */
@@ -336,7 +336,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 	void *_deallocBytes;
 	NSUInteger _deallocLength;
 }
-- (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device texture:(hakios_metal_texture *)texture
+- (instancetype)initWithHakiosDevice:(NamiMetalDevice *)device texture:(hakios_metal_texture *)texture
 			  descriptor:(MTLTextureDescriptor *)descriptor usage:(MTLTextureUsage)usage;
 - (hakios_metal_texture *)hakiosTexture;
 - (void)hakiosSetIOSurface:(IOSurfaceRef)surface plane:(NSUInteger)plane;
@@ -345,7 +345,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (BOOL)hakiosIsTurned;
 - (void)hakiosTurnInto:(hakios_metal_cb *)cb;
 - (void)hakiosSetTurned:(hakios_metal_texture *)surface rotation:(unsigned)rotation;
-- (void)hakiosSetHeap:(HakiosMetalHeap *)heap offset:(NSUInteger)offset bytes:(NSUInteger)bytes;   /* (USR-12) */
+- (void)hakiosSetHeap:(NamiMetalHeap *)heap offset:(NSUInteger)offset bytes:(NSUInteger)bytes;   /* (USR-12) */
 - (void)hakiosRefreshTurned:(hakios_metal_cb *)cb;   /* (redfin hmv4) */
 - (void)hakiosMarkTurnedCurrent;                     /* (DSP-14) */
 - (hakios_metal_texture *)hakiosSampledTexture;      /* (DSP-14) */
@@ -368,7 +368,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (unsigned)hakiosStorageKind;   /* metal_fps=timeline: 0 a surface's, else 1 + its storage mode */
 @end
 
-@interface HakiosMetalTexture (HMMsaa)
+@interface NamiMetalTexture (HMMsaa)
 - (NSUInteger)hmMsWanted;
 - (BOOL)hmMsKept;
 - (void)setHmMsKept:(BOOL)kept;
@@ -377,8 +377,8 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (BOOL)hmAllowRenderTarget;
 @end
 
-@interface HakiosMetalTexture (HMBlitWB)
-- (HakiosMetalTexture *)hmwbRoot;
+@interface NamiMetalTexture (HMBlitWB)
+- (NamiMetalTexture *)hmwbRoot;
 - (void)hmwbBlitRead:(id)cb;
 - (BOOL)hmwbBlitWrite:(id)cb level:(NSUInteger)level;
 - (void)hmwbPutRegion:(MTLRegion)region level:(NSUInteger)level bytes:(const void *)bytes bytesPerRow:(NSUInteger)bytesPerRow;
@@ -396,14 +396,14 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
  * was encoded and every command buffer of the queue in commit order, each dispatch and pass flushing what it wrote
  * before the next begins, so -updateFence: and -waitForFence: have nothing to add and the encoders take them as
  * no-ops. What Metal requires of the object is a device and a label. */
-@interface HakiosMetalFence : NSObject <MTLFence> {
+@interface NamiMetalFence : NSObject <MTLFence> {
 	id<MTLDevice> _device;
 	NSString *_label;
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 @end
 
-@interface HakiosMetalEvent : NSObject <MTLSharedEvent> {
+@interface NamiMetalEvent : NSObject <MTLSharedEvent> {
 	id<MTLDevice> _device;
 	NSString *_label;
 	uint64_t _value;                     /* under _lock */
@@ -416,14 +416,14 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (void)hakiosWaitFor:(uint64_t)value;
 @end
 
-@interface HakiosMetalTextureLayout : NSObject {
+@interface NamiMetalTextureLayout : NSObject {
 	unsigned _blockW, _blockH, _bytes;   /* hakios_metal_format_block's */
 	NSUInteger _width, _height, _levels;
 }
 - (instancetype)initWithDescriptor:(MTLTextureDescriptor *)descriptor blockW:(unsigned)bw blockH:(unsigned)bh bytes:(unsigned)bytes;
 @end
 
-@interface HakiosMetalHeap : NSObject <MTLHeap> {
+@interface NamiMetalHeap : NSObject <MTLHeap> {
 	id<MTLDevice> _device;
 	NSString *_label;
 	MTLHeapDescriptor *_descriptor;
@@ -446,7 +446,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
  * `time` so). A draw or dispatch reads the descriptor words when it is recorded (hakios-metal's bindArgumentBuffers)
  * and binds what they name, and binds the set itself for the numbers. Nested argument buffers and indirect command
  * buffers are refused by name where they are asked for. */
-@interface HakiosMetalArgumentEncoder : NSObject {
+@interface NamiMetalArgumentEncoder : NSObject {
 	id<MTLDevice> _device;
 	NSString *_label;
 	NSUInteger _count;
@@ -467,7 +467,7 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 		      alignment:(NSUInteger)alignment;
 @end
 
-@interface HakiosMetalDepthStencilState : NSObject <MTLDepthStencilState> {
+@interface NamiMetalDepthStencilState : NSObject <MTLDepthStencilState> {
 	id<MTLDevice> _device;
 	NSString *_label;
 	unsigned _compare;
@@ -483,26 +483,26 @@ hm_fast_prog_slot(const unsigned char *kp, unsigned len, int masked)
 - (const struct hakios_metal_stencil_face *)hakiosStencilBack;
 @end
 
-@interface HakiosMetalSamplerState : _MTLSamplerState {
+@interface NamiMetalSamplerState : _MTLSamplerState {
 	hakios_metal_sampler *_hakiosSampler;
 	uint64_t _hakiosUniqueIdentifier;   /* -[_MTLSamplerState uniqueIdentifier] is a nil-stub, and gpuResourceID is built on it */
-	HakiosMetalDevice *_hakiosDevice;   /* (GPU-44) not retained: the base class retains it */
+	NamiMetalDevice *_hakiosDevice;   /* (GPU-44) not retained: the base class retains it */
 	MTLSamplerDescriptor *_hakiosDescriptor;
 	NSMutableDictionary *_hakiosClamped;
 }
-- (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device sampler:(hakios_metal_sampler *)sampler
+- (instancetype)initWithHakiosDevice:(NamiMetalDevice *)device sampler:(hakios_metal_sampler *)sampler
 			  descriptor:(MTLSamplerDescriptor *)descriptor;
 - (hakios_metal_sampler *)hakiosSampler;
-- (HakiosMetalSamplerState *)hakiosClampedTo:(float)lodMinClamp max:(float)lodMaxClamp;   /* (GPU-44) */
+- (NamiMetalSamplerState *)hakiosClampedTo:(float)lodMinClamp max:(float)lodMaxClamp;   /* (GPU-44) */
 @end
 
-@interface HakiosMetalComputePipelineState : _MTLComputePipelineState {
-	HakiosMetalDevice *_device;
+@interface NamiMetalComputePipelineState : _MTLComputePipelineState {
+	NamiMetalDevice *_device;
 	hakios_metal_kernel *_kernel;
 	NSString *_label;
 	uint64_t _hakiosUniqueIdentifier;   /* -[_MTLComputePipelineState uniqueIdentifier] is an empty no-op */
 }
-- (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device kernel:(hakios_metal_kernel *)kernel descriptor:(id)descriptor;
+- (instancetype)initWithHakiosDevice:(NamiMetalDevice *)device kernel:(hakios_metal_kernel *)kernel descriptor:(id)descriptor;
 - (hakios_metal_kernel *)hakiosKernel;
 @end
 
@@ -527,8 +527,8 @@ hm_dump_cfg_on(void)
 	return on != 0;
 }
 
-@interface HakiosMetalRenderPipelineState : _MTLRenderPipelineState {
-	HakiosMetalDevice *_hakiosDevice;
+@interface NamiMetalRenderPipelineState : _MTLRenderPipelineState {
+	NamiMetalDevice *_hakiosDevice;
 	hakios_metal_program *_program;
 	uint64_t _hakiosUniqueIdentifier;   /* the base's uniqueIdentifier is a nil-stub; see the sampler */
 	/* an uber shader's specialisations (hakiosProgramFor:): its fragment bitcode and constants, the constant buffer
@@ -554,7 +554,7 @@ hm_dump_cfg_on(void)
 	struct hm_fast_prog _hmFastTbl[HM_FAST_PROG_N];   /* (GPU-36) 16-entry inline direct-mapped cache */
 	int _hmFastWait;                 /* hm_v7_wait: 0 not asked, 1 yes (for good), 2 no when last asked */
 }
-- (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device program:(hakios_metal_program *)program
+- (instancetype)initWithHakiosDevice:(NamiMetalDevice *)device program:(hakios_metal_program *)program
 			  descriptor:(MTLRenderPipelineDescriptor *)descriptor;
 - (hakios_metal_program *)hakiosProgram;
 - (void)hakiosKeepFragment:(NSData *)air constants:(const hakios_metal_constant *)constants count:(unsigned)count
@@ -574,8 +574,8 @@ struct hm_standin_kind {
 	float ms[2][8];
 	BOOL trial, decided, standin;
 };
-@interface HakiosMetalCommandQueue : _MTLCommandQueue {
-	HakiosMetalDevice *_device;
+@interface NamiMetalCommandQueue : _MTLCommandQueue {
+	NamiMetalDevice *_device;
 	hakios_metal_queue *_queue;
 	NSUInteger _gpuPriority, _backgroundGPUPriority;
 	dispatch_queue_t _completionQueue;       /* only where Apple's own ivar is missing */
@@ -585,21 +585,21 @@ struct hm_standin_kind {
 	/* (GPU-46) HM_UBWC_STANDIN: the kinds of pass drawn into surfaces, and the compressed pictures drawn into instead */
 	struct hm_standin_kind _hmKinds[8];
 	unsigned _hmKindNext, _hmStandinNext;
-	HakiosMetalTexture *_hmStandin[2];
+	NamiMetalTexture *_hmStandin[2];
 	uint64_t _hmStandinKey[2];
 }
-- (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device descriptor:(id)descriptor;
+- (instancetype)initWithHakiosDevice:(NamiMetalDevice *)device descriptor:(id)descriptor;
 - (hakios_metal_queue *)hakiosQueue;
 - (dispatch_queue_t)hakiosCompletionQueue;
 - (BOOL)hakiosDeferring;
 - (void)hakiosDefer:(dispatch_block_t)commit;
-- (HakiosMetalTexture *)hakiosStandinFor:(HakiosMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key in:(HakiosMetalCommandBuffer *)buffer;
+- (NamiMetalTexture *)hakiosStandinFor:(NamiMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key in:(NamiMetalCommandBuffer *)buffer;
 - (void)hakiosPassOf:(uint64_t)key standin:(BOOL)standin took:(double)ms;
 - (void)hakiosPassOf:(uint64_t)key hadDraws:(unsigned)draws;
 @end
 
-@interface HakiosMetalCommandBuffer : _MTLCommandBuffer {
-	HakiosMetalCommandQueue *_queue;
+@interface NamiMetalCommandBuffer : _MTLCommandBuffer {
+	NamiMetalCommandQueue *_queue;
 	hakios_metal_cb *_cb;
 	NSMutableArray *_scheduled, *_completed; /* handler blocks, copied to the heap */
 	NSError *_error;
@@ -608,7 +608,7 @@ struct hm_standin_kind {
 	double _committedAt;                     /* host seconds, for the GPU times Metal reports */
 	double _createdAt;                       /* ...and when it was made: metal_fps's encoding time */
 	NSUInteger _protectionOptions;
-	NSMutableArray *_signals, *_waits;       /* { HakiosMetalEvent, value }: applied at completion / met before the GPU sees it */
+	NSMutableArray *_signals, *_waits;       /* { NamiMetalEvent, value }: applied at completion / met before the GPU sees it */
 	dispatch_semaphore_t _sent;              /* a held commit: signalled once it has reached the GPU */
 	NSMutableArray *_writeBacks;             /* (ws-hm-alib) { SHADOW texture, blit? }: written back at completion, before events and handlers */
 	NSMutableArray *_arenas;                 /* (upstream 5c7defe71) 64 KB arenas for small constant payloads */
@@ -616,7 +616,7 @@ struct hm_standin_kind {
 	os_unfair_lock _cbLock;                  /* (GPU-36) replaces @synchronized(self) */
 	os_unfair_lock _arenaLock;               /* (GPU-36) dedicated lock for hakiosArenaBytes: */
 @public
-	NSMutableArray *_turned;                 /* HakiosMetalTexture: turned framebuffers drawn here, copied into their surfaces at commit */
+	NSMutableArray *_turned;                 /* NamiMetalTexture: turned framebuffers drawn here, copied into their surfaces at commit */
 @public
 	int64_t _hmPfCommitNs;                   /* (redfin hm-int8) HM_PROF>=2 pace: a frame's commit (transport clock) */
 	double _hmCommitSecs;                    /* (redfin hmv4) HM_TRACE: the commit call's time */
@@ -630,8 +630,8 @@ struct hm_standin_kind {
 	int64_t _hmCallerNs;                     /* (ws-hm-defer) hm's time on the caller's thread for it (HM_PROF>=2, atomic) */
 	int32_t _hmSpecSyncMs;                   /* (GPU-23) atomic ms spent in offscreen-RT sync specialisations in this CB */
 }
-- (instancetype)initWithHakiosQueue:(HakiosMetalCommandQueue *)queue;
-- (HakiosMetalBuffer *)hakiosArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;
+- (instancetype)initWithHakiosQueue:(NamiMetalCommandQueue *)queue;
+- (NamiMetalBuffer *)hakiosArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset;
 - (void)hakiosTurnAtCommit:(id)texture;
 - (void)hakiosFlushTurnedSurface:(uint32_t)surfaceId;   /* (DSP-14) */
 - (hakios_metal_cb *)hakiosCommandBuffer;
@@ -646,39 +646,39 @@ struct hm_standin_kind {
  * run in the order they were made. Each records into a core command buffer of its own; -endEncoding appends them to
  * this command buffer in that order (hakios_metal_cb_append). The first takes the pass's load actions and the rest load
  * what came before; every one stores, and the pass's resolves run once at the end, over the whole of it. */
-@interface HakiosMetalParallelRenderCommandEncoder : _MTLCommandEncoder {
-	HakiosMetalCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
+@interface NamiMetalParallelRenderCommandEncoder : _MTLCommandEncoder {
+	NamiMetalCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
 	struct hakios_metal_render_pass _pass;
-	HakiosMetalTexture *_colorTexture;
+	NamiMetalTexture *_colorTexture;
 	MTLRenderPassDescriptor *_descriptor;       /* copied: its resolves are read at -endEncoding */
 	NSMutableArray *_subs;                      /* NSValue (pointer) of each sub-encoder's hakios_metal_cb, in creation order */
 	NSLock *_lock;
 }
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
-			       colorTexture:(HakiosMetalTexture *)texture descriptor:(MTLRenderPassDescriptor *)descriptor;
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
+			       colorTexture:(NamiMetalTexture *)texture descriptor:(MTLRenderPassDescriptor *)descriptor;
 @end
 
-@interface HakiosMetalBlitCommandEncoder : _MTLCommandEncoder {
-	HakiosMetalCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
+@interface NamiMetalBlitCommandEncoder : _MTLCommandEncoder {
+	NamiMetalCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
 }
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer;
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer;
 @end
 
-@interface HakiosMetalComputeCommandEncoder : _MTLCommandEncoder {
-	HakiosMetalCommandBuffer *_commandBuffer;   /* not retained, as above */
-	HakiosMetalComputePipelineState *_pipeline;
-	HakiosMetalBuffer *_buffers[HM_MAX_BUFFERS];
+@interface NamiMetalComputeCommandEncoder : _MTLCommandEncoder {
+	NamiMetalCommandBuffer *_commandBuffer;   /* not retained, as above */
+	NamiMetalComputePipelineState *_pipeline;
+	NamiMetalBuffer *_buffers[HM_MAX_BUFFERS];
 	uint64_t _offsets[HM_MAX_BUFFERS];
 	unsigned _highest;                          /* one past the highest index bound */
-	HakiosMetalTexture *_textures[HM_MAX_TEXTURES];         /* by Metal texture index: a sampled texture or an image, the kernel decides */
+	NamiMetalTexture *_textures[HM_MAX_TEXTURES];         /* by Metal texture index: a sampled texture or an image, the kernel decides */
 	unsigned _highestTexture;
-	HakiosMetalSamplerState *_samplers[HM_MAX_SAMPLERS];    /* by Metal sampler index */
+	NamiMetalSamplerState *_samplers[HM_MAX_SAMPLERS];    /* by Metal sampler index */
 	unsigned _highestSampler;
 	NSMutableArray *_scratch;                   /* the buffers -setBytes: made, alive until -endEncoding */
 	NSUInteger _threadgroupLength;              /* setThreadgroupMemoryLength: at index 0, given to each dispatch */
 	char _refused[160];                         /* a binding this encoder could not take: the dispatch is failed by it */
 }
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer;
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer;
 @end
 
 /*
@@ -687,24 +687,24 @@ struct hm_standin_kind {
  * bindings, and each -drawPrimitives: one whole pass of hakios-metal's (begin, state, draw, end: hakios_metal_cb_draw).
  * No _MTLRenderCommandEncoder exists to inherit from; the base is _MTLCommandEncoder, as for the compute encoder.
  */
-@interface HakiosMetalRenderCommandEncoder : _MTLCommandEncoder {
-	HakiosMetalCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
+@interface NamiMetalRenderCommandEncoder : _MTLCommandEncoder {
+	NamiMetalCommandBuffer *_commandBuffer;   /* not retained: the base class retains it until -endEncoding */
 	hakios_metal_cb *_sub;                      /* a parallel encoder's sub-encoder: its own core command buffer, which
 	                                             * the parallel encoder appends in creation order; NULL otherwise */
-	HakiosMetalTexture *_colorTexture;          /* colour attachment 0, retained until the encoder goes */
-	HakiosMetalTexture *_resolveFrom[8], *_resolveTo[8];   /* each colour attachment's samples and its resolveTexture, retained */
+	NamiMetalTexture *_colorTexture;          /* colour attachment 0, retained until the encoder goes */
+	NamiMetalTexture *_resolveFrom[8], *_resolveTo[8];   /* each colour attachment's samples and its resolveTexture, retained */
 	unsigned _resolveLevel[8], _resolveSlice[8];
-	HakiosMetalTexture *_depthResolveFrom, *_depthResolveTo;   /* (GPU-44) the depth attachment's the same way, nil for none */
+	NamiMetalTexture *_depthResolveFrom, *_depthResolveTo;   /* (GPU-44) the depth attachment's the same way, nil for none */
 	unsigned _depthResolveLevel, _depthResolveSlice;
 	BOOL _depthResolving;
-	HakiosMetalTexture *_stencilResolveFrom, *_stencilResolveTo;   /* (GPU-44) and the stencil attachment's */
+	NamiMetalTexture *_stencilResolveFrom, *_stencilResolveTo;   /* (GPU-44) and the stencil attachment's */
 	BOOL _stencilResolving;
 	uint64_t _hmStandinKey;                     /* (GPU-46) HM_UBWC_STANDIN: this kind of pass, 0 for one never served */
 	unsigned _hmDraws;                          /* and the draws it had */
 	BOOL _hmStandin;                            /* colour attachment 0 is a compressed stand-in, copied into its target at the end */
 	BOOL _resolving[8];                         /* the store action resolves (2, 3, or Unknown with a resolveTexture): at -endEncoding */
 	struct hakios_metal_render_pass _pass;      /* its hakios texture, load and store actions, clear colour */
-	HakiosMetalRenderPipelineState *_pipeline;
+	NamiMetalRenderPipelineState *_pipeline;
 	struct hakios_metal_viewport _viewport;
 	struct hakios_metal_scissor _scissor;
 	/* (GPU-44) -setViewports:count: and -setScissorRects:count: with more than one; [0] is _viewport's and _scissor's */
@@ -714,15 +714,15 @@ struct hm_standin_kind {
 	BOOL _hasViewport, _hasScissor;             /* unset: hakios-metal takes the whole attachment (NULL) */
 	id _indirectArgs;                           /* the next draw is indirect: its words at _indirectOffset of this buffer */
 	NSUInteger _indirectOffset;
-	HakiosMetalBuffer *_vsBuffers[HM_MAX_BUFFERS];
-	HakiosMetalBuffer *_fsBuffers[HM_MAX_BUFFERS];
+	NamiMetalBuffer *_vsBuffers[HM_MAX_BUFFERS];
+	NamiMetalBuffer *_fsBuffers[HM_MAX_BUFFERS];
 	uint64_t _vsOffsets[HM_MAX_BUFFERS], _fsOffsets[HM_MAX_BUFFERS];
 	unsigned _vsHighest, _fsHighest;            /* one past the highest index bound, per stage */
-	HakiosMetalTexture *_fsTextures[HM_MAX_TEXTURES];         /* the fragment stage's [[texture(n)]], retained */
-	HakiosMetalSamplerState *_fsSamplers[HM_MAX_SAMPLERS];    /* ... and [[sampler(n)]] */
+	NamiMetalTexture *_fsTextures[HM_MAX_TEXTURES];         /* the fragment stage's [[texture(n)]], retained */
+	NamiMetalSamplerState *_fsSamplers[HM_MAX_SAMPLERS];    /* ... and [[sampler(n)]] */
 	unsigned _fsHighestTexture, _fsHighestSampler;
-	HakiosMetalTexture *_vsTextures[HM_MAX_TEXTURES];         /* the vertex stage's, the same way */
-	HakiosMetalSamplerState *_vsSamplers[HM_MAX_SAMPLERS];
+	NamiMetalTexture *_vsTextures[HM_MAX_TEXTURES];         /* the vertex stage's, the same way */
+	NamiMetalSamplerState *_vsSamplers[HM_MAX_SAMPLERS];
 	unsigned _vsHighestTexture, _vsHighestSampler;
 	NSMutableArray *_scratch;                   /* the buffers -setVertexBytes:/-setFragmentBytes: made */
 	MTLWinding _frontFacingWinding;             /* -setFrontFacingWinding:'s, also in _pass.winding for the draws */
@@ -738,17 +738,17 @@ struct hm_standin_kind {
 	BOOL _hmPipeLuma, _vsTexSent;   /* (GPU-36) _vsTexSent tracks non-empty VS tex/sampler state */
 	BOOL _hmOffscreenRT;            /* (GPU-23) YES when colour attachment 0 is an offscreen cached RT, not display swapchain */
 }
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
-			       colorTexture:(HakiosMetalTexture *)texture;
-- (instancetype)initWithHakiosCommandBuffer:(HakiosMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
-			       colorTexture:(HakiosMetalTexture *)texture sub:(hakios_metal_cb *)sub;
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
+			       colorTexture:(NamiMetalTexture *)texture;
+- (instancetype)initWithHakiosCommandBuffer:(NamiMetalCommandBuffer *)commandBuffer pass:(const struct hakios_metal_render_pass *)pass
+			       colorTexture:(NamiMetalTexture *)texture sub:(hakios_metal_cb *)sub;
 - (void)hakiosTakeResolves:(MTLRenderPassDescriptor *)descriptor;
-- (void)hakiosDrawInto:(HakiosMetalTexture *)standin insteadOf:(HakiosMetalTexture *)target key:(uint64_t)key;
+- (void)hakiosDrawInto:(NamiMetalTexture *)standin insteadOf:(NamiMetalTexture *)target key:(uint64_t)key;
 @end
 
 
 /* Cross-module Metal methods implemented on HakiosMetal* classes */
-@interface HakiosMetalTexture (HMPluginCrossTU)
+@interface NamiMetalTexture (HMPluginCrossTU)
 - (NSUInteger)width;
 - (NSUInteger)height;
 - (NSUInteger)depth;
@@ -769,24 +769,24 @@ struct hm_standin_kind {
 - (NSUInteger)bufferBytesPerRow;
 @end
 
-@interface HakiosMetalBuffer (HMPluginCrossTU)
+@interface NamiMetalBuffer (HMPluginCrossTU)
 - (void *)contents;
 - (NSUInteger)length;
 - (id)device;
 @end
 
-@interface HakiosMetalCommandQueue (HMPluginCrossTU)
+@interface NamiMetalCommandQueue (HMPluginCrossTU)
 - (id)device;
 @end
 
-@interface HakiosMetalCommandBuffer (HMPluginCrossTU)
+@interface NamiMetalCommandBuffer (HMPluginCrossTU)
 - (id)device;
 - (id)commandQueue;
 - (void)addCompletedHandler:(MTLCommandBufferHandler)block;
 - (void)addScheduledHandler:(MTLCommandBufferHandler)block;
 @end
 
-@interface HakiosMetalDevice (HMPluginCrossTU)
+@interface NamiMetalDevice (HMPluginCrossTU)
 - (id)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options;
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor;
 - (id)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor iosurface:(IOSurfaceRef)iosurface plane:(NSUInteger)plane;
@@ -1115,7 +1115,7 @@ hmt_leave(struct hmt_scope *s)
 	if (s->g == HMT_DRAW && hmt_level() >= 2) hakios_metal_cb_trace_draw_cpu(r->cb, d / 1e3);
 }
 
-/* an entry point's scope: CBO the HakiosMetalCommandBuffer (an encoder's _commandBuffer, or self) */
+/* an entry point's scope: CBO the NamiMetalCommandBuffer (an encoder's _commandBuffer, or self) */
 static inline int hmt_any_active(void) {
 	static int a = -1;
 	if (__builtin_expect(a < 0, 0)) a = (hmt_level() > 0 || hm_prof_level() >= 2) ? 1 : 0;
@@ -1126,8 +1126,8 @@ static inline void hmt_leave_fast(struct hmt_scope *s) {
 }
 #define HMT(g, cbo) struct hmt_scope hmt_s_ __attribute__((cleanup(hmt_leave_fast), unused)) = \
 	__builtin_expect(hmt_any_active() == 0, 1) ? (struct hmt_scope){ 0 } : \
-	hmt_enter((cbo) != nil ? (struct hmt_cb *)((HakiosMetalCommandBuffer *)(cbo))->_hmt : NULL, (g), \
-		  (cbo) != nil && hm_prof_level() >= 2 ? &((HakiosMetalCommandBuffer *)(cbo))->_hmCallerNs : NULL)
+	hmt_enter((cbo) != nil ? (struct hmt_cb *)((NamiMetalCommandBuffer *)(cbo))->_hmt : NULL, (g), \
+		  (cbo) != nil && hm_prof_level() >= 2 ? &((NamiMetalCommandBuffer *)(cbo))->_hmCallerNs : NULL)
 
 
 #endif /* HM_PLUGIN_INTERNAL_H */

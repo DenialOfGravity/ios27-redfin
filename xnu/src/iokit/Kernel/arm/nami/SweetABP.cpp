@@ -3,7 +3,7 @@
  * inside it) finds a baseband. Published only with boot-arg sweetabp & 1 (bsd/dev/sweet_abp.c), under the
  * platform expert:
  *
- *   "baseband" nub (SweetABPNub)          IOServiceNameMatching("baseband"): compatible "baseband,n41" and the
+ *   "baseband" nub (NamiABPNub)          IOServiceNameMatching("baseband"): compatible "baseband,n41" and the
  *                                         D22AP 40-byte `config` (timings in ms), as the iPhone X device tree
  *                                         /baseband node (libTelephonyBasebandDynamic reads `config`).
  *     AppleBaseband                       power/GPIO controller. User client type 0: sel 0xf self-identify
@@ -428,11 +428,11 @@ static bool abm_wait_up(uint32_t ms, const char *why);
 
 /* ---------------- services ---------------- */
 
-class SweetABPNub : public IOService
+class NamiABPNub : public IOService
 {
-	OSDeclareDefaultStructors(SweetABPNub);
+	OSDeclareDefaultStructors(NamiABPNub);
 };
-OSDefineMetaClassAndStructors(SweetABPNub, IOService);
+OSDefineMetaClassAndStructors(NamiABPNub, IOService);
 
 class AppleBaseband : public IOService
 {
@@ -1368,9 +1368,9 @@ static IOReturn ipa_method(uint32_t selector, IOExternalMethodArguments *args);
 static volatile SInt32 ipa_clients;
 static uint32_t abs_calls[2][0x20];
 
-class SweetABPStubUserClient : public IOUserClient
+class NamiABPStubUserClient : public IOUserClient
 {
-	OSDeclareDefaultStructors(SweetABPStubUserClient);
+	OSDeclareDefaultStructors(NamiABPStubUserClient);
 protected:
 	unsigned fKind;         /* 0 AppleIPAppender, 1 AppleBasebandPCITrace */
 public:
@@ -1378,10 +1378,10 @@ public:
 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args, IOExternalMethodDispatch *dispatch,
 	    OSObject *target, void *reference) APPLE_KEXT_OVERRIDE;
 };
-OSDefineMetaClassAndStructors(SweetABPStubUserClient, IOUserClient);
+OSDefineMetaClassAndStructors(NamiABPStubUserClient, IOUserClient);
 
 IOReturn
-SweetABPStubUserClient::clientClose(void)
+NamiABPStubUserClient::clientClose(void)
 {
 	if (fKind == 0 && sweet_pdp_enabled() && ipa_clients > 0 && OSDecrementAtomic(&ipa_clients) == 1) {
 		sweet_pdp_unblock_all();        /* 1075: the last AppleIPAppender client is gone: no stale blockPDPTraffic */
@@ -1391,7 +1391,7 @@ SweetABPStubUserClient::clientClose(void)
 }
 
 IOReturn
-SweetABPStubUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+NamiABPStubUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
     __unused IOExternalMethodDispatch *dispatch, __unused OSObject *target, __unused void *reference)
 {
 	if (fKind == 0 && sweet_pdp_enabled()) {
@@ -1559,14 +1559,14 @@ ipa_method(uint32_t selector, IOExternalMethodArguments *args)
 	return r;
 }
 
-class AppleIPAppenderUserClient : public SweetABPStubUserClient
+class AppleIPAppenderUserClient : public NamiABPStubUserClient
 {
 	OSDeclareDefaultStructors(AppleIPAppenderUserClient);
 public:
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE
 	{
 		fKind = 0;
-		if (!SweetABPStubUserClient::start(provider)) {
+		if (!NamiABPStubUserClient::start(provider)) {
 			return false;
 		}
 		if (sweet_pdp_enabled()) {
@@ -1575,15 +1575,15 @@ public:
 		return true;
 	}
 };
-OSDefineMetaClassAndStructors(AppleIPAppenderUserClient, SweetABPStubUserClient);
+OSDefineMetaClassAndStructors(AppleIPAppenderUserClient, NamiABPStubUserClient);
 
-class AppleBasebandPCITraceUserClient : public SweetABPStubUserClient
+class AppleBasebandPCITraceUserClient : public NamiABPStubUserClient
 {
 	OSDeclareDefaultStructors(AppleBasebandPCITraceUserClient);
 public:
-	bool start(IOService *provider) APPLE_KEXT_OVERRIDE { fKind = 1; return SweetABPStubUserClient::start(provider); }
+	bool start(IOService *provider) APPLE_KEXT_OVERRIDE { fKind = 1; return NamiABPStubUserClient::start(provider); }
 };
-OSDefineMetaClassAndStructors(AppleBasebandPCITraceUserClient, SweetABPStubUserClient);
+OSDefineMetaClassAndStructors(AppleBasebandPCITraceUserClient, NamiABPStubUserClient);
 
 /* ---------------- publishing ---------------- */
 
@@ -1661,7 +1661,7 @@ abp_publish_all(void)
 		return;
 	}
 	/* /baseband of the D22AP (iPhone X) device tree */
-	SweetABPNub *nub = OSTypeAlloc(SweetABPNub);
+	NamiABPNub *nub = OSTypeAlloc(NamiABPNub);
 	IOService *bbparent = platform;
 	if (nub) {
 		static const char compat[] = "baseband,n41";
@@ -1832,21 +1832,21 @@ SweetABPPublished(void)
  * Default off; boot-arg sweetbbv=1 publishes it from SweetABPStart; kern.sweet_bbv_service 1/0 publishes/terminates
  * it at run time (mediaserverd decides only when it starts: restart it after a change).
  */
-class SweetBasebandVoice : public IOService
+class NamiBasebandVoice : public IOService
 {
-	OSDeclareDefaultStructors(SweetBasebandVoice);
+	OSDeclareDefaultStructors(NamiBasebandVoice);
 public:
 	using IOService::newUserClient;
 	virtual IOReturn newUserClient(task_t owningTask, void *securityID, UInt32 type, OSDictionary *properties,
 	    IOUserClient **handler) APPLE_KEXT_OVERRIDE;
 };
-OSDefineMetaClassAndStructors(SweetBasebandVoice, IOService);
+OSDefineMetaClassAndStructors(NamiBasebandVoice, IOService);
 
 static IOService *bbv_service;
 static uint32_t bbv_publishes, bbv_unpublishes, bbv_opens;
 
 IOReturn
-SweetBasebandVoice::newUserClient(task_t owningTask, void *securityID, UInt32 type, OSDictionary *properties,
+NamiBasebandVoice::newUserClient(task_t owningTask, void *securityID, UInt32 type, OSDictionary *properties,
     IOUserClient **handler)
 {
 	(void)owningTask; (void)securityID; (void)properties;
@@ -1895,7 +1895,7 @@ SweetBBVPublish(bool on, const char *why)
 		IOLog("SWEET BBV: no platform expert yet: \"Baseband Voice\" not published (%s)\n", why);
 		return ENXIO;
 	}
-	SweetBasebandVoice *svc = OSTypeAlloc(SweetBasebandVoice);
+	NamiBasebandVoice *svc = OSTypeAlloc(NamiBasebandVoice);
 	if (svc == NULL || !svc->init()) {
 		OSSafeReleaseNULL(svc);
 		IOLockUnlock(bbv_lock);
@@ -1918,7 +1918,7 @@ SweetBBVPublish(bool on, const char *why)
 	bbv_service = svc;              /* the attach keeps the registry's reference; this one is ours */
 	bbv_publishes++;
 	IOLockUnlock(bbv_lock);
-	IOLog("SWEET BBV: published \"Baseband Voice\" (SweetBasebandVoice) under %s (%s, #%u)\n", platform->getName(), why,
+	IOLog("SWEET BBV: published \"Baseband Voice\" (NamiBasebandVoice) under %s (%s, #%u)\n", platform->getName(), why,
 	    bbv_publishes);
 	return 0;
 }

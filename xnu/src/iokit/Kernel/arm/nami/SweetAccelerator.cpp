@@ -3,7 +3,7 @@
  * IOServiceMatching("IOAcceleratorES"), loads
  * /System/Library/Extensions/<MetalPluginName>.bundle, takes the class named
  * MetalPluginClassName (a subclass of Metal's _MTLDevice) and calls
- * -initWithAcceleratorPort: with the service. SweetAccelerator publishes
+ * -initWithAcceleratorPort: with the service. NamiAccelerator publishes
  * itself under that class name with the properties that point Metal at
  * SweetMetal.bundle (phone/metal), whose device drives the Adreno 640
  * through bsd/dev/sweet_gpu.c.
@@ -118,23 +118,23 @@ class IOAcceleratorES : public IOService {
 
 OSDefineMetaClassAndStructors(IOAcceleratorES, IOService);
 
-class SweetAccelerator : public IOAcceleratorES {
-	OSDeclareDefaultStructors(SweetAccelerator);
+class NamiAccelerator : public IOAcceleratorES {
+	OSDeclareDefaultStructors(NamiAccelerator);
 
 public:
 	IOService *probe(IOService *provider, SInt32 *score) APPLE_KEXT_OVERRIDE;
 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(SweetAccelerator, IOAcceleratorES);
+OSDefineMetaClassAndStructors(NamiAccelerator, IOAcceleratorES);
 
-static SweetAccelerator *sweet_mtl_service;     /* 1098: the published service (kern.sweet_mtl), never released */
+static NamiAccelerator *sweet_mtl_service;     /* 1098: the published service (kern.sweet_mtl), never released */
 static uint32_t sweet_mtl_which = 3;
 static const char *sweet_mtl_plugin_name(uint32_t which);
 static const char *sweet_mtl_class_name(uint32_t which);
 
 IOService *
-SweetAccelerator::probe(IOService *provider, SInt32 *score)
+NamiAccelerator::probe(IOService *provider, SInt32 *score)
 {
 	uint32_t on = 0;
 	PE_parse_boot_argn("sweetmtl", &on, sizeof(on));
@@ -142,51 +142,50 @@ SweetAccelerator::probe(IOService *provider, SInt32 *score)
 }
 
 bool
-SweetAccelerator::start(IOService *provider)
+NamiAccelerator::start(IOService *provider)
 {
 	if (!IOService::start(provider)) {
 		return false;
 	}
 	/*
-	 * Native Adreno Metal driver (metal/, /System/Library/Extensions/HakiosMetal.bundle, class HakiosMetalDevice;
-	 * migrating to NamiMetal.bundle in SYS-10 Phase 3). Legacy SweetMetal/SweetMetal2 (sweetmtl=1|2) retired.
+	 * Native Adreno Metal driver (metal/, /System/Library/Extensions/NamiMetal.bundle, class NamiMetalDevice).
+	 * sweetmtl=3 (default): NamiMetal / NamiMetalDevice.
+	 * sweetmtl=2: transitional legacy HakiosMetal / HakiosMetalDevice fallback for older rootfs images.
 	 */
 	uint32_t which = 3;
 	PE_parse_boot_argn("sweetmtl", &which, sizeof(which));
-	if (which != 3) {
+	if (which != 2 && which != 3) {
 		which = 3;
 	}
 	setProperty("model", NAMI_GPU_MODEL);
-	setProperty(kIOUserClientClassKey, "SweetAcceleratorUserClient");
+	setProperty(kIOUserClientClassKey, "NamiAcceleratorUserClient");
 	sweet_mtl_service = this;
 	sweet_mtl_publish((int)which);
 	registerService();
-	IOLog("SWEET MTL: IOAcceleratorES published (MetalPluginName %s)\n", sweet_mtl_plugin_name(sweet_mtl_which));
+	IOLog("NAMI MTL: IOAcceleratorES published (MetalPluginName %s)\n", sweet_mtl_plugin_name(sweet_mtl_which));
 	return true;
 }
 
 static const char *
 sweet_mtl_plugin_name(uint32_t which)
 {
-	(void)which;
-	return "HakiosMetal";
+	return which == 2 ? "HakiosMetal" : "NamiMetal";
 }
 
 static const char *
 sweet_mtl_class_name(uint32_t which)
 {
-	(void)which;
-	return "HakiosMetalDevice";
+	return which == 2 ? "HakiosMetalDevice" : "NamiMetalDevice";
 }
 
-/* kern.sweet_mtl (bsd/dev/sweet_gpu.c): -1 = read only; 3 = native Adreno Metal driver. */
+/* nami.gpu.mtl (bsd/dev/nami/qcom/sweet_gpu.c): -1 = read only; 3 = NamiMetal, 2 = legacy HakiosMetal fallback. */
 int
 sweet_mtl_publish(int which)
 {
 	if (which < 0) {
 		return (int)sweet_mtl_which;
 	}
-	if (which != 3 || sweet_mtl_service == NULL) {
+	if ((which != 2 && which != 3) || sweet_mtl_service == NULL) {
 		return -1;
 	}
 	sweet_mtl_which = (uint32_t)which;
@@ -199,8 +198,8 @@ sweet_mtl_publish(int which)
 
 /* ---- user client ---- */
 
-class SweetAcceleratorUserClient : public IOUserClient {
-	OSDeclareDefaultStructors(SweetAcceleratorUserClient);
+class NamiAcceleratorUserClient : public IOUserClient {
+	OSDeclareDefaultStructors(NamiAcceleratorUserClient);
 
 	task_t   fTask;
 	IOLock  *fLock;
@@ -255,7 +254,7 @@ public:
 	    IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(SweetAcceleratorUserClient, IOUserClient);
+OSDefineMetaClassAndStructors(NamiAcceleratorUserClient, IOUserClient);
 extern "C" void sweet_surface_gpu_kick(void);   /* 1258: SweetSurface.cpp */
 
 /*
@@ -264,7 +263,7 @@ extern "C" void sweet_surface_gpu_kick(void);   /* 1258: SweetSurface.cpp */
  * counted as used by the pool) when an allocation finds no block. Lock order: sweet_mtl_reg_lock, then a client's fLock.
  */
 #define SWEET_MTL_REG_MAX       64
-static SweetAcceleratorUserClient *sweet_mtl_reg[SWEET_MTL_REG_MAX];
+static NamiAcceleratorUserClient *sweet_mtl_reg[SWEET_MTL_REG_MAX];
 static IOLock *sweet_mtl_reg_lock;
 
 static bool
@@ -280,7 +279,7 @@ sweet_mtl_reg_ready(void)
 }
 
 static void
-sweet_mtl_registry_add(SweetAcceleratorUserClient *c)
+sweet_mtl_registry_add(NamiAcceleratorUserClient *c)
 {
 	if (!sweet_mtl_reg_ready()) {
 		return;
@@ -296,7 +295,7 @@ sweet_mtl_registry_add(SweetAcceleratorUserClient *c)
 }
 
 static void
-sweet_mtl_registry_remove(SweetAcceleratorUserClient *c)
+sweet_mtl_registry_remove(NamiAcceleratorUserClient *c)
 {
 	if (sweet_mtl_reg_lock == NULL) {
 		return;
@@ -322,7 +321,7 @@ sweet_mtl_clients_log(void)
 	}
 	IOLockLock(sweet_mtl_reg_lock);
 	for (unsigned i = 0; i < SWEET_MTL_REG_MAX; i++) {
-		SweetAcceleratorUserClient *c = sweet_mtl_reg[i];
+		NamiAcceleratorUserClient *c = sweet_mtl_reg[i];
 		if (c == NULL) {
 			continue;
 		}
@@ -345,7 +344,7 @@ sweet_mtl_reuse_drain_all(void)
 	}
 	IOLockLock(sweet_mtl_reg_lock);
 	for (unsigned i = 0; i < SWEET_MTL_REG_MAX; i++) {
-		SweetAcceleratorUserClient *c = sweet_mtl_reg[i];
+		NamiAcceleratorUserClient *c = sweet_mtl_reg[i];
 		if (c == NULL || c->fLock == NULL) {
 			continue;
 		}
@@ -368,7 +367,7 @@ sweet_mtl_evict_surface(uint32_t surf_id, uint64_t surf_pa, uint64_t token)
 	uint32_t evicted = 0;
 	IOLockLock(sweet_mtl_reg_lock);
 	for (unsigned i = 0; i < SWEET_MTL_REG_MAX; i++) {
-		SweetAcceleratorUserClient *c = sweet_mtl_reg[i];
+		NamiAcceleratorUserClient *c = sweet_mtl_reg[i];
 		if (c == NULL || c->fLock == NULL) {
 			continue;
 		}
@@ -419,7 +418,7 @@ sweet_mtl_reback_surface(uint32_t surf_id, IOMemoryDescriptor *mem, uint64_t sur
 	uint32_t mapped = 0;
 	IOLockLock(sweet_mtl_reg_lock);
 	for (unsigned i = 0; i < SWEET_MTL_REG_MAX; i++) {
-		SweetAcceleratorUserClient *c = sweet_mtl_reg[i];
+		NamiAcceleratorUserClient *c = sweet_mtl_reg[i];
 		if (c == NULL || c->fLock == NULL) {
 			continue;
 		}
@@ -458,7 +457,7 @@ sweet_mtl_reback_surface(uint32_t surf_id, IOMemoryDescriptor *mem, uint64_t sur
 }
 
 bool
-SweetAcceleratorUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
+NamiAcceleratorUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
 {
 	if (!IOUserClient::initWithTask(owningTask, securityID, type)) {
 		return false;
@@ -495,7 +494,7 @@ SweetAcceleratorUserClient::initWithTask(task_t owningTask, void *securityID, UI
  * Its owner drops a draw or keeps a still picture when refused, and it takes little from the compositor.
  */
 bool
-SweetAcceleratorUserClient::v2PoolAllowed(uint64_t len)
+NamiAcceleratorUserClient::v2PoolAllowed(uint64_t len)
 {
 	/* 1097: cap and reserve are kern.sweet_gpu_cap_mb / kern.sweet_gpu_reserve_mb (live; boot-args give the start values) */
 	uint32_t cap_mb, reserve_mb;
@@ -534,14 +533,14 @@ SweetAcceleratorUserClient::v2PoolAllowed(uint64_t len)
 }
 
 IOReturn
-SweetAcceleratorUserClient::clientClose(void)
+NamiAcceleratorUserClient::clientClose(void)
 {
 	terminate();
 	return kIOReturnSuccess;
 }
 
 void
-SweetAcceleratorUserClient::free(void)
+NamiAcceleratorUserClient::free(void)
 {
 	/*
 	 * Submits are asynchronous: a client that exits (or crashes) may leave work queued. Unmapping its
@@ -580,7 +579,7 @@ SweetAcceleratorUserClient::free(void)
 }
 
 IOReturn
-SweetAcceleratorUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory)
+NamiAcceleratorUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options, IOMemoryDescriptor **memory)
 {
 	/* token = slot + 1; write-combined, as the buffer was made (imports keep the client's own mapping) */
 	IOLockLock(fLock);
@@ -598,7 +597,7 @@ SweetAcceleratorUserClient::clientMemoryForType(UInt32 type, IOOptionBits *optio
 }
 
 IOReturn
-SweetAcceleratorUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+NamiAcceleratorUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
     __unused IOExternalMethodDispatch *dispatch, __unused OSObject *target, __unused void *reference)
 {
 	/* struct methods: tunnelled {'NTNL', method, payload} through any selector, or selector = method */
@@ -629,14 +628,14 @@ SweetAcceleratorUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 /* ---- v2: the NativeAdreno ABI (SweetGPUABI.h) ---- */
 
 SweetV2BO *
-SweetAcceleratorUserClient::v2Find(uint64_t handle)
+NamiAcceleratorUserClient::v2Find(uint64_t handle)
 {
 	return handle >= 1 && handle <= fBOCap && fBO[handle - 1].md != NULL ? &fBO[handle - 1] : NULL;
 }
 
 /* With fLock held: the first free slot (the table doubles when full) */
 IOReturn
-SweetAcceleratorUserClient::v2NewSlot(IOMemoryDescriptor *md, uint64_t bytes, bool imported, uint64_t *handle)
+NamiAcceleratorUserClient::v2NewSlot(IOMemoryDescriptor *md, uint64_t bytes, bool imported, uint64_t *handle)
 {
 	uint32_t i = 0;
 	while (i < fBOCap && (fBO[i].md != NULL || fBO[i].evicted)) {
@@ -749,7 +748,7 @@ sweet_pool_release(IOMemoryDescriptor *md, uint64_t pa, IOAddressRange *sg_range
 
 /* Unmap from the GPU, unwire, drop (pool memory: once no task maps it any more) */
 void
-SweetAcceleratorUserClient::v2ReuseDrain(void)
+NamiAcceleratorUserClient::v2ReuseDrain(void)
 {
 	for (unsigned i = 0; i < 16; i++) {
 		if (fReuse[i].md != NULL) {
@@ -761,7 +760,7 @@ SweetAcceleratorUserClient::v2ReuseDrain(void)
 }
 
 void
-SweetAcceleratorUserClient::v2Release(SweetV2BO *bo)
+NamiAcceleratorUserClient::v2Release(SweetV2BO *bo)
 {
 	if (bo->md == NULL) {
 		return;
@@ -831,7 +830,7 @@ SweetAcceleratorUserClient::v2Release(SweetV2BO *bo)
 
 /* With fLock held: BO's pages at IOVA, in 4K steps (16K VM pages, any 4K-aligned import), mapped in pieces; all or none */
 IOReturn
-SweetAcceleratorUserClient::v2MapPages(SweetV2BO *bo, uint64_t iova)
+NamiAcceleratorUserClient::v2MapPages(SweetV2BO *bo, uint64_t iova)
 {
 	IOReturn r = kIOReturnSuccess;
 	for (uint64_t off = 0; r == kIOReturnSuccess && off < bo->bytes;) {
@@ -863,7 +862,7 @@ SweetAcceleratorUserClient::v2MapPages(SweetV2BO *bo, uint64_t iova)
 
 /* 1258: the IOSurface an imported, GPU-mapped BO is (matched once per import by its first byte's address) */
 bool
-SweetAcceleratorUserClient::v2BoSurface(SweetV2BO *bo)
+NamiAcceleratorUserClient::v2BoSurface(SweetV2BO *bo)
 {
 	if (bo == NULL || bo->md == NULL || !bo->imported || bo->iova == 0) {
 		return false;
@@ -885,7 +884,7 @@ SweetAcceleratorUserClient::v2BoSurface(SweetV2BO *bo)
  * over-estimate: an import of a surface it no longer draws is held too). At most SWEET_V2_HOLD_MAX; returns the count.
  */
 uint32_t
-SweetAcceleratorUserClient::v2CollectSurfaces(const NativeAdrenoAbiSubmitBo *list, uint32_t count, bool listed,
+NamiAcceleratorUserClient::v2CollectSurfaces(const NativeAdrenoAbiSubmitBo *list, uint32_t count, bool listed,
     uint32_t *ids, uint64_t *pas, uint8_t *writes)
 {
 	uint32_t n = 0;
@@ -920,7 +919,7 @@ SweetAcceleratorUserClient::v2CollectSurfaces(const NativeAdrenoAbiSubmitBo *lis
 }
 
 IOReturn
-SweetAcceleratorUserClient::v2Method(uint32_t method, const void *in, uint32_t inSize, void *out, uint32_t *outSize)
+NamiAcceleratorUserClient::v2Method(uint32_t method, const void *in, uint32_t inSize, void *out, uint32_t *outSize)
 {
 	static uint32_t logged;
 /* 0153: a v2 error back to a client (Turnip turns most into device lost): logged with the client, the first
@@ -1379,7 +1378,7 @@ SweetAcceleratorUserClient::v2Method(uint32_t method, const void *in, uint32_t i
 	case NativeAdrenoMethodGetMetadata: {
 		V2_OUT(NativeAdrenoAbiMetadata);
 		/*
-		 * 1111: an imported BO that is a UBWC-ready display surface (SweetSurface 1111: a scanout slot made while
+		 * 1111: an imported BO that is a UBWC-ready display surface (NamiSurface 1111: a scanout slot made while
 		 * kern.sweet_ubwc_disp was 1) answers its UBWC layout while kern.sweet_ubwc_disp is 1: 'UBWC', then version,
 		 * meta offset, meta pitch, meta size, colour offset, colour pitch, highest bank bit (offsets from the surface's
 		 * base, as hakios-metal's HakiosSurfaceUbwc reads them). Asking commits the surface: from then on it is
@@ -1399,7 +1398,7 @@ SweetAcceleratorUserClient::v2Method(uint32_t method, const void *in, uint32_t i
 			len = bo->md->getLength();
 		}
 		IOLockUnlock(fLock);
-		SweetSurface *s = pa != 0 ? sweet_surface_scan_find_pa(pa) : NULL;
+		NamiSurface *s = pa != 0 ? sweet_surface_scan_find_pa(pa) : NULL;
 		if (s == NULL || !s->ubwcReady || len < (uint64_t)s->ubwcData + (uint64_t)s->ubwcDataPitch * ((s->height + 15) & ~15u)) {
 			OSSafeReleaseNULL(s);
 			return kIOReturnSuccess;

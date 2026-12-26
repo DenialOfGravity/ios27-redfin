@@ -71,14 +71,14 @@ hm_ubwc_standin_draws(void)
 	return (unsigned)n;
 }
 
-@implementation HakiosMetalCommandQueue
+@implementation NamiMetalCommandQueue
 
 /* the compressed picture to draw this pass into instead of TARGET, nil for none; KEY, when the pass is of a kind that could
  * have one, for -hakiosPassOf:hadDraws: at its end */
-- (HakiosMetalTexture *)hakiosStandinFor:(HakiosMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key in:(HakiosMetalCommandBuffer *)buffer
+- (NamiMetalTexture *)hakiosStandinFor:(NamiMetalTexture *)target pass:(const struct hakios_metal_render_pass *)pass key:(uint64_t *)key in:(NamiMetalCommandBuffer *)buffer
 {
 	const unsigned least = hm_ubwc_standin_draws();
-	HakiosMetalTexture *s = nil;
+	NamiMetalTexture *s = nil;
 	unsigned slot;
 
 	*key = 0;
@@ -223,7 +223,7 @@ hm_float_order(const void *a, const void *b)
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosDevice:(HakiosMetalDevice *)device descriptor:(id)descriptor
+- (instancetype)initWithHakiosDevice:(NamiMetalDevice *)device descriptor:(id)descriptor
 {
 	/* the initialiser IOGPUMetalCommandQueue sends to super; the descriptor must not be nil (the base asserts) */
 	self = [super initWithDevice:device descriptor:descriptor];
@@ -311,7 +311,7 @@ HM_REFUSES_OUT_LOUD
 - (id)commandBuffer
 {
 	if (!_hmdDecided) [self hmdDecide];   /* (ws-hm-defer) */
-	return [[[HakiosMetalCommandBuffer alloc] initWithHakiosQueue:self] autorelease];
+	return [[[NamiMetalCommandBuffer alloc] initWithHakiosQueue:self] autorelease];
 }
 
 /* retained and unretained references are the same here: hakios-metal keeps every buffer and kernel a command buffer
@@ -448,10 +448,10 @@ hm_arena_on(void)
 	return on;
 }
 
-static HakiosMetalBuffer *
+static NamiMetalBuffer *
 hm_arena_take(id<MTLDevice> device)
 {
-	HakiosMetalBuffer *arena = nil;
+	NamiMetalBuffer *arena = nil;
 
 	pthread_mutex_lock(&hm_arena_lock);
 	if ([hm_arena_pool count] != 0) {
@@ -468,18 +468,18 @@ hm_arenas_give(NSArray *arenas)
 	if ([arenas count] == 0) return;
 	pthread_mutex_lock(&hm_arena_lock);
 	if (hm_arena_pool == nil) hm_arena_pool = [[NSMutableArray alloc] init];
-	for (HakiosMetalBuffer *arena in arenas) {
+	for (NamiMetalBuffer *arena in arenas) {
 		if ([hm_arena_pool count] < HM_ARENA_POOL) [hm_arena_pool addObject:arena];
 	}
 	pthread_mutex_unlock(&hm_arena_lock);
 }
 
-@implementation HakiosMetalCommandBuffer
+@implementation NamiMetalCommandBuffer
 
-- (HakiosMetalBuffer *)hakiosArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset
+- (NamiMetalBuffer *)hakiosArenaBytes:(const void *)bytes length:(NSUInteger)length offset:(NSUInteger *)offset
 {
 	const NSUInteger room = (length + HM_ARENA_ALIGN - 1) & ~(NSUInteger)(HM_ARENA_ALIGN - 1);
-	HakiosMetalBuffer *arena;
+	NamiMetalBuffer *arena;
 
 	if (!hm_arena_on() || bytes == NULL || length == 0 || room > HM_ARENA_BYTES) return nil;
 	os_unfair_lock_lock(&_arenaLock);
@@ -514,7 +514,7 @@ hm_arenas_give(NSArray *arenas)
 
 HM_REFUSES_OUT_LOUD
 
-- (instancetype)initWithHakiosQueue:(HakiosMetalCommandQueue *)queue
+- (instancetype)initWithHakiosQueue:(NamiMetalCommandQueue *)queue
 {
 	/* what IOGPUMetalCommandBuffer sends to super. THIS CALL BLOCKS when the queue's semaphore is empty, so by the
 	 * time it returns a slot is held and owed (see -hakiosPaySlot) */
@@ -665,11 +665,11 @@ HM_REFUSES_OUT_LOUD
 - (void)hakiosRunWriteBack:(NSArray *)entry
 {
 	id obj = [entry objectAtIndex:0];
-	if ([obj isKindOfClass:[HakiosMetalBuffer class]]) {
-		[(HakiosMetalBuffer *)obj hakiosEndUse];
+	if ([obj isKindOfClass:[NamiMetalBuffer class]]) {
+		[(NamiMetalBuffer *)obj hakiosEndUse];
 		return;
 	}
-	HakiosMetalTexture *t = obj;
+	NamiMetalTexture *t = obj;
 	const BOOL blit = [[entry objectAtIndex:1] boolValue];
 	const long d0 = hm_shadow_wb_deferred;
 	const uint32_t seed = [t iosurface] != NULL ? IOSurfaceGetSeed([t iosurface]) : 0;
@@ -743,7 +743,7 @@ HM_REFUSES_OUT_LOUD
 	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
 		hakios_metal_framecap_cb_event(_cb, 12, 3, 0, 0, 0, NULL, NULL, NULL, NULL, 0);
 	}
-	return [[[HakiosMetalComputeCommandEncoder alloc] initWithHakiosCommandBuffer:self] autorelease];
+	return [[[NamiMetalComputeCommandEncoder alloc] initWithHakiosCommandBuffer:self] autorelease];
 }
 
 /* serial and concurrent dispatch are the same thing on one ring that runs a buffer's commands in order */
@@ -768,7 +768,7 @@ HM_REFUSES_OUT_LOUD
 	if (__builtin_expect(hakios_metal_framecap_active(), 0)) {
 		hakios_metal_framecap_cb_event(_cb, 14, 0, 0, 0, 0, NULL, NULL, NULL, NULL, 0);
 	}
-	return [[[HakiosMetalBlitCommandEncoder alloc] initWithHakiosCommandBuffer:self] autorelease];
+	return [[[NamiMetalBlitCommandEncoder alloc] initWithHakiosCommandBuffer:self] autorelease];
 }
 
 - (id)blitCommandEncoderWithDescriptor:(MTLBlitPassDescriptor *)descriptor
@@ -783,7 +783,7 @@ HM_REFUSES_OUT_LOUD
  * becomes hakios-metal's render pass, and everything else the descriptor can carry is either harmless here or refused by
  * name. Metal reads none of it on this road (IOGPUMetalRenderCommandEncoder's init drops the descriptor), and the one
  * place Metal does look is -[MTLRenderPassColorAttachmentDescriptorInternal setTexture:], which asserts conformance to
- * MTLTextureImplementation -- declared by HakiosMetalTexture at +load for exactly this. NO: *why says what, and the pass
+ * MTLTextureImplementation -- declared by NamiMetalTexture at +load for exactly this. NO: *why says what, and the pass
  * is not begun.
  */
 /* A colour attachment's store action as the core takes it, and its resolve. MultisampleResolve (2) resolves and keeps
@@ -802,7 +802,7 @@ hm_store_of(MTLRenderPassColorAttachmentDescriptor *c, NSUInteger i, unsigned *s
 	if (resolves || (r != nil && a == MTLStoreActionUnknown)) {
 		const NSUInteger level = [c resolveLevel];
 
-		if (r == nil || ![r isKindOfClass:[HakiosMetalTexture class]] || [r sampleCount] != 1 || [t sampleCount] < 2 ||
+		if (r == nil || ![r isKindOfClass:[NamiMetalTexture class]] || [r sampleCount] != 1 || [t sampleCount] < 2 ||
 		    MAX([r width] >> level, 1) != [t width] || MAX([r height] >> level, 1) != [t height]) {
 			snprintf(why, size, "colour attachment %lu asks for a resolve (store action %lu) %s; a multisample attachment resolved into a "
 				 "texture of this device of one sample, a level of its size, is what is served", (unsigned long)i, (unsigned long)a,
@@ -834,7 +834,7 @@ static const char hm_ms_subst_key = 0;
  * (VectorKit has such passes, 4 samples of colour beside a Depth32Float_Stencil8 this driver makes with one): memoryless, made
  * once and kept with T */
 static id
-hm_msaa_discard_standin(HakiosMetalTexture *t)
+hm_msaa_discard_standin(NamiMetalTexture *t)
 {
 	static const char key = 0;
 	id s;
@@ -869,12 +869,12 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 	}
 	dt = [[d depthAttachment] texture];
 	st = [[d stencilAttachment] texture];
-	down = ([dt isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)dt hmMsWanted] > 1) ||
-	       ([st isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)st hmMsWanted] > 1);
+	down = ([dt isKindOfClass:[NamiMetalTexture class]] && [(NamiMetalTexture *)dt hmMsWanted] > 1) ||
+	       ([st isKindOfClass:[NamiMetalTexture class]] && [(NamiMetalTexture *)st hmMsWanted] > 1);
 	for (NSUInteger i = 0; i < 8 && !down; i++) {
 		id t = [[[d colorAttachments] objectAtIndexedSubscript:i] texture];
 
-		down = [t isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)t hmMsWanted] > 1;
+		down = [t isKindOfClass:[NamiMetalTexture class]] && [(NamiMetalTexture *)t hmMsWanted] > 1;
 	}
 	if (!down) {
 		return d;
@@ -884,14 +884,14 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 		id t = [c texture], r = [c resolveTexture];
 		const MTLStoreAction a = [c storeAction];
 
-		if (t == nil || ![t isKindOfClass:[HakiosMetalTexture class]] ||
-		    ([(HakiosMetalTexture *)t hmMsWanted] < 2 && hakios_metal_texture_samples([(HakiosMetalTexture *)t hakiosTexture]) < 2)) {
+		if (t == nil || ![t isKindOfClass:[NamiMetalTexture class]] ||
+		    ([(NamiMetalTexture *)t hmMsWanted] < 2 && hakios_metal_texture_samples([(NamiMetalTexture *)t hakiosTexture]) < 2)) {
 			continue;
 		}
-		if (r == nil || ![r isKindOfClass:[HakiosMetalTexture class]] || hakios_metal_texture_samples([(HakiosMetalTexture *)r hakiosTexture]) != 1 ||
+		if (r == nil || ![r isKindOfClass:[NamiMetalTexture class]] || hakios_metal_texture_samples([(NamiMetalTexture *)r hakiosTexture]) != 1 ||
 		    !(a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve || a == MTLStoreActionUnknown)) {
-			[(HakiosMetalTexture *)t setHmMsKept:a != MTLStoreActionDontCare];
-			if (hakios_metal_texture_samples([(HakiosMetalTexture *)t hakiosTexture]) > 1) {
+			[(NamiMetalTexture *)t setHmMsKept:a != MTLStoreActionDontCare];
+			if (hakios_metal_texture_samples([(NamiMetalTexture *)t hakiosTexture]) > 1) {
 				id s = a == MTLStoreActionDontCare ? hm_msaa_discard_standin(t) : nil;
 
 				if (s != nil) {
@@ -923,20 +923,20 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 		[nc setStoreAction:a == MTLStoreActionUnknown ? MTLStoreActionUnknown : MTLStoreActionStore];
 		/* (GPU-46) a Load of samples the pass before did not store (VectorKit's screen: resolved and dropped each frame, then
 		 * loaded) finds nothing in Metal, and the resolve target's old picture is not them: not loaded */
-		if ([c loadAction] == MTLLoadActionLoad && ![(HakiosMetalTexture *)t hmMsKept]) {
+		if ([c loadAction] == MTLLoadActionLoad && ![(NamiMetalTexture *)t hmMsKept]) {
 			[nc setLoadAction:MTLLoadActionDontCare];
 		}
-		[(HakiosMetalTexture *)t setHmMsKept:a != MTLStoreActionMultisampleResolve];
+		[(NamiMetalTexture *)t setHmMsKept:a != MTLStoreActionMultisampleResolve];
 		*subst |= 1u << i;
 	}
-	if ([dt isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)dt hmMsWanted] > 1) {   /* (GPU-15/GPU-16) depth resolve on 1x stand-in */
+	if ([dt isKindOfClass:[NamiMetalTexture class]] && [(NamiMetalTexture *)dt hmMsWanted] > 1) {   /* (GPU-15/GPU-16) depth resolve on 1x stand-in */
 		MTLRenderPassDepthAttachmentDescriptor *da = [d depthAttachment];
 		const MTLStoreAction daAct = [da storeAction];
 		if (daAct == MTLStoreActionMultisampleResolve || daAct == MTLStoreActionStoreAndMultisampleResolve) {
 			id dr = [da resolveTexture];
 			if (n == nil) n = [[d copy] autorelease];
 			MTLRenderPassDepthAttachmentDescriptor *nda = [n depthAttachment];
-			if ([dr isKindOfClass:[HakiosMetalTexture class]] && hakios_metal_texture_samples([(HakiosMetalTexture *)dr hakiosTexture]) == 1) {
+			if ([dr isKindOfClass:[NamiMetalTexture class]] && hakios_metal_texture_samples([(NamiMetalTexture *)dr hakiosTexture]) == 1) {
 				[nda setTexture:dr];
 				[nda setLevel:[da resolveLevel]];
 				[nda setSlice:[da resolveSlice]];
@@ -948,7 +948,7 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 			}
 		}
 	}
-	if ([st isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)st hmMsWanted] > 1) {   /* (GPU-44) the stencil's the same way */
+	if ([st isKindOfClass:[NamiMetalTexture class]] && [(NamiMetalTexture *)st hmMsWanted] > 1) {   /* (GPU-44) the stencil's the same way */
 		MTLRenderPassStencilAttachmentDescriptor *sa = [d stencilAttachment];
 		const MTLStoreAction a = [sa storeAction];
 
@@ -957,7 +957,7 @@ hm_msaa_pass(MTLRenderPassDescriptor *d, unsigned *subst)
 
 			if (n == nil) n = [[d copy] autorelease];
 			MTLRenderPassStencilAttachmentDescriptor *nsa = [n stencilAttachment];
-			const BOOL into = [sr isKindOfClass:[HakiosMetalTexture class]] && hakios_metal_texture_samples([(HakiosMetalTexture *)sr hakiosTexture]) == 1;
+			const BOOL into = [sr isKindOfClass:[NamiMetalTexture class]] && hakios_metal_texture_samples([(NamiMetalTexture *)sr hakiosTexture]) == 1;
 
 			if (into) [nsa setTexture:sr];
 			[nsa setResolveTexture:nil];
@@ -996,7 +996,7 @@ hm_memless_note(MTLRenderPassDescriptor *d)
 		uint64_t key;
 		int known = 0;
 
-		if (t == nil || ![t isKindOfClass:[HakiosMetalTexture class]] || !hakios_metal_texture_memoryless([(HakiosMetalTexture *)t hakiosTexture])) continue;
+		if (t == nil || ![t isKindOfClass:[NamiMetalTexture class]] || !hakios_metal_texture_memoryless([(NamiMetalTexture *)t hakiosTexture])) continue;
 		key = (uint64_t)i | (uint64_t)[c loadAction] << 4 | (uint64_t)[c storeAction] << 8 | (uint64_t)[t pixelFormat] << 12 |
 		      (uint64_t)([t width] & 0xffff) << 24 | (uint64_t)([t height] & 0xffff) << 40 | 1ull << 63;
 		pthread_mutex_lock(&lock);
@@ -1014,7 +1014,7 @@ hm_memless_note(MTLRenderPassDescriptor *d)
 }
 
 static BOOL
-hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass *pass, HakiosMetalTexture **texture, char *why, size_t size)
+hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass *pass, NamiMetalTexture **texture, char *why, size_t size)
 {
 	MTLRenderPassColorAttachmentDescriptor *c0;
 	id t0, depth, stencil;
@@ -1037,13 +1037,13 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		if (t == nil) {
 			continue;
 		}
-		if (![t isKindOfClass:[HakiosMetalTexture class]]) {
+		if (![t isKindOfClass:[NamiMetalTexture class]]) {
 			snprintf(why, size, "colour attachment %lu is a %s, not a texture of this device", (unsigned long)i, class_getName(object_getClass(t)));
 			return NO;
 		}
 		if (([t usage] & MTLTextureUsageRenderTarget) == 0) {
-			const MTLTextureUsage origUsage = [(HakiosMetalTexture *)t usage];
-			if ([(HakiosMetalTexture *)t hmAllowRenderTarget]) {
+			const MTLTextureUsage origUsage = [(NamiMetalTexture *)t usage];
+			if ([(NamiMetalTexture *)t hmAllowRenderTarget]) {
 				HM_ONCE("render pass: promoted colour attachment %lu (%lux%lu, type %lu, slices %lu, format %lu, usage %#lx) to "
 					"MTLTextureUsageRenderTarget\n", (unsigned long)i, (unsigned long)[t width], (unsigned long)[t height],
 					(unsigned long)[t textureType], (unsigned long)[t arrayLength], (unsigned long)[t pixelFormat],
@@ -1064,7 +1064,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 			if (!hm_store_of(c, i, &store, why, size)) {
 				return NO;
 			}
-			m->texture = [(HakiosMetalTexture *)t hakiosTexture];
+			m->texture = [(NamiMetalTexture *)t hakiosTexture];
 			m->level = (unsigned)[c level];
 			m->slice = (unsigned)([t textureType] == MTLTextureType3D ? [c depthPlane] : [c slice]);
 			m->load_action = (unsigned)[c loadAction];
@@ -1075,13 +1075,13 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 			m->clear_color[3] = cc.alpha;
 		}
 	}
-	if (t0 != nil && ![t0 isKindOfClass:[HakiosMetalTexture class]]) {
+	if (t0 != nil && ![t0 isKindOfClass:[NamiMetalTexture class]]) {
 		snprintf(why, size, "the texture of colour attachment 0 is a %s, not a texture of this device", class_getName(object_getClass(t0)));
 		return NO;
 	}
 	if (t0 != nil && ([t0 usage] & MTLTextureUsageRenderTarget) == 0) {
-		const MTLTextureUsage origUsage = [(HakiosMetalTexture *)t0 usage];
-		if ([(HakiosMetalTexture *)t0 hmAllowRenderTarget]) {
+		const MTLTextureUsage origUsage = [(NamiMetalTexture *)t0 usage];
+		if ([(NamiMetalTexture *)t0 hmAllowRenderTarget]) {
 			HM_ONCE("render pass: promoted colour attachment 0 (%lux%lu, type %lu, slices %lu, format %lu, usage %#lx) to "
 				"MTLTextureUsageRenderTarget\n", (unsigned long)[t0 width], (unsigned long)[t0 height],
 				(unsigned long)[t0 textureType], (unsigned long)[t0 arrayLength], (unsigned long)[t0 pixelFormat],
@@ -1106,22 +1106,22 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 	}
 	depth = [[d depthAttachment] texture];
 	stencil = [[d stencilAttachment] texture];
-	if (stencil != nil && ![stencil isKindOfClass:[HakiosMetalTexture class]]) {
+	if (stencil != nil && ![stencil isKindOfClass:[NamiMetalTexture class]]) {
 		snprintf(why, size, "the stencil attachment is a %s, not a texture of this device", class_getName(object_getClass(stencil)));
 		return NO;
 	}
-	if (depth != nil && ![depth isKindOfClass:[HakiosMetalTexture class]]) {
+	if (depth != nil && ![depth isKindOfClass:[NamiMetalTexture class]]) {
 		snprintf(why, size, "the depth attachment is a %s, not a texture of this device", class_getName(object_getClass(depth)));
 		return NO;
 	}
 	if ([d visibilityResultBuffer] != nil) {
 		/* occlusion queries: each draw's -setVisibilityResultMode:offset: counts into it (hakios-metal's draw) */
-		if (![[d visibilityResultBuffer] isKindOfClass:[HakiosMetalBuffer class]]) {
+		if (![[d visibilityResultBuffer] isKindOfClass:[NamiMetalBuffer class]]) {
 			snprintf(why, size, "the visibility result buffer is a %s, not a buffer of this device",
 				 class_getName(object_getClass([d visibilityResultBuffer])));
 			return NO;
 		}
-		pass->visibility = [(HakiosMetalBuffer *)[d visibilityResultBuffer] hakiosBuffer];
+		pass->visibility = [(NamiMetalBuffer *)[d visibilityResultBuffer] hakiosBuffer];
 	}
 	pass->array_length = (unsigned)[d renderTargetArrayLength];   /* (GPU-44: the core checks it against every attachment) */
 	if ([d defaultRasterSampleCount] > 1) {
@@ -1144,7 +1144,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		snprintf(why, size, "the pass has no attachment at all (no colour texture, no depth, no stencil); nothing to draw into");
 		return NO;
 	}
-	pass->color0 = t0 != nil ? [(HakiosMetalTexture *)t0 hakiosTexture] : NULL;
+	pass->color0 = t0 != nil ? [(NamiMetalTexture *)t0 hakiosTexture] : NULL;
 	pass->color0_level = (unsigned)[c0 level];   /* the core refuses a level past the texture's, with the numbers */
 	pass->color0_slice = t0 != nil ? (unsigned)([t0 textureType] == MTLTextureType3D ? [c0 depthPlane] : [c0 slice]) : 0;
 	/* (with no texture at 0 its actions say nothing; a Load spends no Clear on an attachment that is not there) */
@@ -1186,7 +1186,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		 * otherwise, as for colour), the clear depth read only for a Clear; hakios-metal judges the format and size */
 		MTLRenderPassDepthAttachmentDescriptor *da = [d depthAttachment];
 
-		pass->depth = [(HakiosMetalTexture *)depth hakiosTexture];
+		pass->depth = [(NamiMetalTexture *)depth hakiosTexture];
 		pass->depth_level = (unsigned)[da level];   /* the core refuses one past the texture's */
 		pass->depth_slice = (unsigned)[da slice];   /* a depth 2D array's layer (a shadow cascade); the core refuses one past them */
 		pass->depth_load_action = (unsigned)[da loadAction];
@@ -1196,7 +1196,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 	if (stencil != nil) {
 		MTLRenderPassStencilAttachmentDescriptor *sa = [d stencilAttachment];
 
-		pass->stencil = [(HakiosMetalTexture *)stencil hakiosTexture];
+		pass->stencil = [(NamiMetalTexture *)stencil hakiosTexture];
 		pass->stencil_load_action = (unsigned)[sa loadAction];
 		pass->stencil_store_action = hm_depth_store_of([sa storeAction], [sa resolveTexture] != nil);
 		pass->clear_stencil = [sa clearStencil] & 0xff;
@@ -1208,7 +1208,7 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 		if (pw != ph) {
 			for (NSUInteger i = 1; i < 8; i++) {
 				if (pass->more[i - 1].texture == NULL) continue;
-				HakiosMetalTexture *mt = (HakiosMetalTexture *)[[[d colorAttachments] objectAtIndexedSubscript:i] texture];
+				NamiMetalTexture *mt = (NamiMetalTexture *)[[[d colorAttachments] objectAtIndexedSubscript:i] texture];
 				if (mt == nil || [mt hakiosDirectRotation] != 0) continue;
 				const unsigned mw = hakios_metal_texture_width(pass->more[i - 1].texture);
 				const unsigned mh = hakios_metal_texture_height(pass->more[i - 1].texture);
@@ -1221,11 +1221,11 @@ hm_read_render_pass(MTLRenderPassDescriptor *d, struct hakios_metal_render_pass 
 					}
 				}
 			}
-			if (pass->depth != NULL && depth != nil && [(HakiosMetalTexture *)depth hakiosDirectRotation] == 0) {
+			if (pass->depth != NULL && depth != nil && [(NamiMetalTexture *)depth hakiosDirectRotation] == 0) {
 				const unsigned dw = hakios_metal_texture_width(pass->depth);
 				const unsigned dh = hakios_metal_texture_height(pass->depth);
 				if (dw >= ph && dh >= pw && (dw < pw || dh < ph)) {
-					hakios_metal_texture *td = [(HakiosMetalTexture *)depth hakiosTransposedTexture];
+					hakios_metal_texture *td = [(NamiMetalTexture *)depth hakiosTransposedTexture];
 					if (td != NULL) {
 						pass->depth = td;
 						if (pass->stencil != NULL && stencil == depth) pass->stencil = td;
@@ -1277,28 +1277,28 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 	for (NSUInteger i = 0; i < 8; i++) {
 		id t = [[[d colorAttachments] objectAtIndexedSubscript:i] texture];
 
-		if (t != nil && [t isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)t hakiosIsTurned]) {
+		if (t != nil && [t isKindOfClass:[NamiMetalTexture class]] && [(NamiMetalTexture *)t hakiosIsTurned]) {
 			if ([[[d colorAttachments] objectAtIndexedSubscript:i] loadAction] == MTLLoadActionLoad) {   /* (redfin hmv4) HM_ROTFIX */
-				[(HakiosMetalTexture *)t hakiosRefreshTurned:[(HakiosMetalCommandBuffer *)cb hakiosCommandBuffer]];
+				[(NamiMetalTexture *)t hakiosRefreshTurned:[(NamiMetalCommandBuffer *)cb hakiosCommandBuffer]];
 			} else {
-				[(HakiosMetalTexture *)t hakiosMarkTurnedCurrent];   /* (DSP-14) */
+				[(NamiMetalTexture *)t hakiosMarkTurnedCurrent];   /* (DSP-14) */
 			}
-			[(HakiosMetalCommandBuffer *)cb hakiosTurnAtCommit:t];
+			[(NamiMetalCommandBuffer *)cb hakiosTurnAtCommit:t];
 			continue;
 		}
-		if (t != nil && [t isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)t iosurface] != NULL) {
-			hm_surface_gen(IOSurfaceGetID([(HakiosMetalTexture *)t iosurface]), 1);   /* (redfin hmv4) a pass straight into a surface */
-			[(HakiosMetalTexture *)t hmPlaneWritten:(id)cb];   /* (ws-hm-planes) */
+		if (t != nil && [t isKindOfClass:[NamiMetalTexture class]] && [(NamiMetalTexture *)t iosurface] != NULL) {
+			hm_surface_gen(IOSurfaceGetID([(NamiMetalTexture *)t iosurface]), 1);   /* (redfin hmv4) a pass straight into a surface */
+			[(NamiMetalTexture *)t hmPlaneWritten:(id)cb];   /* (ws-hm-planes) */
 		}
-		if (t == nil || ![t isKindOfClass:[HakiosMetalTexture class]] || ![(HakiosMetalTexture *)t hakiosIsShadow]) {
+		if (t == nil || ![t isKindOfClass:[NamiMetalTexture class]] || ![(NamiMetalTexture *)t hakiosIsShadow]) {
 			continue;
 		}
-		[(HakiosMetalTexture *)t hakiosRefreshShadow];
-		[(HakiosMetalTexture *)t hakiosShadowUse:(id)cb writer:YES];   /* (redfin hmv12) HM_SHADOW_WAIT */
+		[(NamiMetalTexture *)t hakiosRefreshShadow];
+		[(NamiMetalTexture *)t hakiosShadowUse:(id)cb writer:YES];   /* (redfin hmv12) HM_SHADOW_WAIT */
 		if (hm_wb_sync()) {   /* (ws-hm-alib) HM_WB_SYNC */
-			[(HakiosMetalCommandBuffer *)cb hakiosAddWriteBack:t blit:NO];
+			[(NamiMetalCommandBuffer *)cb hakiosAddWriteBack:t blit:NO];
 		} else {
-			HakiosMetalTexture *drawn = [(HakiosMetalTexture *)t retain];
+			NamiMetalTexture *drawn = [(NamiMetalTexture *)t retain];
 
 			[cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
 				[drawn hakiosWriteBackShadowFrom:(id)done];   /* (redfin hmv12) */
@@ -1315,7 +1315,7 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 {
 	HMT(HMT_PASS, self);   /* (redfin hm-trace) */
 	struct hakios_metal_render_pass pass;
-	HakiosMetalTexture *texture = nil;
+	NamiMetalTexture *texture = nil;
 	char why[256];
 
 	unsigned hmMsSubst = 0;
@@ -1328,7 +1328,7 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 	}
 	{
 		hm_perf_begin(_cb, 1);   /* (ws-hm-perf) HM_PERF */
-		HakiosMetalRenderCommandEncoder *encoder = [[[HakiosMetalRenderCommandEncoder alloc] initWithHakiosCommandBuffer:self pass:&pass
+		NamiMetalRenderCommandEncoder *encoder = [[[NamiMetalRenderCommandEncoder alloc] initWithHakiosCommandBuffer:self pass:&pass
 													     colorTexture:texture] autorelease];
 
 		hm_shadow_targets(descriptor, (id<MTLCommandBuffer>)self);
@@ -1337,7 +1337,7 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 		[encoder hakiosTakeResolves:descriptor];   /* hm_read_render_pass judged them */
 		if ([[[descriptor colorAttachments] objectAtIndexedSubscript:0] resolveTexture] == nil) {   /* (GPU-46) HM_UBWC_STANDIN */
 			uint64_t key = 0;
-			HakiosMetalTexture *standin = [_queue hakiosStandinFor:texture pass:&pass key:&key in:self];
+			NamiMetalTexture *standin = [_queue hakiosStandinFor:texture pass:&pass key:&key in:self];
 
 			[encoder hakiosDrawInto:standin insteadOf:texture key:key];
 		}
@@ -1362,7 +1362,7 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 			for (NSUInteger i = 0; i < 8; i++) {
 				MTLRenderPassColorAttachmentDescriptor *ca = [[descriptor colorAttachments] objectAtIndexedSubscript:i];
 				id ct = ca != nil ? [ca texture] : nil;
-				if (ct != nil && [ct isKindOfClass:[HakiosMetalTexture class]] && [(HakiosMetalTexture *)ct storageMode] == MTLStorageModeMemoryless) {
+				if (ct != nil && [ct isKindOfClass:[NamiMetalTexture class]] && [(NamiMetalTexture *)ct storageMode] == MTLStorageModeMemoryless) {
 					fcFlags |= (1u << 13);
 				}
 			}
@@ -1374,12 +1374,12 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 	}
 }
 
-/* a parallel encoder splits one pass across threads, each sub-encoder its own object (HakiosMetalParallelRenderCommandEncoder) */
+/* a parallel encoder splits one pass across threads, each sub-encoder its own object (NamiMetalParallelRenderCommandEncoder) */
 - (id)parallelRenderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor
 {
 	HMT(HMT_PASS, self);   /* (redfin hm-trace) */
 	struct hakios_metal_render_pass pass;
-	HakiosMetalTexture *texture = nil;
+	NamiMetalTexture *texture = nil;
 	char why[256];
 
 	unsigned hmMsSubst = 0;
@@ -1391,7 +1391,7 @@ hm_shadow_targets(MTLRenderPassDescriptor *d, id<MTLCommandBuffer> cb)
 		return nil;
 	}
 	hm_shadow_targets(descriptor, (id<MTLCommandBuffer>)self);
-	return [[[HakiosMetalParallelRenderCommandEncoder alloc] initWithHakiosCommandBuffer:self pass:&pass colorTexture:texture
+	return [[[NamiMetalParallelRenderCommandEncoder alloc] initWithHakiosCommandBuffer:self pass:&pass colorTexture:texture
 											descriptor:descriptor] autorelease];
 }
 
@@ -2313,7 +2313,7 @@ hm_pf_done(hakios_metal_cb *cb, int64_t commitNs)
 void
 hm_completed(hakios_metal_cb *cb, void *context)
 {
-	HakiosMetalCommandBuffer *self = (HakiosMetalCommandBuffer *)context;
+	NamiMetalCommandBuffer *self = (NamiMetalCommandBuffer *)context;
 	static int tlLines = -1;
 
 	if (__builtin_expect(tlLines < 0, 0)) {
@@ -2380,7 +2380,7 @@ hm_completed(hakios_metal_cb *cb, void *context)
 {
 	if (surfaceId == 0 || _turned == nil || [_turned count] == 0) return;
 	for (NSUInteger i = [_turned count]; i > 0; i--) {
-		HakiosMetalTexture *t = [_turned objectAtIndex:i - 1];
+		NamiMetalTexture *t = [_turned objectAtIndex:i - 1];
 		if ([t hakiosSurfaceID] == surfaceId) {
 			[t retain];
 			[_turned removeObjectAtIndex:i - 1];
@@ -2415,7 +2415,7 @@ hm_completed(hakios_metal_cb *cb, void *context)
 	if (_hmFrame) self->_hmPfCommitNs = hm_pf_commit(_committedAt);   /* (redfin hm-int8) */
 	[self retain];   /* (ws-hm-defer: before the turned copies, which may run on the deferred thread) */
 	/* each turned framebuffer drawn into, laid into its surface by the 2D engine after everything that drew it */
-	for (HakiosMetalTexture *t in _turned) {
+	for (NamiMetalTexture *t in _turned) {
 		if (_hmDeferred) {   /* (ws-hm-defer) on the thread, after the draws (a 2D copy here would wait for them all) */
 			hakios_metal_cb_post(_cb, hmd_turn, [[NSArray alloc] initWithObjects:t, self, nil]);
 			continue;
@@ -2482,7 +2482,7 @@ hm_completed(hakios_metal_cb *cb, void *context)
 static void
 hmd_sent(void *context)
 {
-	HakiosMetalCommandBuffer *self = (HakiosMetalCommandBuffer *)context;
+	NamiMetalCommandBuffer *self = (NamiMetalCommandBuffer *)context;
 
 	@autoreleasepool {
 		[self hmdMarkSent];
@@ -2496,7 +2496,7 @@ hmd_turn(void *context)
 	NSArray *a = (NSArray *)context;
 
 	@autoreleasepool {
-		[(HakiosMetalTexture *)[a objectAtIndex:0] hakiosTurnInto:[(HakiosMetalCommandBuffer *)[a objectAtIndex:1] hakiosCommandBuffer]];
+		[(NamiMetalTexture *)[a objectAtIndex:0] hakiosTurnInto:[(NamiMetalCommandBuffer *)[a objectAtIndex:1] hakiosCommandBuffer]];
 	}
 	[a release];
 }
@@ -2752,7 +2752,7 @@ hm_sched_complete(void)
 	[self hakiosPresent:drawable selector:sel with:^(id d) { ((void (*)(id, SEL, id))objc_msgSend)(d, sel, options); }];
 }
 
-/* MTLEvent orders work across command buffers and queues (HakiosMetalEvent): a signal is applied when this buffer
+/* MTLEvent orders work across command buffers and queues (NamiMetalEvent): a signal is applied when this buffer
  * completes, a wait holds the buffer back from the GPU until the value has come. An event of another kind -- another
  * device's, another process's handle -- has no value here to wait for, and fails the buffer by name. */
 - (void)encodeSignalEvent:(id)event value:(uint64_t)value agentMask:(uint64_t)agentMask
@@ -2766,7 +2766,7 @@ hm_sched_complete(void)
 
 - (void)encodeSignalEvent:(id)event value:(uint64_t)value
 {
-	if (![event isKindOfClass:[HakiosMetalEvent class]]) {
+	if (![event isKindOfClass:[NamiMetalEvent class]]) {
 		hm_print("refused: a signal of a %s, not an event of this device; the command buffer is failed\n", class_getName(object_getClass(event)));
 		hakios_metal_cb_refuse(_cb, "a signal of an event that is not this device's");
 		return;
@@ -2777,7 +2777,7 @@ hm_sched_complete(void)
 
 - (void)encodeWaitForEvent:(id)event value:(uint64_t)value
 {
-	if (![event isKindOfClass:[HakiosMetalEvent class]]) {
+	if (![event isKindOfClass:[NamiMetalEvent class]]) {
 		hm_print("refused: a wait for a %s, not an event of this device; the command buffer is failed\n", class_getName(object_getClass(event)));
 		hakios_metal_cb_refuse(_cb, "a wait for an event that is not this device's");
 		return;

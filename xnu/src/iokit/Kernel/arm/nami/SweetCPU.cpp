@@ -35,8 +35,8 @@ extern "C" void sweet_syssleep_note_cpu_on_err(void);
 extern "C" void __attribute__((noreturn)) sweet_secondary_cpu_off(void);
 extern "C" void __attribute__((noreturn)) sweet_boot_cpu_sleep(void);
 
-class SweetCPU;
-static SweetCPU *sweet_cpus[MAX_CPUS];
+class NamiCPU;
+static NamiCPU *sweet_cpus[MAX_CPUS];
 static uint32_t sweet_cpus_present;
 
 /* SMCCC 1.0: x0 is the signed PSCI result; do not assume x1-x17 survive. */
@@ -53,8 +53,8 @@ sweet_psci_cpu_on(uint64_t target, uint64_t entry, uint64_t context)
 	return (int32_t)x0;
 }
 
-class SweetCPU : public IOCPU {
-	OSDeclareDefaultStructors(SweetCPU);
+class NamiCPU : public IOCPU {
+	OSDeclareDefaultStructors(NamiCPU);
 	const OSSymbol *cpuName = NULL;
 	uint32_t initialized = 0; /* release/acquire publication from initCPU */
 
@@ -73,10 +73,10 @@ public:
 	const OSSymbol *getCPUName(void) APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(SweetCPU, IOCPU);
+OSDefineMetaClassAndStructors(NamiCPU, IOCPU);
 
 kern_return_t
-SweetCPU::registerProcessor(void)
+NamiCPU::registerProcessor(void)
 {
 	const ml_topology_cpu_t *cpu = &ml_get_topology_info()->cpus[getCPUNumber()];
 	ml_processor_info_t info = {};
@@ -99,7 +99,7 @@ SweetCPU::registerProcessor(void)
 }
 
 bool
-SweetCPU::start(IOService *provider)
+NamiCPU::start(IOService *provider)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
 	OSNumber *logical = OSDynamicCast(OSNumber, provider->getProperty("logical-cpu-id"));
@@ -151,7 +151,7 @@ SweetCPU::start(IOService *provider)
 			finishStartup();
 		} else {
 			thread_t thread;
-			kern_return_t kr = kernel_thread_start(&SweetCPU::startSecondaries, NULL, &thread);
+			kern_return_t kr = kernel_thread_start(&NamiCPU::startSecondaries, NULL, &thread);
 			if (kr != KERN_SUCCESS) {
 				panic("SWEET CPU: cannot create startup thread: %d", kr);
 			}
@@ -163,10 +163,10 @@ SweetCPU::start(IOService *provider)
 
 /* Exactly once, after every selected CPU has completed initCPU(). */
 void
-SweetCPU::finishStartup(void)
+NamiCPU::finishStartup(void)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
-	SweetCPU *boot = __atomic_load_n(&sweet_cpus[topology->boot_cpu->cpu_id], __ATOMIC_ACQUIRE);
+	NamiCPU *boot = __atomic_load_n(&sweet_cpus[topology->boot_cpu->cpu_id], __ATOMIC_ACQUIRE);
 	ml_cpu_init_completed();
 	boot->cpusRunning();
 	IOService::publishResource(gIOAllCPUInitializedKey, kOSBooleanTrue);
@@ -176,7 +176,7 @@ SweetCPU::finishStartup(void)
 }
 
 void
-SweetCPU::startSecondaries(void *arg __unused, wait_result_t result __unused)
+NamiCPU::startSecondaries(void *arg __unused, wait_result_t result __unused)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
 	IOLog("SWEET CPU: starting %u secondary CPU(s) (cpus=, max %u)\n",
@@ -199,7 +199,7 @@ SweetCPU::startSecondaries(void *arg __unused, wait_result_t result __unused)
 		if (&topology->cpus[i] == topology->boot_cpu) {
 			continue;
 		}
-		SweetCPU *cpu = __atomic_load_n(&sweet_cpus[i], __ATOMIC_ACQUIRE);
+		NamiCPU *cpu = __atomic_load_n(&sweet_cpus[i], __ATOMIC_ACQUIRE);
 		kern_return_t kr = cpu->registerProcessor();
 		if (kr != KERN_SUCCESS) {
 			panic("SWEET CPU: cpu=%u ml_processor_register failed: %d", i, kr);
@@ -221,14 +221,14 @@ SweetCPU::startSecondaries(void *arg __unused, wait_result_t result __unused)
 }
 
 void
-SweetCPU::free(void)
+NamiCPU::free(void)
 {
 	OSSafeReleaseNULL(cpuName);
 	IOCPU::free();
 }
 
 void
-SweetCPU::initCPU(bool boot)
+NamiCPU::initCPU(bool boot)
 {
 	assert(cpu_number() == (int)getCPUNumber());
 
@@ -247,7 +247,7 @@ SweetCPU::initCPU(bool boot)
 }
 
 void
-SweetCPU::signalCPU(IOCPU *target)
+NamiCPU::signalCPU(IOCPU *target)
 {
 	const ml_topology_info_t *topology = ml_get_topology_info();
 	unsigned int logical = target->getCPUNumber();
@@ -270,7 +270,7 @@ SweetCPU::signalCPU(IOCPU *target)
 }
 
 kern_return_t
-SweetCPU::startCPU(vm_offset_t start_paddr, vm_offset_t arg_paddr)
+NamiCPU::startCPU(vm_offset_t start_paddr, vm_offset_t arg_paddr)
 {
 	const ml_topology_cpu_t *cpu = &ml_get_topology_info()->cpus[getCPUNumber()];
 	/* cpu_start() passes NULL,NULL: the reset vector finds the CPU data by MPIDR. */
@@ -307,7 +307,7 @@ SweetCPU::startCPU(vm_offset_t start_paddr, vm_offset_t arg_paddr)
 }
 
 void
-SweetCPU::quiesceCPU(void)
+NamiCPU::quiesceCPU(void)
 {
 	UInt32 cpu_num = getCPUNumber();
 	if (cpu_num == (UInt32)ml_get_boot_cpu_number()) {
@@ -323,14 +323,14 @@ SweetCPU::quiesceCPU(void)
 }
 
 void
-SweetCPU::haltCPU(void)
+NamiCPU::haltCPU(void)
 {
 	/* xnu-12377 IOCPUSleepKernel calls processor_sleep() directly after haltCPU(). */
 	setCPUState(kIOCPUStateStopped);
 }
 
 const OSSymbol *
-SweetCPU::getCPUName(void)
+NamiCPU::getCPUName(void)
 {
 	return cpuName;
 }

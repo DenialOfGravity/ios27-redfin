@@ -3367,12 +3367,12 @@ sysctl_sweet_mtl SYSCTL_HANDLER_ARGS
 	if (sweet_mtl_publish(value) < 0) {
 		return EINVAL;
 	}
-	printf("SWEET MTL: Metal plug-in %d (%s; 1098; processes that create their device from now)\n", value,
-	    value == 3 ? "HakiosMetal" : "SweetMetal2");
+	printf("NAMI MTL: Metal plug-in %d (%s; processes that create their device from now)\n", value,
+	    value == 2 ? "HakiosMetal" : "NamiMetal");
 	return 0;
 }
 SYSCTL_PROC(_nami_gpu, OID_AUTO, mtl, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
-    0, 0, sysctl_sweet_mtl, "I", "SWEET MTL: published Metal plug-in 2 SweetMetal2, 3 HakiosMetal");
+    0, 0, sysctl_sweet_mtl, "I", "NAMI MTL: published Metal plug-in (3 NamiMetal, 2 legacy HakiosMetal)");
 
 int sweet_gpu_pool_log = 0;
 SYSCTL_INT(_nami_gpu, OID_AUTO, pool_log, CTLFLAG_RW | CTLFLAG_LOCKED,

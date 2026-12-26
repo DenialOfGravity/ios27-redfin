@@ -1,5 +1,5 @@
 /*
- * RedwoodWLAN: the registry entries by which iOS finds the Wi-Fi interface.
+ * NamiWLAN: the registry entries by which iOS finds the Wi-Fi interface.
  *
  * en0 is made with the BSD interface KPI (bsd/dev/redwood_net.c) and has no IOKit object behind
  * it of its own; iOS looks for two, as IO80211Family would have made them:
@@ -48,16 +48,16 @@ class IONetworkInterface : public IOService
 
 OSDefineMetaClassAndStructors(IONetworkInterface, IOService);
 
-class RedwoodWLAN : public IONetworkInterface
+class NamiWLAN : public IONetworkInterface
 {
-	OSDeclareDefaultStructors(RedwoodWLAN);
+	OSDeclareDefaultStructors(NamiWLAN);
 
 public:
 	virtual IOReturn newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties,
 	    IOUserClient ** handler) APPLE_KEXT_OVERRIDE;
 };
 
-OSDefineMetaClassAndStructors(RedwoodWLAN, IONetworkInterface);
+OSDefineMetaClassAndStructors(NamiWLAN, IONetworkInterface);
 
 class IO80211VirtualInterface : public IOService
 {
@@ -78,12 +78,12 @@ IO80211VirtualInterface::newUserClient(task_t owningTask, void * securityID, UIn
 
 /* There is none (see the top); that somebody asked shows that the service was found. */
 IOReturn
-RedwoodWLAN::newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties, IOUserClient ** handler)
+NamiWLAN::newUserClient(task_t owningTask, void * securityID, UInt32 type, OSDictionary * properties, IOUserClient ** handler)
 {
 	static unsigned said;
 
 	if (said++ < 8) {
-		IOLog("RedwoodWLAN: a user client of type %u is asked for: there is none\n", (unsigned) type);
+		IOLog("NamiWLAN: a user client of type %u is asked for: there is none\n", (unsigned) type);
 	}
 	return kIOReturnUnsupported;
 }
@@ -115,14 +115,14 @@ RedwoodWLANStart(const char * interface, const uint8_t * address)
 {
 	IOService * platform = IOService::getPlatform();
 	IO80211Controller * controller = OSTypeAlloc(IO80211Controller);
-	RedwoodWLAN * wlan = OSTypeAlloc(RedwoodWLAN);
+	NamiWLAN * wlan = OSTypeAlloc(NamiWLAN);
 	OSData * mac;
 	OSNumber * number;
 
 	if (platform == NULL || controller == NULL || wlan == NULL || !controller->init() || !wlan->init()) {
 		OSSafeReleaseNULL(controller);
 		OSSafeReleaseNULL(wlan);
-		IOLog("RedwoodWLAN: cannot create the services\n");
+		IOLog("NamiWLAN: cannot create the services\n");
 		return;
 	}
 	if ((mac = OSData::withBytes(address, 6)) != NULL) {
@@ -132,7 +132,7 @@ RedwoodWLANStart(const char * interface, const uint8_t * address)
 	controller->setProperty("IOBuiltin", true);
 	if ((controller = (IO80211Controller *) publish(controller, platform, "RedwoodWLANController")) == NULL) {
 		wlan->release();
-		IOLog("RedwoodWLAN: the controller did not start\n");
+		IOLog("NamiWLAN: the controller did not start\n");
 		return;
 	}
 	g_controller = controller; /* keep retained reference for virtual interfaces */
@@ -151,8 +151,8 @@ RedwoodWLANStart(const char * interface, const uint8_t * address)
 	wlan->setProperty("IOBuiltin", true);
 	wlan->setProperty("IOPrimaryInterface", true);
 	wlan->setProperty("IO80211InterfaceRole", "Infrastructure");
-	if (publish(wlan, controller, "RedwoodWLAN") == NULL) {
-		IOLog("RedwoodWLAN: the service did not start\n");
+	if (publish(wlan, controller, "NamiWLAN") == NULL) {
+		IOLog("NamiWLAN: the service did not start\n");
 	} else {
 		wlan->release();
 	}
@@ -163,7 +163,7 @@ void
 RedwoodWLANStartVirtual(const char * interface, const uint8_t * address, const char * role)
 {
 	if (g_controller == NULL) {
-		IOLog("RedwoodWLAN: cannot create virtual %s without controller\n", interface);
+		IOLog("NamiWLAN: cannot create virtual %s without controller\n", interface);
 		return;
 	}
 	if (g_virtual_ap != NULL) {
@@ -175,7 +175,7 @@ RedwoodWLANStartVirtual(const char * interface, const uint8_t * address, const c
 
 	if (vap == NULL || !vap->init()) {
 		OSSafeReleaseNULL(vap);
-		IOLog("RedwoodWLAN: cannot alloc virtual %s\n", interface);
+		IOLog("NamiWLAN: cannot alloc virtual %s\n", interface);
 		return;
 	}
 	vap->setProperty("IOInterfaceName", interface);
@@ -197,10 +197,10 @@ RedwoodWLANStartVirtual(const char * interface, const uint8_t * address, const c
 	vap->setProperty("IO80211InterfaceRole", "AP");
 	vap->setProperty("IO80211VirtualInterfaceRole", role != NULL ? role : "SoftAP");
 	if (publish(vap, g_controller, "RedwoodWLANAP") == NULL) {
-		IOLog("RedwoodWLAN: virtual %s did not start\n", interface);
+		IOLog("NamiWLAN: virtual %s did not start\n", interface);
 	} else {
 		g_virtual_ap = vap; /* keep retained reference until StopVirtual */
-		IOLog("RedwoodWLAN: published virtual %s (role=%s)\n", interface, role != NULL ? role : "SoftAP");
+		IOLog("NamiWLAN: published virtual %s (role=%s)\n", interface, role != NULL ? role : "SoftAP");
 	}
 }
 
