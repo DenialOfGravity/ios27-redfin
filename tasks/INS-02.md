@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/INS-02` (worktree `~/wt27/INS-02`) |
 | Priority | tier 2 of 4 |
@@ -57,3 +57,4 @@ Fix fresh-install rootfs seeding and cache permissions in `installer/builder.py`
 
 ## Result log
 - 2026-12-26 staged (host-only, no phone access): prepared isolated patch `INS-02.patch` against `main` (`dfd12d0`) in `~/redfin27-work/staged-2026-12-26/patches/`. Host-verified: `pytest -v installer/tests/test_installer.py` 15/15 passed (incl. real `/bin/sh` corrupt-gzip pipe test and `sh -n` check on generated `update-binary`), `git apply --check` OK, `secret-scan.py` 0 findings.
+- 2026-12-26 12:27 INS-02/antigravity [r27-staged-1 (F6541C6D)]: merged: task/INS-02 (27aa76b) host-only: seeded virtualaudio + commcenter plists, preserved hmetal/cache 01777 in _record_fixed_tree_manifest, POSIX-safe TWRP/ADB pipe error checks + chunks.tsv SHA-256 verification, default Web UI port 8766 off sweetmon 8765. verified (host): pytest installer/tests/test_installer.py 15/15 passed.
