@@ -68,8 +68,8 @@ extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
 extern void thread_deallocate(thread_t);
 void sweet_thermal_start(void);
 
-#define TS0_TM_PA       0x0c263000u
-#define TS1_TM_PA       0x0c265000u
+#define TS0_TM_PA       ((uint32_t)NAMI_SOC_TSENS0_TM)
+#define TS1_TM_PA       ((uint32_t)NAMI_SOC_TSENS1_TM)
 #define TS_SN_STATUS    0xa0u
 #define TS_TRDY         0xe4u
 #define TS_VALID        (1u << 21)

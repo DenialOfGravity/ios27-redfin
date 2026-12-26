@@ -9,19 +9,119 @@ from __future__ import annotations
 
 import os
 import shutil
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-# Target iOS release & device profile
-IOS_VERSION = "27.3"
-IOS_BUILD = "24C69"
-IOS_PRODUCT_MAIN = "iPhone12,3"
-IOS_DEVICE_CLASS_MAIN = "d421ap"
-IOS_PRODUCT_TOUCHID = "iPhone14,6"
-IOS_DEVICE_CLASS_TOUCHID = "d49ap"
-PIXEL_CODENAME = "redfin"
-PIXEL_MODEL = "Google Pixel 5"
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_DEVICES_DIR = _REPO_ROOT / "devices"
+
+
+@dataclass(frozen=True)
+class DeviceProfile:
+    codename: str
+    model: str
+    vendor: str
+    soc: str
+    soc_codename: str
+    soc_marketing: str
+    gpu: str
+    gpu_chip_id: int
+    ios_version: str
+    ios_build: str
+    ios_product_main: str
+    ios_device_class_main: str
+    ios_product_touchid: str
+    ios_device_class_touchid: str
+    boot_partition_size: int
+    boot_header_version: str
+    boot_os_version: str
+    boot_os_patch_level: str
+    boot_header_cmdline: str
+    boot_avb_salt: str
+    minimal_cmdline: tuple[str, ...]
+    touchid_cmdline: tuple[str, ...]
+    boot_defaults: dict[str, str]
+    adt_config: dict[str, Any]
+    gpu_boot_fw_files: tuple[str, ...]
+    wlan_board_data: str
+    modem_rfc: str
+    factory_hint: str
+    soc_addrs: dict[str, int]
+
+    @property
+    def base_bootargs(self) -> list[str]:
+        return [*self.minimal_cmdline, *(f"{k}={v}" for k, v in self.boot_defaults.items())]
+
+
+def list_device_profiles(devices_dir: Path | None = None) -> list[str]:
+    root = devices_dir or _DEVICES_DIR
+    if not root.is_dir():
+        return []
+    return sorted(
+        p.name for p in root.iterdir()
+        if p.is_dir() and (p / "device.toml").is_file()
+    )
+
+
+def load_device_profile(codename: str = "redfin", devices_dir: Path | None = None) -> DeviceProfile:
+    root = devices_dir or _DEVICES_DIR
+    toml_path = root / codename / "device.toml"
+    if not toml_path.is_file():
+        raise FileNotFoundError(f"Unknown NamiOS device pack '{codename}' (missing {toml_path})")
+    with toml_path.open("rb") as f:
+        raw = tomllib.load(f)
+    dev = raw["device"]
+    ios = raw["ios"]
+    boot = raw["boot"]
+    adt = dict(raw["adt"])
+    fw = raw["firmware"]
+    soc_addrs = {k: int(v) for k, v in raw.get("soc", {}).get("addrs", {}).items()}
+    return DeviceProfile(
+        codename=str(dev["codename"]),
+        model=str(dev["model"]),
+        vendor=str(dev["vendor"]),
+        soc=str(dev["soc"]),
+        soc_codename=str(dev.get("soc_codename", "")),
+        soc_marketing=str(dev.get("soc_marketing", "")),
+        gpu=str(dev["gpu"]),
+        gpu_chip_id=int(dev["gpu_chip_id"]),
+        ios_version=str(ios["version"]),
+        ios_build=str(ios["build"]),
+        ios_product_main=str(ios["product_main"]),
+        ios_device_class_main=str(ios["device_class_main"]),
+        ios_product_touchid=str(ios["product_touchid"]),
+        ios_device_class_touchid=str(ios["device_class_touchid"]),
+        boot_partition_size=int(boot["partition_size"]),
+        boot_header_version=str(boot["header_version"]),
+        boot_os_version=str(boot["os_version"]),
+        boot_os_patch_level=str(boot["os_patch_level"]),
+        boot_header_cmdline=str(boot["header_cmdline"]),
+        boot_avb_salt=str(boot["avb_salt"]),
+        minimal_cmdline=tuple(str(x) for x in boot["minimal_cmdline"]),
+        touchid_cmdline=tuple(str(x) for x in boot.get("touchid_cmdline", ())),
+        boot_defaults={str(k): str(v) for k, v in boot.get("defaults", {}).items()},
+        adt_config=adt,
+        gpu_boot_fw_files=tuple(str(x) for x in fw["gpu_boot_files"]),
+        wlan_board_data=str(fw.get("wlan_board_data", "")),
+        modem_rfc=str(fw.get("modem_rfc", "")),
+        factory_hint=str(fw.get("factory_hint", "")),
+        soc_addrs=soc_addrs,
+    )
+
+
+ACTIVE_DEVICE: DeviceProfile = load_device_profile(os.environ.get("NAMI_DEVICE", "redfin"))
+
+# Target iOS release & device profile (derived from devices/<NAMI_DEVICE>/device.toml)
+IOS_VERSION = ACTIVE_DEVICE.ios_version
+IOS_BUILD = ACTIVE_DEVICE.ios_build
+IOS_PRODUCT_MAIN = ACTIVE_DEVICE.ios_product_main
+IOS_DEVICE_CLASS_MAIN = ACTIVE_DEVICE.ios_device_class_main
+IOS_PRODUCT_TOUCHID = ACTIVE_DEVICE.ios_product_touchid
+IOS_DEVICE_CLASS_TOUCHID = ACTIVE_DEVICE.ios_device_class_touchid
+PIXEL_CODENAME = ACTIVE_DEVICE.codename
+PIXEL_MODEL = ACTIVE_DEVICE.model
 
 # Known 24C69 filenames (fallback if BuildManifest.plist is absent in unpacked folders)
 MAIN_IPSW_DEFAULTS = {
@@ -41,85 +141,43 @@ TOUCHID_IPSW_DEFAULTS = {
     "sysos_aea": "141-81412-109.dmg.aea",
 }
 
-# Boot image v3 / AVB parameters for Google Pixel 5 (redbull/redfin)
-BOOT_PARTITION_SIZE = 100663296  # 0x06000000 (96 MiB)
-BOOT_HEADER_VERSION = "3"
-BOOT_OS_VERSION = "14.0.0"
-BOOT_OS_PATCH_LEVEL = "2023-11"
-BOOT_HEADER_CMDLINE = "console=null"
-BOOT_AVB_SALT = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+# Boot image v3 / AVB parameters (from devices/<NAMI_DEVICE>/device.toml)
+BOOT_PARTITION_SIZE = ACTIVE_DEVICE.boot_partition_size
+BOOT_HEADER_VERSION = ACTIVE_DEVICE.boot_header_version
+BOOT_OS_VERSION = ACTIVE_DEVICE.boot_os_version
+BOOT_OS_PATCH_LEVEL = ACTIVE_DEVICE.boot_os_patch_level
+BOOT_HEADER_CMDLINE = ACTIVE_DEVICE.boot_header_cmdline
+BOOT_AVB_SALT = ACTIVE_DEVICE.boot_avb_salt
 
-# Canonical [adt] settings matching state/redfin.toml
+# Canonical [adt] settings (from devices/<NAMI_DEVICE>/device.toml)
 DEFAULT_ADT_CONFIG: dict[str, Any] = {
-    "soc_generation": "H12",
-    "exclaves": 0,
-    "flash": 1,
-    "osenvironment": 32,
-    "baseband": "mav17",
-    "buttons": "63500,137583,28800,11400,51300,10500,62200,10500,1000,1,1,1",
+    k: v for k, v in ACTIVE_DEVICE.adt_config.items() if k != "mesa"
 }
 
-# Canonical XNU boot-args matching state/redfin.toml (with dynamic ufsroot & Touch ID flags)
-BASE_BOOTARGS = [
-    "debug=12",
-    "serial=1",
-    "cpus=8",
-    "keepsyms=1",
-    "rd=ufsroot0",
-    "ufsrw=1",
-    "rootrw=1",
-    "unentitled_ios_sim_launch=1",
-    "ignition_level=1",
-    "launchd_unsecure_cache=1",
-    "wdt=-1",
-    "sweetusb=2",
-    "sweetufs=15",
-    "tb24=1",
-    "sweetfb_noconsole=1",
-    "sectouch=1",
-    "sweetbl=1",
-    "flamecpufreq=2",
-    "sweetgov=4060",
-    "sweetgpufreq=4",
-    "sweetgpu=1",
-    "sweetmtl=3",
-    "sweetfbx=263",
-    "sectouchx=0xd",
-    "sweetfbflip=1",
-    "sweetubwc=2",
-    "sweetbattery=1",
-    "sweethaptic=2",
-    "btbridge=1",
-    "sweetbtnub=7",
-    "adsp=2",
-    "adsp_sleep=1",
-    "sndgpio=1",
-    "sound=4",
-    "mic=1",
-    "micgain=51",
-    "sweetnfc=1",
-    "sweetbb=31",
-    "sweetabp=15",
-    "sweettorch=2",
-    "sweetcam=2",
-    "sweetcamdev=1",
-    "sb_idle_normal=1",
-]
+# Canonical XNU boot-args (full list for compatibility; minimal list when kernel board defaults are active)
+MINIMAL_BOOTARGS = list(ACTIVE_DEVICE.minimal_cmdline)
+BASE_BOOTARGS = ACTIVE_DEVICE.base_bootargs
 
 
 def build_cmdline(
     partition_name: str = "userdata",
     enable_touchid: bool = False,
     extra_args: list[str] | None = None,
+    minimal: bool = False,
+    device: DeviceProfile | None = None,
 ) -> str:
-    """Build the canonical XNU boot-args line for Pixel 5 iOS 27.3."""
-    args = list(BASE_BOOTARGS)
+    """Build the canonical XNU boot-args line from a NamiOS device pack.
+
+    With minimal=True, emits only the minimal override flags (relying on the
+    kernel's compiled-in [boot.defaults] from nami_board_gen.h).
+    """
+    prof = device or ACTIVE_DEVICE
+    args = list(prof.minimal_cmdline) if minimal else prof.base_bootargs
     # Insert ufsroot immediately after rd=ufsroot0
     rd_idx = args.index("rd=ufsroot0")
     args.insert(rd_idx + 1, f"ufsroot={partition_name}")
     if enable_touchid:
-        # FS-07: sweetdsc=6 redirects launchd.plist (bit 2) + relinked libBKDM1.dylib (bit 4)
-        args.extend(["sweettouchid=1", "sweetdsc=6"])
+        args.extend(prof.touchid_cmdline)
     if extra_args:
         # Replace matching key=val args cleanly (XNU honors the first occurrence)
         extra_keys = {a.split("=", 1)[0] for a in extra_args if a.strip()}
@@ -129,12 +187,7 @@ def build_cmdline(
 
 
 # Required GPU firmware files embedded into boot ADT by tools/mkpayload.py --gpufw
-GPU_BOOT_FW_FILES = (
-    "a650_gmu.bin",
-    "a650_sqe.fw",
-    "a620_zap.mdt",
-    "a620_zap.b02",
-)
+GPU_BOOT_FW_FILES = ACTIVE_DEVICE.gpu_boot_fw_files
 
 
 @dataclass(frozen=True)

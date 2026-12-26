@@ -52,8 +52,8 @@ extern lck_mtx_t redwood_aop_mailbox_lock;
 #define MPSS_OFF_FLAG           "/private/var/local/mpss.off"
 
 #define PAS_MODEM               4u
-#define MPSS_PA                 0x8c000000ULL   /* lito-redbull-memory.dtsi modem_wlan_mem */
-#define MPSS_SIZE               0x11800000ULL
+#define MPSS_PA                 NAMI_SOC_MPSS_MEM
+#define MPSS_SIZE               NAMI_SOC_MPSS_MEM_SIZE
 
 #define PAS_IPA                 15u
 #define IPA_FW_PA               0x8bc00000ULL   /* lito.dtsi pil_ipa_fw_mem */
@@ -64,7 +64,7 @@ extern lck_mtx_t redwood_aop_mailbox_lock;
 #define IPA_SID_AP              0x520u
 #define IPA_SID_UC              0x522u
 
-#define SMMU_PA                 0x15000000UL
+#define SMMU_PA                 ((unsigned long)NAMI_SOC_APPS_SMMU)
 #define SMMU_SIZE               0x100000ULL
 #define CB_CBAR                 0x0001f000u
 #define CB_CBA2R                0x00000001u
@@ -77,7 +77,7 @@ extern lck_mtx_t redwood_aop_mailbox_lock;
 #define SMP2P_IN                435u
 #define SMP2P_MAGIC             0x504d5324u
 
-#define QMP_RAM_PA              0x0c300000UL
+#define QMP_RAM_PA              ((unsigned long)NAMI_SOC_AOSS_QMP)
 #define QMP_UP                  0x0000ffffu
 
 #define SCM_PIL(cmd)            (0x42000000ULL | (2ULL << 8) | (uint64_t)(cmd))

@@ -361,7 +361,9 @@ SweetPlatformExpert::start(IOService *provider)
 	}
 	PE_parse_boot_argn("sweetrebootfb", &sweet_reboot_fastboot, sizeof(sweet_reboot_fastboot));
 	PE_halt_restart = sweet_halt_restart;
+#if CONFIG_NAMI_BRINGUP_DEBUG
 	sweet_poke_start();             /* register scripts: bsd/dev/sweet_poke.c */
+#endif
 	uint32_t rtc = 0;
 	uint8_t ctrl = 0;
 	if (sweet_rtc_read(&rtc) == 0 && sweet_spmi_read(0, PM8150_RTC_CTRL, &ctrl) == 0) {

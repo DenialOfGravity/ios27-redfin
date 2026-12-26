@@ -107,16 +107,17 @@ bsd/dev/mem.c				standard
 bsd/dev/sweet_rpmh.c			standard
 bsd/dev/sweet_spmi.c			standard
 bsd/dev/sweet_ufs.c			standard
+bsd/dev/nami_board.c			standard
 bsd/dev/sweet_usb.c			standard
 bsd/dev/sweet_sample.c			standard
 bsd/dev/sweet_cpufreq.c			standard
 bsd/dev/sweet_flags.c			standard
 bsd/dev/sweet_stall_ctl.c		standard
 bsd/dev/sweet_thermal.c			standard
-bsd/dev/sweet_poke.c			standard
+bsd/dev/sweet_poke.c			optional config_nami_bringup_debug
 bsd/dev/sweet_shimlog.c		standard
 bsd/dev/sweet_bootfish.c		standard
-bsd/dev/sweet_pmem.c			standard
+bsd/dev/sweet_pmem.c			optional config_nami_bringup_debug
 bsd/dev/sweet_gpu.c			standard
 bsd/dev/sweet_gpu_perf.c		standard
 bsd/dev/sweet_a6xx.c			standard
@@ -130,7 +131,7 @@ bsd/dev/sweet_keys.c			standard
 bsd/dev/sweet_vfs_compat.c		standard
 bsd/dev/sweet_exec_inject.c		standard
 bsd/dev/sweet_charger.c			standard
-bsd/dev/sweet_files.c			standard
+bsd/dev/sweet_files.c			optional config_nami_bringup_debug
 bsd/dev/sweet_wakeprof.c		standard
 bsd/dev/sweet_haptic.c			standard
 bsd/dev/sweet_motion.c			standard

@@ -11,21 +11,22 @@
 #ifndef _PEXPERT_ARM64_SWEET_H
 #define _PEXPERT_ARM64_SWEET_H
 
+#include <pexpert/arm64/nami_board_gen.h>
+
 #define NO_MONITOR                1
 #define NO_ECORE                  1
 
 #define SWEET                     1
 #define CPMU_PMC_COUNT            10 /* placeholder; Apple KPC is disabled */
 
-#define SWEET_SMP_MAX_CPUS        8
+#define SWEET_SMP_MAX_CPUS        NAMI_SMP_MAX_CPUS
 /*
- * KRN-07: asymmetric clusters for the Edge scheduler. SM7250 (lito) is CPU0-5 Cortex-A55 (E) and CPU6 A76 gold +
- * CPU7 A76 prime (P). The DT keeps cluster-type 0; ml_parse_cpu_topology() types each CPU from its MPIDR Aff1
- * (reg = core << 8) against SWEET_AMP_FIRST_P. Boot-args: sweetamp=0 one SMP-typed cluster, sweetampp=N first P core.
- * (KRN-02 had dropped this for a recount_track_cpu_kind zone overflow, fixed in recount.c since FS-05.)
+ * KRN-07: asymmetric clusters for the Edge scheduler. Topology comes from devices/<board>/device.toml
+ * via nami_board_gen.h (SM7250 redfin: CPU0-5 Cortex-A55 E, CPU6-7 Cortex-A76 P).
+ * Boot-args: sweetamp=0 one SMP-typed cluster, sweetampp=N first P core.
  */
-#define SWEET_AMP                 1
-#define SWEET_AMP_FIRST_P         6
+#define SWEET_AMP                 NAMI_AMP
+#define SWEET_AMP_FIRST_P         NAMI_AMP_FIRST_P
 #define __ARM_AMP__               1
 
 #define ARM_ARCH_TIMER
@@ -51,16 +52,15 @@
  * virt, hyp) instead of the usual 13/14/11/10: the virtual timer XNU uses
  * (CNTV) is INTID 16 + 3 = 19.
  */
-#define SWEET_VTIMER_INTID        19
-#define SWEET_IPI_SGI             1       // SGI used for cross-CPU signals
+#define SWEET_VTIMER_INTID        NAMI_VTIMER_INTID
+#define SWEET_IPI_SGI             NAMI_IPI_SGI       // SGI used for cross-CPU signals
 
-/* redfin (Pixel 5, lito): cont_splash_region 0xa0000000 + 0x2300000, S6E3HC2 cmd-mode
- * panel 1080x2340 (32MB-aligned, so the block PA is the buffer itself). */
-#define SWEET_EARLY_FB_PA         0xa0000000
-#define SWEET_EARLY_FB_BLOCK_PA   0xa0000000
-#define SWEET_EARLY_FB_WIDTH      1080
-#define SWEET_EARLY_FB_HEIGHT     2340
-#define SWEET_EARLY_FB_STRIDE     4320
+/* Early boot framebuffer geometry from devices/<board>/device.toml (nami_board_gen.h). */
+#define SWEET_EARLY_FB_PA         NAMI_EARLY_FB_PA
+#define SWEET_EARLY_FB_BLOCK_PA   NAMI_EARLY_FB_BLOCK_PA
+#define SWEET_EARLY_FB_WIDTH      NAMI_EARLY_FB_WIDTH
+#define SWEET_EARLY_FB_HEIGHT     NAMI_EARLY_FB_HEIGHT
+#define SWEET_EARLY_FB_STRIDE     NAMI_EARLY_FB_STRIDE
 
 #define GIC_SPURIOUS_IRQ          1023    // IRQ no. for GIC spurious interrupt
 

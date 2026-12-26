@@ -3005,7 +3005,9 @@ ud_cmd_thread(void *arg __unused, wait_result_t wr __unused)
 			__asm__ volatile ("smc #0" : "+r"(x0) : : "x1", "x2", "x3", "memory");
 			continue;
 		}
+#if CONFIG_NAMI_BRINGUP_DEBUG
 		sweet_poke_run(cmd, (unsigned)got);
+#endif
 		printf("SWEET CMD: done\n");
 	}
 }
@@ -3075,7 +3077,7 @@ ud_log_thread(void *arg __unused, wait_result_t wr __unused)
  * context bank: our tables identity-map the 2 MB block holding the DMA
  * buffers (below 4 GB, see sweetusbdma), as Normal non-cacheable.
  */
-#define AS_PA           0x15000000ULL
+#define AS_PA           NAMI_SOC_APPS_SMMU
 #define AS_SIZE         0x100000
 #define UD_PT_OFF       0x100000        /* page tables 1 MB above the DMA buffers */
 
@@ -3674,9 +3676,11 @@ sweet_usb_gadget_start(vm_offset_t dwc, bool cold_boot)
 	if (ud.ifp != NULL && kernel_thread_start(ud_cmd_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);
 	}
+#if CONFIG_NAMI_BRINGUP_DEBUG
 	if (ud.ifp != NULL) {
 		extern void sweet_files_start(void);
 		sweet_files_start();
 	}
+#endif
 }
 #endif /* ARM64_BOARD_CONFIG_SWEET */

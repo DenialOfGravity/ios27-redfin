@@ -376,8 +376,8 @@ put(struct block *b, const char *name, uint32_t offset, uint32_t value)
 
 /* ---- the shared memory (redwood_wifi.c, step 1) --------------------------------------------------- */
 
-#define SMEM_PHYS               0x80900000UL
-#define SMEM_SIZE               0x00200000u
+#define SMEM_PHYS               ((unsigned long)NAMI_SOC_SMEM)
+#define SMEM_SIZE               ((uint32_t)NAMI_SOC_SMEM_SIZE)
 #define SMEM_US                 0
 #define SMEM_ADSP               2               /* dt: qcom,remote-pid of qcom,smp2p-adsp and qcom,glink/adsp */
 #define SMEM_GLOBAL             0xfffe
@@ -1044,8 +1044,8 @@ step_survey(void)
 
 /* ---- step 2: the firmware -------------------------------------------------------------------------- */
 
-#define ADSP_MEMORY             0x89200000u     /* redfin dt: reserved-memory pil_adsp_region@89200000, memory-region of qcom,lpass@3000000 */
-#define ADSP_MEMORY_SIZE        0x02800000u
+#define ADSP_MEMORY             ((uint32_t)NAMI_SOC_ADSP_MEM)
+#define ADSP_MEMORY_SIZE        ((uint32_t)NAMI_SOC_ADSP_MEM_SIZE)
 #define PAS_ADSP                1               /* dt: qcom,pas-id */
 
 
@@ -3384,7 +3384,7 @@ struct fastrpc_alloc {
 #define FASTRPC_POOL            32
 #define FASTRPC_ALLOC_MAX       (16u << 20)
 #define FASTRPC_LOGGED          64
-#define SMMU_PA                 0x15000000u     /* dt: apps-smmu@15000000 */
+#define SMMU_PA                 ((uint32_t)NAMI_SOC_APPS_SMMU)
 
 static LCK_MTX_DECLARE(fastrpc_lock, &adsp_lock_group);
 static struct {

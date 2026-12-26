@@ -86,15 +86,15 @@ sleep_us(uint32_t us)
 
 /* ---- registers: SMEM (carve-out, device mapping: 32-bit accesses only), TCSR mutex, IPCC ---- */
 
-#define SMEM_PHYS               0x80900000UL    /* lito smem_mem (wland smem.h) */
-#define SMEM_SIZE               0x00200000u
+#define SMEM_PHYS               ((unsigned long)NAMI_SOC_SMEM)
+#define SMEM_SIZE               ((uint32_t)NAMI_SOC_SMEM_SIZE)
 #define SMEM_HOST_APPS          0u
 #define SMEM_HOST_MODEM         1u
 #define SMEM_HOST_GLOBAL        0xfffeu
 #define SMEM_CANARY             0xa5a5u
-#define TCSR_MUTEX3_PHYS        0x01f43000UL    /* TCSR hardware mutex 3 (SMEM), as Linux and wland smem.c */
+#define TCSR_MUTEX3_PHYS        ((unsigned long)NAMI_SOC_SMEM_LOCK)
 #define APPS_PROC_ID            1u
-#define IPCC_PHYS               0x00408000UL
+#define IPCC_PHYS               ((unsigned long)NAMI_SOC_IPCC)
 #define IPCC_SEND_ID            0x0c
 #define IPCC_RECEIVED           0x10
 #define IPCC_ENABLE             0x14

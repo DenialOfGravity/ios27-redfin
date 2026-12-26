@@ -1056,11 +1056,11 @@ probe(unsigned i)
  */
 extern int sweet_gpu_pool_alloc(uint64_t bytes, uint64_t *pa);
 
-#define CAMCC_PA                0x0ad00000u
+#define CAMCC_PA                ((uint32_t)NAMI_SOC_CAMCC)
 #define CSID_LITE_PA            0x0acc8000u
 #define IFE_LITE_PA             0x0acc4000u
 #define CSIPHY_PA(n)            (0x0ace0000u + 0x2000u * (n))
-#define SMMU_PA                 0x15000000u
+#define SMMU_PA                 ((uint32_t)NAMI_SOC_APPS_SMMU)
 #define GCC_CAMERA_HF_AXI       0x028u  /* GCC 0xb028 (in the GCC page mapped above) */
 #define GCC_CAMERA_SF_AXI       0x02cu
 

@@ -1,0 +1,154 @@
+# NamiOS Declarative Device Pack: Google Pixel 5 ("redfin", Qualcomm SM7250 / lito)
+#
+# Single source of truth for:
+#   - Kernel board & SoC header generation: python3 tools/gen-board.py redfin
+#   - FDT SoC address cross-checking:       python3 tools/soc-args.py <dtb> --check
+#   - Device-agnostic installer profiles:   installer/catalog.py (NAMI_DEVICE=redfin / --device redfin)
+#
+# To port NamiOS to another Snapdragon/Adreno device (e.g. bramble, barbet, sunfish, flame):
+#   1. Pull /sys/firmware/fdt from the device and run `python3 tools/soc-args.py <dtb> --emit-toml`
+#   2. Copy this directory to devices/<codename>/ and update device.toml with your SoC/panel/firmware values
+#   3. Run `python3 tools/gen-board.py <codename>` to emit the board header
+
+[device]
+codename = "redfin"
+model = "Google Pixel 5"
+vendor = "Google"
+soc = "sm7250"
+soc_codename = "lito"
+soc_marketing = "Snapdragon 765G"
+gpu = "Adreno 620"
+gpu_chip_id = 0x06020000
+cpus = 8
+amp = true
+amp_first_p = 6
+vtimer_intid = 19
+ipi_sgi = 1
+
+[display]
+panel = "s6e3hc2"
+early_fb_pa = 0xa0000000
+early_fb_block_pa = 0xa0000000
+width = 1080
+height = 2340
+stride = 4320
+refresh_hz = 90
+
+[ios]
+version = "27.3"
+build = "24C69"
+product_main = "iPhone12,3"
+device_class_main = "d421ap"
+product_touchid = "iPhone14,6"
+device_class_touchid = "d49ap"
+
+[boot]
+partition_size = 100663296  # 0x06000000 (96 MiB)
+header_version = "3"
+os_version = "14.0.0"
+os_patch_level = "2023-11"
+header_cmdline = "console=null"
+avb_salt = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+# Minimal explicit boot-args needed when kernel board defaults (nami_board_gen.h) are active
+minimal_cmdline = [
+    "debug=12",
+    "serial=1",
+    "cpus=8",
+    "keepsyms=1",
+    "rd=ufsroot0",
+]
+touchid_cmdline = [
+    "sweettouchid=1",
+    "sweetdsc=6",
+]
+
+# Working hardware/subsystem defaults compiled into the kernel board pack.
+# Any explicit boot-arg on the boot cmdline overrides these; pass `nami.nodefaults=1` to ignore all defaults.
+[boot.defaults]
+ufsrw = "1"
+rootrw = "1"
+unentitled_ios_sim_launch = "1"
+ignition_level = "1"
+launchd_unsecure_cache = "1"
+wdt = "-1"
+sweetusb = "2"
+sweetufs = "15"
+tb24 = "1"
+sweetfb_noconsole = "1"
+sectouch = "1"
+sweetbl = "1"
+flamecpufreq = "2"
+sweetgov = "4060"
+sweetgpufreq = "4"
+sweetgpu = "1"
+sweetmtl = "3"
+sweetfbx = "263"
+sectouchx = "0xd"
+sweetfbflip = "1"
+sweetubwc = "2"
+sweetbattery = "1"
+sweethaptic = "2"
+btbridge = "1"
+sweetbtnub = "7"
+adsp = "2"
+adsp_sleep = "1"
+sndgpio = "1"
+sound = "4"
+mic = "1"
+micgain = "51"
+sweetnfc = "1"
+sweetbb = "31"
+sweetabp = "15"
+sweettorch = "2"
+sweetcam = "2"
+sweetcamdev = "1"
+sb_idle_normal = "1"
+
+[adt]
+soc_generation = "H12"
+exclaves = 0
+flash = 1
+osenvironment = 32
+mesa = 1
+baseband = "mav17"
+buttons = "63500,137583,28800,11400,51300,10500,62200,10500,1000,1,1,1"
+
+[firmware]
+factory_hint = "UP1A.231105.001.B2"
+gpu_boot_files = [
+    "a650_gmu.bin",
+    "a650_sqe.fw",
+    "a620_zap.mdt",
+    "a620_zap.b02",
+]
+wlan_board_data = "bdwlan-redfin.bin"
+modem_rfc = "549_38_0.mbn"
+
+# SM7250 (lito) physical MMIO and reserved-memory addresses verified against /sys/firmware/fdt (devices/redfin/soc.args).
+[soc.addrs]
+smem = 0x80900000
+smem_size = 0x200000
+tcsr_mutex = 0x1f40000
+smem_lock = 0x1f43000
+apps_smmu = 0x15000000
+aoss_qmp = 0xc300000
+ipcc = 0x408000
+tsens0_tm = 0xc263000
+tsens1_tm = 0xc265000
+gpu = 0x3d00000
+gpu_rscc = 0x3de0000
+gpucc = 0x3d90000
+gpu_smmu = 0x3da0000
+gpu_zap = 0x8bc15400
+kregistry = 0xc8000000
+adsp_mem = 0x89200000
+adsp_mem_size = 0x2800000
+mpss_mem = 0x8c000000
+mpss_mem_size = 0x11800000
+wlan_msa = 0x8ba00000
+wlan_wcss = 0x18800000
+qup0_wrapper = 0x8c0000
+bt_uart_se = 0x894000
+haptics_se = 0x98c000
+gcc = 0x100000
+camcc = 0xad00000
