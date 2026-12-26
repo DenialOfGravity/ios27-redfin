@@ -1005,22 +1005,22 @@ static void decrypt_one(const char *sinf_path, const char *supf_path, const char
         free(mvin);
     }
     uint8_t plain[0x1c0];
+    memset(plain, 0, sizeof(plain));
     {
         uint8_t key[16];
         for (int i = 0; i < 16; i++) key[i] = g_cred[i] ^ 0x30;
         uint64_t plen = priv_len;
-        if (plen == 0x1c0) {
+        if (plen == 0x1c0 || plen == 0x1b0) {
             aes128_cbc_dec(key, md5iv, sinf + priv_data, plen, plain);
         } else if (plen == 0x1b8) {
-            aes128_cbc_dec(key, md5iv, sinf + priv_data, plen, plain);
+            /* 440-byte priv (v3/older sinf): 432-byte CBC payload + 8 trailing zero bytes */
             int z = 1;
-            for (int i = 0; i < 8; i++) if (plain[0x1b0 + i] != 0) z = 0;
+            for (int i = 0; i < 8; i++) if (sinf[priv_data + 0x1b0 + i] != 0) z = 0;
             if (!z) goto fail;
-            plen = 0x1b0;
+            aes128_cbc_dec(key, md5iv, sinf + priv_data, 0x1b0, plain);
         } else {
             goto fail;
         }
-        (void)plen;
         if (ld32(plain) != TAG_ITUN || ld32(plain + 0x14) != TAG_KEY || ld32(plain + 0x2c) != TAG_IVIV)
             goto fail;
     }
