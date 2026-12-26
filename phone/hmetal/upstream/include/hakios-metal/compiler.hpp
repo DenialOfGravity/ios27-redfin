@@ -291,6 +291,16 @@ struct RewarmCounts {
     uint32_t manifests = 0, present = 0, made = 0, failed = 0, unreadable = 0;
 };
 RewarmCounts stageCacheRewarm(int (*busy)(void*), void* ctx);
+// (GPU-56) packed mmap-friendly read-only seed archive (cache-seed.pack: stages, masks, and specialized MTLFunctions)
+struct SeedPackCounts {
+    uint32_t stages = 0, masks = 0, fns = 0, skipped = 0;
+    uint64_t bytes = 0;
+};
+bool buildSeedPack(const std::string& seedDir, const std::string& outPath, SeedPackCounts* out = nullptr, const std::string& extraFnDir = {});
+// (GPU-56) specialized MTLFunction AIR cache (keyed by base bitcode + name + specializedName + constants)
+bool fnCacheLoad(const void* key, size_t keyLen, std::string* outBlob);
+void fnCacheSave(const void* key, size_t keyLen, const void* blob, size_t blobLen);
+void fnCacheTotals(uint64_t out[4]);
 // (redfin hm-int3) compute kernels (compileAir: ycbcr_decode, xr_decode, an app's compute pipelines) go through the same
 // stage cache, memo, seed directories, manifests, pre-warm and HM_CACHE_VERIFY as the stages; their key's IBO_BASE slot
 // holds this tag (no stage has an IBO_BASE that large), and a manifest carrying it is compiled again by compileAir

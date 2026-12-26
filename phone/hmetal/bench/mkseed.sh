@@ -40,6 +40,9 @@ harvest)
 	echo "mkseed: $n stages, $m read-masks harvested into $SEED" ;;
 *) echo "mkseed.sh compile|harvest CACHE SEED"; exit 2 ;;
 esac
+if [ -x "$HERE/hm-seed" ]; then
+	"$HERE/hm-seed" pack "$SEED"
+fi
 (cd "$SEED" && tar czf "../$(basename "$SEED").tgz" .)
 nm=0; [ -d "$SEED/mask" ] && nm=$(ls "$SEED/mask" | grep -c '\.mask$' || true)
 echo "mkseed: $(ls "$SEED" | grep -c '\.stage$') stages, $nm masks, $(du -sh "$SEED" | cut -f1); $(dirname "$SEED")/$(basename "$SEED").tgz"

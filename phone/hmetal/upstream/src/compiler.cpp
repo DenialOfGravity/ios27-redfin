@@ -62,6 +62,10 @@ std::string stageCacheFileName(const void*, size_t, const FunctionConstants&, ui
 const char* stageCacheKeyText() { return ""; }
 bool stageManifestRead(const std::string&, StageManifest*) { return false; }
 RewarmCounts stageCacheRewarm(int (*)(void*), void*) { return {}; }
+bool buildSeedPack(const std::string&, const std::string&, SeedPackCounts*, const std::string&) { return false; }
+bool fnCacheLoad(const void*, size_t, std::string*) { return false; }
+void fnCacheSave(const void*, size_t, const void*, size_t) {}
+void fnCacheTotals(uint64_t out[4]) { for (int i = 0; i < 4; i++) out[i] = 0; }
 bool compileManifestEntry(const void*, size_t, std::string* why, const FunctionConstants&, uint32_t, const KnownBuffer*) {
     *why = "no compiler in this build";
     return false;
@@ -3222,7 +3226,7 @@ int knownReadMaskCached(const void* bitcode, size_t size, const FunctionConstant
     }
     for (const std::string& d : dirs) {
         std::string data;
-        if (d.empty() || !readFile(d + file, &data)) continue;
+        if (d.empty() || (!seedPackFind(d, 1, file, &data) && !readFile(d + file, &data))) continue;
         const int n = maskParse(data, length, mask);
         if (n < 0) continue;
         totalsAdd(9, 1);
@@ -3378,7 +3382,7 @@ int knownControlMaskCached(const void* bitcode, size_t size, const FunctionConst
     }
     for (const std::string& d : dirs) {
         std::string data;
-        if (d.empty() || !readFile(d + file, &data)) continue;
+        if (d.empty() || (!seedPackFind(d, 1, file, &data) && !readFile(d + file, &data))) continue;
         const int n = maskParse(data, length, mask);
         if (n < 0) continue;
         maskMemoPut(bitcode, size, constants, binding, length, true, *mask);
@@ -3548,10 +3552,11 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
         return s;
     }
     const std::string cached = stageCacheWritable(name);
+    const char* cacheDir = getenv("HAKIOS_METAL_CACHE");
     const int64_t trT0 = hakios::trace::nowNs();   // (redfin hm-trace) a read from disk or a compile: an event
-    if (!cached.empty()) {
+    if (cacheDir != nullptr && cacheDir[0] != 0 && !name.empty()) {
         std::string blob;
-        if (std::unique_ptr<CompiledStage> s = stageCacheLoad(cached, &blob)) {
+        if (std::unique_ptr<CompiledStage> s = stageCacheLoadWritable(cacheDir, name, &blob)) {
             tStats.hits++;
             const int64_t d = hakios::trace::nowNs() - trT0;
             totalsAdd(2, 1), totalsAdd(3, uint64_t(d));
@@ -3570,7 +3575,10 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
             p = colon != nullptr ? colon + 1 : nullptr;
             if (dir.empty()) continue;
             std::string blob;
-            if (std::unique_ptr<CompiledStage> s = stageCacheLoad(dir + name, &blob, true)) {
+            std::unique_ptr<CompiledStage> s;
+            if (seedPackFind(dir, 0, name, &blob)) s = stageCacheParse(blob);
+            if (s == nullptr) s = stageCacheLoad(dir + name, &blob, true);
+            if (s != nullptr) {
                 tStats.hits++;
                 tStats.seedHits++;
                 const int64_t d = hakios::trace::nowNs() - trT0;   // (redfin hm-trace)
@@ -3604,7 +3612,7 @@ std::unique_ptr<CompiledStage> compileStageImpl(const void* bitcode, size_t size
             auto bc = std::make_shared<std::string>(static_cast<const char*>(bitcode), size);
             auto kb = std::make_shared<KnownBuffer>(*known);
             auto lkc = std::make_shared<const std::vector<LinkedFunction>>(currentLinkedFunctions());   // (GPU-09: no LinkedScope there)
-            cacheWriteLater([cached, blob, name, bc, constants, iboBase, kb, saveManifest, lkc] {
+            cacheWriteLater(cached, blob, [cached, blob, name, bc, constants, iboBase, kb, saveManifest, lkc] {
                 if (writeFileAtomically(cached, blob) && saveManifest) stageManifestSave(name, bc->data(), bc->size(), constants, iboBase, kb.get(), lkc.get());
             });
         } else if (!cached.empty() && writeFileAtomically(cached, blob) && saveManifest) {
@@ -3711,12 +3719,22 @@ std::unique_ptr<CompiledKernel> kernelCacheParse(const std::string& data) {
     return k;
 }
 std::unique_ptr<CompiledKernel> kernelCacheLoad(const std::string& path, std::string* blob) {
-    cacheWritesDrain();   // (redfin hm-int5) HM_CACHE_WRITE_ASYNC: this process's own writes first
     std::string data;
-    if (!readFile(path, &data)) return nullptr;
+    if (!cachePendingFind(path, &data) && !readFile(path, &data)) return nullptr;
     std::unique_ptr<CompiledKernel> k = kernelCacheParse(data);
     if (k != nullptr && blob != nullptr) *blob = std::move(data);
     return k;
+}
+std::unique_ptr<CompiledKernel> kernelCacheLoadWritable(const std::string& dir, const std::string& name, std::string* blob) {
+    if (dir.empty() || name.empty()) return nullptr;
+    const std::string flat = dir + name;
+    const std::string sharded = (name.size() > 3 && name[0] == '/') ? shardSubdirPath(dir, name.substr(1), false) : flat;
+    if (cacheShardOn() && sharded != flat) {
+        if (auto k = kernelCacheLoad(sharded, blob)) return k;
+        return kernelCacheLoad(flat, blob);
+    }
+    if (auto k = kernelCacheLoad(flat, blob)) return k;
+    return sharded != flat ? kernelCacheLoad(sharded, blob) : nullptr;
 }
 std::unique_ptr<CompiledKernel> kernelMemoFind(const std::string& key) {
     if (!memoOn() || key.empty()) return nullptr;
@@ -3813,10 +3831,11 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
         return k;
     }
     const std::string cached = stageCacheWritable(name);
+    const char* cacheDir = getenv("HAKIOS_METAL_CACHE");
     const int64_t trT0 = hakios::trace::nowNs();   // (redfin hm-trace)
-    if (!cached.empty()) {
+    if (cacheDir != nullptr && cacheDir[0] != 0 && !name.empty()) {
         std::string blob;
-        if (std::unique_ptr<CompiledKernel> k = kernelCacheLoad(cached, &blob)) {
+        if (std::unique_ptr<CompiledKernel> k = kernelCacheLoadWritable(cacheDir, name, &blob)) {
             tStats.hits++;
             const int64_t d = hakios::trace::nowNs() - trT0;
             totalsAdd(2, 1), totalsAdd(3, uint64_t(d));
@@ -3835,7 +3854,10 @@ std::unique_ptr<CompiledKernel> compileAirImpl(const void* bitcode, size_t size,
             p = colon != nullptr ? colon + 1 : nullptr;
             if (dir.empty()) continue;
             std::string blob;
-            if (std::unique_ptr<CompiledKernel> k = kernelCacheLoad(dir + name, &blob)) {
+            std::unique_ptr<CompiledKernel> k;
+            if (seedPackFind(dir, 0, name, &blob)) k = kernelCacheParse(blob);
+            if (k == nullptr) k = kernelCacheLoad(dir + name, &blob);
+            if (k != nullptr) {
                 tStats.hits++;
                 tStats.seedHits++;
                 const int64_t d = hakios::trace::nowNs() - trT0;   // (redfin hm-trace)
@@ -3968,12 +3990,13 @@ RewarmCounts stageCacheRewarm(int (*busy)(void*), void* ctx) {
         std::optional<LinkedScope> scope;   // (GPU-09) as the stage was compiled
         if (!m.linked.empty()) scope.emplace(m.linked);
         const std::string name = stageCacheName(bc.data(), bc.size(), m.constants, m.iboBase, kp);
-        bool have = access((d + name).c_str(), R_OK) == 0;
+        const std::string sharded = (name.size() > 3 && name[0] == '/') ? shardSubdirPath(d, name.substr(1), false) : (d + name);
+        bool have = access((d + name).c_str(), R_OK) == 0 || (sharded != d + name && access(sharded.c_str(), R_OK) == 0);
         for (const char* p = seed; !have && p != nullptr && *p != 0;) {
             const char* colon = strchr(p, ':');
             const std::string sd(p, colon != nullptr ? size_t(colon - p) : strlen(p));
             p = colon != nullptr ? colon + 1 : nullptr;
-            have = !sd.empty() && access((sd + name).c_str(), R_OK) == 0;
+            have = !sd.empty() && (seedPackContains(sd, 0, name) || access((sd + name).c_str(), R_OK) == 0);
         }
         if (have) {
             n.present++;

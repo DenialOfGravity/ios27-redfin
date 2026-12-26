@@ -164,6 +164,29 @@ void hakios_metal_cache_rewarm(int (*busy)(void*), void* ctx, unsigned out[5]) {
     }
 }
 
+size_t hakios_metal_fn_cache_load(const void* key, size_t key_len, void** out_blob) {
+    if (key == nullptr || key_len == 0 || out_blob == nullptr) return 0;
+    std::string blob;
+    if (!fnCacheLoad(key, key_len, &blob) || blob.empty()) return 0;
+    void* copy = malloc(blob.size());
+    if (copy == nullptr) return 0;
+    memcpy(copy, blob.data(), blob.size());
+    *out_blob = copy;
+    return blob.size();
+}
+
+void hakios_metal_fn_cache_save(const void* key, size_t key_len, const void* blob, size_t blob_len) {
+    if (key == nullptr || key_len == 0 || blob == nullptr || blob_len == 0) return;
+    fnCacheSave(key, key_len, blob, blob_len);
+}
+
+void hakios_metal_fn_cache_totals(unsigned long long out[4]) {
+    if (out == nullptr) return;
+    uint64_t t[4] = {};
+    fnCacheTotals(t);
+    for (int i = 0; i < 4; i++) out[i] = t[i];
+}
+
 void hakios_metal_pass_splits(unsigned long long out[4]) {
     uint64_t v[4];
     CommandBuffer::passSplits(v);

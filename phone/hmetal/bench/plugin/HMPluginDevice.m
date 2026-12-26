@@ -1,6 +1,69 @@
 #import "HMPluginInternal.h"
 #include <mach-o/dyld.h>
 
+/* (GPU-56) Lightweight cached constant-specialized MTLFunction proxy: serves bitcodeData + constants from
+ * hakios_metal_fn_cache without round-tripping through MTLCompilerService, forwarding all other selectors to _base. */
+@interface HMConstFunction : NSObject {
+@public
+	id _base;
+	NSData *_bitcode;
+	NSString *_name;
+	NSString *_label;
+	hakios_metal_constant *_consts;
+	unsigned _constCount;
+}
+- (id)initWithBase:(id)base bitcode:(NSData *)bitcode name:(NSString *)name constants:(const hakios_metal_constant *)consts count:(unsigned)count;
+- (unsigned)hmCopyCachedConstants:(hakios_metal_constant *)out max:(unsigned)max;
+@end
+
+@implementation HMConstFunction
+- (id)initWithBase:(id)base bitcode:(NSData *)bitcode name:(NSString *)name constants:(const hakios_metal_constant *)consts count:(unsigned)count
+{
+	if ((self = [super init]) == nil) return nil;
+	_base = [base retain];
+	_bitcode = [bitcode retain];
+	_name = [name copy];
+	_label = nil;
+	_constCount = count;
+	if (count > 0 && consts != NULL) {
+		_consts = (hakios_metal_constant *)malloc(count * sizeof(hakios_metal_constant));
+		if (_consts != NULL) memcpy(_consts, consts, count * sizeof(hakios_metal_constant));
+		else _constCount = 0;
+	}
+	return self;
+}
+- (void)dealloc
+{
+	[_base release];
+	[_bitcode release];
+	[_name release];
+	[_label release];
+	free(_consts);
+	[super dealloc];
+}
+- (NSData *)bitcodeData { return _bitcode; }
+- (NSString *)name { return _name != nil ? _name : [_base name]; }
+- (NSString *)label { return _label; }
+- (void)setLabel:(NSString *)label
+{
+	if (_label != label) {
+		[_label release];
+		_label = [label copy];
+	}
+}
+- (MTLFunctionType)functionType { return [_base functionType]; }
+- (id<MTLDevice>)device { return [_base device]; }
+- (unsigned)hmCopyCachedConstants:(hakios_metal_constant *)out max:(unsigned)max
+{
+	unsigned n = _constCount < max ? _constCount : max;
+	if (n > 0 && out != NULL && _consts != NULL) memcpy(out, _consts, n * sizeof(hakios_metal_constant));
+	return n;
+}
+- (id)forwardingTargetForSelector:(SEL)sel { (void)sel; return _base; }
+- (BOOL)respondsToSelector:(SEL)sel { return [super respondsToSelector:sel] || [_base respondsToSelector:sel]; }
+- (BOOL)conformsToProtocol:(Protocol *)p { return [super conformsToProtocol:p] || [_base conformsToProtocol:p]; }
+@end
+
 @implementation HakiosMetalDevice
 
 /* Declared at +load because Metal loads this bundle and is therefore already in the process; -initWithAcceleratorPort:
@@ -119,6 +182,13 @@ static const char *const hm_stand_ins[][3] = {
 };
 static id (*hm_orig_fn_name)(id, SEL, NSString *);
 static id (*hm_orig_fn_constants)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **);
+static id (*hm_orig_fn_descriptor)(id, SEL, MTLFunctionDescriptor *, NSError **);
+
+/* (GPU-56) HM_FN_CACHE=1 (default): persist MTLCompilerService's constant-specialized AIR bitcode + constants
+ * keyed by (base bitcode, name, specializedName, sorted constantValues) so cold boots skip the 40-92 ms/shader
+ * synchronous XPC specialization round-trip while producing byte-identical stage-cache hashes. */
+static id hm_fn_cache_try(id lib, NSString *name, NSString *specName, MTLFunctionConstantValues *values, id *outBase, NSMutableData **outKey);
+static void hm_fn_cache_record(NSData *key, id specializedFn);
 
 static NSString *
 hm_stand_in(NSString *name, BOOL found)
@@ -150,18 +220,68 @@ hm_fn_name(id self, SEL sel, NSString *name)
 static id
 hm_fn_constants(id self, SEL sel, NSString *name, MTLFunctionConstantValues *values, NSError **error)
 {
+	id baseFn = nil;
+	NSMutableData *cacheKey = nil;
+
+	if (name != nil && values != nil && hm_stand_in(name, NO) == nil) {
+		id hit = hm_fn_cache_try(self, name, nil, values, &baseFn, &cacheKey);
+		if (hit != nil) {
+			[baseFn release];
+			[cacheKey release];
+			if (error != NULL) *error = nil;
+			return hit;
+		}
+	}
+	[baseFn release];
 	id f = hm_orig_fn_constants(self, sel, name, values, error);
 	NSString *other = hm_stand_in(name, f != nil);
 
 	if (other != nil) {
 		[f release];
 		f = hm_orig_fn_constants(self, sel, other, values, error);
+		[cacheKey release];
+		cacheKey = nil;
 	}
 	if (other != nil && f != nil) {
 		if (error != NULL) *error = nil;
 		HM_ONCE("the library has no %s: %s stands in for it (with constants)\n", [name UTF8String], [other UTF8String]);
 	}
+	if (f != nil && cacheKey != nil) {
+		hm_fn_cache_record(cacheKey, f);
+	}
+	[cacheKey release];
 	return f;
+}
+
+static id
+hm_fn_descriptor(id self, SEL sel, MTLFunctionDescriptor *descriptor, NSError **error)
+{
+	if (descriptor != nil && [descriptor constantValues] != nil && [descriptor name] != nil && [descriptor options] == 0) {
+		Class interCls = NSClassFromString(@"MTLIntersectionFunctionDescriptor");
+		if (interCls == Nil || ![descriptor isKindOfClass:interCls]) {
+			NSString *name = [descriptor name];
+			NSString *specName = [descriptor respondsToSelector:@selector(specializedName)] ? [descriptor specializedName] : nil;
+			MTLFunctionConstantValues *values = [descriptor constantValues];
+			if (hm_stand_in(name, NO) == nil) {
+				id baseFn = nil;
+				NSMutableData *cacheKey = nil;
+				id hit = hm_fn_cache_try(self, name, specName, values, &baseFn, &cacheKey);
+				[baseFn release];
+				if (hit != nil) {
+					[cacheKey release];
+					if (error != NULL) *error = nil;
+					return hit;
+				}
+				id f = hm_orig_fn_descriptor(self, sel, descriptor, error);
+				if (f != nil && cacheKey != nil) {
+					hm_fn_cache_record(cacheKey, f);
+				}
+				[cacheKey release];
+				return f;
+			}
+		}
+	}
+	return hm_orig_fn_descriptor(self, sel, descriptor, error);
 }
 
 static void
@@ -173,10 +293,13 @@ hm_library_stand_ins(void)
 		Class library = NSClassFromString(@"_MTLLibrary");
 		Method a = library ? class_getInstanceMethod(library, @selector(newFunctionWithName:)) : NULL;
 		Method b = library ? class_getInstanceMethod(library, @selector(newFunctionWithName:constantValues:error:)) : NULL;
+		Method c = library ? class_getInstanceMethod(library, @selector(newFunctionWithDescriptor:error:)) : NULL;
 
 		if (a != NULL) hm_orig_fn_name = (id (*)(id, SEL, NSString *))method_setImplementation(a, (IMP)hm_fn_name);
 		if (b != NULL) hm_orig_fn_constants = (id (*)(id, SEL, NSString *, MTLFunctionConstantValues *, NSError **))
 			method_setImplementation(b, (IMP)hm_fn_constants);
+		if (c != NULL) hm_orig_fn_descriptor = (id (*)(id, SEL, MTLFunctionDescriptor *, NSError **))
+			method_setImplementation(c, (IMP)hm_fn_descriptor);
 	});
 }
 
@@ -722,6 +845,7 @@ hm_shown(const char *name)
 		 hakios_metal_has_compiler() ? "in this build" : "NOT in this build (make ios MESA=1): every pipeline will be refused",
 		 _targetName);
 	hmt_start();   /* (redfin hm-trace) HM_TRACE's sink; the hm-cache lines at 60 s and 180 s */
+	hm_prewarm_start_device();   /* (GPU-56) iOS 27 QuartzCore opens default.metallib directly, not via newPipelineLibraryWithFilePath: */
 	return self;
 }
 
@@ -1318,6 +1442,11 @@ hm_script_constants(const uint8_t *b, size_t size, hakios_metal_constant *out, u
 static unsigned
 hm_function_constants(id function, hakios_metal_constant *out, unsigned max)
 {
+	SEL cachedSel = sel_getUid("hmCopyCachedConstants:max:");
+
+	if (function != nil && [function respondsToSelector:cachedSel]) {
+		return ((unsigned (*)(id, SEL, hakios_metal_constant *, unsigned))objc_msgSend)(function, cachedSel, out, max);
+	}
 	SEL scriptSel = sel_getUid("specializationAirScript");
 
 	if (function != nil && [function respondsToSelector:scriptSel]) {
@@ -1369,6 +1498,171 @@ hm_function_constants_declared(id function, hakios_metal_constant *out, unsigned
 	HM_ONCE("function constants: %s declares %lu and was given %u of them (the first function seen with constants)\n",
 		[[function name] UTF8String], (unsigned long)[declared count], n);
 	return n;
+}
+
+struct hm_fn_key_ent {
+	uint32_t index;
+	uint32_t type;
+	uint32_t bytes;
+	uint8_t data[32];
+};
+
+static int
+hm_fn_key_ent_cmp(const void *a, const void *b)
+{
+	const struct hm_fn_key_ent *x = (const struct hm_fn_key_ent *)a;
+	const struct hm_fn_key_ent *y = (const struct hm_fn_key_ent *)b;
+	return x->index < y->index ? -1 : (x->index > y->index ? 1 : 0);
+}
+
+static int
+hm_fn_cache_on(void)
+{
+	static int on = -1;
+	if (on < 0) {
+		const char *e = getenv("HM_FN_CACHE");
+		on = (e == NULL || e[0] == 0 || atoi(e) != 0) ? 1 : 0;
+	}
+	return on;
+}
+
+static id
+hm_fn_cache_try(id lib, NSString *name, NSString *specName, MTLFunctionConstantValues *values, id *outBase, NSMutableData **outKey)
+{
+	if (!hm_fn_cache_on() || hm_orig_fn_name == NULL || !hakios_metal_has_compiler()) return nil;
+	SEL bitcodeSel = sel_getUid("bitcodeData");
+	SEL valueSel = sel_getUid("constantValueWithFunctionConstant:");
+	if (![values respondsToSelector:valueSel]) return nil;
+
+	id baseFn = hm_orig_fn_name(lib, @selector(newFunctionWithName:), name);
+	if (baseFn == nil) return nil;
+	*outBase = baseFn;   /* caller releases */
+
+	MTLFunctionType ftype = [baseFn functionType];
+	if (ftype != MTLFunctionTypeVertex && ftype != MTLFunctionTypeFragment && ftype != MTLFunctionTypeKernel) return nil;
+	if (![baseFn respondsToSelector:bitcodeSel] || ![baseFn respondsToSelector:@selector(functionConstantsDictionary)]) return nil;
+
+	NSDictionary *declared = [baseFn functionConstantsDictionary];
+	NSUInteger declCount = [declared count];
+	if (declCount == 0 || declCount > 128) return nil;
+
+	NSData *baseBc = ((NSData *(*)(id, SEL))objc_msgSend)(baseFn, bitcodeSel);
+	if (baseBc == nil || [baseBc length] == 0) return nil;
+
+	struct hm_fn_key_ent ents[128];
+	unsigned nents = 0;
+	for (NSString *k in declared) {
+		MTLFunctionConstant *c = [declared objectForKey:k];
+		const void *v = ((const void *(*)(id, SEL, id))objc_msgSend)(values, valueSel, c);
+		if (v == NULL) {
+			if ([c required]) return nil;   /* let Apple emit exact missing-constant NSError */
+			continue;
+		}
+		unsigned bytes = hm_data_type_bytes([c type]);
+		if (bytes == 0 || bytes > sizeof(ents[0].data) || nents >= 128) return nil;
+		ents[nents].index = (uint32_t)[c index];
+		ents[nents].type = (uint32_t)[c type];
+		ents[nents].bytes = bytes;
+		memset(ents[nents].data, 0, sizeof(ents[nents].data));
+		memcpy(ents[nents].data, v, bytes);
+		nents++;
+	}
+	if (nents > 1) qsort(ents, nents, sizeof(ents[0]), hm_fn_key_ent_cmp);
+
+	const char *nstr = [name UTF8String];
+	const char *sstr = specName != nil ? [specName UTF8String] : "";
+	uint32_t nlen = nstr ? (uint32_t)strlen(nstr) : 0;
+	uint32_t slen = sstr ? (uint32_t)strlen(sstr) : 0;
+	uint32_t bcLen = (uint32_t)[baseBc length];
+	uint32_t ft32 = (uint32_t)ftype;
+
+	NSMutableData *key = [[NSMutableData alloc] initWithCapacity:32 + bcLen + nlen + slen + nents * 44];
+	[key appendBytes:"HMFN1" length:5];
+	[key appendBytes:&ft32 length:4];
+	[key appendBytes:&nlen length:4];
+	if (nlen) [key appendBytes:nstr length:nlen];
+	[key appendBytes:&slen length:4];
+	if (slen) [key appendBytes:sstr length:slen];
+	[key appendBytes:&bcLen length:4];
+	[key appendBytes:[baseBc bytes] length:bcLen];
+	[key appendBytes:&nents length:4];
+	for (unsigned i = 0; i < nents; i++) {
+		[key appendBytes:&ents[i].index length:4];
+		[key appendBytes:&ents[i].type length:4];
+		[key appendBytes:&ents[i].bytes length:4];
+		[key appendBytes:ents[i].data length:ents[i].bytes];
+	}
+	*outKey = key;
+
+	void *raw = NULL;
+	size_t rawLen = hakios_metal_fn_cache_load([key bytes], [key length], &raw);
+	if (rawLen < 20 || raw == NULL) {
+		free(raw);
+		return nil;
+	}
+	const uint8_t *p = (const uint8_t *)raw, *end = p + rawLen;
+	uint32_t magic = 0, ver = 0, outNameLen = 0, outBcLen = 0, ccount = 0;
+	memcpy(&magic, p, 4); p += 4;
+	memcpy(&ver, p, 4); p += 4;
+	memcpy(&outNameLen, p, 4); p += 4;
+	if (magic != 0x4e464d48u || ver != 1u || outNameLen > (size_t)(end - p)) { free(raw); return nil; }
+	NSString *cachedName = outNameLen ? [[[NSString alloc] initWithBytes:p length:outNameLen encoding:NSUTF8StringEncoding] autorelease] : nil;
+	p += outNameLen;
+	if ((size_t)(end - p) < 4) { free(raw); return nil; }
+	memcpy(&outBcLen, p, 4); p += 4;
+	if (outBcLen == 0 || outBcLen > (size_t)(end - p)) { free(raw); return nil; }
+	NSData *cachedBc = [NSData dataWithBytes:p length:outBcLen];
+	p += outBcLen;
+	if ((size_t)(end - p) < 4) { free(raw); return nil; }
+	memcpy(&ccount, p, 4); p += 4;
+	if (ccount > 128 || (size_t)ccount * 36u != (size_t)(end - p)) { free(raw); return nil; }
+	hakios_metal_constant consts[128];
+	for (unsigned i = 0; i < ccount; i++) {
+		uint32_t idx = 0;
+		memcpy(&idx, p, 4); p += 4;
+		consts[i].index = idx;
+		memcpy(&consts[i].bits, p, 8); p += 8;
+		memcpy(consts[i].more, p, 24); p += 24;
+	}
+	free(raw);
+	HM_ONCE("HM_FN_CACHE=1: served %s from specialized-function cache (bypassed MTLCompilerService)\n",
+		[(cachedName != nil ? cachedName : name) UTF8String]);
+	return [[HMConstFunction alloc] initWithBase:baseFn bitcode:cachedBc name:(cachedName != nil ? cachedName : (specName != nil ? specName : name))
+				     constants:consts count:ccount];
+}
+
+static void
+hm_fn_cache_record(NSData *key, id specializedFn)
+{
+	if (key == nil || specializedFn == nil) return;
+	SEL bitcodeSel = sel_getUid("bitcodeData");
+	if (![specializedFn respondsToSelector:bitcodeSel]) return;
+	NSData *bc = ((NSData *(*)(id, SEL))objc_msgSend)(specializedFn, bitcodeSel);
+	if (bc == nil || [bc length] == 0) return;
+
+	NSString *fname = [specializedFn respondsToSelector:@selector(name)] ? [specializedFn name] : nil;
+	const char *fstr = fname != nil ? [fname UTF8String] : "";
+	uint32_t flen = fstr ? (uint32_t)strlen(fstr) : 0;
+	uint32_t bcLen = (uint32_t)[bc length];
+	hakios_metal_constant consts[128];
+	uint32_t ccount = hm_function_constants(specializedFn, consts, 128);
+	uint32_t magic = 0x4e464d48u, ver = 1u;
+
+	NSMutableData *blob = [NSMutableData dataWithCapacity:20 + flen + bcLen + ccount * 36];
+	[blob appendBytes:&magic length:4];
+	[blob appendBytes:&ver length:4];
+	[blob appendBytes:&flen length:4];
+	if (flen) [blob appendBytes:fstr length:flen];
+	[blob appendBytes:&bcLen length:4];
+	[blob appendBytes:[bc bytes] length:bcLen];
+	[blob appendBytes:&ccount length:4];
+	for (uint32_t i = 0; i < ccount; i++) {
+		uint32_t idx = consts[i].index;
+		[blob appendBytes:&idx length:4];
+		[blob appendBytes:&consts[i].bits length:8];
+		[blob appendBytes:consts[i].more length:24];
+	}
+	hakios_metal_fn_cache_save([key bytes], [key length], [blob bytes], [blob length]);
 }
 
 - (id)hakiosRefuse:(NSError **)error what:(const char *)what why:(NSString *)why
