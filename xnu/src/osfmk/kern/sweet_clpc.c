@@ -72,7 +72,8 @@ extern pset_id_t sweet_edge_default_pset_for(struct thread_group *tg, sched_buck
 #define CLPC_M_UI               (1ULL << 32)            /* placed as a UI group (last apply) */
 #define CLPC_M_FG_APP           (1ULL << 33)            /* SYS-08: foreground app (TASK_FOREGROUND_APPLICATION) */
 #define CLPC_M_SB               (1ULL << 34)            /* SYS-08: SpringBoard (always P even without role 1 or ca-cl WI) */
-#define CLPC_M_FG_MASK          (CLPC_M_FG_APP | CLPC_M_SB)
+#define CLPC_M_COMPILER         (1ULL << 35)            /* SYS-08: MTLCompilerService (backboardd/app sync shader compile on P) */
+#define CLPC_M_FG_MASK          (CLPC_M_FG_APP | CLPC_M_SB | CLPC_M_COMPILER)
 
 static int clpc_mask = -1;              /* -1 until late init read the boot-arg */
 static int clpc_other = (1 << TH_BUCKET_FIXPRI);
@@ -123,10 +124,22 @@ clpc_marks(struct thread_group *tg)
 }
 
 static inline bool
+clpc_is_compiler(struct thread_group *tg)
+{
+	const char *n = thread_group_get_name(tg);
+	return n != NULL && strncmp(n, "MTLCompilerServ", 15) == 0;
+}
+
+static inline bool
 clpc_kernel_group(struct thread_group *tg)
 {
-	return thread_group_get_id(tg) <= THREAD_GROUP_CELLULAR ||
-	       (thread_group_get_flags(tg) & THREAD_GROUP_FLAGS_EFFICIENT);
+	if (thread_group_get_id(tg) <= THREAD_GROUP_CELLULAR) {
+		return true;
+	}
+	if (clpc_is_compiler(tg) || (os_atomic_load(clpc_marks(tg), relaxed) & CLPC_M_COMPILER)) {
+		return false;
+	}
+	return (thread_group_get_flags(tg) & THREAD_GROUP_FLAGS_EFFICIENT) != 0;
 }
 
 static bool
@@ -135,7 +148,7 @@ clpc_ui_group(struct thread_group *tg)
 	uint64_t ui = (uint64_t)(uint32_t)clpc_uitypes;
 	uint64_t mv = os_atomic_load(clpc_marks(tg), relaxed);
 	return (thread_group_get_flags(tg) & THREAD_GROUP_FLAGS_UI_APP) ||
-	       (mv & (ui | (ui << 16) | CLPC_M_FG_MASK));
+	       (mv & (ui | (ui << 16) | CLPC_M_FG_MASK)) || clpc_is_compiler(tg);
 }
 
 static pset_id_t
@@ -436,24 +449,29 @@ sweet_clpc_wi_instance(uint32_t create_flags)
 }
 
 /*
- * SYS-08: called from sweet_ui_sched.c when SpringBoard or a non-daemon app task enters or
- * leaves TASK_FOREGROUND_APPLICATION. Keeps SpringBoard on P from boot (even when another app
- * holds role 1 or before ca-cl WI exists) and guards foreground apps against dropping off P;
- * safe under task_lock and safe for multi-task coalitions (uses separate CLPC_M_SB bit and
- * checks coalition focal_task_count before clearing CLPC_M_FG_APP).
+ * SYS-08: called from sweet_ui_sched.c when SpringBoard, MTLCompilerService, or a non-daemon
+ * app task execs or enters/leaves TASK_FOREGROUND_APPLICATION. Keeps SpringBoard on P from boot
+ * (even when another app holds role 1 or before ca-cl WI exists), keeps MTLCompilerService on P
+ * even when launchd marks its coalition THREAD_GROUP_FLAGS_EFFICIENT (sync shader compiles from
+ * backboardd/apps run at IN/DF QoS on P while idle/UT stays off P), and guards foreground apps;
+ * safe under task_lock and safe for multi-task coalitions.
+ * kind: 0 = foreground app (CLPC_M_FG_APP), 1 = SpringBoard (CLPC_M_SB), 2 = MTLCompilerService (CLPC_M_COMPILER).
  */
-void sweet_clpc_task_fg(task_t task, bool fg, bool is_sb);
+void sweet_clpc_task_fg(task_t task, bool fg, int kind);
 void
-sweet_clpc_task_fg(task_t task, bool fg, bool is_sb)
+sweet_clpc_task_fg(task_t task, bool fg, int kind)
 {
 	if (task == TASK_NULL || task == kernel_task) {
 		return;
 	}
 	struct thread_group *tg = task_coalition_get_thread_group(task);
-	if (tg == NULL || clpc_kernel_group(tg)) {
+	if (tg == NULL || thread_group_get_id(tg) <= THREAD_GROUP_CELLULAR) {
 		return;
 	}
-	uint64_t bit = is_sb ? CLPC_M_SB : CLPC_M_FG_APP;
+	if (kind != 2 && (thread_group_get_flags(tg) & THREAD_GROUP_FLAGS_EFFICIENT)) {
+		return;
+	}
+	uint64_t bit = kind == 2 ? CLPC_M_COMPILER : (kind == 1 ? CLPC_M_SB : CLPC_M_FG_APP);
 	uint64_t *mk = clpc_marks(tg);
 	uint64_t old;
 	if (fg) {
@@ -462,7 +480,7 @@ sweet_clpc_task_fg(task_t task, bool fg, bool is_sb)
 			return;
 		}
 	} else {
-		if (!is_sb && task_coalition_focal_count(task) != 0) {
+		if (kind == 0 && task_coalition_focal_count(task) != 0) {
 			return;
 		}
 		old = os_atomic_andnot_orig(mk, bit, relaxed);
@@ -499,7 +517,8 @@ clpc_count_one(struct thread_group *tg, void *arg)
 	}
 	uint64_t mv = os_atomic_load(clpc_marks(tg), relaxed);
 	uint64_t uim = (uint64_t)(uint32_t)clpc_uitypes;
-	bool app = (thread_group_get_flags(tg) & THREAD_GROUP_FLAGS_UI_APP) != 0 || (mv & CLPC_M_FG_MASK) != 0;
+	bool app = (thread_group_get_flags(tg) & THREAD_GROUP_FLAGS_UI_APP) != 0 ||
+	           (mv & CLPC_M_FG_MASK) != 0 || clpc_is_compiler(tg);
 	bool wi = (mv & (uim | (uim << 16))) != 0;
 	w->ui_app += app;
 	w->wi_ui += wi;
@@ -767,9 +786,9 @@ sweet_clpc_p_load(void)
 {
 	return 0;
 }
-void sweet_clpc_task_fg(task_t task, bool fg, bool is_sb);
+void sweet_clpc_task_fg(task_t task, bool fg, int kind);
 void
-sweet_clpc_task_fg(__unused task_t task, __unused bool fg, __unused bool is_sb)
+sweet_clpc_task_fg(__unused task_t task, __unused bool fg, __unused int kind)
 {
 }
 #endif
