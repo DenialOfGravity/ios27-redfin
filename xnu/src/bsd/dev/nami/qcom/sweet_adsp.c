@@ -133,7 +133,8 @@ extern void sweet_ipcc_take_adsp(uint32_t *glink_cnt, uint32_t *smp2p_cnt);
 #include <miscfs/devfs/devfs.h>
 #include <vm/pmap.h>
 #include <arm/caches_internal.h>
-#include <sys/sysctl.h>                 /* (0956: kern.sweet_adsp_services) */
+#include <sys/sysctl.h>
+#include "nami_sysctl.h"                 /* (0956: kern.sweet_adsp_services) */
 #include "sweet_ssr.h"                  /* 1070 */
 extern ppnum_t pmap_find_phys(pmap_t pmap, addr64_t va);
 extern int sweet_vfs_mkdir(const char *path, int mode);
@@ -5600,11 +5601,11 @@ sysctl_sweet_fastrpc_kernel SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fastrpc_kernel, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_audio, OID_AUTO, fastrpc_kernel, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_fastrpc_kernel, "I",
     "KMV-03: in-kernel ADSP FastRPC apps_std VFS listener (1=kernel, 0=userland /dev/redwood-fastrpc)");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_fastrpc_verbose, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_audio, OID_AUTO, fastrpc_verbose, CTLFLAG_RW | CTLFLAG_LOCKED,
     &sweet_fastrpc_verbose, 0, "KMV-03: log every in-kernel FastRPC apps_std call");
 
 static int
@@ -5619,7 +5620,7 @@ sysctl_sweet_fastrpc_stats SYSCTL_HANDLER_ARGS
 	    kfrpc.stray, kfrpc.last_hdl, kfrpc.last_mid, kfrpc.last_err, kfrpc.dma_cap >> 10);
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fastrpc_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_audio, OID_AUTO, fastrpc_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_fastrpc_stats, "A", "KMV-03: in-kernel FastRPC apps_std listener stats");
 
 /* USR-13: runtime-load the real 24C69 com.apple.driver.FairPlayIOKit kext
@@ -5644,7 +5645,7 @@ sysctl_sweet_fp_load SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fp_load, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_audio, OID_AUTO, fp_load, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_fp_load, "I",
     "USR-13: runtime-load the 24C69 FairPlayIOKit kext (write 1 to load now)");
 
@@ -5653,7 +5654,7 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_fp_load, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_L
  * logging, 1 = log every performAES call. */
 int sweet_fp_debug = 0;
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_fp_debug, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_audio, OID_AUTO, fp_debug, CTLFLAG_RW | CTLFLAG_LOCKED,
     &sweet_fp_debug, 0,
     "USR-13: log every FairPlayIOKit performAES call (0=rate-limited first calls + errors, 1=all)");
 
@@ -6029,7 +6030,7 @@ sysctl_sweet_adsp_services SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, text, strlen(text) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_adsp_services, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_audio, OID_AUTO, adsp_services, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_adsp_services, "A", "SWEET ADSP: QRTR services the DSP has told of, svc:inst@node:port");
 
 /* poke f N [A]: see NOTES.md (0950, 0951, 0956) */

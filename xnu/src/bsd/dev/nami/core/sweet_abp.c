@@ -65,6 +65,7 @@
 #include <sys/select.h>
 #include <sys/ioccom.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/codesign.h>
 #include <miscfs/devfs/devfs.h>
 #include <kern/locks.h>
@@ -577,7 +578,7 @@ sysctl_abp_single_sim SYSCTL_HANDLER_ARGS
 #pragma unused(oidp, arg1, arg2)
 	return sysctl_abp_bool(req, &sweet_abp_single_sim);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abp_single_sim, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_net, OID_AUTO, abp_single_sim, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_abp_single_sim, "I",
     "TEL-02: 1 (default) = patch CommCenter supportsGemini/supportsDataSubscriptionController=0 for single physical SIM P1 on Mav17");
 
@@ -600,7 +601,7 @@ sysctl_locd_noice SYSCTL_HANDLER_ARGS
 #pragma unused(oidp, arg1, arg2)
 	return sysctl_abp_bool(req, &sweet_locd_noice);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_locd_noice, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_net, OID_AUTO, locd_noice, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_locd_noice, "I",
     "USR-07: 1 (default) = patch locationd isIceModem (0x1882e8) -> 0 so it skips dead com.apple.commcenter.ari.rt.xpc");
 
@@ -619,7 +620,7 @@ sysctl_locd_qmi SYSCTL_HANDLER_ARGS
 #pragma unused(oidp, arg1, arg2)
 	return sysctl_abp_bool(req, &sweet_locd_qmi);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_locd_qmi, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_net, OID_AUTO, locd_qmi, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0,
     sysctl_locd_qmi, "I",
     "TEL-04: 1 = patch locationd isQmiModem (0x23d910) -> 1 to instantiate CLEurekaController (CLGnssQmiDevice)");
 
@@ -673,7 +674,7 @@ static const struct dsc27_site dsc27_d421_sites[DSC27_NSITES] = {
  * they take iOS's own path for devices without it (health from the pack service, nothing said about a genuine battery).
  */
 TUNABLE_WRITEABLE(int, sweet_batt_noauth, "sweetbattnoauth", 1);
-SYSCTL_INT(_kern, OID_AUTO, sweet_batt_noauth, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_batt_noauth, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, batt_noauth, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_batt_noauth, 0,
     "PWR-25: powerd and Settings are told that the device has no battery authentication (read at their start)");
 static const uint32_t mg27_battauth_d421[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd, 0x910343fd, 0xf0181568, 0xf9464108 };
 static const uint32_t mg27_battauth_se[6] = { 0xd503237f, 0xd10383ff, 0xa90d7bfd, 0x910343fd, 0xf0180f28, 0xf944b508 };
@@ -1022,7 +1023,7 @@ sysctl_abp(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int a
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, abp, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp, "I",
     "redfin 1061/1063: AppleBasebandPCI stand-in (1 services + /dev/abpbridge, 2 fake ABM boot, 4 trace, 8 publish on wland ready, "
     "0x10 no PDPManagerBase, 0x20 un-publish on bridge close); only adds bits");
 
@@ -1040,7 +1041,7 @@ sysctl_cc_datacap(__unused struct sysctl_oid *oidp, __unused void *arg1, __unuse
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_cc_datacap, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_cc_datacap, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, cc_datacap, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_cc_datacap, "I",
     "redfin 1156: CommCenter data-capable gate (vf438 mov w0,#1 in the main executable); 0 off (default), 1 on");
 
 static int
@@ -1067,7 +1068,7 @@ sysctl_abp_publish(__unused struct sysctl_oid *oidp, __unused void *arg1, __unus
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abp_publish, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_publish, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, abp_publish, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_publish, "I",
     "redfin 1063: 1 = baseband stand-ins published; write 1/0 to publish/un-publish now (debugging)");
 
 /* 1092: the "Baseband Voice" IOService (SweetABP.cpp); needs the sweetabp services (SweetABPStart) */
@@ -1087,7 +1088,7 @@ sysctl_bbv_service(__unused struct sysctl_oid *oidp, __unused void *arg1, __unus
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bbv_service, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_bbv_service, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, bbv_service, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_bbv_service, "I",
     "redfin 1092: 1 = IOService \"Baseband Voice\" published (BasebandVoice.driver stands down at mediaserverd start); "
     "write 1/0 to publish/terminate (default 0, boot-arg sweetbbv=1)");
 
@@ -1102,7 +1103,7 @@ sysctl_abp_stage(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abp_bootstage, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_stage, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, abp_bootstage, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_stage, "I",
     "redfin 1061: AppleBasebandPCIControl bootstage property (ABM: < 2 = down)");
 
 static int
@@ -1115,7 +1116,7 @@ sysctl_abp_msg(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused i
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abp_msg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_msg, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, abp_msg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_msg, "I",
     "redfin 1061: write N = general-interest message N to AppleBasebandPCIControl's clients (experiments)");
 
 /* 1064 */
@@ -1130,7 +1131,7 @@ sysctl_abp_readyms(__unused struct sysctl_oid *oidp, __unused void *arg1, __unus
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abp_readyms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_readyms, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, abp_readyms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_readyms, "I",
     "redfin 1064: ms AppleBaseband reads as in reset after ABM starts, then 'alive' (0 = never in reset, the 1061 behaviour)");
 
 static int
@@ -1149,7 +1150,7 @@ sysctl_abp_bbmsg(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abp_bbmsg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_bbmsg, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, abp_bbmsg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_bbmsg, "I",
     "redfin 1064: write 1 = 'reset detected' (0xe3ff8000), 2 = 'alive' (0xe3ff8001), other N = message N to AppleBaseband's clients");
 
 static int
@@ -1174,7 +1175,7 @@ sysctl_abp_stats(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 	kfree_data(s, 2048);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abp_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_stats, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, abp_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_abp_stats, "A",
     "redfin 1061: AppleBasebandPCI stand-in counters");
 /* ---- 1071: real ABM boot (sweetbb & 0x40) knobs ---- */
 
@@ -1196,15 +1197,15 @@ sysctl_abm_imglen SYSCTL_HANDLER_ARGS
 	return e;
 }
 
-SYSCTL_UINT(_kern, OID_AUTO, sweet_abm_upwait_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_upwait_ms, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, abm_upwait_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_upwait_ms, 0,
     "redfin 1071: ms AppleBaseband power-on waits for kern.sweet_mdm_up == 2 under sweetbb & 0x40 (0 = no wait)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_abm_img, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_img, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, abm_img, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_img, 0,
     "redfin 1071: Sahara image id the emulated target asks for (default 0x17 = RPM)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abm_imglen, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abm_imglen, "IU",
+SYSCTL_PROC(_nami_net, OID_AUTO, abm_imglen, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_abm_imglen, "IU",
     "redfin 1071: bytes the emulated Sahara target asks for (counted, dropped; 1..0x1000)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_abm_chipid, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_chipid, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, abm_chipid, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_chipid, 0,
     "redfin 1071: chip id in the emulated BHI MSM HW ID register");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_abm_snum, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_snum, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, abm_snum, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_abm_snum, 0,
     "redfin 1071: emulated BHI serial number register");
 
 static int
@@ -1225,10 +1226,10 @@ sysctl_abm_stats(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused
 	kfree_data(s, 1024);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_abm_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_abm_stats, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, abm_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_abm_stats, "A",
     "redfin 1071: real ABM boot emulation (BHI/Sahara) state and counters");
 
 extern int sweet_dt_baseband;
-SYSCTL_INT(_kern, OID_AUTO, sweet_dt_baseband, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_dt_baseband, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, dt_baseband, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_dt_baseband, 0,
     "redfin 1440: 1 = IODeviceTree:/baseband node synthesized at boot (boot-arg sweetdtbb=0 to disable)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

@@ -36,6 +36,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <string.h>
 
 extern "C" {
@@ -2200,11 +2201,11 @@ sysctl_sweet_m2scaler_stats(__unused struct sysctl_oid *oidp, __unused void *arg
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
 
-SYSCTL_PROC(_kern, OID_AUTO, sweet_m2scaler, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, m2scaler, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_m2scaler, "I",
     "DSP-06: AppleM2ScalerCSCDriver mode (0=off, 1=HW+CPU, 2=CPU-only, +4=verbose)");
 
-SYSCTL_PROC(_kern, OID_AUTO, sweet_m2scaler_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, m2scaler_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_m2scaler_stats, "A",
     "DSP-06: AppleM2ScalerCSCDriver HW/CPU stats");
 

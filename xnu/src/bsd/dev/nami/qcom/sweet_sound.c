@@ -73,6 +73,7 @@
 #include <pexpert/pexpert.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/redwood_audio.h>
 
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
@@ -1810,7 +1811,7 @@ sysctl_sweet_snd_gain SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_gain, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_gain, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, snd_gain, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_gain, "I",
     "Speaker guard pre-gain in 1/8 dB (0..96)");
 
 static int
@@ -1827,7 +1828,7 @@ sysctl_sweet_snd_hpf SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_hpf, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_hpf, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, snd_hpf, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_hpf, "I",
     "Speaker guard 200 Hz high-pass filter (0=off, 1=on)");
 
 static int
@@ -1850,7 +1851,7 @@ sysctl_sweet_snd_below SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_below, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_below, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, snd_below, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_below, "I",
     "CS35L41 digital volume in 1/8 dB under Android level (0..816; floor 48 in bypass, 0 with Halo DSP)");
 static int
 sysctl_sweet_snd_guard SYSCTL_HANDLER_ARGS
@@ -1865,7 +1866,7 @@ sysctl_sweet_snd_guard SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_guard, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_guard, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, snd_guard, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_guard, "I",
     "Software speaker guard (1=on, 0=bypass when CS35L41 Halo DSP is active)");
 
 static int
@@ -1886,7 +1887,7 @@ sysctl_sweet_snd_frames SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_frames, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_frames, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, snd_frames, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_frames, "I",
     "SYS-08: ADSP speaker period size in 48 kHz frames (240/256/480/512/960, default 256)");
 
 static int
@@ -1908,7 +1909,7 @@ sysctl_sweet_snd_periods SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_periods, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_periods, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, snd_periods, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_periods, "I",
     "SYS-08: ADSP speaker in-flight periods (2..8, default 3)");
 
 static int
@@ -1927,7 +1928,7 @@ sysctl_sweet_snd_fade_ms SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_fade_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_fade_ms, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, snd_fade_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_fade_ms, "I",
     "SYS-08: CS35L41 SW fade-in step delay in ms (0..20, 0 = HW soft-ramp)");
 
 static int
@@ -1947,6 +1948,6 @@ sysctl_sweet_snd_quiet_ms SYSCTL_HANDLER_ARGS
 	}
 	return err;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_quiet_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_quiet_ms, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, snd_quiet_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_quiet_ms, "I",
     "SYS-08: silence hold before powering CS35L41 amps off in ms (500..30000, default 5000)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

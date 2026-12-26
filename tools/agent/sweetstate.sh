@@ -212,9 +212,10 @@ done
 
 # sysctls and processes
 if [ -x $HELPER ]; then
+	$HELPER -S nami. -P -M backboardd,SpringBoard,audiomxd,CommCenter,PosterBoard 2>/dev/null || true
 	$HELPER -S kern.sweet_ -P -M backboardd,SpringBoard,audiomxd,CommCenter,PosterBoard
 	for n in $NAMES; do
-		case $n in kern.sweet_*) continue;; esac
+		case $n in nami.*|kern.sweet_*) continue;; esac
 		v=$(sctl "$n" 2>/dev/null) || continue
 		set -f; o=$IFS; IFS=$(printf '\n\t'); set -- ${v#*: }; IFS=' '; v="$*"; IFS=$o; set +f
 		echo "S${TAB}$n${TAB}$v"
@@ -222,7 +223,7 @@ if [ -x $HELPER ]; then
 else
 	# plus every name the boot conf sets
 	[ -f /var/local/sweet-sysctl.conf ] && while read -r n v || [ -n "$n" ]; do
-		case $n in kern.*) case " $NAMES " in *" $n "*) ;; *) NAMES="$NAMES $n";; esac;; esac
+		case $n in nami.*|kern.*) case " $NAMES " in *" $n "*) ;; *) NAMES="$NAMES $n";; esac;; esac
 	done < /var/local/sweet-sysctl.conf
 	for n in $NAMES; do
 		v=$(sctl "$n" 2>/dev/null) || continue

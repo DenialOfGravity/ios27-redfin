@@ -37,6 +37,7 @@
 #include <sys/select.h>
 #include <sys/ioccom.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/vnode.h>
 #include <miscfs/devfs/devfs.h>
 #include <kern/locks.h>
@@ -134,7 +135,7 @@ bool sweet_ipcc_irq_live(void);
 static void (* volatile ipcc_adsp_wake)(void);
 static uint32_t ipcc_adsp_glink, ipcc_adsp_smp2p, ipcc_mpss_glink;
 static uint64_t ipcc_irqs, ipcc_tot_adsp_glink, ipcc_tot_adsp_smp2p, ipcc_tot_mpss_glink;
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_ipcc_irqs, CTLFLAG_RD | CTLFLAG_LOCKED, &ipcc_irqs, "");
+SYSCTL_QUAD(_nami_net, OID_AUTO, ipcc_irqs, CTLFLAG_RD | CTLFLAG_LOCKED, &ipcc_irqs, "");
 static int
 sysctl_sweet_ipcc_stats SYSCTL_HANDLER_ARGS
 {
@@ -144,7 +145,7 @@ sysctl_sweet_ipcc_stats SYSCTL_HANDLER_ARGS
 	    ipcc_irqs, ipcc_tot_mpss_glink, ipcc_tot_adsp_glink, ipcc_tot_adsp_smp2p);
 	return SYSCTL_OUT(req, s, strlen(s) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ipcc_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_net, OID_AUTO, ipcc_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED,
     NULL, 0, sysctl_sweet_ipcc_stats, "A", "IPCC interrupt and client signal counts");
 
 static inline uint32_t
@@ -1203,9 +1204,9 @@ sysctl_modem_msgs SYSCTL_HANDLER_ARGS
 	kfree_data(s, cap);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_modem_msgs, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_modem_msgs, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, modem_msgs, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_modem_msgs, "A",
     "PWR-22: QMI messages from the modem by service, message and kind, and how many of them ended AP sleep");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_modem_wakes, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 1, sysctl_modem_msgs, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, modem_wakes, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 1, sysctl_modem_msgs, "A",
     "PWR-22: the last modem wakes (number as in kern.sweet_syssleep_log) and the first things the modem had sent");
 
 static void
@@ -2705,11 +2706,11 @@ static const struct cdevsw qr_cdevsw = {
 
 /* ---- sysctls ---- */
 
-SYSCTL_UINT(_kern, OID_AUTO, sweet_bb, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_bb, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, bb, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_bb, 0,
     "redfin 1067: boot-arg sweetbb (0x01 kernel modem link + /dev/sweet-mqrtr, 0x02 kernel QMI router; 0 = wland does both)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_mqrtr_aux, CTLFLAG_RW | CTLFLAG_LOCKED, &mqrtr_aux, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, mqrtr_aux, CTLFLAG_RW | CTLFLAG_LOCKED, &mqrtr_aux, 0,
     "redfin 1124: /dev/sweet-mqrtr-aux for sweetlocd (0 off = open fails, default; bit 0 allowed, bit 1 no DEL_CLIENT at close)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_mlink_idle_us, CTLFLAG_RW | CTLFLAG_LOCKED, &idle_us, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, mlink_idle_us, CTLFLAG_RW | CTLFLAG_LOCKED, &idle_us, 0,
     "redfin 1067: the modem link's poll period after 2 s without traffic (us, >= 1000; 1 ms while there is traffic)");
 
 static int
@@ -2731,7 +2732,7 @@ sysctl_mdm_up SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mdm_up, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_mdm_up, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, mdm_up, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_mdm_up, "I",
     "redfin 1067: modem link state (0 down, 1 GLINK version done, 2 IPCRTR open); write 1 = make the link again (after a modem start)");
 
 /* 1071: the same value for the AppleBasebandPCI stand-in's real-boot emulation (SweetABP.cpp, sweetbb & 0x40) */
@@ -2776,7 +2777,7 @@ sysctl_bb_state SYSCTL_HANDLER_ARGS
 	kfree_data(s, cap);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bb_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bb_state, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, bb_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bb_state, "A",
     "redfin 1067: kernel modem link, wland device and the modem's QRTR servers (svc:inst@node:port, hex)");
 
 static int
@@ -2793,7 +2794,7 @@ sysctl_bb_stats SYSCTL_HANDLER_ARGS
 	kfree_data(s, cap);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bb_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bb_stats, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, bb_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bb_stats, "A",
     "redfin 1068: kernel QMI router counters, per service fwd/local/denied, live clients");
 
 /* ---- Phase 3 helpers for sweet_efs.c ---- */

@@ -26,6 +26,7 @@
 #include <sys/fcntl.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/vnode.h>
 #include <kern/startup.h>
 #include <libkern/libkern.h>
@@ -189,5 +190,5 @@ sysctl_sweet_dsc SYSCTL_HANDLER_ARGS
 	    os_atomic_load(&sweet_dsc_fails, relaxed));
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_dsc, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, dsc, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_sweet_dsc, "A", "SYS-05: alternative dyld shared cache (boot-arg sweetdsc): on, redirected opens, failures");

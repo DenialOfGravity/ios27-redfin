@@ -1093,11 +1093,83 @@ SYSCTL_NODE(_sysctl, 2, next, CTLFLAG_RD | CTLFLAG_LOCKED, sysctl_sysctl_next, "
  *
  * Locks:	Assumes sysctl_geometry_lock is held prior to calling
  */
+#if defined(ARM64_BOARD_CONFIG_NAMI)
+/*
+ * Transitional resolver for legacy `kern.sweet_*` and `kern.nami_*` lookups:
+ * walks the top-level `nami.*` subsystem nodes (under sysctl_geometry_lock) so
+ * existing userland binaries keep working without cluttering `kern.*`.
+ */
+extern int nami_legacy_sysctl_alias;
+
+static int
+nami_sysctl_legacy_resolve(const char *orig, int *oid, size_t *len)
+{
+	if (!nami_legacy_sysctl_alias || strncmp(orig, "kern.", 5) != 0) {
+		return ENOENT;
+	}
+	const char *rest = orig + 5;
+	const char *want_sub = NULL;
+	const char *want_leaf = NULL;
+	if (strncmp(rest, "sweet_", 6) == 0) {
+		want_leaf = rest + 6;
+	} else if (strcmp(rest, "nami_board") == 0) {
+		want_sub = "board"; want_leaf = "codename";
+	} else if (strcmp(rest, "nami_model") == 0) {
+		want_sub = "board"; want_leaf = "model";
+	} else if (strcmp(rest, "nami_soc") == 0) {
+		want_sub = "board"; want_leaf = "soc";
+	} else if (strcmp(rest, "nami_board_defaults") == 0) {
+		want_sub = "board"; want_leaf = "defaults";
+	} else {
+		return ENOENT;
+	}
+	struct sysctl_oid_iterator it = sysctl_oid_iterator_begin(&sysctl__children);
+	struct sysctl_oid *root = NULL;
+	while ((root = sysctl_oid_iterator_next_system_order(&it)) != NULL) {
+		if (strcmp(root->oid_name, "nami") == 0 && (root->oid_kind & CTLTYPE) == CTLTYPE_NODE) {
+			break;
+		}
+	}
+	if (root == NULL) {
+		return ENOENT;
+	}
+	struct sysctl_oid_iterator sit = sysctl_oid_iterator_begin(root->oid_arg1);
+	struct sysctl_oid *sub = NULL;
+	while ((sub = sysctl_oid_iterator_next_system_order(&sit)) != NULL) {
+		if ((sub->oid_kind & CTLTYPE) != CTLTYPE_NODE || sub->oid_handler != NULL) {
+			continue;
+		}
+		if (want_sub != NULL && strcmp(sub->oid_name, want_sub) != 0) {
+			continue;
+		}
+		size_t slen = strlen(sub->oid_name);
+		const char *alt = NULL;
+		if (want_sub == NULL && strncmp(want_leaf, sub->oid_name, slen) == 0 && want_leaf[slen] == '_') {
+			alt = want_leaf + slen + 1;
+		}
+		struct sysctl_oid_iterator lit = sysctl_oid_iterator_begin(sub->oid_arg1);
+		struct sysctl_oid *leaf = NULL;
+		while ((leaf = sysctl_oid_iterator_next_system_order(&lit)) != NULL) {
+			if (strcmp(leaf->oid_name, want_leaf) == 0 || (alt != NULL && strcmp(leaf->oid_name, alt) == 0)) {
+				oid[0] = root->oid_number;
+				oid[1] = sub->oid_number;
+				oid[2] = leaf->oid_number;
+				*len = 3;
+				return 0;
+			}
+		}
+	}
+	return ENOENT;
+}
+#endif /* ARM64_BOARD_CONFIG_NAMI */
+
 STATIC int
 name2oid(char *name, int *oid, size_t *len)
 {
 	struct sysctl_oid_iterator it;
 	struct sysctl_oid *oidp;
+	char *orig = name;
+	int *orig_oid = oid;
 	char *p;
 	char i;
 
@@ -1156,6 +1228,14 @@ name2oid(char *name, int *oid, size_t *len)
 			*p = '\0';
 		}
 	}
+	if (i == '.') {
+		*p = i;
+	}
+#if defined(ARM64_BOARD_CONFIG_NAMI)
+	if (nami_sysctl_legacy_resolve(orig, orig_oid, len) == 0) {
+		return 0;
+	}
+#endif
 	return ENOENT;
 }
 

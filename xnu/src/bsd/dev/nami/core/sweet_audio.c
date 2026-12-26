@@ -30,6 +30,7 @@
 #include <pexpert/pexpert.h>
 #include <kern/locks.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/redwood_audio.h>
 #include "sweet_audio_abi.h"
 
@@ -52,7 +53,7 @@ extern int sweet_voice_route_from_ios(int route);
 #define HAP_MIN_MS              14      /* the shortest drive: one tap */
 
 static int sweet_haptic_min_ms = HAP_MIN_MS;
-SYSCTL_INT(_kern, OID_AUTO, sweet_haptic_min_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_haptic_min_ms, 0,
+SYSCTL_INT(_nami_audio, OID_AUTO, haptic_min_ms, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_haptic_min_ms, 0,
     "SYS-08: minimum DRV2624 haptic pulse duration in ms (5..40, default 14)");
 
 static struct {
@@ -220,9 +221,9 @@ sweet_audio_init(void)
 int sweet_haptic_mode = 0;      /* 0 decoupled (default), 1 coupled, 2 strict */
 int sweet_ioaudio2_debug = 0;
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_haptic_mode, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_haptic_mode, 0,
+SYSCTL_INT(_nami_audio, OID_AUTO, haptic_mode, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_haptic_mode, 0,
     "KMV-09: actuator haptic decoupling mode (0=decoupled, 1=coupled, 2=strict)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_ioaudio2_debug, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ioaudio2_debug, 0,
+SYSCTL_INT(_nami_audio, OID_AUTO, ioaudio2_debug, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ioaudio2_debug, 0,
     "KMV-09: verbose IOAudio2Device kernel logging");
 
 static int
@@ -241,7 +242,7 @@ sysctl_sweet_ioaudio2(__unused struct sysctl_oid *oidp, __unused void *arg1, __u
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ioaudio2, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_ioaudio2, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, ioaudio2, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_ioaudio2, "I",
     "KMV-09: 1 = native kernel IOAudio2Device services published (Speaker/Hawking/Actuator/Codec/Baseband Voice)");
 
 uint32_t

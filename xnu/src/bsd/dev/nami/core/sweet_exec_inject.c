@@ -25,6 +25,7 @@
 #include <sys/namei.h>
 #include <sys/proc_internal.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/systm.h>
 #include <sys/user.h>
 #include <sys/vnode.h>
@@ -67,7 +68,7 @@ sysctl_sweet_exec_inject SYSCTL_HANDLER_ARGS
 	return err;
 }
 
-SYSCTL_PROC(_kern, OID_AUTO, sweet_exec_inject, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_sec, OID_AUTO, exec_inject, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_exec_inject, "A",
     "LIBRARY NAME|@ui... [; LIBRARY NAME|@ui...]: programs started with DYLD_INSERT_LIBRARIES");
 

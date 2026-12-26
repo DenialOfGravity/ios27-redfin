@@ -198,7 +198,8 @@ bool kernelCoherentProbe() {   // (once per device: NativeAdrenoTransport::kerne
     if (e != nullptr && atoi(e) == 0) return false;
     int v = 0;
     size_t n = sizeof(v);
-    const bool k = sysctlbyname("kern.sweet_surf_coh", &v, &n, nullptr, 0) == 0 && v >= 1;   // (1318: 2 = locks wait too)
+    const bool k = (sysctlbyname("nami.gpu.surf_coh", &v, &n, nullptr, 0) == 0 ||
+                    sysctlbyname("kern.sweet_surf_coh", &v, &n, nullptr, 0) == 0) && v >= 1;   // (1318: 2 = locks wait too)
     static bool said = false;
     if (k && !said) {
         said = true;

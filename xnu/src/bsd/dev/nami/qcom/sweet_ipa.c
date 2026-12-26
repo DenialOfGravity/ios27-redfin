@@ -41,6 +41,7 @@
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/kpi_mbuf.h>
 #include <kern/locks.h>
 #include <kern/kalloc.h>
@@ -2149,7 +2150,7 @@ sysctl_ipa_up SYSCTL_HANDLER_ARGS
 	}
 	return sweet_ipa_boot(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ipa_up, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_up, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, ipa_up, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_up, "I",
     "redfin 1076: wland's IPA handoff: write 1 after IP0/PAS/SMMU (kernel meminit), 2 after SMP2P ipa=3 (kernel QMI); reads the state");
 
 static int
@@ -2159,7 +2160,7 @@ sysctl_ipa_state SYSCTL_HANDLER_ARGS
 	int v = ipa_state;
 	return SYSCTL_OUT(req, &v, sizeof(v));
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ipa_state, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_state, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, ipa_state, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_state, "I",
     "redfin 1076: 0 off, 1 hw up, 2 QMI handshake, 3 ready (INIT_COMPLETE + DPM open); negative = failed step");
 
 static int
@@ -2169,7 +2170,7 @@ sysctl_ipa_drv SYSCTL_HANDLER_ARGS
 	int v = ipa_drv;
 	return SYSCTL_OUT(req, &v, sizeof(v));
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ipa_drv, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_drv, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, ipa_drv, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_drv, "I",
     "redfin 1076: INIT_DRIVER 1 accepted, -1 refused/unanswered, 0 not yet");
 
 static int
@@ -2194,20 +2195,20 @@ sysctl_ipa_arm SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&ipa_lock);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ipa_arm, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_arm, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, ipa_arm, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_arm, "I",
     "redfin 1076: data plane stage (0 idle, 1 armed, 2 running); write 1 = arm (as the first packet does)");
 
-SYSCTL_UINT(_kern, OID_AUTO, sweet_ipa_join_s, CTLFLAG_RW | CTLFLAG_LOCKED, &join_s, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, ipa_join_s, CTLFLAG_RW | CTLFLAG_LOCKED, &join_s, 0,
     "redfin 1076: RX join this many s after arming (wland p2join=40; 0 = only the EE1 trigger)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_ipa_ee1, CTLFLAG_RW | CTLFLAG_LOCKED, &use_ee1, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, ipa_ee1, CTLFLAG_RW | CTLFLAG_LOCKED, &use_ee1, 0,
     "redfin 1076: 1 = also join when the modem's EE1 ch 7 has been started 5 s (reads one EE1 register; default 0)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_pdp_keep, CTLFLAG_RW | CTLFLAG_LOCKED, &keep_s, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, pdp_keep, CTLFLAG_RW | CTLFLAG_LOCKED, &keep_s, 0,
     "redfin 1076: keep-alive gateway echo period in s (wland p2keep=3; 0 off, max 30)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_pdp_keep_sleep, CTLFLAG_RW | CTLFLAG_LOCKED, &keep_sleep_stop, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, pdp_keep_sleep, CTLFLAG_RW | CTLFLAG_LOCKED, &keep_sleep_stop, 0,
     "PWR-22: 1 (default) = no keep-alive after a system sleep until iOS sends a packet, 0 = keep sending");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_pdp_keepidle, CTLFLAG_RW | CTLFLAG_LOCKED, &keepidle_s, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, pdp_keepidle, CTLFLAG_RW | CTLFLAG_LOCKED, &keepidle_s, 0,
     "redfin 1076: keep-alive only within this many s of the last iOS packet (wland p2keepidle=120)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_pdp_poll_us, CTLFLAG_RW | CTLFLAG_LOCKED, &poll_us, 0,
+SYSCTL_UINT(_nami_net, OID_AUTO, pdp_poll_us, CTLFLAG_RW | CTLFLAG_LOCKED, &poll_us, 0,
     "redfin 1076: ring poll period while the data plane runs (us, >= 500; wland's loop: 1000)");
 
 static int
@@ -2222,7 +2223,7 @@ sysctl_pdp_irq SYSCTL_HANDLER_ARGS
 	SAY("kern.sweet_pdp_irq=%d refused: the IRQ mode needs GSI IEOB interrupt enables wland never wrote (polled only)\n", v);
 	return ENOTSUP;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pdp_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_irq, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, pdp_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_irq, "I",
     "redfin 1076: 0 = polled kernel thread (the only mode in this patch; 1 is refused)");
 
 static int
@@ -2258,7 +2259,7 @@ sysctl_pdp_gw SYSCTL_HANDLER_ARGS
 	memcpy(&gw_sysctl, b, 4);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pdp_gw, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_gw, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, pdp_gw, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_gw, "A",
     "redfin 1076: the call's IPv4 gateway for the keep-alive (a.b.c.d; sweet_ipa_call's per-mux value wins)");
 
 static int
@@ -2285,8 +2286,8 @@ sysctl_ipa_stats SYSCTL_HANDLER_ARGS
 	kfree_data(s, cap);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ipa_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_stats, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, ipa_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ipa_stats, "A",
     "redfin 1076: kernel IPA data path state and counters");
-SYSCTL_INT(_kern, OID_AUTO, sweet_ipa_qtime, CTLFLAG_RW | CTLFLAG_LOCKED, &ipa_qtime_en, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, ipa_qtime, CTLFLAG_RW | CTLFLAG_LOCKED, &ipa_qtime_en, 0,
     "redfin 1430: 1 (default) = run downstream ipa_cfg_qtime() at IPA hw init so WDS Stop Network / airplane LPM survive (boot-arg sweetipaqtime=0 disables)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

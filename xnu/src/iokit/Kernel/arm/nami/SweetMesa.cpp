@@ -137,6 +137,7 @@
 
 #if defined(ARM64_BOARD_CONFIG_SWEET)
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <IOKit/IOService.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOUserClient.h>
@@ -3393,7 +3394,7 @@ sysctl_sweet_mesa(__unused struct sysctl_oid *oidp, __unused void *arg1, __unuse
 	}
 	return sweet_mesa_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_mesa, "I",
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_mesa, "I",
     "redfin 1192: SweetMesa Touch ID persona: bit0 publish, bit1 deliver FPCD-format events raw, bit2 hex dump, "
     "bit3 log struct sizes inline/descriptor");
 
@@ -3423,7 +3424,7 @@ sysctl_sweet_mesa_match(__unused struct sysctl_oid *oidp, __unused void *arg1, _
 	}
 	return sweet_mesa_match_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_match, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_match, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_match, "I", "redfin 1192/1198: 0 no matches, 1 HAT-verified only, 2 TA-identified matches unverified");
 
 static int
@@ -3443,7 +3444,7 @@ sysctl_sweet_mesa_unlock_delay_ms(__unused struct sysctl_oid *oidp, __unused voi
 	    v < 0 ? "never (left to SpringBoard)" : "deferred after the match record", v);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_unlock_delay_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_unlock_delay_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_unlock_delay_ms, "I", "redfin 1205: Touch ID keybag unlock 0 = before the match record "
     "(1198), N = N ms after it (1..5000), -1 = never (record without the Unlocked flag)");
 
@@ -3463,7 +3464,7 @@ sysctl_sweet_mesa_opend(__unused struct sysctl_oid *oidp, __unused void *arg1, _
 	SAY("op-ending statuses after Cancel %s (kern.sweet_mesa_opend=%d, %u sent so far)\n", v ? "on" : "off", v, nOpEnd);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_opend, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_opend, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_opend, "I", "redfin 1203: 12 Cancel ends the running op with EnrollmentCancelled / "
     "MatchingCancelled / FingerDetectCancelled so biometrickitd drops it from activeBioOpsQueue (default 1)");
 
@@ -3485,7 +3486,7 @@ sysctl_sweet_mesa_acm_bind(__unused struct sysctl_oid *oidp, __unused void *arg1
 	    "every match unlocks the keybag and arms one global ACM credential", nAcmCredOnly);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_acm_bind, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_acm_bind, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_acm_bind, "I", "redfin 1216: 1 = a match for a MatchMode with an ACM context adds the "
     "credential to that context only and does not unlock the keybag (default 0)");
 
@@ -3517,7 +3518,7 @@ sysctl_sweet_mesa_lockout(__unused struct sysctl_oid *oidp, __unused void *arg1,
 	}
 	return sweet_mesa_lockout_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_lockout, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_lockout, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_lockout, "I", "redfin 1225: Touch ID lockout as iOS: bit 0 39 reason bits (0x4 BioLockout after "
     "5 failed matches), bit 1 count failures in every match mode, bit 2 73/57 force the lockout, bit 3 push "
     "0xe3ff800a on changes (default 0)");
@@ -3547,7 +3548,7 @@ sysctl_sweet_mesa_fix(__unused struct sysctl_oid *oidp, __unused void *arg1, __u
 	}
 	return sweet_mesa_fix_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_fix, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_fix, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_fix, "I", "redfin 1210-1213: bit 0 implicit op end on 3/4/38, bit 1 drop stale sweetfpcd "
     "events, bit 2 AlignmentData node placement, bit 3 0x41 after the enrol result, bit 4 (1215) drop no-matches with a "
     "TA error status (default 0x7)");
@@ -3562,7 +3563,7 @@ sysctl_sweet_mesa_fix_stats(__unused struct sysctl_oid *oidp, __unused void *arg
 	    nAlignAnswered, nTaErrDropped);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_fix_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_fix_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_fix_stats, "A", "redfin 1210-1213: op-end / stale-event / AlignmentData counters");
 
 static int
@@ -3581,7 +3582,7 @@ sysctl_sweet_mesa_stale_ms(__unused struct sysctl_oid *oidp, __unused void *arg1
 	SAY("kern.sweet_mesa_stale_ms=%d (%u stale events dropped so far)\n", v, nStaleDropped);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_stale_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_stale_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_stale_ms, "I", "redfin 1211: after an op ends, events with its sweetfpcd generation are dropped "
     "for up to N ms (0 = only the op-kind rule; default 750)");
 
@@ -3601,7 +3602,7 @@ sysctl_sweet_mesa_sks(__unused struct sysctl_oid *oidp, __unused void *arg1, __u
 	SAY("GetSKSLockState %s (kern.sweet_mesa_sks=%d)\n", v ? "follows the passcode rules" : "canned 0", v);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_sks, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_sks, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_sks, "I", "redfin 1202: 39 GetSKSLockState sets bit 3 (no bio lockout) while the passcode rules "
     "allow Touch ID unlock (default 1; 0 = the old 0 = permanent lockout)");
 
@@ -3623,7 +3624,7 @@ sysctl_sweet_mesa_pcfg(__unused struct sysctl_oid *oidp, __unused void *arg1, __
 	    v, v & 1, (v >> 1) & 1, (v >> 2) & 1, (v >> 3) & 1);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_pcfg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_pcfg, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_pcfg, "I", "redfin 1202: 46 GetProtectedConfig / 48 GetEnabledForUnlock: bit0 unlock, "
     "bit1 identification, bit2 login, bit3 Apple Pay (default 1; 0 = the old all-off answer)");
 
@@ -3643,7 +3644,7 @@ sysctl_sweet_mesa_topo(__unused struct sysctl_oid *oidp, __unused void *arg1, __
 	SAY("match topology %s (kern.sweet_mesa_topo=%d)\n", v ? "synthetic one-node" : "zeros", v);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_topo, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_topo, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_topo, "I", "redfin 1201: 1 = identity match records carry a valid one-node topology "
     "(BKMatchInfo for the enrol UI), 0 = zeros");
 
@@ -3665,7 +3666,7 @@ sysctl_sweet_mesa_catstate(__unused struct sysctl_oid *oidp, __unused void *arg1
 	SAY("GetCatacombState answer set to %d by %s (kern.sweet_mesa_catstate)\n", v, pn);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_catstate, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_catstate, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_catstate, "I", "redfin 1200: 60 GetCatacombState value for the identities' user "
     "(bit0 present, bit1 loaded, bit2 dirty; default 3, 1 = 1192f answer)");
 
@@ -3711,7 +3712,7 @@ sysctl_sweet_mesa_catacomb(__unused struct sysctl_oid *oidp, __unused void *arg1
 	}
 	return sweet_mesa_catacomb_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_catacomb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_catacomb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_catacomb, "I", "redfin 1206: 1 = Touch ID catacomb persistence (60 state from the TA db, "
     "61-64 store/load the FPC template db through sweetfpcd); 0 = 1200 behaviour; 1218: +2 master component "
     "(save commits), +4 save info in 40 (saves after unlocks), +8 per-biometrickitd-session load");
@@ -3731,7 +3732,7 @@ sysctl_sweet_mesa_cat_ms(__unused struct sysctl_oid *oidp, __unused void *arg1, 
 	gCatMs = v;
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_cat_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_cat_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_cat_ms, "I", "redfin 1206: how long 61 / 64 wait for sweetfpcd's TA store / load (300..30000)");
 
 static int
@@ -3749,7 +3750,7 @@ sysctl_sweet_mesa_rest_ms(__unused struct sysctl_oid *oidp, __unused void *arg1,
 	gRestMs = v;
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_rest_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_rest_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_rest_ms, "I", "SYS-05: Rest Finger to Open: ms after a Touch ID unlock until a finger still on the "
     "sensor is reported as a fresh touch (default 350; 0 = never)");
 
@@ -3768,7 +3769,7 @@ sysctl_sweet_mesa_cat_state(__unused struct sysctl_oid *oidp, __unused void *arg
 	    gCatHeld, gCatHeldTotal, gCatHeldCrc, nCatLoadSkip, nCatSession);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_cat_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_cat_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_cat_state, "A", "redfin 1206: catacomb persistence state and counters");
 
 /* 1256: kern.sweet_mesa_offline's write (checks + side effects), also called by the boot-arg sweettouchid */
@@ -3795,7 +3796,7 @@ sysctl_sweet_mesa_offline(__unused struct sysctl_oid *oidp, __unused void *arg1,
 	}
 	return sweet_mesa_offline_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_offline, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_offline, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_offline, "I", "redfin 1207: 1 = commands needing sweetfpcd answer NotReady while it is offline "
     "and 0xe3ff800d re-init is sent when it connects; 0 = old answers");
 
@@ -3823,7 +3824,7 @@ sysctl_sweet_mesa_fwd_wait_ms(__unused struct sysctl_oid *oidp, __unused void *a
 	}
 	return sweet_mesa_fwd_wait_ms_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_fwd_wait_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_fwd_wait_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_fwd_wait_ms, "I", "redfin 1245: 15/49/56/65/66 and user 61/64 wait up to this many ms (0..60000) "
     "for sweetfpcd's bridge when it is not connected (0 = fail at once, as before)");
 
@@ -3864,7 +3865,7 @@ sysctl_sweet_mesa_reload(__unused struct sysctl_oid *oidp, __unused void *arg1, 
 	}
 	return sweet_mesa_reload_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_reload, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_reload, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_reload, "I", "redfin 1246: 1 = a lost catacomb load (64 while sweetfpcd was offline, or the TA "
     "loaded empty under a loaded catacomb) restarts biometrickitd once sweetfpcd is connected; 0 = as before");
 
@@ -3877,10 +3878,10 @@ sysctl_sweet_mesa_reload_state(__unused struct sysctl_oid *oidp, __unused void *
 	    gReload, gCatLost, gCatLost ? gCatLostWhy : "-", nLost, nRelaunch, nRelaunchSkip, nRelaunchSeq, gBkdPid);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_reload_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_reload_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_reload_state, "A", "redfin 1246: lost-load recovery state");
 
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_fwd_wait_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_fwd_wait_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_fwd_wait_state, "A", "redfin 1245: bridge waits");
 
 static int
@@ -3898,7 +3899,7 @@ sysctl_sweet_mesa_fwd_ms(__unused struct sysctl_oid *oidp, __unused void *arg1, 
 	gFwdMs = v;
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_fwd_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_fwd_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_fwd_ms, "I", "redfin 1192: ms a forwarded command waits for sweetfpcd (50..30000)");
 
 static int
@@ -3925,7 +3926,7 @@ sysctl_sweet_mesa_state(__unused struct sysctl_oid *oidp, __unused void *arg1, _
 	    gLastRet);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_state, "A", "redfin 1192: SweetMesa counters");
 
 /*
@@ -4136,7 +4137,7 @@ sysctl_sweet_mesa_wake(__unused struct sysctl_oid *oidp, __unused void *arg1, __
 	}
 	return sweet_mesa_wake_kset(v);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_wake, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_wake, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_wake, "I", "redfin 1235: screen-off Touch ID wake: 1 a finger down with the display off presses "
     "the power button, 2 home button instead, 4 sweetfpcd arms the sensor while the display is off (use 5; 0 = off); "
     "1255: 8 match before wake (only an enrolled finger wakes and unlocks; use 12)");
@@ -4156,7 +4157,7 @@ sysctl_sweet_mesa_wake_ms(__unused struct sysctl_oid *oidp, __unused void *arg1,
 	gWakeMs = v;
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_wake_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_wake_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_wake_ms, "I", "redfin 1235: no finger wake this many ms after the display went off (default 200)");
 
 static int
@@ -4172,7 +4173,7 @@ sysctl_sweet_mesa_wake_state(__unused struct sysctl_oid *oidp, __unused void *ar
 	    nPmRefused, nPmLocked, nPmIgnored, gPm.valid ? 1 : 0);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_wake_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_wake_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_wake_state, "A", "redfin 1235: screen-off Touch ID wake counters");
 
 /* ---- 1255: match before wake (kern.sweet_mesa_wake bit 3; see the 1235 comment above) ---- */
@@ -4336,7 +4337,7 @@ sysctl_sweet_mesa_prematch_ms(__unused struct sysctl_oid *oidp, __unused void *a
 	gPmMs = v;
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_mesa_prematch_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, mesa_prematch_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_mesa_prematch_ms, "I", "redfin 1255: a match made with the display off is delivered to a MatchMode "
     "that comes within this many ms (default 2000; 0 = never)");
 /* ---- 1247/1256: boot-arg sweettouchid: the tested Touch ID set, applied in order before the persona publishes ----
@@ -4499,7 +4500,7 @@ sysctl_sweet_touchid_boot(__unused struct sysctl_oid *oidp, __unused void *arg1,
 	int e = SYSCTL_OUT(req, b, strlen(b));
 	return e ? e : SYSCTL_OUT(req, gTidBootLog, strlen(gTidBootLog) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_touchid_boot, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, touchid_boot, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_touchid_boot, "A", "redfin 1247/1256: what the boot-arg sweettouchid applied: OK|FAILED: counts | "
     "key=value:ok|FAILED(errno)|skipped");
 

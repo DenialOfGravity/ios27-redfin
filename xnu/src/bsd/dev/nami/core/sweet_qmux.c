@@ -66,6 +66,7 @@
 #include <sys/errno.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>         /* rootvnode */
 #include <sys/kauth.h>
@@ -7161,7 +7162,7 @@ sysctl_qmi_psave_stats SYSCTL_HANDLER_ARGS
 	kfree_data(s, 4096);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_qmi_psave_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_net, OID_AUTO, qmi_psave_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0,
     sysctl_qmi_psave_stats, "A", "PWR-22: QMI power save: counts and the indications CommCenter allows in sleep, per service");
 
 static int
@@ -7184,24 +7185,24 @@ sysctl_qint SYSCTL_HANDLER_ARGS
 	return e;
 }
 #define QINT(name, var, desc) \
-	SYSCTL_PROC(_kern, OID_AUTO, name, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &var, 0, sysctl_qint, "I", desc)
-QINT(sweet_qmi_filter, qmi_filter, "redfin 1068: 0 pass (hard floor + policy text only), 1 protect (default), 2 protect + frame log");
-QINT(sweet_qmi_rules, qmi_rules, "redfin 1068: built-in list 0 = P2 (abpbridge.c, default), 1 = option-1 (P4-design s.5.3 + user decisions)");
-QINT(sweet_qmux_err, err_code, "redfin 1068: QMI error of the built-in err entries (abperr, default 0x5e)");
-QINT(sweet_qmux_cidfail, cidfail, "redfin 1068: 1 = GetClientId fails for a service the modem lacks (abpcidfail)");
-QINT(sweet_qmux_reuse, reuse, "redfin 1068: 1 = released router clients pooled per service (abpreuse, default 1)");
-QINT(sweet_voice_dtmflog, dtmflog, "redfin 1086: 1 = log VOICE DTMF requests/answers/indications, Apple AUDIO request ids, unanswered requests (default 1)");
-QINT(sweet_qmi_vocoder, qmi_vocoder, "redfin 1093: Apple AUDIO (0xe1): 0 blank ok (default), 1 real GetVocoderType answer + VocoderTypeInfo indication");
-QINT(sweet_qmi_vocoder_type, qmi_voc_type, "redfin 1093: the QMI vocoder type byte in VocoderInfo (default 0x10)");
-QINT(sweet_qmi_codec_ind, qmi_codec_ind, "redfin 1093: VOICE indication id with the speech codec (0 = learn: log VOICE indication ids)");
-QINT(sweet_qmi_codec_tlv, qmi_codec_tlv, "redfin 1093: that indication's codec TLV id (default 0x11)");
-QINT(sweet_qmux_kick, kickon, "redfin 1068: 1 = RESUME_TX kick after 5 s without an answer (abpkick, default 1)");
-QINT(sweet_qmux_holdnas, holdnas, "redfin 1068: NAS indications held until BSP activation (abpholdnas: 0 off, 1 = 5 s, >= 100 ms)");
-QINT(sweet_qmux_holddly, holddly, "redfin 1068: ms after the BSP activation indication before held NAS indications go (abpholddly, 500)");
-QINT(sweet_qmux_pds, pds_relay, "redfin 1122/1124: 0 PDS answered here as before (default), 1 relayed to the client that said HELLO (sweetlocd or wland, loc.on pds=1) with local fallback");
-QINT(sweet_qmux_pds_ms, pds_relay_ms, "redfin 1122: ms to wait for the relay client's PDS answer before the local answer (default 400)");
-QINT(sweet_qmi_psave, qmi_psave, "PWR-22: 1 (default) = obey CommCenter's QMI power save lists during AP sleep, 0 = answer them and do nothing");
-QINT(sweet_qmi_republish_ms, repub_ms, "redfin 1073: ms after the BSP activation indication before the auto re-publish GETs (20)");
+	SYSCTL_PROC(_nami_net, OID_AUTO, name, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &var, 0, sysctl_qint, "I", desc)
+QINT(qmi_filter, qmi_filter, "redfin 1068: 0 pass (hard floor + policy text only), 1 protect (default), 2 protect + frame log");
+QINT(qmi_rules, qmi_rules, "redfin 1068: built-in list 0 = P2 (abpbridge.c, default), 1 = option-1 (P4-design s.5.3 + user decisions)");
+QINT(qmux_err, err_code, "redfin 1068: QMI error of the built-in err entries (abperr, default 0x5e)");
+QINT(qmux_cidfail, cidfail, "redfin 1068: 1 = GetClientId fails for a service the modem lacks (abpcidfail)");
+QINT(qmux_reuse, reuse, "redfin 1068: 1 = released router clients pooled per service (abpreuse, default 1)");
+QINT(voice_dtmflog, dtmflog, "redfin 1086: 1 = log VOICE DTMF requests/answers/indications, Apple AUDIO request ids, unanswered requests (default 1)");
+QINT(qmi_vocoder, qmi_vocoder, "redfin 1093: Apple AUDIO (0xe1): 0 blank ok (default), 1 real GetVocoderType answer + VocoderTypeInfo indication");
+QINT(qmi_vocoder_type, qmi_voc_type, "redfin 1093: the QMI vocoder type byte in VocoderInfo (default 0x10)");
+QINT(qmi_codec_ind, qmi_codec_ind, "redfin 1093: VOICE indication id with the speech codec (0 = learn: log VOICE indication ids)");
+QINT(qmi_codec_tlv, qmi_codec_tlv, "redfin 1093: that indication's codec TLV id (default 0x11)");
+QINT(qmux_kick, kickon, "redfin 1068: 1 = RESUME_TX kick after 5 s without an answer (abpkick, default 1)");
+QINT(qmux_holdnas, holdnas, "redfin 1068: NAS indications held until BSP activation (abpholdnas: 0 off, 1 = 5 s, >= 100 ms)");
+QINT(qmux_holddly, holddly, "redfin 1068: ms after the BSP activation indication before held NAS indications go (abpholddly, 500)");
+QINT(qmux_pds, pds_relay, "redfin 1122/1124: 0 PDS answered here as before (default), 1 relayed to the client that said HELLO (sweetlocd or wland, loc.on pds=1) with local fallback");
+QINT(qmux_pds_ms, pds_relay_ms, "redfin 1122: ms to wait for the relay client's PDS answer before the local answer (default 400)");
+QINT(qmi_psave, qmi_psave, "PWR-22: 1 (default) = obey CommCenter's QMI power save lists during AP sleep, 0 = answer them and do nothing");
+QINT(qmi_republish_ms, repub_ms, "redfin 1073: ms after the BSP activation indication before the auto re-publish GETs (20)");
 
 static int
 sysctl_repub SYSCTL_HANDLER_ARGS
@@ -7256,20 +7257,20 @@ sysctl_vauto SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_auto, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_vauto, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, voice_auto, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_vauto, "I",
     "redfin 1074: in-call audio follows the modem's call states: 0 off (default), 1 earpiece, 2 speaker");
 
-SYSCTL_PROC(_kern, OID_AUTO, sweet_qmi_republish, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_repub, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, qmi_republish, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_repub, "I",
     "redfin 1073: 0 off (default), 1 = once per CommCenter session the modem's fresh NAS SysInfo/SigInfo as indications "
     "kern.sweet_qmi_republish_ms after BSP activation; write 2 = send them now; 3 = as 1, the BSP activation deferred until the "
     "modem has service (1084); 4 = as 3, the PLMN withheld from CommCenter until the activation (1087); 5 = as 4, released "
     "split: PLMN-less NAS 0x0024/0x004e first, the full ones kern.sweet_qmi_split_ms later (1094)");
-QINT(sweet_qmi_split_ms, split_ms, "redfin 1094: mode 5: ms between the PLMN-less and the full NAS 0x0024/0x004e at the activation release (300)");
-QINT(sweet_qmi_withhold_s, wh_s, "redfin 1087: mode 4: longest PLMN withholding in s per CommCenter session (600), then the old 5 s hold timeout");
-QINT(sweet_qmi_plmnblip, plmnblip, "redfin 1085: 1 = after a re-publish SysInfo shot, a SysInfo with another MNC then the real one (CommCenter re-publishes its registration status: no SOS); 0 off (default)");
-QINT(sweet_qmi_plmnblip_ms, plmnblip_ms, "redfin 1085: delay in ms from the shot to the PLMN blip (1500)");
-QINT(sweet_qmi_republish_wait_s, repub_wait_s, "redfin 1084: mode 3: longest wait in s for modem service before the BSP activation goes anyway (45)");
-QINT(sweet_qmi_policy_file, policy_file, "redfin 1068: 1 = /var/local/abp-policy.conf overrides the built-in default text (checked every 10 s)");
+QINT(qmi_split_ms, split_ms, "redfin 1094: mode 5: ms between the PLMN-less and the full NAS 0x0024/0x004e at the activation release (300)");
+QINT(qmi_withhold_s, wh_s, "redfin 1087: mode 4: longest PLMN withholding in s per CommCenter session (600), then the old 5 s hold timeout");
+QINT(qmi_plmnblip, plmnblip, "redfin 1085: 1 = after a re-publish SysInfo shot, a SysInfo with another MNC then the real one (CommCenter re-publishes its registration status: no SOS); 0 off (default)");
+QINT(qmi_plmnblip_ms, plmnblip_ms, "redfin 1085: delay in ms from the shot to the PLMN blip (1500)");
+QINT(qmi_republish_wait_s, repub_wait_s, "redfin 1084: mode 3: longest wait in s for modem service before the BSP activation goes anyway (45)");
+QINT(qmi_policy_file, policy_file, "redfin 1068: 1 = /var/local/abp-policy.conf overrides the built-in default text (checked every 10 s)");
 
 static int
 sysctl_dump SYSCTL_HANDLER_ARGS
@@ -7283,13 +7284,13 @@ sysctl_dump SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_INT(_kern, OID_AUTO, sweet_lte_voice, CTLFLAG_RD | CTLFLAG_LOCKED, &lte_voice, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, lte_voice, CTLFLAG_RD | CTLFLAG_LOCKED, &lte_voice, 0,
     "TEL-06: the LTE cell offers voice over LTE (-1 not reported yet)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_voice_ip, CTLFLAG_RW | CTLFLAG_LOCKED, &voice_ip, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, voice_ip, CTLFLAG_RW | CTLFLAG_LOCKED, &voice_ip, 0,
     "TEL-06: show calls over LTE (QMI call type 2) to iOS as voice calls (type 0); 0 = as the modem says");
-SYSCTL_INT(_kern, OID_AUTO, sweet_lte_voice_seen, CTLFLAG_RD | CTLFLAG_LOCKED, &lte_voice_seen, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, lte_voice_seen, CTLFLAG_RD | CTLFLAG_LOCKED, &lte_voice_seen, 0,
     "TEL-06: SysInfo messages that carried it");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_qmux_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_dump, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, qmux_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_dump, "I",
     "redfin 1068: write 1 = the per-(svc, msg) table to the kernel log");
 
 static int
@@ -7352,7 +7353,7 @@ sysctl_policy SYSCTL_HANDLER_ARGS
 	sbb_wake();
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_qmi_policy, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_policy, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, qmi_policy, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_policy, "A",
     "redfin 1068: reads the policy source; write = load this policy text (abp-policy.conf grammar), '-' or empty = back to the file/default");
 /* ---- 1080 sysctls ---- */
 
@@ -7376,10 +7377,10 @@ sysctl_data_fwd SYSCTL_HANDLER_ARGS
 	sbb_wake();
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_data_fwd, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_data_fwd, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, data_fwd, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_data_fwd, "I",
     "redfin 1080: 1 (default) = with sweetbb & 0x10 and kern.sweet_qmi_rules 1 CommCenter's WDS/WDA/QOS/DSD/DFS go to the modem; "
     "0 = answered err 0x5e (live calls stopped)");
-QINT(sweet_data_opts, data_opts, "redfin 1080: 1 = drop WDA SetDataFormat TLVs outside 0x10-0x19, 2 = add WDS bind client type 0x13 = 1; "
+QINT(data_opts, data_opts, "redfin 1080: 1 = drop WDA SetDataFormat TLVs outside 0x10-0x19, 2 = add WDS bind client type 0x13 = 1; "
     "1088: 4 (default on) = the router sends its own WDA SetDataFormat once per modem boot, StartNetworkInterface waits for it");
 
 static int
@@ -7395,7 +7396,7 @@ sysctl_data_stats SYSCTL_HANDLER_ARGS
 	kfree_data(b, 2048);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_data_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_data_stats, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, data_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_data_stats, "A",
     "redfin 1080: CommCenter data forwarding: per service forwards, starts/holds/rate, translations, handles per mux, profile gate");
 
 static int
@@ -7427,7 +7428,7 @@ sysctl_wds_bak SYSCTL_HANDLER_ARGS
 	kfree_data(b, D_BAK_MAX);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wds_profiles_bak, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_wds_bak, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, wds_profiles_bak, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_wds_bak, "A",
     "redfin 1080: root only: the modem's WDS profile backup (hex TLVs, no credentials) until kern.sweet_wds_profiles_ack");
 
 static int
@@ -7452,7 +7453,7 @@ sysctl_wds_ack SYSCTL_HANDLER_ARGS
 	sbb_wake();
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wds_profiles_ack, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_wds_ack, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, wds_profiles_ack, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_wds_ack, "I",
     "redfin 1080: write 1 after saving kern.sweet_wds_profiles_bak: CommCenter's WDS profile writes then pass (EBUSY = not ready)");
 
 static int
@@ -7475,7 +7476,7 @@ sysctl_wds_autoack SYSCTL_HANDLER_ARGS
 	sbb_wake();
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wds_autoack, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_wds_autoack, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, wds_autoack, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_wds_autoack, "I",
     "redfin 1157: 1 (default) = kernel auto-acknowledges the WDS profile backup (pb_state 3->4) with no userland step; 0 = wait for kern.sweet_wds_profiles_ack");
 
 static int
@@ -7498,7 +7499,7 @@ sysctl_wds_bindfix SYSCTL_HANDLER_ARGS
 	sbb_wake();
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wds_bindfix, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_wds_bindfix, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, wds_bindfix, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_wds_bindfix, "I",
     "redfin 1158: 1 (default) = a BindMuxDataPort the modem rejects before registration is answered success to CommCenter and retried on the modem until accepted (StartNetworkInterface held until then); 0 = k26 (modem error forwarded as-is)");
 
 /* 1265: kern.sweet_uim_pin_hold_ms (see sweet_uim_pin_hold_ms) */
@@ -7521,7 +7522,7 @@ sysctl_uim_pin_hold SYSCTL_HANDLER_ARGS
 	printf("SWEET QMUX: kern.sweet_uim_pin_hold_ms = %d (1265; held so far %u)\n", v, pinhold_n);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_uim_pin_hold_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_pin_hold, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, uim_pin_hold_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_pin_hold, "I",
     "redfin 1265: ms after the modem's READY during which a UIM Verify PIN is answered DEVICE_NOT_READY instead of forwarded (CommCenter retries; keeps the cached-PIN unlock off the modem while it loads the WLAN PD). Default 45000; 0 = off");
 
 /* TEL-02: kern.sweet_uim_p1_slot + kern.sweet_uim_p1_status */
@@ -7550,7 +7551,7 @@ sysctl_uim_p1_slot SYSCTL_HANDLER_ARGS
 	sbb_wake();
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_uim_p1_slot, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_p1_slot, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, uim_p1_slot, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_p1_slot, "I",
     "TEL-02/TEL-05: bit 0 (1) = ensure UIM Logical Slot 1 maps to Physical Slot 1 (nano-SIM tray) before SweetABP READY; bit 1 (2) = send DMS SetOperatingMode(ONLINE) if modem reports LPM (1) or shutting-down (5); default 3; 0 = off");
 
 static int
@@ -7566,10 +7567,10 @@ sysctl_uim_p1_status SYSCTL_HANDLER_ARGS
 	    p1s.slots_desc[0] ? p1s.slots_desc : "-", p1s.card_desc[0] ? p1s.card_desc : "-");
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_uim_p1_status, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_p1_status, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, uim_p1_status, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_uim_p1_status, "A",
     "TEL-02: kernel P1 SIM slot selection, DMS operating mode, and NAS secondary-sub virtualization status");
-QINT(sweet_nas_sub1_stub, sweet_nas_sub1_stub, "TEL-02: 1 (default) = virtualize secondary-subscription (0x0045 sub!=0) NAS clients in-kernel so Dual-SIM D421AP CommCenter stays under MPSS QMI_NAS 11-port cap; 0 = forward all");
-QINT(sweet_nas_max_ports, sweet_nas_max_ports, "TEL-02: maximum concurrent MPSS QMI_NAS QRTR client ports (default 10; MPSS wedges on #12; 0 = unlimited)");
+QINT(nas_sub1_stub, sweet_nas_sub1_stub, "TEL-02: 1 (default) = virtualize secondary-subscription (0x0045 sub!=0) NAS clients in-kernel so Dual-SIM D421AP CommCenter stays under MPSS QMI_NAS 11-port cap; 0 = forward all");
+QINT(nas_max_ports, sweet_nas_max_ports, "TEL-02: maximum concurrent MPSS QMI_NAS QRTR client ports (default 10; MPSS wedges on #12; 0 = unlimited)");
 
 
 static int
@@ -7620,6 +7621,6 @@ sysctl_gate_ids SYSCTL_HANDLER_ARGS
 	printf("SWEET QMUX: kern.sweet_wds_gate_ids: %d WDS message ids held until the profile backup is acknowledged\n", k);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_wds_gate_ids, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_gate_ids, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, wds_gate_ids, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_gate_ids, "A",
     "redfin 1080: WDS message ids held until the profile backup is acknowledged (0x0027-0x0029 always; write the extra ids)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

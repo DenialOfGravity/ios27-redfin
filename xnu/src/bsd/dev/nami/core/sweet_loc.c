@@ -26,6 +26,7 @@
 #include <sys/fcntl.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/uio.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -3048,7 +3049,7 @@ sysctl_loc_kernel SYSCTL_HANDLER_ARGS
 	int v = loc_active ? 1 : 0;
 	return sysctl_io_number(req, v, sizeof(v), &v, NULL);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_loc_kernel, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_loc_kernel, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, loc_kernel, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_loc_kernel, "I",
     "redfin 1307: 1 = kernel QMI LOC + PDS bridge owns GNSS (sweetlocd unnecessary)");
 
 static int
@@ -3066,7 +3067,7 @@ sysctl_loc_reload SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_loc_reload, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_loc_reload, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, loc_reload, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_loc_reload, "I",
     "redfin 1307: write 1 to re-read /var/local/loc.on immediately");
 
 static int
@@ -3089,7 +3090,7 @@ sysctl_loc_stats SYSCTL_HANDLER_ARGS
 	}
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_loc_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_loc_stats, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, loc_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_loc_stats, "A",
     "redfin 1307: kernel GNSS bridge state and counters");
 
 void

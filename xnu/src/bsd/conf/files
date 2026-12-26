@@ -107,7 +107,8 @@ bsd/dev/mem.c				standard
 bsd/dev/nami/qcom/sweet_rpmh.c			standard
 bsd/dev/nami/qcom/sweet_spmi.c			standard
 bsd/dev/nami/qcom/sweet_ufs.c			standard
-bsd/dev/nami/core/nami_board.c			standard
+bsd/dev/nami/core/nami_sysctl.c		standard
+bsd/dev/nami/core/nami_board.c		standard
 bsd/dev/nami/qcom/sweet_usb.c			standard
 bsd/dev/nami/core/sweet_sample.c			standard
 bsd/dev/nami/qcom/sweet_cpufreq.c			standard

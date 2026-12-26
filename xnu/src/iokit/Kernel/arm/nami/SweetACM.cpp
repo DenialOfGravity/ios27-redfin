@@ -23,6 +23,7 @@
 
 #if defined(SWEET)
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IOBSD.h>
@@ -1041,6 +1042,6 @@ sysctl_sweet_acm_state(__unused struct sysctl_oid *oidp, __unused void *arg1, __
 	    nPolicyNo, gLastCmd, acm_name(gLastCmd), gLastRet);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_acm_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, acm_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_acm_state, "A", "redfin 1195: SweetACM counters");
 #endif /* SWEET */

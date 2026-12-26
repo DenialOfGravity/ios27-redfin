@@ -73,6 +73,7 @@
 #include <sys/errno.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/redwood_audio.h>
 
 extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
@@ -923,7 +924,7 @@ sysctl_voice(__unused struct sysctl_oid *oidp, __unused void *arg1, __unused int
 	thread_wakeup(&voice_wake);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_voice, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_voice, "I",
     "redfin 1065: in-call audio through the ADSP voice services: 0 off (default), 1 earpiece, 2 speaker");
 
 /*
@@ -1010,15 +1011,15 @@ sysctl_voice_number(__unused struct sysctl_oid *oidp, void *arg1, int arg2, stru
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_opts, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &voice_opts, 0, sysctl_voice_number, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_opts, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &voice_opts, 0, sysctl_voice_number, "I",
     "redfin 1065: variants (bits): 1 no dual control, 2 as CVD<2.2, 4 no media formats, 8 MFC 2 ch, 16 cal topologies, "
     "32 destroy CVS, 64 RX format 1 ch/16 bit; 1066: 128 MVM activity events, 256 CVS RX DTMF detection, 512 RX unmute, "
     "1024 TTY mode 0");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_vsid, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &voice_vsid, 1, sysctl_voice_number, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_vsid, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &voice_vsid, 1, sysctl_voice_number, "I",
     "redfin 1065: the VSID the passive sessions are named after (0x11C05000 VoiceMMode1; 0 = \"default modem voice\")");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_below_ear, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &below_ear, 2, sysctl_voice_number,
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_below_ear, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &below_ear, 2, sysctl_voice_number,
     "I", "redfin 1065: earpiece amplifier level, 1/8 dB under Android's (default 240; never under 48)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_below_spk, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &below_speaker, 3,
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_below_spk, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, &below_speaker, 3,
     sysctl_voice_number, "I", "redfin 1065: speaker amplifier level, 1/8 dB under Android's (default 160; never under 48)");
 
 /* ---- 1090: the voice proxy's switches ---- */
@@ -1039,7 +1040,7 @@ sysctl_voice_proxy(__unused struct sysctl_oid *oidp, __unused void *arg1, __unus
 	    v == 1 ? "proxy loopback" : "proxy PCM via /dev/redwood-voice", voice_state != 0 ? ", the running call keeps its path" : "");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_proxy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_voice_proxy, "I",
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_proxy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_voice_proxy, "I",
     "redfin 1090/1091: 0 direct path (default), 1 the call's CVP on the AFE RT proxy ports, PCM looped through the AP, 2 the same "
     "with the PCM through /dev/redwood-voice (userland); next call");
 
@@ -1055,7 +1056,7 @@ sysctl_voice_proxy_opts(__unused struct sysctl_oid *oidp, __unused void *arg1, _
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_proxy_opts, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_voice_proxy_opts,
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_proxy_opts, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_voice_proxy_opts,
     "I", "redfin 1090/1095: bits 1 CVP created on the proxy ports (the default since 1095), 2 8 kHz (default 16 kHz), 4 host-PCM probe "
     "(status only), 8 switch to the proxy ports after START_VOICE (1090 without 1)");
 
@@ -1105,7 +1106,7 @@ sysctl_voice_route(__unused struct sysctl_oid *oidp, __unused void *arg1, __unus
 	route_set(v, false);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_route, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_route, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, NULL, 0,
     sysctl_voice_route, "I", "redfin 1086: 0 unset (default), 1 earpiece, 2 speaker: switches a running call; the next auto call's mode");
 
 static int
@@ -1132,8 +1133,8 @@ sysctl_voice_gain(__unused struct sysctl_oid *oidp, void *arg1, int arg2, struct
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_gain_rx, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, &gain_rx_db, 0,
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_gain_rx, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, &gain_rx_db, 0,
     sysctl_voice_gain, "I", "redfin 1086: call amplifier level, dB relative to below_ear/below_spk (default 0, -30..24; cap 6 dB under Android's)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_voice_gain_tx, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, &gain_tx_db, 1,
+SYSCTL_PROC(_nami_audio, OID_AUTO, voice_gain_tx, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED, &gain_tx_db, 1,
     sysctl_voice_gain, "I", "redfin 1086: call mic ADC gain, dB relative to boot-arg micgain (default 0, -12..24)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

@@ -40,6 +40,7 @@
 #include <sys/ioccom.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <miscfs/devfs/devfs.h>
 #include <kern/locks.h>
 #include <kern/task.h>
@@ -780,7 +781,7 @@ sysctl_sweet_vmmu SYSCTL_HANDLER_ARGS
 	printf("SWEET VMMU: kern.sweet_vmmu %d (%u live mappings)\n", value, nents);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_vmmu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_cam, OID_AUTO, vmmu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_vmmu, "I", "SWEET /dev/vmmu: Venus SMMU page tables (zero-copy video buffers), 0 off, 1 on");
 
 void

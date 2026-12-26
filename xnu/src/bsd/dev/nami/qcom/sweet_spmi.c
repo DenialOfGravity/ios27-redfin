@@ -24,6 +24,7 @@
 #include <machine/machine_routines.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/locks.h>
 #include <IOKit/IOLocks.h>
 #include <pexpert/pexpert.h>
@@ -47,7 +48,7 @@
  * smpl / hard_reset / uvlo = a PMIC-level event (rail, brown-out); warm reset reason set = a TZ/watchdog reset.
  */
 static char sp_pon_line[448] = "SWEET PON: not read yet";
-SYSCTL_STRING(_kern, OID_AUTO, sweet_pon, CTLFLAG_RD | CTLFLAG_LOCKED, sp_pon_line, sizeof(sp_pon_line),
+SYSCTL_STRING(_nami_power, OID_AUTO, pon, CTLFLAG_RD | CTLFLAG_LOCKED, sp_pon_line, sizeof(sp_pon_line),
     "1129: PM8150 PON reason registers at boot (read only)");
 static void sp_pon_boot(void);
 static void sp_crumb_boot(void);   /* 1130 */
@@ -110,9 +111,9 @@ sysctl_sweet_spmi_lock SYSCTL_HANDLER_ARGS
 	printf("SWEET SPMI: shared transaction lock %s (sysctl)\n", value ? "on" : "OFF");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_spmi_lock, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_power, OID_AUTO, spmi_lock, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_spmi_lock, "I", "1062: one lock for all sweet SPMI transfers (0 = off)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_spmi_lock_waits, CTLFLAG_RD | CTLFLAG_LOCKED, &sp_bus_waits, 0,
+SYSCTL_UINT(_nami_power, OID_AUTO, spmi_lock_waits, CTLFLAG_RD | CTLFLAG_LOCKED, &sp_bus_waits, 0,
     "1062: SPMI transfers that waited for another driver's");
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
@@ -272,7 +273,7 @@ sysctl_sweet_crumb SYSCTL_HANDLER_ARGS
 	sp_crumb_start();
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_crumb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_crumb, "I",
+SYSCTL_PROC(_nami_power, OID_AUTO, crumb, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_crumb, "I",
     "1130: klog crumb every N s (0 = off)");
 
 /* 1129: see the comment at the top (sweet_pon). Runs once, from sweet_spmi_init (thread context). */
@@ -551,7 +552,7 @@ sweet_spmi_write_gauge(unsigned addr, uint8_t val)
 #define SWEET_PON_SHUTDOWN      0x4u
 
 int sweet_reboot_fastboot = 1;
-SYSCTL_INT(_kern, OID_AUTO, sweet_reboot_fastboot, CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_INT(_nami_power, OID_AUTO, reboot_fastboot, CTLFLAG_RW | CTLFLAG_LOCKED,
     &sweet_reboot_fastboot, 0,
     "1640 (PWR-06): 1 = UI Restart reboots to fastboot (default); 0 = normal reboot to boot_a");
 

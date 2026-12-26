@@ -27,6 +27,7 @@
 #include <sys/proc.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <netinet/in.h>
 #include <kern/locks.h>
 #include <kern/kalloc.h>
@@ -738,7 +739,7 @@ sysctl_ims_on SYSCTL_HANDLER_ARGS
 	}
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ims, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_ims_on, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, ims, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_ims_on, "I",
     "TEL-06: serve the modem's IMS data requests (VoLTE); 0 = withdraw the service, the modem leaves IMS");
 
 static int
@@ -759,6 +760,6 @@ sysctl_ims_state SYSCTL_HANDLER_ARGS
 	    reg_tech, svc_voice, svc_sms, n_req, n_up, n_fail, n_lost, ims_q_dropped);
 	return SYSCTL_OUT(req, s, strlen(s) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_ims_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ims_state, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, ims_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ims_state, "A",
     "TEL-06: the modem's IMS connection and registration (registration 2 = registered; voice/sms 2 = available)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

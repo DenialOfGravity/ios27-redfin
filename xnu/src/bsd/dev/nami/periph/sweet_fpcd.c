@@ -17,6 +17,7 @@
 #include <sys/vnode.h>
 #include <sys/kernel.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/random.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
@@ -1441,7 +1442,7 @@ sysctl_sweet_qsee_kernel SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_qsee_kernel, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, qsee_kernel, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_qsee_kernel, "I", "KMV-02: in-kernel QSEECOM + FPC backend (1 on, 0 off/fallback to sweetfpcd)");
 
 static int
@@ -1463,7 +1464,7 @@ sysctl_sweet_qsee_state SYSCTL_HANDLER_ARGS
 	    nids, cap, good, match, nomatch, smcs, lsnr, errs);
 	return SYSCTL_OUT(req, b, strlen(b) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_qsee_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_input, OID_AUTO, qsee_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_qsee_state, "A", "KMV-02: in-kernel QSEECOM + FPC backend status and counters");
 
 #endif /* ARM64_BOARD_CONFIG_SWEET */

@@ -7,6 +7,7 @@
 #include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/task.h>
 #include <libkern/libkern.h>
 #include <pexpert/pexpert.h>
@@ -36,7 +37,7 @@ sysctl_sweet_surfkeep SYSCTL_HANDLER_ARGS
 	    value == 1 ? "1258: recorded key sets keep their row" : "every row 64-aligned");
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_surfkeep, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, surfkeep, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_surfkeep, "I", "SWEET SURF: explicit rows kept: 0 none, 1 <= 9 keys (1258), 2 CA archive decode only (1096, default)");
 
 /* redfin 1096: kern.sweet_surfpad (iokit/Kernel/arm/SweetSurface.cpp sweet_surface_pad): allocations cover whole 4-row groups */
@@ -58,9 +59,9 @@ sysctl_sweet_surfpad SYSCTL_HANDLER_ARGS
 	printf("SWEET SURF: surfpad %d (1096: allocations padded to 4-row groups; new surfaces)\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_surfpad, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, surfpad, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_surfpad, "I", "SWEET SURF: pad allocations to whole 4-row groups for GMEM 16x4 blits (1096, default 1)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_surfpad_grew, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_surfpad_grew, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, surfpad_grew, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_surfpad_grew, 0,
     "SWEET SURF: surfaces whose allocation grew by kern.sweet_surfpad (1096)");
 
 /* redfin 1096: kern.sweet_surfalign_limits: the alignment masks of IOSurfaceRootUserClient selector 13 */
@@ -84,7 +85,7 @@ sysctl_sweet_surfalign_limits SYSCTL_HANDLER_ARGS
 	    value, sweet_surface_limits_mask());
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_surfalign_limits, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, surfalign_limits, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_surfalign_limits, "I",
     "SWEET SURF: IOSurface limits row alignment: 1 = 0159's (64, default), 0 = none, 2^n = that (1096)");
 
@@ -116,7 +117,7 @@ sysctl_sweet_fb_early_retire SYSCTL_HANDLER_ARGS
 	printf("SWEET FB: early retire %d (1 tick at ring, 2 rekick, 4 honest SwapWait poll)\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fb_early_retire, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, fb_early_retire, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_fb_early_retire, "I", "SWEET FB: early swap retire mask (1 tick, 2 rekick, 4 SwapWait poll)");
 
 /*
@@ -146,11 +147,11 @@ sysctl_sweet_fb_knob SYSCTL_HANDLER_ARGS
 	sweet_fb_knob_set(k, (uint32_t)value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_swapdone, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, swapdone, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_fb_knob, "I", "SWEET FB: swapdone mask (1 tick at swap done, 2 trace) = p swapdone");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, pace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 1, sysctl_sweet_fb_knob, "I", "SWEET FB: pace mode = p pace N");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pace_min, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, pace_min, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 2, sysctl_sweet_fb_knob, "I", "SWEET FB: pace min interval in us (>0) = p pace MODE MIN");
 
 /*
@@ -161,7 +162,7 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_pace_min, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_
 extern int sweet_fb_vsync_lock(int on);         /* iokit/Kernel/arm/SweetFramebuffer.cpp */
 static int sweet_vsync_lock = 1;
 int sweet_scan_adapt = 1;
-SYSCTL_INT(_kern, OID_AUTO, sweet_scan_adapt, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_scan_adapt, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, scan_adapt, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_scan_adapt, 0,
     "SWEET SCANOUT: 1 (default) double buffer when on time, 3rd buffer after a miss");
 static int
 sysctl_sweet_vsync_lock SYSCTL_HANDLER_ARGS
@@ -181,7 +182,7 @@ sysctl_sweet_vsync_lock SYSCTL_HANDLER_ARGS
 	}
 	return error;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_vsync_lock, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, vsync_lock, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_vsync_lock, "I", "SWEET FB: vsync ticks + IOMFBDisplayRefresh on the measured panel period (0995 mask 7)");
 
 /*
@@ -204,13 +205,13 @@ sysctl_sweet_vsync_irq SYSCTL_HANDLER_ARGS
 	}
 	return sweet_fb_vsync_irq(value);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_vsync_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, vsync_irq, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_vsync_irq, "I", "SWEET FB: MDSS vsync interrupt (DSP-08): 0 off, 1 IRQ tick, 2 count only");
 extern uint32_t sweet_vsync_irq_lead;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_vsync_irq_lead, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_vsync_irq_lead, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, vsync_irq_lead, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_vsync_irq_lead, 0,
     "SWEET FB: vsync IRQ tick this many us before TE (DSP-08, default 500; applied at the next 5 s line)");
 extern uint32_t sweet_scan_latch_irq;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_scan_latch_irq, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_scan_latch_irq, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, scan_latch_irq, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_scan_latch_irq, 0,
     "SWEET FB: RD_PTR_IRQ+750us phased latch sleep + flipVirqN [T_fc,TE] latch fix (GPU-25, default 1; 0=250us poll)");
 
 /*
@@ -222,13 +223,13 @@ SYSCTL_UINT(_kern, OID_AUTO, sweet_scan_latch_irq, CTLFLAG_RW | CTLFLAG_LOCKED, 
  * + 1). 8 = throttle sends to 1-in-16 latches. Bits 2/4/8 are live; bit 1 only takes effect at the next backboardd launch.
  */
 extern uint32_t sweet_frame_info;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_frame_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, frame_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info, 0,
     "SWEET FB: CA frame info: 1 offer, 2 send, 4 TE=first, 8 1/16, 16 2-key, 32 IOSharedDataQueue, 64 median15, 128 FramePhase, 256 TE-PLL, 512 req=pres");
 extern int32_t sweet_frame_info_shift_us;
-SYSCTL_INT(_kern, OID_AUTO, sweet_frame_info_shift_us, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info_shift_us, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, frame_info_shift_us, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info_shift_us, 0,
     "SWEET FB: report Presentation_time this many us earlier (signed; CA's CADisplayTimer phase follows, DSP-08)");
 extern uint32_t sweet_relbuf_info;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_relbuf_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_relbuf_info, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, relbuf_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_relbuf_info, 0,
     "GPU-26: 1 = send type-7 RelbufInfo (SupportRelbufInfoCb) so CA skips kern_SwapWait polling");
 
 /*
@@ -255,13 +256,13 @@ sysctl_sweet_vsyncphase SYSCTL_HANDLER_ARGS
 	    sweet_vsyncphase, sweet_vsyncphase_grid);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_vsyncphase, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, vsyncphase, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sweet_vsyncphase, 0, sysctl_sweet_vsyncphase, "I", "SWEET FB: vsync ticks US before CA's display-link grid (0 off)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_vsyncphase_grid, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, vsyncphase_grid, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     &sweet_vsyncphase_grid, 0, sysctl_sweet_vsyncphase, "I", "SWEET FB: 1049 grid: 0 auto, <= 1000 Hz, else ns");
 /* PWR-12: iokit/Kernel/arm/SweetFramebuffer.cpp, the clock of the vsync notification's host time */
 extern uint32_t sweet_vsync_cont;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_vsync_cont, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_vsync_cont, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, vsync_cont, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_vsync_cont, 0,
     "PWR-12: 1 (default) vsync notification host time as mach_continuous_time (CA's display clock), 0 mach_absolute_time "
     "(before PWR-12; stale frames after an AP system sleep); 2 also GetCurrentAbsoluteTime continuous");
 
@@ -274,9 +275,9 @@ extern uint32_t sweet_fb_hz;
  * bit 0 IOMFBBrightnessLevel = factor (no DCS), bit 1 boot value 1.0, bit 2 ALS keep-alive until sensd.
  */
 extern uint32_t sweet_bl_trace, sweet_bl_fix, sweet_bl_min;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_bl_min, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bl_min, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, bl_min, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bl_min, 0,
     "USR-03: minimum DCS 0x51 panel brightness level (4..1023, boot-arg sweetblmin=)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_bl_trace, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bl_trace, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, bl_trace, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_bl_trace, 0,
     "SWEET BLT: 1 backlight/AppleCLCD property reads+writes, 2 IOMFB user-client calls (1099)");
 /* 1101: kern.sweet_bl_fix is a handler: bit 8 (backlight-calibration-parameters) publishes/removes at once */
 extern void sweet_bl_fix_changed(void);
@@ -292,31 +293,31 @@ sysctl_sweet_bl_fix SYSCTL_HANDLER_ARGS
 	}
 	return error;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bl_fix, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_bl_fix, "I",
+SYSCTL_PROC(_nami_display, OID_AUTO, bl_fix, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_bl_fix, "I",
     "1099: 1 IOMFBBrightnessLevel=factor, 2 boot 1.0, 4 ALS keep-alive, 8 cal-params, 16 fast-wake ALS, 32 TrueTone/BLR, 64 AAB curves");
 extern uint32_t sweet_present_honest;      /* 1260 */
-SYSCTL_INT(_kern, OID_AUTO, sweet_present_honest, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_present_honest, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, present_honest, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_present_honest, 0,
     "SWEET FB 1260: 1 = only presents that drew count as shown (5 s stats, kern.sweet_fb_frames); 0 = every present");
 extern uint32_t sweet_present_nolayer;     /* 1261 */
-SYSCTL_INT(_kern, OID_AUTO, sweet_present_nolayer, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_present_nolayer, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, present_nolayer, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_present_nolayer, 0,
     "SWEET FB 1261: 1 = a swap's layer naming no surface is off (not a layer), bits above 3 ignored; 0 = raw mask");
 extern uint32_t sweet_present_layers;      /* 1262 */
-SYSCTL_INT(_kern, OID_AUTO, sweet_present_layers, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_present_layers, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, present_layers, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_present_layers, 0,
     "SWEET FB 1262: bit 0 = a swap keeps the layers it does not set and its 2-4 live layers are composited by the GPU (0 = one layer only); 1263: bit 1 (2) premultiplied blend, bit 2 (4) third panel buffer");
 extern uint32_t sweet_mdp_layers;          /* DSP-01/02/05 */
-SYSCTL_UINT(_kern, OID_AUTO, sweet_mdp_layers, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_mdp_layers, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, mdp_layers, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_mdp_layers, 0,
     "SWEET FB DSP-01/02/05: bit 0=2L, bit 1=1L, bit 2=trace, bit 3=DMA0-2 1:1 (VIG1 free), bit 4=3L (DMA2), bit 5=VIG0 NV12/scaled");
 /* 1186: display off blanks the panel (DCS 0x28 + 0x51 0), display on restores it (SweetFramebuffer.cpp) */
 extern uint32_t sweet_fb_sleep_blank;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_fb_sleep_blank, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_fb_sleep_blank, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, fb_sleep_blank, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_fb_sleep_blank, 0,
     "SWEET FB 1186/1624: bit 0 = DCS 0x28 + backlight 0, bit 1 = MDP autorefresh pause + DCS 0x10/0x11 Sleep In/Out");
 extern uint32_t sweet_wakefix;              /* 1264 (SweetFramebuffer.cpp) */
-SYSCTL_UINT(_kern, OID_AUTO, sweet_wakefix, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_wakefix, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, wakefix, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_wakefix, 0,
     "SWEET FB 1264: bit 0 = p disp on while iOS's own display is off presses the power key (1.5 s later, unless iOS woke); "
     "bit 1 = klog watch (panel on with iOS off, swaps without frames); 0 = as before");
-SYSCTL_QUAD(_kern, OID_AUTO, sweet_fb_frames, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_fb_frames,
+SYSCTL_QUAD(_nami_display, OID_AUTO, fb_frames, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_fb_frames,
     "SWEET FB: frames that reached the panel (panel-buffer shown + direct-scanout latched)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_fb_hz, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_fb_hz, 0, "SWEET FB: panel refresh, Hz");
+SYSCTL_INT(_nami_display, OID_AUTO, fb_hz, CTLFLAG_RD | CTLFLAG_LOCKED, &sweet_fb_hz, 0, "SWEET FB: panel refresh, Hz");
 
 /* DSP-02: CADisplayLink rate rewrite mode for SweetFPS.dylib (0 off, 1 log, 2 rewrite [46,hz)->hz, +4 file, +8 default) */
 static int sweet_fps_mode = -1;
@@ -347,7 +348,7 @@ sysctl_sweet_fps SYSCTL_HANDLER_ARGS
 	    value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_fps, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, fps, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_fps, "I", "SWEET FB: SweetFPS.dylib CADisplayLink rate mode (0 off, 1 log, 2 rewrite to panel Hz)");
 
 /*
@@ -369,7 +370,7 @@ sysctl_sweet_surf_inuse SYSCTL_HANDLER_ARGS
 	}
 	return sweet_surface_inuse_set(value);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_surf_inuse, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, surf_inuse, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_surf_inuse, "I", "SWEET SURF: IOSurface use counts (0 slots only, 1 all + GPU holds, +2 log, +4 no GPU, +8 lock waits)");
 
 /* 1107: SweetFramebuffer.cpp (touch -> latch stages); kern.sweet_touch_trace 0|1, default 1 */
@@ -420,7 +421,7 @@ sysctl_sweet_pace_trace SYSCTL_HANDLER_ARGS
 	    "8 ring keeps every frame; kern.sweet_pace_dump=1 prints the ring)\n", value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pace_trace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_pace_trace, "I",
+SYSCTL_PROC(_nami_display, OID_AUTO, pace_trace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_pace_trace, "I",
     "SWEET PACE: 1 5 s lines, 2 slow lines (1113); 4 frame ring + ticks/threads/touch, 8 every frame (1114); default 0");
 
 static int
@@ -439,9 +440,9 @@ sysctl_sweet_pace_dump SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pace_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_pace_dump, "I",
+SYSCTL_PROC(_nami_display, OID_AUTO, pace_dump, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_pace_dump, "I",
     "SWEET PACE: write 1 = print the frame ring since the last dump (1114; needs kern.sweet_pace_trace & 4)");
-SYSCTL_UINT(_kern, OID_AUTO, sweet_touch_trace, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_touch_trace, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, touch_trace, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_touch_trace, 0,
     "SWEET TOUCH: touch -> latch stage statistics (1107, default 1)");
 
 /*
@@ -454,10 +455,10 @@ SYSCTL_UINT(_kern, OID_AUTO, sweet_touch_trace, CTLFLAG_RW | CTLFLAG_LOCKED, &sw
 extern uint32_t sweet_cm_trace, sweet_cm;
 extern void sweet_cm_ctl(uint32_t what);
 extern uint32_t sweet_edr;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_edr, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_edr, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, edr, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_edr, 0,
     "GPU-23: 1 (default) while CoreAnimation's HDR layer is on a VIG pipe, hold the panel at the SDR level and give that layer the EDR boost as gain; 0 the panel follows CoreBrightness's EDR ramp");
 extern uint32_t sweet_fb_recdiff;
-SYSCTL_UINT(_kern, OID_AUTO, sweet_fb_recdiff, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_fb_recdiff, 0,
+SYSCTL_UINT(_nami_display, OID_AUTO, fb_recdiff, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_fb_recdiff, 0,
     "GPU-23: log the next N swaps' changed swap-record words (SWEET FBREC; EDR factor hunt), default 0");
 
 static int
@@ -479,7 +480,7 @@ sysctl_sweet_cm_trace SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_cm_trace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_cm_trace, "I",
+SYSCTL_PROC(_nami_display, OID_AUTO, cm_trace, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_cm_trace, "I",
     "SWEET CM: 1 trace the IOMFB colour selectors and PCC commits, 2 dump DSPP0/1 + CTL0 once (1116, default 0)");
 
 static int
@@ -498,7 +499,7 @@ sysctl_sweet_cm SYSCTL_HANDLER_ARGS
 	sweet_cm_ctl(1);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_cm, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_cm, "I",
+SYSCTL_PROC(_nami_display, OID_AUTO, cm, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_cm, "I",
     "SWEET CM: 1 SetMatrix (sel 55) on DSPP0/1 PCC + GetMatrix/GetGammaTable read-back, +2 gamma-domain matrix (GPU-23); 0 PCC bypass (1116, default 3)");
 
 /*
@@ -512,11 +513,11 @@ SYSCTL_PROC(_kern, OID_AUTO, sweet_cm, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED
 int sweet_ubwc_disp = 0;
 int sweet_ubwc_sspp = 0;
 int sweet_ubwc_mdss = 0;
-SYSCTL_INT(_kern, OID_AUTO, sweet_ubwc_disp, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_disp, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, ubwc_disp, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_disp, 0,
     "SWEET SURF: new display surfaces UBWC-ready, compressed once hakios-metal asks (1111, needs boot-arg sweetubwc; default 0)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_ubwc_sspp, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_sspp, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, ubwc_sspp, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_sspp, 0,
     "SWEET MDP: VIG UBWC_STATIC value for compressed scanout (1111, 0 = by decoder version)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_ubwc_mdss, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_mdss, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, ubwc_mdss, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_mdss, 0,
     "SWEET MDP: MDSS UBWC_STATIC (1111, 0 = auto if zero, 1 = never write, else the value)");
 /*
  * 1120: kern.sweet_ubwc_errclr how SSPP_UBWC_ERROR_STATUS is cleared (0 BIT(31) as upstream, 1 BIT(31) then 0, 2 write
@@ -525,23 +526,23 @@ SYSCTL_INT(_kern, OID_AUTO, sweet_ubwc_mdss, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet
  */
 int sweet_ubwc_errclr = 0;
 int sweet_ubwc_mdss2 = 0;
-SYSCTL_INT(_kern, OID_AUTO, sweet_ubwc_errclr, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_errclr, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, ubwc_errclr, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_errclr, 0,
     "SWEET MDP: UBWC error clear 0 BIT31 (upstream) 1 BIT31 then 0 2 write-1-to-clear (1120)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_ubwc_mdss2, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_mdss2, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, ubwc_mdss2, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_ubwc_mdss2, 0,
     "SWEET MDP: 0x1XY = MDSS UBWC_CTRL_2 Y, PREDICTION_MODE X at the next UBWC switch (1120, 0 never)");
 
 int sweet_scangate_flag = 1;
-SYSCTL_INT(_kern, OID_AUTO, sweet_scangate_flag, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_scangate_flag, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, scangate_flag, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_scangate_flag, 0,
     "SWEET SCANOUT: gate only display-writing submits of processes that flag them (1104, default 1)");
 
 /* 1325: present-path GPU ring gate (0 off, 1..3 max display submits in flight when !sweet_scan_geom_active()) */
 int sweet_present_gate = 1;
-SYSCTL_INT(_kern, OID_AUTO, sweet_present_gate, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_present_gate, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, present_gate, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_present_gate, 0,
     "SWEET GPU: max backboardd display submits in flight on 2D present path (1325, default 1)");
 
 /* 1326: per-app GPU ring backlog gate: 0 off, 1 depth-1, 2 depth-2, 3 adaptive (1 if backboardd busy, else 2) */
 int sweet_app_gpu_gate = 3;
-SYSCTL_INT(_kern, OID_AUTO, sweet_app_gpu_gate, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_app_gpu_gate, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, app_gpu_gate, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_app_gpu_gate, 0,
     "SWEET GPU: non-backboardd app submit gate (1326: 0 off, 1 depth-1, 2 depth-2, 3 adaptive)");
 
 /*
@@ -569,20 +570,20 @@ sysctl_sweet_scangate SYSCTL_HANDLER_ARGS
 	}
 	return sweet_scan_gate_put(what, value);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_scangate_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, scangate_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     (void *)0, 0, sysctl_sweet_scangate, "I", "SWEET SCANOUT: gate 0 back pressure, 1 CPU, 2 CP, 3 per surface (1105), 4 none (1109)");
 /*
  * 1110: kern.sweet_scangate_queue 0|1 (default 0): a SwapEnd that finds the previous swap still pending (its GPU fence not
  * landed) queues behind it (up to 3, flipped in order at the following latches) instead of replacing it, with any gate.
  * With tribuf 2 the queued swaps answer Busy, so CA's 3-page ring throttles it to one pending frame behind the one on screen.
  */
-SYSCTL_PROC(_kern, OID_AUTO, sweet_scangate_queue, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, scangate_queue, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     (void *)2, 0, sysctl_sweet_scangate, "I", "SWEET SCANOUT: newer swaps queue behind a pending one (1110; default 1 since 1112, boot-arg sweetframeq=0: 0)");
-SYSCTL_PROC(_kern, OID_AUTO, sweet_scangate_tribuf, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+SYSCTL_PROC(_nami_display, OID_AUTO, scangate_tribuf, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     (void *)1, 0, sysctl_sweet_scangate, "I", "SWEET SCANOUT: SwapWait polls 1 busy until latched (0996), 2 until off screen (1109; default 2 since 1112)");
 
 extern int sweet_fast_abstime;
-SYSCTL_INT(_kern, OID_AUTO, sweet_fast_abstime, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_fast_abstime, 0,
+SYSCTL_INT(_nami_display, OID_AUTO, fast_abstime, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_fast_abstime, 0,
     "GPU-26: 1 = answer EL0 mach_absolute_time / mach_continuous_time traps in locore.s");
 
 #endif /* ARM64_BOARD_CONFIG_SWEET */

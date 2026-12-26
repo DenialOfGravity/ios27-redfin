@@ -41,6 +41,7 @@
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <kern/clock.h>
 #include <kern/thread.h>
 #include <kern/sched_prim.h>
@@ -90,16 +91,16 @@ static int t_cpuss = TS_NONE, t_gpu = TS_NONE, t_ddr = TS_NONE, t_npu = TS_NONE;
 static int t_camera = TS_NONE, t_max = TS_NONE;
 static int t_cpu[8] = { TS_NONE, TS_NONE, TS_NONE, TS_NONE, TS_NONE, TS_NONE, TS_NONE, TS_NONE };
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_aoss, CTLFLAG_RD | CTLFLAG_LOCKED, &t_aoss, 0, "aoss, deci-degC");
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_silver, CTLFLAG_RD | CTLFLAG_LOCKED, &t_silver, 0, "hottest A55, deci-degC");
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_gold, CTLFLAG_RD | CTLFLAG_LOCKED, &t_gold, 0, "CPU6 A76, deci-degC");
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_prime, CTLFLAG_RD | CTLFLAG_LOCKED, &t_prime, 0, "CPU7 A76, deci-degC");
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_cpuss, CTLFLAG_RD | CTLFLAG_LOCKED, &t_cpuss, 0, "CPU subsystem, deci-degC");
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_gpu, CTLFLAG_RD | CTLFLAG_LOCKED, &t_gpu, 0, "GPU, deci-degC");
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_ddr, CTLFLAG_RD | CTLFLAG_LOCKED, &t_ddr, 0, "DDR, deci-degC");
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_npu, CTLFLAG_RD | CTLFLAG_LOCKED, &t_npu, 0, "NPU, deci-degC");
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_camera, CTLFLAG_RD | CTLFLAG_LOCKED, &t_camera, 0, "camera block, deci-degC");
-SYSCTL_INT(_kern, OID_AUTO, sweet_temp_max, CTLFLAG_RD | CTLFLAG_LOCKED, &t_max, 0, "hottest sensor, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_aoss, CTLFLAG_RD | CTLFLAG_LOCKED, &t_aoss, 0, "aoss, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_silver, CTLFLAG_RD | CTLFLAG_LOCKED, &t_silver, 0, "hottest A55, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_gold, CTLFLAG_RD | CTLFLAG_LOCKED, &t_gold, 0, "CPU6 A76, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_prime, CTLFLAG_RD | CTLFLAG_LOCKED, &t_prime, 0, "CPU7 A76, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_cpuss, CTLFLAG_RD | CTLFLAG_LOCKED, &t_cpuss, 0, "CPU subsystem, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_gpu, CTLFLAG_RD | CTLFLAG_LOCKED, &t_gpu, 0, "GPU, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_ddr, CTLFLAG_RD | CTLFLAG_LOCKED, &t_ddr, 0, "DDR, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_npu, CTLFLAG_RD | CTLFLAG_LOCKED, &t_npu, 0, "NPU, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_camera, CTLFLAG_RD | CTLFLAG_LOCKED, &t_camera, 0, "camera block, deci-degC");
+SYSCTL_INT(_nami_power, OID_AUTO, temp_max, CTLFLAG_RD | CTLFLAG_LOCKED, &t_max, 0, "hottest sensor, deci-degC");
 
 static uint32_t
 ts_rd(vm_offset_t base, unsigned off)

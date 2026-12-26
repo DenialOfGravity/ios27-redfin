@@ -19,6 +19,7 @@
 #include <IOKit/IOLib.h>
 #include <kern/clock.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include "SweetSurface.h"
 
 extern "C" {
@@ -121,7 +122,7 @@ sweet_surface_coh_after(const uint32_t *ids, const uint64_t *pas, const uint8_t 
  */
 #define SWEET_XRING_WAIT_NS     200000000ULL
 static int sweet_gpu_xring = 2;
-SYSCTL_INT(_kern, OID_AUTO, sweet_gpu_xring, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_gpu_xring, 0,
+SYSCTL_INT(_nami_gpu, OID_AUTO, xring, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_gpu_xring, 0,
     "SWEET GPU (GPU-42): job uses a surface the other ring still writes: 0 ignore, 1 count, 2 wait for it (default)");
 static struct {
 	volatile uint64_t jobs, hits, waitNs, maxNs, late, overwrites;
@@ -189,7 +190,7 @@ sysctl_sweet_gpu_xring_stats SYSCTL_HANDLER_ARGS
 	    xring_st.waitNs / 1000, xring_st.maxNs / 1000, xring_st.late, xring_st.overwrites);
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gpu_xring_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, xring_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gpu_xring_stats, "A", "SWEET GPU (GPU-42): jobs that used a surface the other ring was still writing");
 
 /*

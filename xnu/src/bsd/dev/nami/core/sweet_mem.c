@@ -17,6 +17,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <pexpert/pexpert.h>
 
 static int sweet_ui90_mask = -1;
@@ -77,7 +78,7 @@ sysctl_sweet_surf_coh SYSCTL_HANDLER_ARGS
 	    value);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_surf_coh, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_surf_coh,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, surf_coh, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_surf_coh,
     "I", "redfin 1314: kernel-owned IOSurface cache coherency (1, 2 + locks wait for the GPU (default), 0 = userland's, as before)");
 
 static int
@@ -88,7 +89,7 @@ sysctl_sweet_surf_coh_stats SYSCTL_HANDLER_ARGS
 	sweet_surf_coh_stats(buf, sizeof(buf));
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_surf_coh_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, surf_coh_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_surf_coh_stats, "A", "redfin 1314: kernel IOSurface coherency counters");
 
 extern int sweet_surf_stats(char *buf, size_t len);
@@ -103,7 +104,7 @@ sysctl_sweet_surf_stats SYSCTL_HANDLER_ARGS
 	sweet_surf_stats(buf, sizeof(buf));
 	return SYSCTL_OUT(req, buf, strlen(buf) + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_surf_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, surf_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_surf_stats, "A", "GPU-23: IOSurface purgeable, ownership, and shared-event counters");
 
 static int
@@ -123,5 +124,5 @@ sysctl_sweet_surf_purge_now SYSCTL_HANDLER_ARGS
 	printf("SWEET MEM: surf_purge_now(%d) reclaimed %llu KB\n", value, (unsigned long long)(bytes >> 10));
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_surf_purge_now, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_gpu, OID_AUTO, surf_purge_now, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_surf_purge_now, "I", "GPU-23: volatile IOSurfaces purged (write 1..4 to trigger pressure purge)");

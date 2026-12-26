@@ -9,6 +9,7 @@
 #include <sys/mount.h>
 #include <sys/mount_internal.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/errno.h>
 #include <sys/systm.h>
 #include <pexpert/pexpert.h>
@@ -59,17 +60,17 @@ sysctl_sweet_apfs_md_mb SYSCTL_HANDLER_ARGS
 	return 0;
 }
 
-SYSCTL_PROC(_kern, OID_AUTO, sweet_apfs_md_mb,
+SYSCTL_PROC(_nami_ufs, OID_AUTO, apfs_md_mb,
     CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     0, 0, sysctl_sweet_apfs_md_mb, "I",
     "Allocate a 1..64 MiB RAM disk (/dev/mdN) for non-destructive APFS testing");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_apfs_md_id,
+SYSCTL_INT(_nami_ufs, OID_AUTO, apfs_md_id,
     CTLFLAG_RD | CTLFLAG_LOCKED,
     &sweet_apfs_md_id, 0,
     "Minor number of the SWEET APFS test RAM disk (-1 if none)");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_apfs_registered,
+SYSCTL_INT(_nami_ufs, OID_AUTO, apfs_registered,
     CTLFLAG_RD | CTLFLAG_LOCKED,
     &sweet_apfs_registered, 0,
     "1 if SWEET in-kernel R/W APFS VFS registered cleanly");

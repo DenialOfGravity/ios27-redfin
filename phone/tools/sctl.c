@@ -154,6 +154,18 @@ static const char *const unsafe_oid_prefixes[] = {
 	"kern.jetsam",
 	"kern.proc",
 	"kern.allproc",
+	"nami.power.bcl_test",
+	"nami.power.chg_dump",
+	"nami.audio.haptic",
+	"nami.cam.torch",
+	"nami.gpu.reset",
+	"nami.gpu.hang",
+	"nami.net.ssr",
+	"nami.usb.reattach",
+	"nami.net.bt_recover",
+	"nami.display.pace_dump",
+	"nami.sched.clpc_dump",
+	"nami.debug.sample",
 	"kern.sweet_panic",
 	"kern.sweet_reboot",
 	"kern.sweet_hang",
@@ -212,14 +224,15 @@ static int oid_is_readable_leaf(const int *mib, size_t cn)
 	return 1;
 }
 
-/* -a: walk the OID tree from the top node of PREFIX ("kern" -> {1}) with {0,2} next, names via {0,1} */
+/* -a: walk the OID tree from the top node of PREFIX ("nami." or "kern.sweet_") with {0,2} next, names via {0,1} */
 static int list_all(const char *prefix, int force)
 {
-	if (!force) {
+	int is_nami = (strcmp(prefix, "nami") == 0 || strncmp(prefix, "nami.", 5) == 0);
+	if (!force && !is_nami) {
 		const char *dot0 = strchr(prefix, '.');
 		if (prefix[0] == '\0' || dot0 == NULL || dot0[1] == '\0') {
 			fprintf(stderr,
-			    "sctl: -a requires a targeted prefix after '<top>.' (e.g. 'kern.sweet_'); "
+			    "sctl: -a requires 'nami.' or a targeted prefix after '<top>.' (e.g. 'kern.sweet_'); "
 			    "unbounded walks can wedge CPU0 (stability L5). Pass '-f -a PREFIX' to override.\n");
 			return 2;
 		}
@@ -273,10 +286,14 @@ static int list_all(const char *prefix, int force)
 
 int main(int argc, char **argv)
 {
-	if (argc >= 3 && !strcmp(argv[1], "-f") && !strcmp(argv[2], "-a"))
-		return list_all(argc > 3 ? argv[3] : "kern.sweet_", 1);
-	if (argc >= 2 && !strcmp(argv[1], "-a"))
-		return list_all(argc > 2 ? argv[2] : "kern.sweet_", 0);
+	if (argc >= 3 && !strcmp(argv[1], "-f") && !strcmp(argv[2], "-a")) {
+		if (argc > 3) return list_all(argv[3], 1);
+		return list_all("nami.", 1) == 0 ? 0 : list_all("kern.sweet_", 1);
+	}
+	if (argc >= 2 && !strcmp(argv[1], "-a")) {
+		if (argc > 2) return list_all(argv[2], 0);
+		return list_all("nami.", 0) == 0 ? 0 : list_all("kern.sweet_", 0);
+	}
 	if (argc < 2 || argc > 3) {
 		fprintf(stderr, "usage: sctl NAME [INT|0xHEX|STRING] | sctl [-f] -a [PREFIX]\n");
 		return 2;

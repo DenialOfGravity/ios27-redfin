@@ -18,6 +18,7 @@
 #include <sys/fcntl.h>
 #include <sys/proc.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/uio.h>
 #include <sys/vnode.h>
 #include <sys/vnode_internal.h>
@@ -222,7 +223,7 @@ sysctl_bt_kernel SYSCTL_HANDLER_ARGS
 	int v = sweet_btbridge_kernel_on() ? 1 : 0;
 	return SYSCTL_OUT(req, &v, sizeof(v));
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bt_kernel, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bt_kernel, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, bt_kernel, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bt_kernel, "I",
     "redfin 1305: kernel BT bridge active");
 
 static int
@@ -232,22 +233,22 @@ sysctl_bt_ready SYSCTL_HANDLER_ARGS
 	int v = bt_ready_state;
 	return SYSCTL_OUT(req, &v, sizeof(v));
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bt_ready, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bt_ready, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, bt_ready, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bt_ready, "I",
     "redfin 1305: kernel BT readiness (0 init, 1 ready, <0 err)");
 
-SYSCTL_INT(_kern, OID_AUTO, sweet_bt_vsc, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_vsc_mode, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, bt_vsc, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_vsc_mode, 0,
     "redfin 1305: BT VSC shim mode (0 off, 1 rules, 2 catch-all)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_bt_compat, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_compat_mode, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, bt_compat, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_compat_mode, 0,
     "redfin 1305: BT HCI compat CC fixups (0 off, 1 on)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_bt_fwd_vendor, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_fwd_vendor, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, bt_fwd_vendor, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_fwd_vendor, 0,
     "redfin 1305: BT forward vendor cmds (0 off, 1 on)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_bt_sco_refuse, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_sco_refuse, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, bt_sco_refuse, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_sco_refuse, 0,
     "redfin 1470 (TEL-06a): refuse SCO/eSCO setup and drop H4_SCO packets (1 default, 0 pass through)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_bt_sco, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_sco_hci, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, bt_sco, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_sco_hci, 0,
     "redfin 1480 (TEL-06b): HFP SCO over HCI via 0x043d/0x043e Data_Path=0 (1 default on, 0 off)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_bt_jam_sec, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_jam_sec, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, bt_jam_sec, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_jam_sec, 0,
     "redfin 1470 (TEL-06a): WCN3998 jam watchdog timeout in seconds (5 default, 0 off)");
-SYSCTL_INT(_kern, OID_AUTO, sweet_bt_trace, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_trace, 0,
+SYSCTL_INT(_nami_net, OID_AUTO, bt_trace, CTLFLAG_RW | CTLFLAG_LOCKED, &bt_trace, 0,
     "NET-04: HCI packet trace to klog (0 off, 1 on)");
 
 static void
@@ -282,7 +283,7 @@ sysctl_bt_recover SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&bt_mtx);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bt_recover, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_bt_recover, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, bt_recover, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_bt_recover, "I",
     "redfin 1470 (TEL-06a): write 1 to force WCN3998 reset and re-init without reboot");
 
 static int
@@ -311,7 +312,7 @@ sysctl_bt_stats SYSCTL_HANDLER_ARGS
 	    (unsigned long long)bt.n_hwerr, (unsigned long long)bt.diag_drop);
 	return SYSCTL_OUT(req, buf, (size_t)n + 1);
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_bt_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bt_stats, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, bt_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_bt_stats, "A",
     "redfin 1305: kernel BT bridge counters");
 
 /* ---- VFS helpers ---- */

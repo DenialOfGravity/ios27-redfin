@@ -20,6 +20,7 @@
 #include <sys/systm.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/proc.h>
 #include <kern/kalloc.h>
 #include <kern/clock.h>
@@ -217,7 +218,7 @@ sysctl_sweet_pmu SYSCTL_HANDLER_ARGS
 	}
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pmu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_pmu, "I",
+SYSCTL_PROC(_nami_power, OID_AUTO, pmu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_pmu, "I",
     "GPU-32: CPU performance counters: 0 off, event set 1..5 (| 0x100 EL0 access)");
 
 #define PMU_OUT(...) do { if (n < PMU_BUF) { n += (size_t)scnprintf(s + n, PMU_BUF - n, __VA_ARGS__); } } while (0)
@@ -310,5 +311,5 @@ sysctl_sweet_pmu_stats SYSCTL_HANDLER_ARGS
 	kfree_data(snap, sizeof(pmu));
 	return error;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pmu_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_power, OID_AUTO, pmu_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_pmu_stats, "A", "GPU-32: counts per CPU and per process since kern.sweet_pmu was set");

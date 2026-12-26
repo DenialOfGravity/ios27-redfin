@@ -25,6 +25,7 @@
 #include <sys/uio.h>
 #include <sys/random.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/proc.h>
 #include <kern/kalloc.h>
 #include <kern/locks.h>
@@ -1700,7 +1701,7 @@ sysctl_sweet_gk_provision SYSCTL_HANDLER_ARGS
 	}
 	return value == 1 ? sweet_qsee_gk_provision() : EINVAL;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_gk_provision, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
+SYSCTL_PROC(_nami_sec, OID_AUTO, gk_provision, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0,
     sysctl_sweet_gk_provision, "I", "SYS-05: 1 = create the Touch ID enrol credential (GK uid 0x7e000001) once");
 
 int

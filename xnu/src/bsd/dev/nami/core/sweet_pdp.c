@@ -29,6 +29,7 @@
 #include <sys/systm.h>
 #include <sys/kernel.h>
 #include <sys/sysctl.h>
+#include "nami_sysctl.h"
 #include <sys/kpi_mbuf.h>
 #include <sys/sockio.h>
 #include <sys/kern_event.h>
@@ -514,7 +515,7 @@ sysctl_pdp_test SYSCTL_HANDLER_ARGS
 	SAY("self-test %s%s%d\n", v >= 0 ? "on pdp_ip" : "off", v >= 0 ? "" : " (was pdp_ip", v >= 0 ? v : old);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pdp_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_test, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, pdp_test, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_test, "I",
     "redfin 1075: loopback self-test (N = pdp_ipN link up, its output echoes IPv4 ICMP echo requests back as replies; -1, 8 or 255 off)");
 
 static int
@@ -542,7 +543,7 @@ sysctl_pdp_mtu SYSCTL_HANDLER_ARGS
 	lck_mtx_unlock(&pdp_mtx);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pdp_mtu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_mtu, "I",
+SYSCTL_PROC(_nami_net, OID_AUTO, pdp_mtu, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_mtu, "I",
     "redfin 1075: pdp_ip MTU (default 1492; applied to all units on write)");
 
 static int
@@ -608,7 +609,7 @@ sysctl_pdp_mux SYSCTL_HANDLER_ARGS
 	SAY("mux table %u %u %u %u %u %u %u %u\n", t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
 	return 0;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pdp_mux, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_mux, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, pdp_mux, CTLTYPE_STRING | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_mux, "A",
     "redfin 1075: QMAP mux id of pdp_ip0..7 (8 unique numbers 0-255, default unit + 1)");
 
 static int
@@ -643,5 +644,5 @@ sysctl_pdp_stats SYSCTL_HANDLER_ARGS
 	kfree_data(s, cap);
 	return e;
 }
-SYSCTL_PROC(_kern, OID_AUTO, sweet_pdp_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_stats, "A",
+SYSCTL_PROC(_nami_net, OID_AUTO, pdp_stats, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_pdp_stats, "A",
     "redfin 1075: pdp_ip per unit: mux, link, rx pkts/bytes/drops, tx pkts/bytes and drops (no hook, link down, blocked, hook error)");

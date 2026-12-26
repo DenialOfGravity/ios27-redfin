@@ -152,7 +152,8 @@ inline std::vector<CounterSpec> counterSpecs(bool force = false) {
 #if defined(__APPLE__)
         char text[1024];
         size_t len = sizeof text - 1;
-        if (sysctlbyname("kern.sweet_gpuperf_regs", text, &len, nullptr, 0) == 0 && len < sizeof text) {
+        if ((sysctlbyname("nami.gpu.gpuperf_regs", text, &len, nullptr, 0) == 0 ||
+             sysctlbyname("kern.sweet_gpuperf_regs", text, &len, nullptr, 0) == 0) && len < sizeof text) {
             text[len] = '\0';
             specs = parseSpecs(text);
         } else {
