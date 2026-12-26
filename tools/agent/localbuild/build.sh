@@ -305,6 +305,10 @@ build_ios27-userland() {
 	install -m755 phone/store/out/sweet_mescal_shim.dylib "$U/var/local/lib/ios27-shims/sweet_mescal_shim.dylib"
 	install -m755 phone/store/out/appleid-construct "$U/var/local/bin/appleid-construct"
 	install -m755 phone/store/out/sapd-ios "$U/var/local/sapd/sapd-ios"
+	# STR-01: FairPlay App Store binary decryptor + auto-decrypt daemon + run-as-mobile launcher
+	install -m755 phone/store/out/sweetfpdecrypt "$U/var/local/bin/sweetfpdecrypt"
+	install -m755 phone/store/out/sweetfpcd "$U/var/local/bin/sweetfpcd"
+	install -m755 phone/store/out/runmobile "$U/var/local/bin/runmobile"
 	# SYS-03: the iOS 16 on-phone debugging tools (phone/tools: sweetmon, sweettrace, sweetctl, pvm, tsample, ...,
 	# toybox-full). A name that is also a pinned bootstrap import below keeps the pinned binary (it is overwritten).
 	bash phone/tools/build.sh || return 1
