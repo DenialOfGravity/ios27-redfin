@@ -26,3 +26,7 @@ Evidence: task/SYS-10 62dc04f9; builds/xnu/task_SYS-10-3a8bcb725c booted verifie
 ### L6 · 2026-12-26 17:00 · SYS-10/antigravity · r27-sys10-2 (CBA65576) · observed
 options CONFIG_NAMI_BRINGUP_DEBUG (enabled in BSD_DEV/BSD_DEBUG, off in BSD_RELEASE) gates the bring-up debug servers sweet_files.c, sweet_poke.c, and sweet_pmem.c; sweet_mem.c must stay standard because it provides live GPU/IOSurface coherency switches (kern.sweet_surf_coh, sweet_ui90_on), not debug tools. Also pexpert/pexpert/arm64/nami_board_gen.h wraps C-only string and ULL macros in #ifndef ASSEMBLER because SWEET.h is included from assembly.
 Evidence: task/SYS-10 4c55fdf5; XNU_CLEAN=1 build builds/xnu/task_SYS-10-4c55fdf5d1 ok in 145s; xnu-diff-audit.py --check PASS
+
+### L7 · 2026-12-26 17:14 · SYS-10/antigravity · r27-sys10-3 (AE0905D9) · observed
+MACHINE_CONFIG=NAMI (MASTER.arm64.nami.MacOSX, pexpert/arm64/NAMI.h, output kernel.<cfg>.nami) defines -DARM64_BOARD_CONFIG_NAMI -DARM64_BOARD_CONFIG_SWEET -DCONFIG_NAMI=1 in makedefs/MakeInc.def; libkern/conf/Makefile.template also checks CURRENT_MACHINE_CONFIG for BearSSL include paths. Custom XNU drivers now live under bsd/dev/nami/{core,qcom,periph}/, osfmk/platform/nami/, and iokit/Kernel/arm/nami/ with shared -I paths in {bsd,iokit,osfmk}/conf/Makefile.template.
+Evidence: task/SYS-10 aa309d04..e7d1af8f; builds/xnu/task_SYS-10-e7d1af8f27/kernel.development.nami.gz (ISA check ok) booted verified as r27-sys10-3 (AE0905D9, panic 0, CRASH 0, minimal 8-flag cmdline); xnu-diff-audit.py --check PASS
