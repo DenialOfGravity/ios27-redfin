@@ -16,7 +16,7 @@ End-user builder and flasher for running **iOS 27.3 (`24C69`)** natively on the 
 # or: python3 -m installer ui
 ```
 
-This starts a local server on `http://127.0.0.1:8765` and opens the installer in your browser:
+This starts a local server on `http://127.0.0.1:8766` and opens the installer in your browser:
 1. **Drag & drop** your proprietary files/folders (or link existing paths with zero copy).
 2. *(Optional)* Connect your Pixel 5 over USB (Android ADB or TWRP) and click **Pull Firmware & Calibration** to pull your phone's firmware + unique `/persist` calibration & modem EFS (read-only).
 3. Pick **Single-Boot (`userdata`, recommended)** or **Dedicated Partition (`ios27`)** and click **Build Flashable Image**.

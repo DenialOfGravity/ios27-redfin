@@ -173,13 +173,20 @@ def _record_tree_manifest(src_dir: Path, prefix: str, manifest_path: Path) -> No
                 out.write(f"{st.st_mode:o}\t{st.st_uid}\t{st.st_gid}\t{full_rel}\n")
 
 
+_PRESERVED_DIR_MODES: dict[str, int] = {
+    "private/var/local/hmetal/cache": 0o1777,
+    "private/var/db/hakios-metal-cache": 0o1777,
+}
+
+
 def _record_fixed_tree_manifest(src_dir: Path, root_dir: Path, manifest_path: Path, uid: int = 0, gid: int = 0) -> None:
     lines: list[str] = []
     for dp, dns, fns in os.walk(src_dir):
         for nm in dns:
             p = Path(dp) / nm
             rel = p.relative_to(root_dir).as_posix()
-            lines.append(f"{stat.S_IFDIR | 0o755:o}\t{uid}\t{gid}\t{rel}\n")
+            dmode = _PRESERVED_DIR_MODES.get(rel, 0o755)
+            lines.append(f"{stat.S_IFDIR | dmode:o}\t{uid}\t{gid}\t{rel}\n")
         for nm in fns:
             p = Path(dp) / nm
             rel = p.relative_to(root_dir).as_posix()
@@ -573,6 +580,16 @@ def _seed_ios27_var_and_prefs(root: Path, manifest: Path, repo_root: Path, ssh_p
         "private/var/mobile/Library/Preferences",
         "private/var/mobile/Library/Preferences/ByHost",
     )
+    _inst_dir(
+        root,
+        manifest,
+        25,
+        25,
+        0o755,
+        "private/var/wireless",
+        "private/var/wireless/Library",
+        "private/var/wireless/Library/Preferences",
+    )
     _inst_dir(root, manifest, 501, 501, 0o700, "private/var/mobile/tmp")
     _inst_dir(
         root,
@@ -698,6 +715,23 @@ def _seed_ios27_var_and_prefs(root: Path, manifest: Path, repo_root: Path, ssh_p
         {"BKNoWatchdogs": True, "FBDisableWatchdog": True},
         501,
         501,
+        0o644,
+    )
+    # SYS-03 / audio L2: narrow built-in mic route to primary 'imic' sub-port for Codec_Aspen 2-ch limit
+    _merge_pref(
+        "private/var/mobile/Library/Preferences/com.apple.audio.virtualaudio.plist",
+        {"BuiltInMicSelection": 1},
+        501,
+        501,
+        0o600,
+        fmt=plistlib.FMT_XML,
+    )
+    # TEL-03 / cellular L9: enable CommCenter DataConnection context assignment (clears ctxId=-2)
+    _merge_pref(
+        "private/var/wireless/Library/Preferences/com.apple.commcenter.device_specific_nobackup.plist",
+        {"kPostponementTicket": {}},
+        25,
+        25,
         0o644,
     )
 

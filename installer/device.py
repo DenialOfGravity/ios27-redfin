@@ -10,7 +10,9 @@ Hard safety guardrails:
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import io
 import json
 import os
 import re
@@ -19,6 +21,7 @@ import subprocess
 import tarfile
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -417,6 +420,55 @@ def pull_from_device(
     }
 
 
+def _verify_twrp_chunk(
+    gz_bytes: bytes,
+    *,
+    idx_str: str,
+    expected_raw_bytes: int | None,
+    expected_gz_sha: str,
+    expected_raw_sha: str,
+) -> None:
+    """Verify compressed & decompressed chunk SHA-256 (and byte length) before streaming to device."""
+    if expected_gz_sha:
+        got_gz = hashlib.sha256(gz_bytes).hexdigest()
+        if got_gz != expected_gz_sha:
+            raise InstallerError(
+                f"Chunk {idx_str} compressed SHA-256 mismatch ({got_gz} != {expected_gz_sha}); aborting flash."
+            )
+    if expected_raw_sha or expected_raw_bytes is not None:
+        h = hashlib.sha256()
+        total = 0
+        try:
+            with gzip.GzipFile(fileobj=io.BytesIO(gz_bytes), mode="rb") as gf:
+                while True:
+                    block = gf.read(1 << 20)
+                    if not block:
+                        break
+                    h.update(block)
+                    total += len(block)
+        except (OSError, EOFError, zlib.error) as exc:
+            raise InstallerError(f"Chunk {idx_str} failed gzip integrity check: {exc}") from exc
+        if expected_raw_bytes is not None and total != expected_raw_bytes:
+            raise InstallerError(
+                f"Chunk {idx_str} decompressed size mismatch ({total} != {expected_raw_bytes}); aborting flash."
+            )
+        if expected_raw_sha and h.hexdigest() != expected_raw_sha:
+            raise InstallerError(
+                f"Chunk {idx_str} raw SHA-256 mismatch ({h.hexdigest()} != {expected_raw_sha}); aborting flash."
+            )
+
+
+def _twrp_gzip_dd_cmd(target_dev: str, off_mib_s: str) -> str:
+    """POSIX /sbin/sh pipeline without `pipefail` that surfaces both gzip and dd failures."""
+    return (
+        'rcf="${TMPDIR:-/tmp}/ios27-gz.$$"; rm -f "$rcf"; '
+        '(gzip -dc; echo $? > "$rcf") | '
+        f'dd of={target_dev} bs=1048576 seek={off_mib_s} conv=notrunc 2>/dev/null; '
+        'drc=$?; grc=$(cat "$rcf" 2>/dev/null || echo 1); rm -f "$rcf"; '
+        '[ "$grc" = 0 ] && [ "$drc" = 0 ]'
+    )
+
+
 def flash_device(
     mode: str,
     boot_img: Path | None = None,
@@ -590,18 +642,25 @@ def flash_device(
                 if ln.strip() and not ln.startswith("#")
             ]
             total_slices = len(rows)
-            for idx_str, off_mib_s, _raw_b, _gz_sha, _raw_sha, zero_only in rows:
+            for idx_str, off_mib_s, raw_b_s, gz_sha, raw_sha, zero_only in rows:
                 if zero_only == "1":
                     continue
                 written_slices += 1
                 gz_bytes = zf.read(f"rootfs/chunk-{idx_str}.gz")
-                log(f"  streaming compressed slice {idx_str}/{total_slices:03d} @ {off_mib_s} MiB ({len(gz_bytes) // (1024**2)} MiB gz)...")
+                _verify_twrp_chunk(
+                    gz_bytes,
+                    idx_str=idx_str,
+                    expected_raw_bytes=int(raw_b_s) if raw_b_s.isdigit() else None,
+                    expected_gz_sha=gz_sha.strip(),
+                    expected_raw_sha=raw_sha.strip(),
+                )
+                log(f"  streaming verified slice {idx_str}/{total_slices:03d} @ {off_mib_s} MiB ({len(gz_bytes) // (1024**2)} MiB gz)...")
                 p = subprocess.run(
                     [
                         adb,
                         *serial_args,
                         "exec-in",
-                        f"gzip -dc | dd of=/dev/block/by-name/{partition_name} bs=1048576 seek={off_mib_s} conv=notrunc 2>/dev/null",
+                        _twrp_gzip_dd_cmd(f"/dev/block/by-name/{partition_name}", off_mib_s),
                     ],
                     input=gz_bytes,
                     capture_output=True,

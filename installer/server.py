@@ -565,9 +565,12 @@ def create_server(
     return httpd, state
 
 
+DEFAULT_PORT = 8766  # 8765 is used by sweetmon collector on localhost
+
+
 def serve_ui(
     host: str = "127.0.0.1",
-    port: int = 8765,
+    port: int = DEFAULT_PORT,
     inputs_dir: Path | None = None,
     output_dir: Path | None = None,
     work_dir: Path | None = None,

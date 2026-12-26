@@ -404,7 +404,7 @@ def build_parser() -> argparse.ArgumentParser:
     # ui
     sp = sub.add_parser("ui", help="Launch the user-friendly local Web UI")
     sp.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
-    sp.add_argument("--port", type=int, default=8765, help="Port (default: 8765; 0 = auto)")
+    sp.add_argument("--port", type=int, default=8766, help="Port (default: 8766; 0 = auto)")
     sp.add_argument("--inputs", "-i", help="Folder for dropped proprietary files")
     sp.add_argument("--output", "-o", help="Output folder for TWRP ZIP & boot.img")
     sp.add_argument("--work", "-w", help="Work/cache folder")

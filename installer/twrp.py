@@ -151,10 +151,42 @@ while IFS='	' read -r idx offset_mib raw_bytes gz_sha raw_sha zero_only; do
         continue
     fi
     MEMBER="rootfs/chunk-${idx}.gz"
-    ui_print "  [slice $DONE_CHUNKS/$TOTAL_CHUNKS] writing @ ${offset_mib} MiB..."
-    if ! unzip -p "$ZIPFILE" "$MEMBER" | gzip -dc | dd of="$TARGET_REAL" bs=1048576 seek="$offset_mib" conv=notrunc 2>/dev/null; then
+    ui_print "  [slice $DONE_CHUNKS/$TOTAL_CHUNKS] verifying & writing @ ${offset_mib} MiB..."
+    rm -f "$TMPDIR/chunk.gz" "$TMPDIR/raw.fifo" "$TMPDIR/gz.rc" "$TMPDIR/sha.out"
+    if ! unzip -p "$ZIPFILE" "$MEMBER" > "$TMPDIR/chunk.gz"; then
         rm -rf "$TMPDIR"
-        abort "Failed while streaming $MEMBER to $TARGET_REAL @ ${offset_mib} MiB."
+        abort "Failed to extract $MEMBER from ZIP."
+    fi
+    if [ -n "$gz_sha" ]; then
+        GOT_GZ_SHA="$(sha256sum "$TMPDIR/chunk.gz" | awk '{print $1}')"
+        if [ "$GOT_GZ_SHA" != "$gz_sha" ]; then
+            rm -rf "$TMPDIR"
+            abort "$MEMBER compressed SHA-256 mismatch ($GOT_GZ_SHA != $gz_sha)."
+        fi
+    fi
+    if ! mkfifo "$TMPDIR/raw.fifo"; then
+        rm -rf "$TMPDIR"
+        abort "Failed to create FIFO for $MEMBER verification."
+    fi
+    sha256sum < "$TMPDIR/raw.fifo" > "$TMPDIR/sha.out" &
+    SHA_PID=$!
+    (
+        gzip -dc "$TMPDIR/chunk.gz"
+        echo $? > "$TMPDIR/gz.rc"
+    ) | tee "$TMPDIR/raw.fifo" | dd of="$TARGET_REAL" bs=1048576 seek="$offset_mib" conv=notrunc 2>/dev/null
+    DD_RC=$?
+    wait "$SHA_PID"
+    SHA_RC=$?
+    GZ_RC="$(cat "$TMPDIR/gz.rc" 2>/dev/null || echo 1)"
+    GOT_RAW_SHA="$(awk '{print $1}' "$TMPDIR/sha.out" 2>/dev/null || true)"
+    rm -f "$TMPDIR/chunk.gz" "$TMPDIR/raw.fifo" "$TMPDIR/gz.rc" "$TMPDIR/sha.out"
+    if [ "$GZ_RC" != "0" ] || [ "$DD_RC" != "0" ] || [ "$SHA_RC" != "0" ]; then
+        rm -rf "$TMPDIR"
+        abort "Failed while streaming $MEMBER to $TARGET_REAL @ ${offset_mib} MiB (gzip=$GZ_RC dd=$DD_RC sha=$SHA_RC)."
+    fi
+    if [ -n "$raw_sha" ] && [ "$GOT_RAW_SHA" != "$raw_sha" ]; then
+        rm -rf "$TMPDIR"
+        abort "$MEMBER raw SHA-256 mismatch ($GOT_RAW_SHA != $raw_sha) @ ${offset_mib} MiB."
     fi
     # Update TWRP progress bar between 0.10 and 0.90
     PCT=$((10 + (DONE_CHUNKS * 80) / TOTAL_CHUNKS))

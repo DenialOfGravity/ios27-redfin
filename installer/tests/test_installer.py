@@ -30,15 +30,21 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from installer import InstallerError  # noqa: E402
-from installer.builder import build_boot_image  # noqa: E402
+from installer.builder import (  # noqa: E402
+    _record_fixed_tree_manifest,
+    _seed_ios27_var_and_prefs,
+    build_boot_image,
+)
 from installer.catalog import (  # noqa: E402
     BOOT_PARTITION_SIZE,
     GPU_BOOT_FW_FILES,
     IOS_BUILD,
     build_cmdline,
 )
-from installer.cli import main as cli_main  # noqa: E402
+from installer.cli import build_parser, main as cli_main  # noqa: E402
 from installer.device import (  # noqa: E402
+    _twrp_gzip_dd_cmd,
+    _verify_twrp_chunk,
     flash_device,
     probe_device,
     pull_from_device,
@@ -51,7 +57,7 @@ from installer.oss_pack import (  # noqa: E402
     sha256_file,
 )
 from installer.scanner import scan_inputs  # noqa: E402
-from installer.server import create_server  # noqa: E402
+from installer.server import DEFAULT_PORT, create_server  # noqa: E402
 from installer.sparse import (  # noqa: E402
     FBPK_ENTRY_FMT,
     FBPK_HEADER_FMT,
@@ -598,3 +604,94 @@ def test_cli_guide_and_check_json(tmp_path: Path, capsys):
     data = json.loads(capsys.readouterr().out)
     assert data["can_build"] is False
     assert "ipsw_main" in data["required_missing"]
+
+
+# ---- 8. INS-02 regression tests (fresh-install prefs, hmetal cache mode, chunk integrity, port) ----
+
+def test_ins02_seed_prefs_and_hmetal_cache_sticky_mode(tmp_path: Path):
+    root = tmp_path / "rootfs"
+    root.mkdir()
+    manifest = tmp_path / "manifest.tsv"
+    manifest.write_text("", encoding="utf-8")
+
+    _seed_ios27_var_and_prefs(root, manifest, REPO_ROOT, None, log=lambda _: None)
+
+    va_plist = root / "private/var/mobile/Library/Preferences/com.apple.audio.virtualaudio.plist"
+    assert va_plist.is_file()
+    assert plistlib.loads(va_plist.read_bytes())["BuiltInMicSelection"] == 1
+
+    cc_plist = root / "private/var/wireless/Library/Preferences/com.apple.commcenter.device_specific_nobackup.plist"
+    assert cc_plist.is_file()
+    assert plistlib.loads(cc_plist.read_bytes())["kPostponementTicket"] == {}
+
+    # Re-scanning private/var/local/hmetal must NOT clobber cache's sticky 01777 mode back to 0755!
+    hmetal_dir = root / "private/var/local/hmetal"
+    (hmetal_dir / "env").write_text("HM_SCALAR_ALU=1\n", encoding="utf-8")
+    _record_fixed_tree_manifest(hmetal_dir, root, manifest, uid=0, gid=0)
+
+    cache_entries = [
+        ln.split("\t")
+        for ln in manifest.read_text(encoding="utf-8").splitlines()
+        if ln.endswith("\tprivate/var/local/hmetal/cache")
+    ]
+    assert cache_entries, "expected manifest entry for private/var/local/hmetal/cache"
+    # The final manifest entry (which wins in mkapfs.py) must retain 01777 (0o41777 = S_IFDIR | 0o1777).
+    assert int(cache_entries[-1][0], 8) & 0o7777 == 0o1777
+
+
+def test_ins02_chunk_sha_verification_and_posix_pipe_error_detection(tmp_path: Path):
+    raw = b"APFS_CHUNK_PAYLOAD" * 4096
+    gz = gzip.compress(raw)
+    gz_sha = hashlib.sha256(gz).hexdigest()
+    raw_sha = hashlib.sha256(raw).hexdigest()
+
+    # Valid chunk passes
+    _verify_twrp_chunk(gz, idx_str="000", expected_raw_bytes=len(raw), expected_gz_sha=gz_sha, expected_raw_sha=raw_sha)
+
+    # Bad gz_sha fails
+    with pytest.raises(InstallerError, match="compressed SHA-256 mismatch"):
+        _verify_twrp_chunk(gz, idx_str="000", expected_raw_bytes=len(raw), expected_gz_sha="0" * 64, expected_raw_sha=raw_sha)
+
+    # Bad raw_sha fails
+    with pytest.raises(InstallerError, match="raw SHA-256 mismatch"):
+        _verify_twrp_chunk(gz, idx_str="000", expected_raw_bytes=len(raw), expected_gz_sha=gz_sha, expected_raw_sha="f" * 64)
+
+    # Corrupt gzip fails
+    bad_gz = gz[: len(gz) // 2]
+    with pytest.raises(InstallerError, match="gzip integrity"):
+        _verify_twrp_chunk(bad_gz, idx_str="000", expected_raw_bytes=len(raw), expected_gz_sha="", expected_raw_sha=raw_sha)
+
+    # POSIX /bin/sh pipeline catches gzip -dc failure without pipefail!
+    out_file = tmp_path / "target.img"
+    out_file.write_bytes(b"\x00" * (2 * 1024 * 1024))
+    cmd = _twrp_gzip_dd_cmd(str(out_file), "0")
+
+    ok_res = subprocess.run(["sh", "-c", cmd], input=gz, capture_output=True)
+    assert ok_res.returncode == 0, ok_res.stderr
+    assert out_file.read_bytes()[: len(raw)] == raw
+
+    bad_res = subprocess.run(["sh", "-c", cmd], input=bad_gz, capture_output=True)
+    assert bad_res.returncode != 0, "POSIX sh pipeline must fail when gzip -dc fails on truncated/corrupt input"
+
+
+def test_ins02_twrp_update_binary_verifies_chunk_shas(tmp_path: Path):
+    boot = tmp_path / "boot.img"
+    rootfs = tmp_path / "rootfs.apfs.img"
+    boot.write_bytes(b"ANDROID!" + b"\x00" * 4096)
+    rootfs.write_bytes(b"NXSB" + b"\x11" * (1024 * 1024 - 4))
+    zpath = tmp_path / "out.zip"
+    build_twrp_zip(boot, rootfs, zpath, partition_name="userdata", chunk_mib=1, log=lambda _: None)
+
+    with zipfile.ZipFile(zpath, "r") as zf:
+        ub = zf.read("META-INF/com/google/android/update-binary").decode("utf-8")
+    assert "GOT_GZ_SHA" in ub and "GOT_RAW_SHA" in ub and "GZ_RC" in ub
+    ub_path = tmp_path / "update-binary"
+    ub_path.write_text(ub, encoding="utf-8")
+    assert subprocess.run(["sh", "-n", str(ub_path)], capture_output=True).returncode == 0
+
+
+def test_ins02_default_port_avoids_sweetmon_8765():
+    assert DEFAULT_PORT == 8766
+    assert DEFAULT_PORT != 8765
+    args = build_parser().parse_args(["ui"])
+    assert args.port == 8766
