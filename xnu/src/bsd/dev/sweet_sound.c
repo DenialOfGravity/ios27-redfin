@@ -80,6 +80,8 @@ extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, u
 extern void ml_io_unmap(vm_offset_t addr, vm_size_t sz);
 extern kern_return_t thread_terminate(thread_t thread);
 extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
+extern kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter,
+    integer_t priority, thread_t *new_thread);
 extern void thread_deallocate(thread_t);
 extern int sweet_gpu_pool_alloc(uint64_t bytes, uint64_t *pa);
 int sweet_sound_cmd(const char *s, const char *end);
@@ -711,8 +713,8 @@ static volatile uint32_t written_done, underflows, write_errors;
 extern uint32_t sweet_pm_idle_flags;
 extern volatile int sweet_display_off;
 #define QUIET_BEFORE_OFF_US     2000000ull
-static volatile uint32_t snd_period_frames = 480; /* SYS-08: 10 ms default (was 960 = 20 ms); 240/256/480/512/960 */
-static volatile uint32_t snd_periods = 3;         /* SYS-08: 3 in-flight = 30 ms (was 8 x 20 ms = 160 ms) */
+static volatile uint32_t snd_period_frames = 256; /* SYS-08: 5.33 ms default (matches 256/512/1024 CA cycles; was 960) */
+static volatile uint32_t snd_periods = 3;         /* SYS-08: 3 in-flight = 16.0 ms (was 8 x 20 ms = 160 ms) */
 static volatile uint32_t snd_fade_ms = 0;         /* SYS-08: 0 = CS35L41 HW soft-ramp (was 5 x 8 ms = 68 ms SW fade) */
 static volatile uint32_t snd_quiet_ms = 5000;     /* SYS-08: 5 s display-on amp hold (2 s when display off) */
 static volatile bool amps_on, feeder_idle, speaker_io_active;
@@ -841,7 +843,7 @@ stream_off(void)
 static int16_t ring[RING_FRAMES * 2];
 static volatile uint32_t ring_head, ring_tail;  /* frames: written by the sink, taken by the feeder */
 static volatile uint64_t last_sound_us;         /* when the latest write that was not silence came */
-static uint64_t ios_frames, fed_frames, ios_dropped, ios_idle_skips, ios_ring_trims;
+static uint64_t ios_frames, fed_frames, ios_dropped, ios_idle_skips, ios_ring_trims, ios_ring_short;
 static volatile uint32_t ios_peak;
 
 /* From the writer's thread, under sweet_audio.c's lock: never waits. */
@@ -964,6 +966,9 @@ period_fill(unsigned period, uint32_t frames)
 	if (!toning && level >= 4) {
 		uint32_t tail = ring_tail, available = ring_head - tail;
 
+		if (speaker_io_active && available > 0 && available < frames) {
+			ios_ring_short++;
+		}
 		n = available < frames ? available : frames;
 		OSMemoryBarrier();
 		for (uint32_t i = 0; i < n; i++) {
@@ -1454,7 +1459,7 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		goto out;
 	}
 	feeder_runs = true;
-	if (kernel_thread_start(feeder_thread, NULL, &feeder) != KERN_SUCCESS) {
+	if (kernel_thread_start_priority(feeder_thread, NULL, 92, &feeder) != KERN_SUCCESS) {
 		feeder_runs = false;
 		SAY("no feeder thread\n");
 		goto out;
@@ -1698,11 +1703,11 @@ sweet_sound_cmd(const char *s, const char *end)
 
 	if (len == 0 || is(w, len, "status")) {
 		SAY("status: sound=%u path %s, votes %d/%d, pins %s, port %s, stream %s; %llu periods sent, %u done (%u errors), "
-		    "%u underflows; cfg %u fr x %u (queued %u, ring %u, drop %llu, skip %llu, trim %llu, fade %u ms, quiet %u ms); "
+		    "%u underflows; cfg %u fr x %u (queued %u, ring %u, drop %llu, skip %llu, trim %llu, short %llu, fade %u ms, quiet %u ms); "
 		    "amplifiers %s%s%s, %u starts\n", level, path_up ? "UP" : "down", voted[LPASS_HW_MACRO_BLOCK],
 		    voted[LPASS_HW_DCODEC_BLOCK], pins_taken ? "taken" : "-", port_on ? "on" : "off", stream_runs ? "running" : "-",
 		    sent_periods, written_done, write_errors, underflows, snd_period_frames, snd_periods, queued_frames,
-		    ring_head - ring_tail, ios_dropped, ios_idle_skips, ios_ring_trims, snd_fade_ms, snd_quiet_ms,
+		    ring_head - ring_tail, ios_dropped, ios_idle_skips, ios_ring_trims, ios_ring_short, snd_fade_ms, snd_quiet_ms,
 		    amps_on ? "ON" : "off", amps_held_off ? " (held off)" : "", amps_given_up ? " (GIVEN UP)" : "", amp_starts);
 		smmu_faults("(status)");
 		if (level >= 3) {
@@ -1882,7 +1887,7 @@ sysctl_sweet_snd_frames SYSCTL_HANDLER_ARGS
 	return err;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_frames, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_frames, "I",
-    "SYS-08: ADSP speaker period size in 48 kHz frames (240/256/480/512/960, default 480)");
+    "SYS-08: ADSP speaker period size in 48 kHz frames (240/256/480/512/960, default 256)");
 
 static int
 sysctl_sweet_snd_periods SYSCTL_HANDLER_ARGS

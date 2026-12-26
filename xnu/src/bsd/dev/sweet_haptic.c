@@ -42,7 +42,8 @@
 
 extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 extern kern_return_t thread_terminate(thread_t);
-extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
+extern kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter,
+    integer_t priority, thread_t *new_thread);
 extern void thread_deallocate(thread_t);
 void sweet_haptic_init(void);
 int sweet_haptic_buzz(unsigned ms, unsigned strength);
@@ -760,7 +761,7 @@ sweet_haptic_init(void)
 		return;
 	}
 	thread_t t;
-	if (kernel_thread_start(hap_thread, NULL, &t) == KERN_SUCCESS) {
+	if (kernel_thread_start_priority(hap_thread, NULL, 92, &t) == KERN_SUCCESS) {
 		thread_deallocate(t);
 	}
 }
