@@ -399,7 +399,7 @@ loc_utc_calendar(uint64_t utc_ms, uint16_t *yr, uint8_t *mon, uint8_t *wday, uin
 	*hr = (uint8_t)(sod / 3600u);
 	*mi = (uint8_t)((sod % 3600u) / 60u);
 	*sc = (uint8_t)(sod % 60u);
-	*wday = (uint8_t)((days + 4) % 7);
+	*wday = (uint8_t)((days + 3) % 7); /* QMI PDS weekday: 0=Mon..6=Sun (1970-01-01 = Thu = 3) */
 	int64_t z = days + 719468;
 	int64_t era = (z >= 0 ? z : z - 146096) / 146097;
 	uint32_t doe = (uint32_t)(z - era * 146097);
@@ -1643,7 +1643,7 @@ q_start(uint32_t interval)
 		master_sent = 1;
 	}
 	uint64_t evm = LOC_EVMASK_BRIDGE | (w_lockev ? LOC_EVMASK_ENG_LOCK : 0) |
-	    (w_time ? LOC_EVMASK_ASSIST : 0) | (w_measconfig ? LOC_EVMASK_GNSS_MEAS : 0);
+	    ((w_time || w_xtra[0]) ? LOC_EVMASK_ASSIST : 0) | (w_measconfig ? LOC_EVMASK_GNSS_MEAS : 0);
 	const char *sid = (w_client && w_master) ? "MHAL" : (w_client && w_clientid) ? "HAL" : NULL;
 	o = loc_tlv_reg_events(t, evm, (uint32_t)w_client, sid);
 	loc_enqueue(LOC_REG_EVENTS, t, (uint16_t)o, 0, "REG_EVENTS");
@@ -2685,7 +2685,11 @@ loc_handle_pkt(const struct loc_pkt *pkt)
 		on_position(tl, tn);
 		break;
 	case LOC_IND_SV_INFO: {
-		if ((v = tlv_find(tl, tn, 0x10, &l)) != NULL && l >= 1 && last_nsv != v[0]) {
+		v = tlv_find(tl, tn, 0x11, &l);
+		if (v == NULL || l < 1) {
+			v = tlv_find(tl, tn, 0x10, &l);
+		}
+		if (v != NULL && l >= 1 && last_nsv != v[0]) {
 			last_nsv = v[0];
 			status_dirty = 1;
 		}

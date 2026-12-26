@@ -328,7 +328,7 @@ static char country[3] = "XX";
 /*
  * redfin 1051: the joined network's signal for wifid, without 1014's association-time code. Bits of boot-arg
  * sweetwifisig= / sysctl kern.sweet_wifi_sig (default 0 = as before 1051):
- *   0x01  each FW_RSSI from wland (joined: every 2-10 s) posts RSSI_CHANGED (39) in the 0xb4-byte layout: the only
+ *   0x01  each FW_RSSI from wland (joined: every 2-10 s) posts RSSI_CHANGED (39) in the 0x250-byte layout (592 B): the only
  *         thing wifid scales the status-bar bars from (Scion PR #191). Posted from wland's write, no kernel timer.
  *   0x02  RSSI (16) and CURRENT_NETWORK (103) give that live signal instead of the last scan's before the join
  *   0x04  scan results and CURRENT_NETWORK say a noise floor (-95 dBm, noise_known 1) and snr (auto-join test:
@@ -527,6 +527,9 @@ get(struct apple80211req *request)
 
 		return give(request, &answer, sizeof(answer));
 	}
+	case 5:                                 /* POWERSAVE (PWR-03): 0 = disabled, 2 = max powersave */
+		request->req_val = sweet_wlan_ps_state() ? 2 : 0;
+		return 0;
 	case 15: {                              /* the mode: STA (1) or HOSTAP (8) while SoftAP is running */
 		struct sweet_ap_state aps;
 		sweet_wlan_ap_get_state(&aps);
@@ -854,6 +857,12 @@ static int
 set(const struct apple80211req *request, char *said, size_t said_size)
 {
 	switch (request->req_type) {
+	case 5:                                 /* POWERSAVE (PWR-03): accept 0..3 cleanly; kern.sweet_wlan_ps governs STA PS */
+		if (request->req_val < 0 || request->req_val > 3) {
+			return EINVAL;
+		}
+		snprintf(said, said_size, " (powersave mode %d)", request->req_val);
+		return 0;
 	case 20:
 		return set_join(request, said, said_size);
 	case 22:                                /* leave the network */
@@ -1194,7 +1203,11 @@ redwood_apple80211_ioctl(u_long command, void *data)
 		return EOPNOTSUPP;
 	}
 	proc_selfname(who, sizeof(who));
-	error = is_set ? set(request, what, sizeof(what)) : get(request);
+	if (is_set && proc_suser(current_proc()) != 0) {
+		error = EPERM;
+	} else {
+		error = is_set ? set(request, what, sizeof(what)) : get(request);
+	}
 	note(request, is_set, error);
 	summary_now_and_then();
 	/* (a request that is repeated for ever is said a few thousand times; 0188: each kind's first always) */
@@ -1279,7 +1292,7 @@ ap_get(struct apple80211req *request)
 		return give(request, &answer, sizeof(answer));
 	}
 	case 42: {                              /* STATION_LIST (2056 B = 8 + 128 * 16 B entries) */
-		if (request->req_len < 8 || request->req_data == USER_ADDR_NULL) {
+		if (request->req_len < 8 || request->req_len > 4096u || request->req_data == USER_ADDR_NULL) {
 			return EINVAL;
 		}
 		uint8_t macs[8][6];
@@ -1504,7 +1517,11 @@ redwood_apple80211_ap_ioctl(u_long command, void *data)
 		return EOPNOTSUPP;
 	}
 	proc_selfname(who, sizeof(who));
-	error = is_set ? ap_set(request, what, sizeof(what)) : ap_get(request);
+	if (is_set && proc_suser(current_proc()) != 0) {
+		error = EPERM;
+	} else {
+		error = is_set ? ap_set(request, what, sizeof(what)) : ap_get(request);
+	}
 	printf("apple80211[ap1]: %s %s %d (%s), val %d, %u B%s: %s",
 	    who, is_set ? "sets" : "gets", request->req_type, type_name(request->req_type),
 	    request->req_val, request->req_len, what,

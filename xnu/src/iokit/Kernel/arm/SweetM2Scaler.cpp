@@ -479,7 +479,8 @@ m2_get_geom(SweetSurface *s, struct m2_surf_geom *g)
 		} else {
 			g->unpackPattern = M2_UNPACK_ARGB;
 		}
-		return ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0) <= g->memLen;
+		return g->stride0 >= (uint64_t)g->w * 4ULL &&
+		       ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0) <= g->memLen;
 	}
 	if (g->fmt == FOURCC_W30R) {
 		/* GPU-23: CoreAnimation turns its HDR ('CA Forward DM') frames 90 degrees through the scaler for a portrait
@@ -491,7 +492,7 @@ m2_get_geom(SweetSurface *s, struct m2_surf_geom *g)
 			g->stride0 = g->w * 4u;
 		}
 		g->h0 = g->h;
-		return g->stride0 >= g->w * 4u && ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0) <= g->memLen;
+		return g->stride0 >= (uint64_t)g->w * 4ULL && ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0) <= g->memLen;
 	}
 	if (g->fmt == FOURCC_420V || g->fmt == FOURCC_420F || g->fmt == FOURCC_X420 || g->fmt == FOURCC_XF20) {
 		if (s->planeCount < 2) {
@@ -499,6 +500,8 @@ m2_get_geom(SweetSurface *s, struct m2_surf_geom *g)
 		}
 		bool p010 = (g->fmt == FOURCC_X420 || g->fmt == FOURCC_XF20);
 		uint32_t defBpr = p010 ? (g->w * 2u) : g->w;
+		uint32_t minUvBpr = ((g->w + 1u) & ~1u) * (p010 ? 2u : 1u);
+		uint32_t minUvH = (g->h + 1u) >> 1;
 		g->isNv12 = true;
 		g->isP010 = p010;
 		g->off0 = s->planes[0].offset;
@@ -506,32 +509,38 @@ m2_get_geom(SweetSurface *s, struct m2_surf_geom *g)
 		g->h0 = s->planes[0].height ? s->planes[0].height : g->h;
 		g->off1 = s->planes[1].offset;
 		g->stride1 = s->planes[1].bytesPerRow ? s->planes[1].bytesPerRow : defBpr;
-		g->h1 = s->planes[1].height ? s->planes[1].height : ((g->h + 1u) >> 1);
+		g->h1 = s->planes[1].height ? s->planes[1].height : minUvH;
 		g->unpackPattern = M2_UNPACK_NV12;
-		return ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0 <= g->memLen) &&
+		return g->h0 >= g->h && g->h1 >= minUvH &&
+		       g->stride0 >= defBpr && g->stride1 >= minUvBpr &&
+		       ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0 <= g->memLen) &&
 		       ((uint64_t)g->off1 + (uint64_t)g->stride1 * g->h1 <= g->memLen);
 	}
 	if (g->fmt == FOURCC_422V || g->fmt == FOURCC_422F) {
 		if (s->planeCount < 2) {
 			return false;
 		}
+		uint32_t minUvBpr = (g->w + 1u) & ~1u;
 		g->off0 = s->planes[0].offset;
 		g->stride0 = s->planes[0].bytesPerRow ? s->planes[0].bytesPerRow : g->w;
 		g->h0 = s->planes[0].height ? s->planes[0].height : g->h;
 		g->off1 = s->planes[1].offset;
 		g->stride1 = s->planes[1].bytesPerRow ? s->planes[1].bytesPerRow : g->w;
 		g->h1 = s->planes[1].height ? s->planes[1].height : g->h;
-		return ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0 <= g->memLen) &&
+		return g->h0 >= g->h && g->h1 >= g->h &&
+		       g->stride0 >= g->w && g->stride1 >= minUvBpr &&
+		       ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0 <= g->memLen) &&
 		       ((uint64_t)g->off1 + (uint64_t)g->stride1 * g->h1 <= g->memLen);
 	}
 	if (g->fmt == FOURCC_2VUY || g->fmt == FOURCC_YUVS) {
+		uint32_t minBpr = ((g->w + 1u) & ~1u) * 2u;
 		g->off0 = (s->planeCount > 0) ? s->planes[0].offset : s->offset;
 		g->stride0 = (s->planeCount > 0 && s->planes[0].bytesPerRow) ? s->planes[0].bytesPerRow : s->bytesPerRow;
 		if (g->stride0 == 0) {
-			g->stride0 = ((g->w + 1u) & ~1u) * 2u;
+			g->stride0 = minBpr;
 		}
 		g->h0 = g->h;
-		return ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0) <= g->memLen;
+		return g->stride0 >= minBpr && ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0) <= g->memLen;
 	}
 	if (g->fmt == FOURCC_L008) {
 		g->off0 = (s->planeCount > 0) ? s->planes[0].offset : s->offset;
@@ -540,7 +549,7 @@ m2_get_geom(SweetSurface *s, struct m2_surf_geom *g)
 			g->stride0 = g->w;
 		}
 		g->h0 = g->h;
-		return ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0) <= g->memLen;
+		return g->stride0 >= g->w && ((uint64_t)g->off0 + (uint64_t)g->stride0 * g->h0) <= g->memLen;
 	}
 	return false;
 }
@@ -727,10 +736,10 @@ m2_fill_rect_cpu(uint8_t *base, const struct m2_surf_geom *dg,
 	if (rw == 0 || rh == 0 || rx >= dg->w || ry >= dg->h) {
 		return;
 	}
-	if (rx + rw > dg->w) {
+	if (rw > dg->w - rx) {
 		rw = dg->w - rx;
 	}
-	if (ry + rh > dg->h) {
+	if (rh > dg->h - ry) {
 		rh = dg->h - ry;
 	}
 	if (dg->isRgb32) {
@@ -745,7 +754,7 @@ m2_fill_rect_cpu(uint8_t *base, const struct m2_surf_geom *dg,
 			px = ((uint32_t)bCr << 24) | ((uint32_t)gCb << 16) | ((uint32_t)rY << 8) | a;
 		}
 		for (uint32_t y = ry; y < ry + rh; y++) {
-			uint32_t *row = (uint32_t *)(base + dg->off0 + y * dg->stride0) + rx;
+			uint32_t *row = (uint32_t *)(base + dg->off0 + (uint64_t)y * dg->stride0) + rx;
 			for (uint32_t x = 0; x < rw; x++) {
 				row[x] = px;
 			}
@@ -755,7 +764,7 @@ m2_fill_rect_cpu(uint8_t *base, const struct m2_surf_geom *dg,
 		uint16_t cb16 = (uint16_t)gCb << 8;
 		uint16_t cr16 = (uint16_t)bCr << 8;
 		for (uint32_t y = ry; y < ry + rh; y++) {
-			uint16_t *row = (uint16_t *)(base + dg->off0 + y * dg->stride0) + rx;
+			uint16_t *row = (uint16_t *)(base + dg->off0 + (uint64_t)y * dg->stride0) + rx;
 			for (uint32_t x = 0; x < rw; x++) {
 				row[x] = y16;
 			}
@@ -770,7 +779,7 @@ m2_fill_rect_cpu(uint8_t *base, const struct m2_surf_geom *dg,
 			cx1 = maxCx;
 		}
 		for (uint32_t cy = cy0; cy < cy1; cy++) {
-			uint16_t *uv = (uint16_t *)(base + dg->off1 + cy * dg->stride1);
+			uint16_t *uv = (uint16_t *)(base + dg->off1 + (uint64_t)cy * dg->stride1);
 			for (uint32_t cx = cx0; cx + 1u < cx1; cx += 2u) {
 				uv[cx + 0] = cb16;
 				uv[cx + 1] = cr16;
@@ -778,7 +787,7 @@ m2_fill_rect_cpu(uint8_t *base, const struct m2_surf_geom *dg,
 		}
 	} else if (dg->isNv12) {
 		for (uint32_t y = ry; y < ry + rh; y++) {
-			memset(base + dg->off0 + y * dg->stride0 + rx, rY, rw);
+			memset(base + dg->off0 + (uint64_t)y * dg->stride0 + rx, rY, rw);
 		}
 		uint32_t cy0 = ry >> 1, cy1 = (ry + rh + 1u) >> 1;
 		uint32_t cx0 = rx & ~1u, cx1 = (rx + rw + 1u) & ~1u;
@@ -789,15 +798,15 @@ m2_fill_rect_cpu(uint8_t *base, const struct m2_surf_geom *dg,
 			cx1 = dg->stride1;
 		}
 		for (uint32_t cy = cy0; cy < cy1; cy++) {
-			uint8_t *uv = base + dg->off1 + cy * dg->stride1;
-			for (uint32_t cx = cx0; cx < cx1; cx += 2u) {
+			uint8_t *uv = base + dg->off1 + (uint64_t)cy * dg->stride1;
+			for (uint32_t cx = cx0; cx + 1u < cx1; cx += 2u) {
 				uv[cx + 0] = gCb;
 				uv[cx + 1] = bCr;
 			}
 		}
 	} else if (dg->fmt == FOURCC_L008) {
 		for (uint32_t y = ry; y < ry + rh; y++) {
-			memset(base + dg->off0 + y * dg->stride0 + rx, rY, rw);
+			memset(base + dg->off0 + (uint64_t)y * dg->stride0 + rx, rY, rw);
 		}
 	}
 }
@@ -824,21 +833,38 @@ m2_apply_border_fill(uint8_t *dstBase, const struct m2_surf_geom *dg, const stru
 		bw = dg->w;
 		bh = dg->h;
 	}
+	if (bx >= dg->w || by >= dg->h) {
+		return;
+	}
+	if (bw > dg->w - bx) {
+		bw = dg->w - bx;
+	}
+	if (bh > dg->h - by) {
+		bh = dg->h - by;
+	}
 	uint8_t rY = doBorder ? (uint8_t)(req->borderRedY & 0xffu) : (dg->isNv12 ? 16u : 0u);
 	uint8_t gCb = doBorder ? (uint8_t)(req->borderGreenCb & 0xffu) : (dg->isNv12 ? 128u : 0u);
 	uint8_t bCr = doBorder ? (uint8_t)(req->borderBlueCr & 0xffu) : (dg->isNv12 ? 128u : 0u);
 	uint8_t a = doBorder ? (uint8_t)(req->borderAlpha & 0xffu) : 0u;
+	uint64_t bxEnd = (uint64_t)bx + bw;
+	uint64_t byEnd = (uint64_t)by + bh;
+	uint64_t dstXEnd = (uint64_t)dstX + dstW;
+	uint64_t dstYEnd = (uint64_t)dstY + dstH;
 	if (dstY > by) {
-		m2_fill_rect_cpu(dstBase, dg, bx, by, bw, dstY - by, rY, gCb, bCr, a);
+		uint32_t topH = (uint32_t)(((uint64_t)dstY < byEnd ? (uint64_t)dstY : byEnd) - by);
+		m2_fill_rect_cpu(dstBase, dg, bx, by, bw, topH, rY, gCb, bCr, a);
 	}
-	if (by + bh > dstY + dstH) {
-		m2_fill_rect_cpu(dstBase, dg, bx, dstY + dstH, bw, (by + bh) - (dstY + dstH), rY, gCb, bCr, a);
+	if (byEnd > dstYEnd) {
+		uint32_t botY = (uint32_t)(dstYEnd > by ? dstYEnd : by);
+		m2_fill_rect_cpu(dstBase, dg, bx, botY, bw, (uint32_t)(byEnd - botY), rY, gCb, bCr, a);
 	}
 	if (dstX > bx) {
-		m2_fill_rect_cpu(dstBase, dg, bx, dstY, dstX - bx, dstH, rY, gCb, bCr, a);
+		uint32_t leftW = (uint32_t)(((uint64_t)dstX < bxEnd ? (uint64_t)dstX : bxEnd) - bx);
+		m2_fill_rect_cpu(dstBase, dg, bx, dstY, leftW, dstH, rY, gCb, bCr, a);
 	}
-	if (bx + bw > dstX + dstW) {
-		m2_fill_rect_cpu(dstBase, dg, dstX + dstW, dstY, (bx + bw) - (dstX + dstW), dstH, rY, gCb, bCr, a);
+	if (bxEnd > dstXEnd) {
+		uint32_t rightX = (uint32_t)(dstXEnd > bx ? dstXEnd : bx);
+		m2_fill_rect_cpu(dstBase, dg, rightX, dstY, (uint32_t)(bxEnd - rightX), dstH, rY, gCb, bCr, a);
 	}
 }
 
@@ -887,6 +913,11 @@ m2_try_hw(SweetSurface *src, const struct m2_surf_geom *sg,
 		return false;
 	}
 	if (srcHInt > 8192u || dstH > 8192u) {
+		__atomic_fetch_add(&m2_st.fb_geom, 1, __ATOMIC_RELAXED);
+		return false;
+	}
+	if ((srcX16 >> 16) >= sg->w || (srcY16 >> 16) >= sg->h ||
+	    dstX >= dg->w || dstY >= dg->h || dstW > dg->w - dstX || dstH > dg->h - dstY) {
 		__atomic_fetch_add(&m2_st.fb_geom, 1, __ATOMIC_RELAXED);
 		return false;
 	}
@@ -962,14 +993,13 @@ m2_try_hw(SweetSurface *src, const struct m2_surf_geom *sg,
 		srcYInt &= ~1u;
 		srcYFrac += 0x10000u;
 	}
-	uint32_t srcCropH = (uint32_t)(((uint64_t)srcYFrac + srcH16 + 0xffffULL) >> 16);
-	if (srcYInt + srcCropH > sg->h) {
-		srcCropH = sg->h - srcYInt;
-	}
+	uint64_t srcCropH64 = ((uint64_t)srcYFrac + srcH16 + 0xffffULL) >> 16;
+	uint32_t maxCropH = sg->h - srcYInt;
+	uint32_t srcCropH = (srcCropH64 > maxCropH) ? maxCropH : (uint32_t)srcCropH64;
 	if (sg->isNv12) {
 		srcCropH = (srcCropH + 1u) & ~1u;
-		if (srcYInt + srcCropH > sg->h) {
-			srcCropH = (sg->h - srcYInt) & ~1u;
+		if (srcCropH > maxCropH) {
+			srcCropH = maxCropH & ~1u;
 		}
 	}
 	int32_t initY = (int32_t)(srcYFrac << 5);
@@ -988,7 +1018,7 @@ m2_try_hw(SweetSurface *src, const struct m2_surf_geom *sg,
 		maxStripeDstW = 16u;
 	}
 
-	bool allOk = true;
+	bool allOk = (srcCropH >= 16u);
 	uint32_t stripes = 0;
 	for (uint32_t dx = 0; dx < dstW && allOk;) {
 		uint32_t sdw = dstW - dx;
@@ -1000,23 +1030,29 @@ m2_try_hw(SweetSurface *src, const struct m2_surf_geom *sg,
 		}
 		uint64_t sX16 = srcX16 + ((uint64_t)dx * srcW16) / dstW;
 		uint64_t sW16 = ((uint64_t)sdw * srcW16 + dstW - 1u) / dstW;
+		if ((sX16 >> 16) >= sg->w) {
+			allOk = false;
+			break;
+		}
 		uint32_t sXInt = (uint32_t)(sX16 >> 16);
 		uint32_t sXFrac = (uint32_t)(sX16 & 0xffffULL);
 		if (sg->isNv12 && (sXInt & 1u)) {
 			sXInt &= ~1u;
 			sXFrac += 0x10000u;
 		}
-		uint32_t sCropW = (uint32_t)(((uint64_t)sXFrac + sW16 + 0xffffULL) >> 16);
+		uint64_t sCropW64 = ((uint64_t)sXFrac + sW16 + 0xffffULL) >> 16;
+		uint32_t maxCropW = sg->w - sXInt;
+		uint32_t sCropW = (sCropW64 > maxCropW) ? maxCropW : (uint32_t)sCropW64;
 		if (sCropW < 16u) {
 			sCropW = 16u;
 		}
-		if (sXInt + sCropW > sg->w) {
-			sCropW = sg->w - sXInt;
+		if (sCropW > maxCropW) {
+			sCropW = maxCropW;
 		}
 		if (sg->isNv12) {
 			sCropW = (sCropW + 1u) & ~1u;
-			if (sXInt + sCropW > sg->w) {
-				sCropW = (sg->w - sXInt) & ~1u;
+			if (sCropW > maxCropW) {
+				sCropW = maxCropW & ~1u;
 			}
 		}
 		if (sCropW < 16u || srcCropH < 16u) {
@@ -1271,6 +1307,10 @@ m2_cpu_fallback(SweetSurface *src, const struct m2_surf_geom *sg,
     uint64_t srcX16, uint64_t srcY16, uint64_t srcW16, uint64_t srcH16,
     uint32_t dstX, uint32_t dstY, uint32_t dstW, uint32_t dstH)
 {
+	if (dstX >= dg->w || dstY >= dg->h || dstW == 0 || dstH == 0 ||
+	    dstW > dg->w - dstX || dstH > dg->h - dstY) {
+		return kIOReturnBadArgument;
+	}
 	uint64_t t0 = mach_absolute_time();
 	m2_wait_gpu_fence(src);
 	m2_wait_gpu_fence(dst);
@@ -1312,8 +1352,12 @@ m2_cpu_fallback(SweetSurface *src, const struct m2_surf_geom *sg,
 	bool rot90 = (req->options & (1ULL << 2)) != 0; /* 0x4 = CW90; 0x7 = CCW90 (CW90 + flipH + flipV) */
 
 	/* Fast lossless 16-bit direct plane copy/scale/transpose for P010 -> P010 */
-	uint32_t sxi = (uint32_t)(srcX16 >> 16), syi = (uint32_t)(srcY16 >> 16);
-	uint32_t swi = (uint32_t)(srcW16 >> 16), shi = (uint32_t)(srcH16 >> 16);
+	uint64_t sxi64 = srcX16 >> 16, syi64 = srcY16 >> 16;
+	uint64_t swi64 = srcW16 >> 16, shi64 = srcH16 >> 16;
+	bool srcIntInBounds = (sxi64 < sg->w && syi64 < sg->h &&
+	    swi64 <= (uint64_t)sg->w - sxi64 && shi64 <= (uint64_t)sg->h - syi64);
+	uint32_t sxi = (uint32_t)sxi64, syi = (uint32_t)syi64;
+	uint32_t swi = (uint32_t)swi64, shi = (uint32_t)shi64;
 
 	/* GPU-23: 'w30r' -> 'w30r' moved bit for bit: 1:1 copy, flips, 90-degree turns (16x16 tiles); nothing else */
 	if (sg->isRaw32 || dg->isRaw32) {
@@ -1321,7 +1365,7 @@ m2_cpu_fallback(SweetSurface *src, const struct m2_surf_geom *sg,
 		    (srcX16 & 0xffffULL) == 0 && (srcY16 & 0xffffULL) == 0 &&
 		    (srcW16 & 0xffffULL) == 0 && (srcH16 & 0xffffULL) == 0 &&
 		    ((rot90 && swi == dstH && shi == dstW) || (!rot90 && swi == dstW && shi == dstH)) &&
-		    sxi + swi <= sg->w && syi + shi <= sg->h;
+		    srcIntInBounds;
 		if (!exact) {
 			__atomic_fetch_add(&m2_st.fb_fmt, 1, __ATOMIC_RELAXED);
 			return kIOReturnUnsupported;
@@ -1366,7 +1410,7 @@ m2_cpu_fallback(SweetSurface *src, const struct m2_surf_geom *sg,
 		    (srcW16 & 0xffffULL) == 0 && (srcH16 & 0xffffULL) == 0 &&
 		    ((rot90 && swi == dstH && shi == dstW) || (!rot90 && swi == dstW && shi == dstH)) &&
 		    ((sxi | syi | dstX | dstY | dstW | dstH) & 1u) == 0u &&
-		    sxi + swi <= sg->w && syi + shi <= sg->h);
+		    srcIntInBounds);
 		if (exact1to1 && !rot90) {
 			for (uint32_t dy = 0; dy < dstH; dy++) {
 				uint32_t sy = syi + (flipV ? (dstH - 1u - dy) : dy);
@@ -1438,7 +1482,7 @@ m2_cpu_fallback(SweetSurface *src, const struct m2_surf_geom *sg,
 	    (srcW16 & 0xffffULL) == 0 && (srcH16 & 0xffffULL) == 0 &&
 	    ((rot90 && swi == dstH && shi == dstW) || (!rot90 && swi == dstW && shi == dstH)) &&
 	    ((sxi | syi | dstX | dstY | dstW | dstH) & 1u) == 0u &&
-	    sxi + swi <= sg->w && syi + shi <= sg->h) {
+	    srcIntInBounds) {
 		const uint8_t *sy0 = srcBase + sg->off0;
 		uint8_t *dy0 = dstBase + dg->off0;
 		const uint8_t *suv0 = srcBase + sg->off1;
@@ -1904,11 +1948,29 @@ AppleM2ScalerCSCUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 			return kIOReturnBadArgument;
 		}
 
+		/* Pin src/dst backing memory against concurrent IOSurfaceSetPurgeable(Empty) or pressure purge */
+		IOMemoryDescriptor *srcMem = sweet_surface_pin_memory(src);
+		IOMemoryDescriptor *dstMem = sweet_surface_pin_memory(dst);
+		if (srcMem == NULL || dstMem == NULL) {
+			if (srcMem != NULL) {
+				sweet_surface_unpin_memory(src, srcMem);
+			}
+			if (dstMem != NULL) {
+				sweet_surface_unpin_memory(dst, dstMem);
+			}
+			src->release();
+			dst->release();
+			__atomic_fetch_add(&m2_st.errs, 1, __ATOMIC_RELAXED);
+			return kIOReturnNoMemory;
+		}
+
 		struct m2_surf_geom sg, dg;
 		if (!m2_get_geom(src, &sg) || !m2_get_geom(dst, &dg)) {
 			IOLog("SWEET M2: unsupported surface geom src(id=%u fmt=%#x %ux%u pl=%u) dst(id=%u fmt=%#x %ux%u pl=%u)\n",
 			    src->id, src->pixelFormat, src->width, src->height, src->planeCount,
 			    dst->id, dst->pixelFormat, dst->width, dst->height, dst->planeCount);
+			sweet_surface_unpin_memory(src, srcMem);
+			sweet_surface_unpin_memory(dst, dstMem);
 			src->release();
 			dst->release();
 			__atomic_fetch_add(&m2_st.errs, 1, __ATOMIC_RELAXED);
@@ -1917,11 +1979,28 @@ AppleM2ScalerCSCUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 
 		uint64_t srcX16 = req.srcX16, srcY16 = req.srcY16;
 		uint64_t srcW16 = req.srcW16, srcH16 = req.srcH16;
+		uint64_t maxSrcW16 = (uint64_t)sg.w << 16;
+		uint64_t maxSrcH16 = (uint64_t)sg.h << 16;
 		if (srcW16 == 0 || srcH16 == 0) {
 			srcX16 = 0;
 			srcY16 = 0;
-			srcW16 = (uint64_t)sg.w << 16;
-			srcH16 = (uint64_t)sg.h << 16;
+			srcW16 = maxSrcW16;
+			srcH16 = maxSrcH16;
+		} else {
+			if (srcX16 >= maxSrcW16 || srcY16 >= maxSrcH16) {
+				sweet_surface_unpin_memory(src, srcMem);
+				sweet_surface_unpin_memory(dst, dstMem);
+				src->release();
+				dst->release();
+				__atomic_fetch_add(&m2_st.errs, 1, __ATOMIC_RELAXED);
+				return kIOReturnBadArgument;
+			}
+			if (srcW16 > maxSrcW16 - srcX16) {
+				srcW16 = maxSrcW16 - srcX16;
+			}
+			if (srcH16 > maxSrcH16 - srcY16) {
+				srcH16 = maxSrcH16 - srcY16;
+			}
 		}
 		uint32_t dstX = req.dstX, dstY = req.dstY, dstW = req.dstW, dstH = req.dstH;
 		if (dstW == 0 || dstH == 0) {
@@ -1931,15 +2010,17 @@ AppleM2ScalerCSCUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 			dstH = dg.h;
 		}
 		if (dstX >= dg.w || dstY >= dg.h) {
+			sweet_surface_unpin_memory(src, srcMem);
+			sweet_surface_unpin_memory(dst, dstMem);
 			src->release();
 			dst->release();
 			__atomic_fetch_add(&m2_st.errs, 1, __ATOMIC_RELAXED);
 			return kIOReturnBadArgument;
 		}
-		if (dstX + dstW > dg.w) {
+		if (dstW > dg.w - dstX) {
 			dstW = dg.w - dstX;
 		}
-		if (dstY + dstH > dg.h) {
+		if (dstH > dg.h - dstY) {
 			dstH = dg.h - dstY;
 		}
 
@@ -1954,6 +2035,8 @@ AppleM2ScalerCSCUserClient::externalMethod(uint32_t selector, IOExternalMethodAr
 		} else {
 			__atomic_fetch_add(&m2_st.errs, 1, __ATOMIC_RELAXED);
 		}
+		sweet_surface_unpin_memory(src, srcMem);
+		sweet_surface_unpin_memory(dst, dstMem);
 
 		if ((sweet_m2_mode & 4) != 0 && __atomic_fetch_add(&m2_st.verbose_cnt, 1, __ATOMIC_RELAXED) < 64u) {
 			char who[16] = { 0 };

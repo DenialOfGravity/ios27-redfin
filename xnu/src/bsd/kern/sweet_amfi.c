@@ -886,10 +886,11 @@ static const struct mac_policy_ops sweet_amfi_mac_ops = {
  */
 #define SWEET_PRIV_LOG_MAX      64
 static struct {
+	volatile uint32_t ready;
 	int  priv;
 	char name[20];
 } sweet_priv_logged[SWEET_PRIV_LOG_MAX];
-static int sweet_priv_logged_count;
+static volatile int sweet_priv_logged_count;
 
 static int
 sweet_sandbox_priv_grant(kauth_cred_t cred __unused, int priv)
@@ -936,17 +937,27 @@ sweet_sandbox_priv_grant(kauth_cred_t cred __unused, int priv)
 	}
 	char name[20];
 	proc_selfname(name, sizeof(name));
-	for (int i = 0; i < sweet_priv_logged_count; i++) {
-		if (sweet_priv_logged[i].priv == priv &&
+	int count = __atomic_load_n(&sweet_priv_logged_count, __ATOMIC_ACQUIRE);
+	if (count > SWEET_PRIV_LOG_MAX) {
+		count = SWEET_PRIV_LOG_MAX;
+	}
+	for (int i = 0; i < count; i++) {
+		if (__atomic_load_n(&sweet_priv_logged[i].ready, __ATOMIC_ACQUIRE) &&
+		    sweet_priv_logged[i].priv == priv &&
 		    strncmp(sweet_priv_logged[i].name, name, sizeof(name)) == 0) {
 			return EPERM;
 		}
 	}
-	if (sweet_priv_logged_count < SWEET_PRIV_LOG_MAX) {
-		sweet_priv_logged[sweet_priv_logged_count].priv = priv;
-		strlcpy(sweet_priv_logged[sweet_priv_logged_count].name, name, sizeof(name));
-		sweet_priv_logged_count++;
-		printf("SWEET Sandbox: %s privilege %d denied\n", name, priv);
+	int idx = __atomic_load_n(&sweet_priv_logged_count, __ATOMIC_RELAXED);
+	while (idx < SWEET_PRIV_LOG_MAX) {
+		if (__atomic_compare_exchange_n(&sweet_priv_logged_count, &idx, idx + 1, false,
+		    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+			sweet_priv_logged[idx].priv = priv;
+			strlcpy(sweet_priv_logged[idx].name, name, sizeof(sweet_priv_logged[idx].name));
+			__atomic_store_n(&sweet_priv_logged[idx].ready, 1u, __ATOMIC_RELEASE);
+			printf("SWEET Sandbox: %s privilege %d denied\n", name, priv);
+			break;
+		}
 	}
 	return EPERM;
 }

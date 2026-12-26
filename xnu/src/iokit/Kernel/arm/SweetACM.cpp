@@ -25,6 +25,7 @@
 #include <sys/sysctl.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOUserClient.h>
+#include <IOKit/IOBSD.h>
 #include <IOKit/IOKitKeys.h>
 #include <IOKit/IOLib.h>
 #include <string.h>
@@ -207,13 +208,13 @@ acm_unwrap(const acm_ctx *own, const uint8_t *b, uint32_t len, uint8_t *out, uin
 	return 0;
 }
 
+/* Monotonic uptime seconds (>= 1 so 0 always means "unset"), immune to wall-clock jumps from timed/NTP. */
 static clock_sec_t
 acm_now(void)
 {
-	clock_sec_t s;
-	clock_usec_t us;
-	clock_get_system_microtime(&s, &us);
-	return s;
+	uint64_t ns = 0;
+	absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+	return (clock_sec_t)(ns / NSEC_PER_SEC) + 1;
 }
 
 static uint32_t
@@ -277,7 +278,7 @@ ctx_new(void)
 static bool
 fresh(clock_sec_t t, clock_sec_t now)
 {
-	return t != 0 && now - t <= ACM_TTL_S;
+	return t != 0 && now >= t && now - t <= ACM_TTL_S;
 }
 
 /* One command. p/n = payload after the 8-byte header. Fills o (cap ocap), *olen. */
@@ -290,7 +291,7 @@ acm_cmd(uint32_t cmd, const uint8_t *p, uint32_t n, uint8_t *o, uint32_t ocap, u
 	acm_ctx *c;
 	*olen = 0;
 	switch (cmd) {
-	case 1:                                 /* ContextCreate: out id16 + u8 */
+	case 1: {                               /* ContextCreate: out id16 + u8 */
 		if (ocap < ACM_ID + 1) {
 			return ACM_ERR;
 		}
@@ -298,10 +299,12 @@ acm_cmd(uint32_t cmd, const uint8_t *p, uint32_t n, uint8_t *o, uint32_t ocap, u
 		c = ctx_new();
 		memcpy(o, c->id, ACM_ID);
 		o[ACM_ID] = 0;
+		uint64_t serial = c->serial;
 		IOLockUnlock(gL);
 		*olen = ACM_ID + 1;
-		snprintf(note, notesz, "ctx #%llu", c->serial);
+		snprintf(note, notesz, "ctx #%llu", serial);
 		return r;
+	}
 	case 18:                                /* ContextCreateWithExternalForm: id16 ... */
 	case 37:                                /* ContextCreateWithExternalForm2 */
 		/*
@@ -381,7 +384,7 @@ acm_cmd(uint32_t cmd, const uint8_t *p, uint32_t n, uint8_t *o, uint32_t ocap, u
 		}
 		if (type == kCredBiometryMatched) {
 			IOLockLock(gL);
-			bool armed = gBioArmedAt != 0 && now - gBioArmedAt <= ACM_BIO_ARM_S;
+			bool armed = gBioArmedAt != 0 && now >= gBioArmedAt && now - gBioArmedAt <= ACM_BIO_ARM_S;
 			c = ctx_find(p);
 			if (armed && c != NULL) {
 				gBioArmedAt = 0;                        /* one match, one credential */
@@ -550,16 +553,19 @@ acm_cmd(uint32_t cmd, const uint8_t *p, uint32_t n, uint8_t *o, uint32_t ocap, u
 				} else if (acm_unwrap(c, c->data[slot].v, dl, c->pw, sizeof(c->pw), &c->pwlen, &how)) {
 					c->pwok = true;
 				}
+				uint64_t serial = c->serial;
+				bool pwok = c->pwok;
+				uint32_t pwlen = c->pwlen;
 				IOLockUnlock(gL);
 				if (dl == 0) {
-					snprintf(note, notesz, "key 7 len 0 stored (empty passcode), ctx #%llu", c->serial);
-				} else if (c->pwok) {
+					snprintf(note, notesz, "key 7 len 0 stored (empty passcode), ctx #%llu", serial);
+				} else if (pwok) {
 					snprintf(note, notesz, "key 7 len %u stored, ctx #%llu, unwrapped (%u bytes, salt %s%d)", dl,
-					    c->serial, c->pwlen, how == 0 ? "own ctx" : how > 0 ? "ctx #" : how == -1 ? "deleted ctx" :
+					    serial, pwlen, how == 0 ? "own ctx" : how > 0 ? "ctx #" : how == -1 ? "deleted ctx" :
 					    how == -2 ? "zero id" : "none", how > 0 ? how : 0);
 				} else {
 					snprintf(note, notesz, "key 7 len %u stored, ctx #%llu, NOT unwrapped (no salt matched the tag)",
-					    dl, c->serial);
+					    dl, serial);
 				}
 				return r;
 			}
@@ -732,12 +738,55 @@ class AppleCredentialManagerUserClient : public IOUserClient {
 	OSDeclareDefaultStructors(AppleCredentialManagerUserClient);
 
 public:
+	bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
 	IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
 	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
 	    IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) APPLE_KEXT_OVERRIDE;
 };
 
 OSDefineMetaClassAndStructors(AppleCredentialManagerUserClient, IOUserClient);
+
+static bool
+acm_task_authorized(task_t owningTask, void *securityID)
+{
+	if (IOUserClient::clientHasPrivilege(securityID, kIOClientPrivilegeAdministrator) == kIOReturnSuccess) {
+		return true;
+	}
+	static const char *const kAcmEntitlements[] = {
+		"com.apple.private.applecredentialmanager.allow",
+		"com.apple.private.applecredentialmanager.daemon.allow",
+		"com.apple.private.applecredentialmanager.apcredential.allow",
+		"com.apple.private.applecredentialmanager.capturecredential.allow",
+		"com.apple.private.applecredentialmanager.contextcopydata.passphrase.allow",
+		"com.apple.private.applecredentialmanager.contextcopydata.securepassphrase.allow",
+		"com.apple.private.applecredentialmanager.nonautodisposablecontext.allow",
+		"com.apple.private.applecredentialmanager.transportrestrictedmode.configurewhilelocked.allow",
+		"com.apple.private.applecredentialmanager.internaltool.allow",
+		"com.apple.private.LocalAuthentication.Caller",
+		"com.apple.keystore.device",
+	};
+	for (unsigned i = 0; i < sizeof(kAcmEntitlements) / sizeof(kAcmEntitlements[0]); i++) {
+		if (IOTaskHasEntitlement(owningTask, kAcmEntitlements[i])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool
+AppleCredentialManagerUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
+{
+	if (!IOUserClient::initWithTask(owningTask, securityID, type)) {
+		return false;
+	}
+	if (!acm_task_authorized(owningTask, securityID)) {
+		char pn[32];
+		proc_selfname(pn, (int)sizeof(pn));
+		SAY("%s open (type %u) refused: no ACM entitlement and not root\n", pn, (unsigned)type);
+		return false;
+	}
+	return true;
+}
 
 IOReturn
 AppleCredentialManagerUserClient::clientClose(void)
@@ -767,10 +816,11 @@ AppleCredentialManagerUserClient::externalMethod(uint32_t selector, IOExternalMe
 {
 	char pn[32], note[112];
 	IOReturn r = kIOReturnSuccess;
-	uint32_t in_len = args->structureInputDescriptor != NULL ?
-	    (uint32_t)args->structureInputDescriptor->getLength() : args->structureInputSize;
-	uint32_t out_cap = args->structureOutputDescriptor != NULL ?
-	    (uint32_t)args->structureOutputDescriptor->getLength() : args->structureOutputSize;
+	IOByteCount in_len64 = args->structureInputDescriptor != NULL ?
+	    args->structureInputDescriptor->getLength() : args->structureInputSize;
+	IOByteCount out_cap64 = args->structureOutputDescriptor != NULL ?
+	    args->structureOutputDescriptor->getLength() : args->structureOutputSize;
+	uint32_t in_len = 0, out_cap = 0;
 	uint32_t cmd = 0, olen = 0;
 	uint8_t *in = NULL, *out = NULL;
 	bool dump = false;
@@ -792,10 +842,12 @@ AppleCredentialManagerUserClient::externalMethod(uint32_t selector, IOExternalMe
 		r = kIOReturnUnsupported;
 		goto done;
 	}
-	if (in_len < ACM_HDR || in_len > ACM_IO_MAX || out_cap > ACM_IO_MAX) {
+	if (in_len64 < ACM_HDR || in_len64 > ACM_IO_MAX || out_cap64 > ACM_IO_MAX) {
 		r = ACM_ERR;
 		goto done;
 	}
+	in_len = (uint32_t)in_len64;
+	out_cap = (uint32_t)out_cap64;
 	in = (uint8_t *)IOMallocData(in_len);
 	out = out_cap ? (uint8_t *)IOMallocZeroData(out_cap) : NULL;
 	if (in == NULL || (out_cap && out == NULL)) {
@@ -855,6 +907,7 @@ done:
 		IOFreeData(in, in_len);
 	}
 	if (out != NULL) {
+		bzero(out, out_cap);            /* may hold unwrapped passcode or gKey13 */
 		IOFreeData(out, out_cap);
 	}
 	return r;

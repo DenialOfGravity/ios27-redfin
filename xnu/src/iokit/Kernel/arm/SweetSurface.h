@@ -101,6 +101,7 @@ public:
 /* Retained surface for an id, or NULL. */
 SweetSurface *sweet_surface_copy(uint32_t id);
 IOMemoryDescriptor *sweet_surface_pin_memory(SweetSurface *s);
+void sweet_surface_unpin_memory(SweetSurface *s, IOMemoryDescriptor *md);
 
 /*
  * 0975: scanout slots (boot-arg sweetscanout, SweetSurface.cpp). The surface in slot n, retained, and the slot's

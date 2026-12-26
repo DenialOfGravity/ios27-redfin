@@ -223,7 +223,7 @@ SYSCTL_UINT(_kern, OID_AUTO, sweet_scan_latch_irq, CTLFLAG_RW | CTLFLAG_LOCKED, 
  */
 extern uint32_t sweet_frame_info;
 SYSCTL_UINT(_kern, OID_AUTO, sweet_frame_info, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info, 0,
-    "SWEET FB: CA frame info: 1 offer, 2 send, 4 TE=first, 8 1/16, 16 2-key, 32 IOSharedDataQueue, 64 median15, 128 FramePhase");
+    "SWEET FB: CA frame info: 1 offer, 2 send, 4 TE=first, 8 1/16, 16 2-key, 32 IOSharedDataQueue, 64 median15, 128 FramePhase, 256 TE-PLL, 512 req=pres");
 extern int32_t sweet_frame_info_shift_us;
 SYSCTL_INT(_kern, OID_AUTO, sweet_frame_info_shift_us, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_frame_info_shift_us, 0,
     "SWEET FB: report Presentation_time this many us earlier (signed; CA's CADisplayTimer phase follows, DSP-08)");
@@ -293,8 +293,7 @@ sysctl_sweet_bl_fix SYSCTL_HANDLER_ARGS
 	return error;
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_bl_fix, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_sweet_bl_fix, "I",
-    "1099: 1 IOMFBBrightnessLevel is a factor (no DCS), 2 boot IOMFBBrightnessLevel 1.0, 4 ALS keep-alive until sensd; "
-    "1100/1101: 8 backlight-calibration-parameters (live; restart backboardd)");
+    "1099: 1 IOMFBBrightnessLevel=factor, 2 boot 1.0, 4 ALS keep-alive, 8 cal-params, 16 fast-wake ALS, 32 TrueTone/BLR, 64 AAB curves");
 extern uint32_t sweet_present_honest;      /* 1260 */
 SYSCTL_INT(_kern, OID_AUTO, sweet_present_honest, CTLFLAG_RW | CTLFLAG_LOCKED, &sweet_present_honest, 0,
     "SWEET FB 1260: 1 = only presents that drew count as shown (5 s stats, kern.sweet_fb_frames); 0 = every present");

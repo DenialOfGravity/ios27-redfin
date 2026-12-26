@@ -126,7 +126,8 @@ extern vm_offset_t ml_io_map(vm_offset_t, vm_size_t);
 static vm_offset_t sp_core, sp_obs, sp_cfg;
 static IOLock *sp_lock;
 static unsigned sp_count;
-static bool sp_attempted, sp_ready;
+static volatile uint32_t sp_init_state; /* 0=uninit, 1=initing, 2=done */
+static bool sp_ready;
 /* A timed-out command may complete late: never reuse that lane this boot. */
 static bool sp_poisoned[512];
 
@@ -158,12 +159,21 @@ sp_find_apid(unsigned ppid)
 int
 sweet_spmi_init(void)
 {
-	if (sp_attempted) {
+	uint32_t st = __atomic_load_n(&sp_init_state, __ATOMIC_ACQUIRE);
+	if (st == 2u) {
 		return sp_ready ? 0 : -1;
 	}
-	sp_attempted = true;
+	uint32_t expected = 0u;
+	if (!__atomic_compare_exchange_n(&sp_init_state, &expected, 1u, false,
+	    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+		while (__atomic_load_n(&sp_init_state, __ATOMIC_ACQUIRE) != 2u) {
+			delay(100);
+		}
+		return sp_ready ? 0 : -1;
+	}
 	sp_lock = IOLockAlloc();
 	if (!sp_lock) {
+		__atomic_store_n(&sp_init_state, 2u, __ATOMIC_RELEASE);
 		return -1;
 	}
 	sp_core = ml_io_map(SP_CORE_PA, 0x2000);
@@ -171,6 +181,7 @@ sweet_spmi_init(void)
 	sp_obs = ml_io_map(SP_OBS_PA, 0x10000); /* EE 0, 512 * 0x80 */
 	if (!sp_core || !sp_cfg || !sp_obs) {
 		printf("SWEET BATTERY: SPMI mapping failed\n");
+		__atomic_store_n(&sp_init_state, 2u, __ATOMIC_RELEASE);
 		return -1;
 	}
 	uint32_t arb_version = sp_rd(sp_core, 0);
@@ -179,9 +190,11 @@ sweet_spmi_init(void)
 	    !sp_count || sp_count > 512) {
 		printf("SWEET BATTERY: unsupported SPMI arb=%#x APIDs=%u\n",
 		    arb_version, sp_count);
+		__atomic_store_n(&sp_init_state, 2u, __ATOMIC_RELEASE);
 		return -1;
 	}
 	sp_ready = true;
+	__atomic_store_n(&sp_init_state, 2u, __ATOMIC_RELEASE);
 	printf("SWEET BATTERY: SPMI arb=%#x APIDs=%u, observer reads only\n",
 	    arb_version, sp_count);
 	sp_pon_boot();          /* 1129 */
@@ -342,8 +355,8 @@ sweet_spmi_read(unsigned sid, unsigned addr, uint8_t *out)
 	    peripheral == 0x12 || peripheral == 0x13 || peripheral == 0x48 ||
 	    /* 0960/PWR-08: Type-C (0x15), SMB misc/watchdog (0x16), BCL (0x1d), QG SDAM (0xb1): read only */
 	    peripheral == 0x15 || peripheral == 0x16 || peripheral == 0x1d || peripheral == 0xb1 ||
-	    /* PWR-21: DC input (0x14), ADC5 (0x31) */
-	    peripheral == 0x14 || peripheral == 0x31);
+	    /* PWR-21: DC input (0x14), ADC5 (0x31); PWR-26: PDPHY (0x17, read only) */
+	    peripheral == 0x14 || peripheral == 0x17 || peripheral == 0x31);
 	bool rtc = sid == 0 && peripheral == 0x60;
 	bool pon = sid == 0 && peripheral == 0x08;  /* 1129: PM8150 PON block, read only (reset forensics) */
 	if (!sp_ready || !out || addr > 0xffffu || !(batt || rtc || pon)) {

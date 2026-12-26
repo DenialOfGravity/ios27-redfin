@@ -108,6 +108,7 @@ int  sweet_wlan_ap_get_sta_ie(const uint8_t mac[6], uint8_t *out, uint32_t *len_
 uint32_t sweet_wlan_ap_get_stations(uint8_t (*macs)[6], uint32_t max_count);
 void sweet_wlan_ap_get_state(struct sweet_ap_state *out);
 bool sweet_wlan_ap_tx_ether(const uint8_t *frame, size_t length);
+int  sweet_wlan_ps_state(void);
 #endif /* KERNEL */
 
 #endif /* _SYS_REDWOOD_NET_H_ */

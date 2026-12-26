@@ -72,7 +72,9 @@ IOWatchdogUserClient::clientClose(void)
 	return kIOReturnSuccess;
 }
 
-static uint64_t sweet_wdt_logged;       /* selectors already logged (< 64) */
+static volatile uint64_t sweet_wdt_logged;      /* selectors already logged (< 64) */
+
+#define SWEET_WDT_MAX_OUT       16384u
 
 IOReturn
 IOWatchdogUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
@@ -84,18 +86,30 @@ IOWatchdogUserClient::externalMethod(uint32_t selector, IOExternalMethodArgument
 	}
 	if (args->structureOutputDescriptor != NULL) {
 		IOByteCount len = args->structureOutputDescriptor->getLength();
-		for (IOByteCount off = 0; off < len; off += 8) {
-			static const uint64_t zero = 0;
-			args->structureOutputDescriptor->writeBytes(off, &zero, len - off < 8 ? len - off : 8);
+		if (len > SWEET_WDT_MAX_OUT) {
+			return kIOReturnBadArgument;
+		}
+		if (len > 0) {
+			IOReturn pr = args->structureOutputDescriptor->prepare(kIODirectionIn);
+			if (pr != kIOReturnSuccess) {
+				return pr;
+			}
+			uint8_t zeros[256];
+			bzero(zeros, sizeof(zeros));
+			for (IOByteCount off = 0; off < len; ) {
+				IOByteCount chunk = (len - off) < sizeof(zeros) ? (len - off) : sizeof(zeros);
+				args->structureOutputDescriptor->writeBytes(off, zeros, chunk);
+				off += chunk;
+			}
+			args->structureOutputDescriptor->complete(kIODirectionIn);
 		}
 	} else if (args->structureOutput != NULL) {
 		bzero(args->structureOutput, args->structureOutputSize);
 	}
 
-	if (selector >= 64 || !(sweet_wdt_logged & (1ULL << selector))) {
-		if (selector < 64) {
-			sweet_wdt_logged |= 1ULL << selector;
-		}
+	bool shouldLog = (selector >= 64) ||
+	    ((__atomic_fetch_or(&sweet_wdt_logged, 1ULL << selector, __ATOMIC_RELAXED) & (1ULL << selector)) == 0);
+	if (shouldLog) {
 		char name[32];
 		proc_selfname(name, sizeof(name));
 		IOLog("SWEET WDT: %s sel %u in %u/%u out %u/%u -> ok\n", name, selector,

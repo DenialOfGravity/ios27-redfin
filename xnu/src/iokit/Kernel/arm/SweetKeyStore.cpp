@@ -648,6 +648,14 @@ AppleKeyStoreUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 		args->scalarOutputCount = 0;
 		ret = sweet_aks_device_state(args);
 		break;
+	case kAKSGetConfiguration:
+		if (in_scalars < 1 || (arg0 != SWEET_AKS_SYSTEM_HANDLE && (int32_t)arg0 >= 0)) {
+			ret = kIOReturnUnsupported;
+			break;
+		}
+		args->scalarOutputCount = 0;
+		ret = pc_configuration(args);
+		break;
 	/*
 	 * (from HackiOS, via ios-flame 0123) kAKSWrapKey / kAKSUnwrapKey: securityd wraps each keychain item's key with
 	 * its protection class before storing it. No SEP, no secret: a mark, the class and the key

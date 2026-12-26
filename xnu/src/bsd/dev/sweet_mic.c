@@ -998,8 +998,16 @@ static int16_t ring[RING_FRAMES];
 static volatile uint64_t ring_written;
 static uint64_t ring_read, ring_skipped, ring_dry;
 static bool ring_primed;
-static volatile uint32_t ios_wants;
+static volatile uint32_t mic_dev_open_flag;     /* 0/1: /dev/redwood-mic (d_close runs once on last close) */
+static volatile uint32_t mic_kernel_wants;      /* refcount: sweet_mic_kernel_start/stop (SweetAudio2) */
 static volatile uint64_t ios_closed_us;
+
+static inline bool
+mic_ios_wants(void)
+{
+	return __atomic_load_n(&mic_dev_open_flag, __ATOMIC_ACQUIRE) != 0 ||
+	       __atomic_load_n(&mic_kernel_wants, __ATOMIC_ACQUIRE) != 0;
+}
 static volatile bool stopping, record_wanted, running;
 static volatile bool voice_wants;               /* 1065: a call holds the path up (kern.sweet_voice, sweet_voice.c) */
 
@@ -1111,7 +1119,7 @@ mic_dev_read(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 static int
 mic_dev_open(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
 {
-	ios_wants = 1;
+	__atomic_store_n(&mic_dev_open_flag, 1u, __ATOMIC_RELEASE);
 	thread_wakeup(&mic_wake);
 	return 0;
 }
@@ -1119,8 +1127,10 @@ mic_dev_open(__unused dev_t dev, __unused int flags, __unused int type, __unused
 static int
 mic_dev_close(__unused dev_t dev, __unused int flags, __unused int type, __unused struct proc *p)
 {
-	ios_wants = 0;
-	ios_closed_us = now_us();
+	__atomic_store_n(&mic_dev_open_flag, 0u, __ATOMIC_RELEASE);
+	if (!mic_ios_wants()) {
+		ios_closed_us = now_us();
+	}
 	return 0;
 }
 
@@ -1129,15 +1139,20 @@ mic_dev_close(__unused dev_t dev, __unused int flags, __unused int type, __unuse
 void
 sweet_mic_kernel_start(void)
 {
-	ios_wants = 1;
+	__atomic_fetch_add(&mic_kernel_wants, 1u, __ATOMIC_ACQ_REL);
 	thread_wakeup(&mic_wake);
 }
 
 void
 sweet_mic_kernel_stop(void)
 {
-	ios_wants = 0;
-	ios_closed_us = now_us();
+	uint32_t cur = __atomic_load_n(&mic_kernel_wants, __ATOMIC_RELAXED);
+	while (cur > 0 && !__atomic_compare_exchange_n(&mic_kernel_wants, &cur, cur - 1u, false,
+	    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+	}
+	if (!mic_ios_wants()) {
+		ios_closed_us = now_us();
+	}
 }
 
 uint32_t
@@ -1270,7 +1285,7 @@ listen(void)
 
 	while (!stopping) {
 		uint64_t now = now_us();
-		bool wanted = ios_wants || now - ios_closed_us < 3000000ull || record_wanted || voice_wants;
+		bool wanted = mic_ios_wants() || now - ios_closed_us < 3000000ull || record_wanted || voice_wants;
 
 		if (!wanted) {
 			break;
@@ -1334,14 +1349,14 @@ static void
 mic_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	while (!stopping) {
-		if (!ios_wants && !record_wanted && !voice_wants) {
+		if (!mic_ios_wants() && !record_wanted && !voice_wants) {
 			assert_wait_timeout((event_t)&mic_wake, THREAD_UNINT, 500, NSEC_PER_MSEC);
 			thread_block(THREAD_CONTINUE_NULL);
 			continue;
 		}
 		if (path_broken && !record_wanted) {
 			/* (given up until the reader closes and opens again) */
-			while ((ios_wants || voice_wants) && !stopping && !record_wanted) {
+			while ((mic_ios_wants() || voice_wants) && !stopping && !record_wanted) {
 				sleep_ms(100);
 			}
 			path_broken = false;
@@ -1398,7 +1413,7 @@ sweet_mic_status(void)
 {
 	SAY("status: %s, path %s%s, %llu ups; iOS %s; codec %s; reads %u (errors %u); ring %llu written, %llu read\n",
 	    running ? "mic=1" : "off", path_is_up ? "UP" : "down", path_broken ? " (broken)" : "", path_ups,
-	    ios_wants ? "reading" : "-", codec_found ? (codec_p ? "rt5514p" : "rt5514") : "not found", reads_done, read_errors,
+	    mic_ios_wants() ? "reading" : "-", codec_found ? (codec_p ? "rt5514p" : "rt5514") : "not found", reads_done, read_errors,
 	    ring_written, ring_read);
 }
 

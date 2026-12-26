@@ -31,6 +31,10 @@ void sweet_ipa_call(uint32_t mux, int up, uint32_t gw);
 /* TEL-06 (sweet_ims.c): start the data plane now, before any call, and receive after 2 s (Android has its pipes running
  * before the first call too). True when it runs; never blocks: ask again. */
 bool sweet_ipa_prepare(void);
+/* TEL-07: reverse-IP mux (18..21) RX/TX hooks for IWLAN/WFC offload */
+typedef void (*sweet_ipa_rev_rx_fn)(uint8_t mux, const uint8_t *ip, uint32_t len);
+void sweet_ipa_set_rev_rx(sweet_ipa_rev_rx_fn fn);
+int sweet_ipa_tx_raw(uint8_t mux, const uint8_t *ip, uint32_t len);
 int sweet_ipa_boot(int phase);          /* Phase 1: in-kernel trigger identical to sysctl kern.sweet_ipa_up */
 void sweet_ipa_status(int *state_out, int *drv_out);
 __END_DECLS

@@ -313,7 +313,7 @@ open_local_parent(const char *p, char *leaf, size_t leaf_sz, int create_dirs)
 	}
 }
 
-/* the whole file, NUL-terminated (NULL + *len 0 if absent/non-regular/symlink) */
+/* the whole file, NUL-terminated (NULL + *len 0 if absent/non-regular/symlink/too large; errno set) */
 static char *
 slurp_at(int dfd, const char *name, size_t *len)
 {
@@ -323,26 +323,47 @@ slurp_at(int dfd, const char *name, size_t *len)
 		return NULL;
 	}
 	struct stat st;
-	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+	if (fstat(fd, &st) != 0) {
+		int e = errno;
 		close(fd);
+		errno = e;
 		return NULL;
 	}
-	char *b = malloc(MAXF + 1);
+	if (!S_ISREG(st.st_mode)) {
+		close(fd);
+		errno = EINVAL;
+		return NULL;
+	}
+	if (st.st_size > (off_t)MAXF) {
+		close(fd);
+		errno = EFBIG;
+		return NULL;
+	}
+	char *b = malloc(MAXF + 2);
 	if (b == NULL) {
 		close(fd);
+		errno = ENOMEM;
 		return NULL;
 	}
 	ssize_t n = 0, tot = 0;
-	while (tot < MAXF && (n = read(fd, b + tot, MAXF - tot)) > 0) {
+	while (tot <= MAXF && (n = read(fd, b + tot, (size_t)(MAXF + 1 - tot))) > 0) {
 		tot += n;
 	}
+	int re = errno;
 	close(fd);
 	if (n < 0) {
 		free(b);
+		errno = re;
+		return NULL;
+	}
+	if (tot > MAXF) {
+		free(b);
+		errno = EFBIG;
 		return NULL;
 	}
 	b[tot] = 0;
 	*len = (size_t)tot;
+	errno = 0;
 	return b;
 }
 
@@ -583,7 +604,13 @@ kv(const char *path, const char *key, const char *val, int op)	/* op 0 get, 1 se
 		return die("bad key or value%s", "");
 	}
 	size_t n;
+	errno = 0;
 	char *b = slurp_at(dfd, leaf, &n);
+	if (b == NULL && errno != ENOENT) {
+		int e = errno;
+		close(dfd);
+		return e == EFBIG ? die("file too large (>256 KiB): %s", path) : die("cannot read %s", path);
+	}
 	size_t out_sz = n + strlen(key) + (val ? strlen(val) : 0) + 4;
 	char *out = malloc(out_sz);
 	if (out == NULL) {
@@ -1045,9 +1072,14 @@ main(int argc, char **argv)
 			return die("bad path under /var/local: %s", argv[2]);
 		}
 		size_t n;
+		errno = 0;
 		char *b = slurp_at(dfd, leaf, &n);
+		int e = errno;
 		close(dfd);
 		if (b == NULL) {
+			if (e != ENOENT) {
+				return e == EFBIG ? die("file too large (>256 KiB): %s", argv[2]) : die("cannot read %s", argv[2]);
+			}
 			return 2;
 		}
 		fwrite(b, 1, n, stdout);

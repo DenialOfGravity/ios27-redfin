@@ -46,6 +46,10 @@ extern void thread_deallocate(thread_t);
 #define SVC_WDS                 0x01u
 #define SVC_IMSA                0x21u
 #define SWEET_IMS_MUX           9u      /* iOS uses 1..8 (pdp_ip0..7) */
+#define SWEET_IMS_MUX_WLAN      10u     /* TEL-07: second IMS mux for IWLAN S2B */
+#define IMS_RAT_WLAN_LBO        4u
+#define IMS_RAT_IWLAN_S2B       0xcu
+#define WDS_XTECH_IWLAN_S2B     0x8021u /* WDS 0x0020 TLV 0x34 xtended_tech_pref: IWLAN S2B */
 #define QMI_ERR_NO_NETWORK      0x0du   /* what imsdatadaemon puts in the "no connection" indication (its result stays 0) */
 #define QMI_ERR_NOT_SUPPORTED   0x5eu
 #define IMS_ID_MIN              0x14u   /* connection numbers of imsdatadaemon (qpDplFetchUniqueAppID): 0x14..0x63 */
@@ -74,14 +78,16 @@ struct ims_peer { uint32_t node, port; };
 enum { C_IDLE, C_WAIT_DATA, C_BIND_MUX, C_BIND_SUB, C_FAMILY, C_START, C_SETTINGS, C_UP, C_STOPPING };
 static const char *const st_name[] = { "none", "waiting for the data path", "bind mux", "bind SIM", "IP family", "starting",
 	"settings", "up", "stopping" };
-static struct {
+struct ims_conn {
 	int st;
 	struct ims_peer client;
 	uint64_t deadline;
-	uint8_t id, has_cookie, has_inst;
-	uint32_t cookie, inst, family, profile, handle;
+	uint8_t id, has_cookie, has_inst, mux;
+	bool is_iwlan;
+	uint32_t cookie, inst, family, rat, profile, handle, wds_port;
 	char apn[101], addr[MAX_IPv6_STR_LEN];
-} c;
+};
+static struct ims_conn conns[2];        /* [0] = WWAN/3GPP (mux 9), [1] = IWLAN/WLAN (mux 10) */
 static struct ims_peer wds, imsa;
 static uint16_t txn;
 static uint8_t next_id = IMS_ID_MIN;
@@ -94,7 +100,7 @@ static uint32_t n_req, n_up, n_fail, n_lost;
 bool
 sweet_ims_port(uint32_t port)
 {
-	return port >= SBB_IMS_PORT0 && port < SBB_IMS_PORT0 + 3u;
+	return port >= SBB_IMS_PORT0 && port < SBB_IMS_PORT0 + 4u;
 }
 
 void
@@ -199,6 +205,7 @@ put(struct ims_msg *m, uint8_t t, const void *v, uint32_t l)
 	}
 }
 static void put8(struct ims_msg *m, uint8_t t, uint8_t v) { put(m, t, &v, 1); }
+static void put16(struct ims_msg *m, uint8_t t, uint16_t v) { put(m, t, &v, 2); }
 static void put32(struct ims_msg *m, uint8_t t, uint32_t v) { put(m, t, &v, 4); }
 
 static void
@@ -210,13 +217,13 @@ put_result(struct ims_msg *m, uint16_t res, uint16_t err)
 
 /* u32 family, u8 length, the address as text */
 static void
-put_addr(struct ims_msg *m, uint8_t t)
+put_addr(const struct ims_conn *cn, struct ims_msg *m, uint8_t t)
 {
-	uint8_t a[5 + sizeof(c.addr)];
-	uint32_t l = (uint32_t)strnlen(c.addr, sizeof(c.addr));
-	memcpy(a, &c.family, 4);
+	uint8_t a[5 + sizeof(cn->addr)];
+	uint32_t l = (uint32_t)strnlen(cn->addr, sizeof(cn->addr));
+	memcpy(a, &cn->family, 4);
 	a[4] = (uint8_t)l;
-	memcpy(a + 5, c.addr, l);
+	memcpy(a + 5, cn->addr, l);
 	put(m, t, a, 5 + l);
 }
 
@@ -292,92 +299,104 @@ imsa_msg(const uint8_t *q, uint32_t n)
 
 /* ---- the connection ---- */
 
+static void
+conn_init_slot(struct ims_conn *cn, unsigned idx)
+{
+	bzero(cn, sizeof(*cn));
+	cn->is_iwlan = (idx == 1u);
+	cn->mux = (uint8_t)(idx == 1u ? SWEET_IMS_MUX_WLAN : SWEET_IMS_MUX);
+	cn->wds_port = (idx == 1u) ? SBB_IMS_WDS2_PORT : SBB_IMS_WDS_PORT;
+}
+
 /* the modem forgets this client: whatever connection and binding it had goes with it */
 static void
-wds_forget(void)
+wds_forget(const struct ims_conn *cn)
 {
-	uint32_t w[5] = { SBB_QRTR_DEL_CLIENT, SBB_NODE_APPS, SBB_IMS_WDS_PORT, 0, 0 };
+	uint32_t w[5] = { SBB_QRTR_DEL_CLIENT, SBB_NODE_APPS, cn->wds_port, 0, 0 };
 	if (sbb_link_state() == 2) {
-		(void)sbb_qrtr_send(SBB_QRTR_DEL_CLIENT, SBB_IMS_WDS_PORT, SBB_NODE_BCAST, SBB_PORT_CTRL, w, sizeof(w));
+		(void)sbb_qrtr_send(SBB_QRTR_DEL_CLIENT, cn->wds_port, SBB_NODE_BCAST, SBB_PORT_CTRL, w, sizeof(w));
 	}
 }
 
 static void
-go(int st)
+go(struct ims_conn *cn, int st)
 {
 	struct ims_msg m = { .n = 7 };
 	const uint32_t ep[2] = { 4, 1 };        /* as sweet_qmux.c for iOS's own connections */
 	uint16_t id = 0;
-	c.st = st;
-	c.deadline = sbb_ms() + (st == C_START ? IMS_START_MS : st == C_WAIT_DATA ? IMS_DATA_MS : IMS_REQ_MS);
+	cn->st = st;
+	cn->deadline = sbb_ms() + (st == C_START ? IMS_START_MS : st == C_WAIT_DATA ? IMS_DATA_MS : IMS_REQ_MS);
 	switch (st) {
-	case C_BIND_MUX: put(&m, 0x10, ep, 8); put8(&m, 0x11, SWEET_IMS_MUX); id = 0xa2; break;
+	case C_BIND_MUX: put(&m, 0x10, ep, 8); put8(&m, 0x11, cn->mux); id = 0xa2; break;
 	case C_BIND_SUB: put32(&m, 0x01, 1); id = 0xaf; break;
-	case C_FAMILY:   put8(&m, 0x01, c.family ? 6 : 4); id = 0x4d; break;
+	case C_FAMILY:   put8(&m, 0x01, cn->family ? 6 : 4); id = 0x4d; break;
 	case C_START:
-		put(&m, 0x14, c.apn, (uint32_t)strnlen(c.apn, sizeof(c.apn)));
-		put8(&m, 0x19, c.family ? 6 : 4);
-		put8(&m, 0x31, (uint8_t)c.profile);
+		put(&m, 0x14, cn->apn, (uint32_t)strnlen(cn->apn, sizeof(cn->apn)));
+		put8(&m, 0x19, cn->family ? 6 : 4);
+		put8(&m, 0x31, (uint8_t)cn->profile);
+		if (cn->rat == IMS_RAT_IWLAN_S2B) {
+			put16(&m, 0x34, WDS_XTECH_IWLAN_S2B);
+		}
 		id = 0x20;
 		break;
 	case C_SETTINGS: put32(&m, 0x10, 0xa700); id = 0x2d; break;
-	case C_STOPPING: put32(&m, 0x01, c.handle); id = 0x21; break;
+	case C_STOPPING: put32(&m, 0x01, cn->handle); id = 0x21; break;
 	default: return;
 	}
-	(void)send_qmi(SBB_IMS_WDS_PORT, wds, 0, ++txn, id, &m);
+	(void)send_qmi(cn->wds_port, wds, 0, ++txn, id, &m);
 }
 
 /* indication 0x20: connected (with the address), or not */
 static void
-activate_ind(bool up)
+activate_ind(const struct ims_conn *cn, bool up)
 {
 	struct ims_msg m = { .n = 7 };
 	put_result(&m, 0, up ? 0 : QMI_ERR_NO_NETWORK);
-	put8(&m, 0x01, c.id);
-	if (c.has_cookie) {
-		put32(&m, 0x10, c.cookie);
+	put8(&m, 0x01, cn->id);
+	if (cn->has_cookie) {
+		put32(&m, 0x10, cn->cookie);
 	}
 	if (up) {
-		put_addr(&m, 0x11);
+		put_addr(cn, &m, 0x11);
 	}
-	if (c.has_inst && c.inst) {
-		put32(&m, 0x12, c.inst);
+	if (cn->has_inst && cn->inst) {
+		put32(&m, 0x12, cn->inst);
 	}
-	(void)send_qmi(SBB_IMS_DCM_PORT, c.client, 4, ++txn, 0x20, &m);
+	(void)send_qmi(SBB_IMS_DCM_PORT, cn->client, 4, ++txn, 0x20, &m);
 }
 
 static void
-conn_failed(const char *why)
+conn_failed(struct ims_conn *cn, const char *why)
 {
-	IMS_SAY("connection %u: %s (state: %s)\n", c.id, why, st_name[c.st]);
-	if (c.st == C_UP) {
+	IMS_SAY("connection %u (%s): %s (state: %s)\n", cn->id, cn->is_iwlan ? "iwlan" : "wwan", why, st_name[cn->st]);
+	if (cn->st == C_UP) {
 		n_lost++;
 	} else {
 		n_fail++;
 	}
-	activate_ind(false);
-	c.st = C_IDLE;
-	c.addr[0] = 0;
-	wds_forget();
+	activate_ind(cn, false);
+	cn->st = C_IDLE;
+	cn->addr[0] = 0;
+	wds_forget(cn);
 }
 
 static void
-wds_msg(const uint8_t *q, uint32_t n)
+wds_msg(struct ims_conn *cn, const uint8_t *q, uint32_t n)
 {
 	uint16_t id = le16(q + 3), res = 0, err = 0;
 	uint32_t ml = n - 7, l;
 	const uint8_t *t = q + 7, *v;
 	if (q[0] == 4) {
-		if (id == 0x22 && (v = tlv(t, ml, 0x01, &l)) != NULL && l >= 1 && c.st == C_UP) {
+		if (id == 0x22 && (v = tlv(t, ml, 0x01, &l)) != NULL && l >= 1 && cn->st == C_UP) {
 			if (v[0] == 1) {
 				const uint8_t *e = tlv(t, ml, 0x11, &l);
-				IMS_SAY("the network ended the connection (reason type %u code %u)\n", e && l >= 4 ? le16(e) : 0,
-				    e && l >= 4 ? le16(e + 2) : 0);
-				conn_failed("lost");
+				IMS_SAY("the network ended connection %u (reason type %u code %u)\n", cn->id,
+				    e && l >= 4 ? le16(e) : 0, e && l >= 4 ? le16(e + 2) : 0);
+				conn_failed(cn, "lost");
 			} else if (v[0] == 2) {         /* perhaps another address */
 				struct ims_msg m = { .n = 7 };
 				put32(&m, 0x10, 0xa700);
-				(void)send_qmi(SBB_IMS_WDS_PORT, wds, 0, ++txn, 0x2d, &m);
+				(void)send_qmi(cn->wds_port, wds, 0, ++txn, 0x2d, &m);
 			}
 		}
 		return;
@@ -393,57 +412,58 @@ wds_msg(const uint8_t *q, uint32_t n)
 		{ C_BIND_MUX, 0xa2, C_BIND_SUB }, { C_BIND_SUB, 0xaf, C_FAMILY }, { C_FAMILY, 0x4d, C_START }, { C_START, 0x20, C_SETTINGS },
 	};
 	for (unsigned i = 0; i < sizeof(seq) / sizeof(seq[0]); i++) {
-		if (c.st != seq[i].st || id != seq[i].id) {
+		if (cn->st != seq[i].st || id != seq[i].id) {
 			continue;
 		}
 		if (res) {
 			v = tlv(t, ml, 0x11, &l);
-			IMS_SAY("WDS 0x%02x refused: error 0x%x, reason type %u code %u\n", id, err, v && l >= 4 ? le16(v) : 0,
+			IMS_SAY("WDS 0x%02x refused (%s): error 0x%x, reason type %u code %u\n", id,
+			    cn->is_iwlan ? "iwlan" : "wwan", err, v && l >= 4 ? le16(v) : 0,
 			    v && l >= 4 ? le16(v + 2) : 0);
-			conn_failed("not made");
+			conn_failed(cn, "not made");
 			return;
 		}
 		if (id == 0x20) {
 			v = tlv(t, ml, 0x01, &l);
-			c.handle = v != NULL && l >= 4 ? le32(v) : 0;
+			cn->handle = v != NULL && l >= 4 ? le32(v) : 0;
 		}
-		go(seq[i].next);
+		go(cn, seq[i].next);
 		return;
 	}
-	if (c.st == C_STOPPING && id == 0x21) {
-		IMS_SAY("connection %u stopped (%s)\n", c.id, res ? "with an error" : "ok");
-		c.st = C_IDLE;
-		c.addr[0] = 0;
-		wds_forget();
-	} else if ((c.st == C_SETTINGS || c.st == C_UP) && id == 0x2d) {
+	if (cn->st == C_STOPPING && id == 0x21) {
+		IMS_SAY("connection %u stopped (%s)\n", cn->id, res ? "with an error" : "ok");
+		cn->st = C_IDLE;
+		cn->addr[0] = 0;
+		wds_forget(cn);
+	} else if ((cn->st == C_SETTINGS || cn->st == C_UP) && id == 0x2d) {
 		char a[MAX_IPv6_STR_LEN] = "";
-		v = tlv(t, ml, c.family ? 0x25 : 0x1e, &l);
-		if (c.family && v != NULL && l >= 16) {
+		v = tlv(t, ml, cn->family ? 0x25 : 0x1e, &l);
+		if (cn->family && v != NULL && l >= 16) {
 			(void)inet_ntop(AF_INET6, v, a, sizeof(a));
-		} else if (!c.family && v != NULL && l >= 4) {
+		} else if (!cn->family && v != NULL && l >= 4) {
 			const uint8_t r[4] = { v[3], v[2], v[1], v[0] };
 			(void)inet_ntop(AF_INET, r, a, sizeof(a));
 		}
-		if (c.st == C_SETTINGS) {
+		if (cn->st == C_SETTINGS) {
 			if (a[0] == 0) {
-				conn_failed("no address");
+				conn_failed(cn, "no address");
 				return;
 			}
-			strlcpy(c.addr, a, sizeof(c.addr));
-			c.st = C_UP;
+			strlcpy(cn->addr, a, sizeof(cn->addr));
+			cn->st = C_UP;
 			n_up++;
-			IMS_SAY("connection %u is up (IPv%d)\n", c.id, c.family ? 6 : 4);
-			activate_ind(true);
-		} else if (a[0] != 0 && strncmp(a, c.addr, sizeof(a)) != 0) {
+			IMS_SAY("connection %u (%s) is up (IPv%d)\n", cn->id, cn->is_iwlan ? "iwlan" : "wwan", cn->family ? 6 : 4);
+			activate_ind(cn, true);
+		} else if (a[0] != 0 && strncmp(a, cn->addr, sizeof(a)) != 0) {
 			struct ims_msg m = { .n = 7 };
-			strlcpy(c.addr, a, sizeof(c.addr));
-			put8(&m, 0x01, c.id);
-			put_addr(&m, 0x10);
-			if (c.has_inst) {
-				put32(&m, 0x11, c.inst);
+			strlcpy(cn->addr, a, sizeof(cn->addr));
+			put8(&m, 0x01, cn->id);
+			put_addr(cn, &m, 0x10);
+			if (cn->has_inst) {
+				put32(&m, 0x11, cn->inst);
 			}
-			IMS_SAY("connection %u has another address: the modem is told\n", c.id);
-			(void)send_qmi(SBB_IMS_DCM_PORT, c.client, 4, ++txn, 0x24, &m);
+			IMS_SAY("connection %u has another address: the modem is told\n", cn->id);
+			(void)send_qmi(SBB_IMS_DCM_PORT, cn->client, 4, ++txn, 0x24, &m);
 		}
 	}
 }
@@ -467,41 +487,54 @@ dcm_activate(struct ims_peer from, uint16_t tx, const uint8_t *t, uint32_t ml)
 		(void)send_qmi(SBB_IMS_DCM_PORT, from, 2, tx, 0x20, &m);
 		return;
 	}
+	if (rat == IMS_RAT_WLAN_LBO) {
+		IMS_SAY("connection rat %u (WLAN-LBO) refused (no en0 IWLAN binding)\n", rat);
+		put_result(&m, 1, QMI_ERR_NOT_SUPPORTED);
+		(void)send_qmi(SBB_IMS_DCM_PORT, from, 2, tx, 0x20, &m);
+		return;
+	}
 	n_req++;
-	bool keep = c.st != C_IDLE && c.st != C_STOPPING && c.family == family && c.client.node == from.node && c.client.port == from.port;
+	unsigned slot = (rat == IMS_RAT_IWLAN_S2B) ? 1u : 0u;
+	struct ims_conn *cn = &conns[slot];
+	char apn[101];
+	bzero(apn, sizeof(apn));
+	memcpy(apn, v + 1, v[0]);
+	bool keep = cn->st != C_IDLE && cn->st != C_STOPPING && cn->family == family && cn->rat == rat &&
+	    strncmp(cn->apn, apn, sizeof(cn->apn)) == 0 && cn->client.node == from.node && cn->client.port == from.port;
 	if (!keep) {
-		if (c.st != C_IDLE) {
-			wds_forget();
+		if (cn->st != C_IDLE) {
+			wds_forget(cn);
 		}
-		bzero(&c, sizeof(c));
-		c.client = from;
-		memcpy(c.apn, v + 1, v[0]);
-		c.family = family;
-		c.profile = le32(w + 12) & 0xffffu;
-		c.id = next_id;
+		conn_init_slot(cn, slot);
+		cn->client = from;
+		memcpy(cn->apn, apn, sizeof(cn->apn));
+		cn->family = family;
+		cn->rat = rat;
+		cn->profile = le32(w + 12) & 0xffffu;
+		cn->id = next_id;
 		next_id = next_id >= IMS_ID_MAX ? IMS_ID_MIN : (uint8_t)(next_id + 1);
 	}
 	const uint8_t *x = tlv(t, ml, 0x10, &xl);
-	c.has_cookie = x != NULL && xl >= 4;
-	c.cookie = c.has_cookie ? le32(x) : 0;
+	cn->has_cookie = x != NULL && xl >= 4;
+	cn->cookie = cn->has_cookie ? le32(x) : 0;
 	x = tlv(t, ml, 0x13, &xl);
-	c.has_inst = x != NULL && xl >= 4;
-	c.inst = c.has_inst ? le32(x) : 0;
-	IMS_SAY("the modem asks for its connection: IPv%d, profile %u, radio %u -> %u%s\n", family ? 6 : 4, c.profile, rat, c.id,
-	    keep ? " (already there)" : "");
+	cn->has_inst = x != NULL && xl >= 4;
+	cn->inst = cn->has_inst ? le32(x) : 0;
+	IMS_SAY("the modem asks for its connection (%s): IPv%d, profile %u, radio %u -> %u%s\n",
+	    cn->is_iwlan ? "iwlan" : "wwan", family ? 6 : 4, cn->profile, rat, cn->id, keep ? " (already there)" : "");
 	put_result(&m, 0, 0);
-	put8(&m, 0x10, c.id);
-	if (c.has_cookie) {
-		put32(&m, 0x11, c.cookie);
+	put8(&m, 0x10, cn->id);
+	if (cn->has_cookie) {
+		put32(&m, 0x11, cn->cookie);
 	}
-	if (c.has_inst) {
-		put32(&m, 0x12, c.inst);
+	if (cn->has_inst) {
+		put32(&m, 0x12, cn->inst);
 	}
 	(void)send_qmi(SBB_IMS_DCM_PORT, from, 2, tx, 0x20, &m);
 	if (!keep) {
-		go(C_WAIT_DATA);
-	} else if (c.st == C_UP) {
-		activate_ind(true);
+		go(cn, C_WAIT_DATA);
+	} else if (cn->st == C_UP) {
+		activate_ind(cn, true);
 	}
 }
 
@@ -520,28 +553,34 @@ dcm_msg(struct ims_peer from, const uint8_t *q, uint32_t n)
 		return;
 	}
 	if ((id == 0x21 || id == 0x22) && v != NULL && l >= 1) {
-		bool mine = c.st != C_IDLE && v[0] == c.id;
 		uint8_t cid = v[0];
+		struct ims_conn *cn = NULL;
+		for (unsigned i = 0; i < 2; i++) {
+			if (conns[i].st != C_IDLE && conns[i].id == cid) {
+				cn = &conns[i];
+				break;
+			}
+		}
 		put_result(&m, 0, 0);
 		put8(&m, 0x10, cid);
-		if (c.has_inst) {
-			put32(&m, 0x11, c.inst);
+		if (cn != NULL && cn->has_inst) {
+			put32(&m, 0x11, cn->inst);
 		}
 		(void)send_qmi(SBB_IMS_DCM_PORT, from, 2, tx, id, &m);
 		if (id == 0x21) {
-			IMS_SAY("the modem gives connection %u back%s\n", cid, mine ? "" : " (not there)");
-			if (mine && c.st == C_UP) {
-				go(C_STOPPING);
-			} else if (mine && c.st != C_STOPPING) {
-				c.st = C_IDLE;
-				wds_forget();
+			IMS_SAY("the modem gives connection %u back%s\n", cid, cn != NULL ? "" : " (not there)");
+			if (cn != NULL && cn->st == C_UP) {
+				go(cn, C_STOPPING);
+			} else if (cn != NULL && cn->st != C_STOPPING) {
+				cn->st = C_IDLE;
+				wds_forget(cn);
 			}
-		} else if (mine && c.st == C_UP) {
+		} else if (cn != NULL && cn->st == C_UP) {
 			struct ims_msg a = { .n = 7 };
 			put8(&a, 0x01, cid);
-			put_addr(&a, 0x10);
-			if (c.has_inst) {
-				put32(&a, 0x11, c.inst);
+			put_addr(cn, &a, 0x10);
+			if (cn->has_inst) {
+				put32(&a, 0x11, cn->inst);
 			}
 			(void)send_qmi(SBB_IMS_DCM_PORT, from, 4, ++txn, 0x22, &a);
 		}
@@ -561,10 +600,14 @@ static void
 ims_handle(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 {
 	if (h->type == SBB_QRTR_DEL_CLIENT && n >= 12) {
-		if (c.st != C_IDLE && le32(d + 4) == c.client.node && le32(d + 8) == c.client.port) {
-			IMS_SAY("the modem's client is gone: connection %u dropped\n", c.id);
-			c.st = C_IDLE;
-			wds_forget();
+		uint32_t dnode = le32(d + 4), dport = le32(d + 8);
+		for (unsigned i = 0; i < 2; i++) {
+			struct ims_conn *cn = &conns[i];
+			if (cn->st != C_IDLE && dnode == cn->client.node && dport == cn->client.port) {
+				IMS_SAY("the modem's client is gone: connection %u dropped\n", cn->id);
+				cn->st = C_IDLE;
+				wds_forget(cn);
+			}
 		}
 		return;
 	}
@@ -581,7 +624,9 @@ ims_handle(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 	if (h->dst_port == SBB_IMS_DCM_PORT) {
 		dcm_msg((struct ims_peer){ h->src_node, h->src_port }, d, n);
 	} else if (h->dst_port == SBB_IMS_WDS_PORT && h->src_port == wds.port) {
-		wds_msg(d, n);
+		wds_msg(&conns[0], d, n);
+	} else if (h->dst_port == SBB_IMS_WDS2_PORT && h->src_port == wds.port) {
+		wds_msg(&conns[1], d, n);
 	} else if (h->dst_port == SBB_IMS_IMSA_PORT && h->src_port == imsa.port) {
 		imsa_msg(d, n);
 	}
@@ -590,8 +635,9 @@ ims_handle(const struct sbb_qrtr_hdr *h, const uint8_t *d, uint32_t n)
 static void
 ims_forget_all(void)
 {
-	c.st = C_IDLE;
-	c.addr[0] = 0;
+	for (unsigned i = 0; i < 2; i++) {
+		conn_init_slot(&conns[i], i);
+	}
 	announced = false;
 	wds.port = imsa.port = 0;
 	reg_state = reg_error = reg_tech = svc_voice = svc_sms = -1;
@@ -601,6 +647,7 @@ static void
 ims_thread(__unused void *param, __unused wait_result_t wr)
 {
 	uint32_t seen_ups = 0;
+	ims_forget_all();
 	for (;;) {
 		uint32_t ups = sbb_link_ups();
 		bool up = sbb_link_state() == 2;
@@ -622,27 +669,38 @@ ims_thread(__unused void *param, __unused wait_result_t wr)
 				IMS_SAY("serving the modem's IMS data requests (QMI 0x302)\n");
 			}
 		} else if (up && !ims_on && announced) {
-			if (c.st == C_UP) {
-				go(C_STOPPING);
-			} else if (c.st == C_IDLE) {
+			bool all_idle = true;
+			for (unsigned i = 0; i < 2; i++) {
+				if (conns[i].st == C_UP) {
+					go(&conns[i], C_STOPPING);
+				}
+				if (conns[i].st != C_IDLE) {
+					all_idle = false;
+				}
+			}
+			if (all_idle) {
 				sbb_srv_unregister_local(SVC_DCM, 1, SBB_IMS_DCM_PORT);
 				announced = false;
 				IMS_SAY("service withdrawn (kern.sweet_ims 0)\n");
 			}
 		}
 		uint64_t now = sbb_ms();
-		if (c.st == C_WAIT_DATA && sweet_ipa_prepare() && sweet_qmux_data_ready()) {
-			go(C_BIND_MUX);
-		} else if (c.st == C_STOPPING && now >= c.deadline) {
-			c.st = C_IDLE;
-			wds_forget();
-		} else if (c.st != C_IDLE && c.st != C_UP && now >= c.deadline) {
-			conn_failed("no answer in time");
+		for (unsigned i = 0; i < 2; i++) {
+			struct ims_conn *cn = &conns[i];
+			if (cn->st == C_WAIT_DATA && sweet_ipa_prepare() && sweet_qmux_data_ready()) {
+				go(cn, C_BIND_MUX);
+			} else if (cn->st == C_STOPPING && now >= cn->deadline) {
+				cn->st = C_IDLE;
+				wds_forget(cn);
+			} else if (cn->st != C_IDLE && cn->st != C_UP && now >= cn->deadline) {
+				conn_failed(cn, "no answer in time");
+			}
 		}
 		lck_mtx_lock(&ims_lock);
 		if (!ims_wake_flag && ims_first == NULL) {
 			struct timespec ts = { .tv_sec = 0, .tv_nsec = 250 * 1000 * 1000 };
-			bool idle = (c.st == C_IDLE || c.st == C_UP) && ims_on == (int)announced;
+			bool idle = (conns[0].st == C_IDLE || conns[0].st == C_UP) &&
+			    (conns[1].st == C_IDLE || conns[1].st == C_UP) && ims_on == (int)announced;
 			(void)msleep(&ims_wake_flag, &ims_lock, PZERO, "sweetims", idle ? NULL : &ts);
 		}
 		ims_wake_flag = false;
@@ -687,11 +745,18 @@ static int
 sysctl_ims_state SYSCTL_HANDLER_ARGS
 {
 #pragma unused(oidp, arg1, arg2)
-	char s[256];
-	int st = c.st;
-	snprintf(s, sizeof(s), "service %s | connection %s (%u) | registration %d error %d over %d | voice %d sms %d | asked %u up %u failed %u "
-	    "lost %u dropped %u", announced ? "on" : "off", st_name[st], c.id, reg_state, reg_error, reg_tech, svc_voice, svc_sms, n_req, n_up,
-	    n_fail, n_lost, ims_q_dropped);
+	char s[320];
+	int st0 = conns[0].st;
+	int st1 = conns[1].st;
+	if (st0 < 0 || st0 > C_STOPPING) {
+		st0 = C_IDLE;
+	}
+	if (st1 < 0 || st1 > C_STOPPING) {
+		st1 = C_IDLE;
+	}
+	snprintf(s, sizeof(s), "service %s | connection %s (%u) | iwlan %s (%u) | registration %d error %d over %d | voice %d sms %d | asked %u up %u failed %u "
+	    "lost %u dropped %u", announced ? "on" : "off", st_name[st0], conns[0].id, st_name[st1], conns[1].id, reg_state, reg_error,
+	    reg_tech, svc_voice, svc_sms, n_req, n_up, n_fail, n_lost, ims_q_dropped);
 	return SYSCTL_OUT(req, s, strlen(s) + 1);
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_ims_state, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, sysctl_ims_state, "A",

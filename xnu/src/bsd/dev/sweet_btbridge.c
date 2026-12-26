@@ -30,6 +30,7 @@
 #include <sys/kpi_mbuf.h>
 #include <sys/sysctl.h>
 #include <kern/locks.h>
+#include <IOKit/IOBSD.h>        /* IOTaskHasEntitlement */
 #include <pexpert/pexpert.h>
 #if CONFIG_NEXUS_KERNEL_PIPE
 #include <skywalk/os_skywalk_private.h>
@@ -58,8 +59,42 @@ static LCK_MTX_DECLARE(br_lock, &br_grp);
 struct ring {
 	uint8_t buf[BR_RING];
 	uint32_t head, tail;            /* head - tail = bytes present */
+	uint64_t gen;                   /* bumped on every reset so lock-dropped drains never wrap head/tail */
 	struct selinfo sel;
 };
+
+static void
+ring_reset_locked(struct ring *r)
+{
+	r->head = 0;
+	r->tail = 0;
+	r->gen++;
+}
+
+/*
+ * bluetoothd runs as mobile (uid 501), so CTL_FLAG_PRIVILEGED (which checks kauth_cred_issuser() in
+ * kern_control.c) would reject it. Gate both kernel controls and /dev/cu.bluetooth on root OR a stock
+ * Bluetooth / Skywalk-user-pipe entitlement instead.
+ */
+static bool
+br_ctl_authorized(void)
+{
+	proc_t p = current_proc();
+	if (p == NULL) {
+		return false;
+	}
+	if (proc_suser(p) == 0) {
+		return true;
+	}
+	task_t t = proc_task(p);
+	if (t != TASK_NULL &&
+	    (IOTaskHasEntitlement(t, "com.apple.bluetooth.system") ||
+	     IOTaskHasEntitlement(t, "com.apple.private.skywalk.register-user-pipe") ||
+	     IOTaskHasEntitlement(t, "com.apple.private.uart.bluetooth"))) {
+		return true;
+	}
+	return false;
+}
 
 static bool br_kernel_mode;
 static struct {
@@ -85,24 +120,30 @@ ring_space(const struct ring *r)
 static int
 ring_to_uio(struct ring *r, struct uio *uio)
 {
+	uint8_t chunk[1024];
 	int moved = 0;
 	while (ring_used(r) && uio_resid(uio) > 0) {
 		uint32_t off = r->tail % BR_RING;
 		uint32_t run = BR_RING - off;
-		if (run > ring_used(r)) {
-			run = ring_used(r);
+		uint32_t used = ring_used(r);
+		if (run > used) {
+			run = used;
 		}
 		if (run > (uint32_t)uio_resid(uio)) {
 			run = (uint32_t)uio_resid(uio);
 		}
+		if (run > sizeof(chunk)) {
+			run = sizeof(chunk);
+		}
+		memcpy(chunk, r->buf + off, run);
+		r->tail += run;
 		lck_mtx_unlock(&br_lock);
-		int e = uiomove((caddr_t)(r->buf + off), (int)run, uio);
+		int e = uiomove((caddr_t)chunk, (int)run, uio);
 		lck_mtx_lock(&br_lock);
 		if (e) {
 			return -e;
 		}
-		r->tail += run;
-		moved += run;
+		moved += (int)run;
 	}
 	return moved;
 }
@@ -111,24 +152,42 @@ ring_to_uio(struct ring *r, struct uio *uio)
 static int
 uio_to_ring(struct ring *r, struct uio *uio)
 {
+	uint8_t chunk[1024];
 	int moved = 0;
 	while (ring_space(r) && uio_resid(uio) > 0) {
-		uint32_t off = r->head % BR_RING;
-		uint32_t run = BR_RING - off;
-		if (run > ring_space(r)) {
-			run = ring_space(r);
+		uint32_t want = ring_space(r);
+		if (want > (uint32_t)uio_resid(uio)) {
+			want = (uint32_t)uio_resid(uio);
 		}
-		if (run > (uint32_t)uio_resid(uio)) {
-			run = (uint32_t)uio_resid(uio);
+		if (want > sizeof(chunk)) {
+			want = sizeof(chunk);
 		}
 		lck_mtx_unlock(&br_lock);
-		int e = uiomove((caddr_t)(r->buf + off), (int)run, uio);
+		int e = uiomove((caddr_t)chunk, (int)want, uio);
 		lck_mtx_lock(&br_lock);
 		if (e) {
 			return -e;
 		}
-		r->head += run;
-		moved += run;
+		uint32_t pos = 0;
+		while (pos < want && ring_space(r) > 0) {
+			uint32_t off = r->head % BR_RING;
+			uint32_t run = BR_RING - off;
+			uint32_t space = ring_space(r);
+			if (run > space) {
+				run = space;
+			}
+			if (run > want - pos) {
+				run = want - pos;
+			}
+			memcpy(r->buf + off, chunk + pos, run);
+			r->head += run;
+			pos += run;
+		}
+		moved += (int)pos;
+		if (pos < want) {
+			br.dropped += want - pos;
+			break;
+		}
 	}
 	return moved;
 }
@@ -137,6 +196,9 @@ static int
 br_open(dev_t dev, __unused int flags, __unused int devtype, __unused proc_t p)
 {
 	int m = minor(dev);
+	if (m != MINOR_WAKE && !br_ctl_authorized()) {
+		return EPERM;
+	}
 	lck_mtx_lock(&br_lock);
 	if (m == MINOR_BRIDGE) {
 		if (br.bridge_open) {
@@ -144,7 +206,8 @@ br_open(dev_t dev, __unused int flags, __unused int devtype, __unused proc_t p)
 			return EBUSY;
 		}
 		br.bridge_open = true;
-		br.h2b.head = br.h2b.tail = br.b2h.head = br.b2h.tail = 0;   /* a fresh btd run */
+		ring_reset_locked(&br.h2b);
+		ring_reset_locked(&br.b2h);                                 /* a fresh btd run */
 		printf("SWEET BTBR: /dev/btbridge opened by btd; rings cleared\n");
 	} else if (m == MINOR_HOST) {
 		if (br.host_open) {
@@ -385,17 +448,23 @@ br_ctl_connect(__unused kern_ctl_ref ref, struct sockaddr_ctl *sac, void **uniti
 {
 	char who[32] = "?";
 	proc_selfname(who, sizeof(who));
+	if (!br_ctl_authorized()) {
+		printf("SWEET BTBR: kernel control connect by %s (pid %d) refused: unauthorized\n",
+		    who, proc_selfpid());
+		return EPERM;
+	}
 	lck_mtx_lock(&br_lock);
 	uint32_t old = br_ctl_unit;
 	br_ctl_unit = sac->sc_unit;
-	br.b2h.head = br.b2h.tail = 0;          /* a new client starts clean (as a fresh open would) */
+	ring_reset_locked(&br.b2h);             /* a new client starts clean (as a fresh open would) */
 	if (br_kernel_mode) {
-		br.h2b.head = br.h2b.tail = 0;
+		ring_reset_locked(&br.h2b);
 	}
+	bool bopen = br.bridge_open;
 	lck_mtx_unlock(&br_lock);
 	*unitinfo = NULL;
 	printf("SWEET BTBR: kernel control connected by %s (unit %u%s)%s\n", who, sac->sc_unit, old ? ", replaces the last" : "",
-	    br.bridge_open ? "" : ", no btd yet");
+	    bopen ? "" : ", no btd yet");
 	return 0;
 }
 
@@ -406,10 +475,12 @@ br_ctl_disconnect(__unused kern_ctl_ref ref, u_int32_t unit, __unused void *unit
 	if (br_ctl_unit == unit) {
 		br_ctl_unit = 0;
 	}
+	uint32_t sent = br_ctl_sent, queued = br_ctl_queued;
+	uint32_t h2b_unread = ring_used(&br.h2b), b2h_unsent = ring_used(&br.b2h);
+	bool bopen = br.bridge_open;
 	lck_mtx_unlock(&br_lock);
 	printf("SWEET BTBR: kernel control unit %u gone (%u bytes in, %u out; unread by btd %u, unsent to client %u, btd %s)\n",
-	    unit, br_ctl_sent, br_ctl_queued, br.h2b.head - br.h2b.tail, br.b2h.head - br.b2h.tail,
-	    br.bridge_open ? "open" : "not open");
+	    unit, sent, queued, h2b_unread, b2h_unsent, bopen ? "open" : "not open");
 	return 0;
 }
 
@@ -474,7 +545,8 @@ br_ctl_drain(void)
 	}
 	br_ctl_draining = true;
 	while (br_ctl_unit != 0 && ring_used(&br.b2h) != 0) {
-		uint32_t unit = br_ctl_unit, at = br.b2h.tail % BR_RING, run = BR_RING - at;
+		uint32_t unit = br_ctl_unit, saved_tail = br.b2h.tail, at = saved_tail % BR_RING, run = BR_RING - at;
+		uint64_t saved_gen = br.b2h.gen;
 		if (run > ring_used(&br.b2h)) {
 			run = ring_used(&br.b2h);
 		}
@@ -493,6 +565,10 @@ br_ctl_drain(void)
 		}
 		if (br_ctl_queued == 0) {
 			printf("SWEET BTBR: first %u bytes from btd to the client\n", run);
+		}
+		if (br.b2h.gen != saved_gen || br.b2h.tail != saved_tail || ring_used(&br.b2h) < run) {
+			/* Ring was reset or consumed concurrently while unlocked: never underflow tail. */
+			break;
 		}
 		br.b2h.tail += run;
 		br_ctl_queued += run;
@@ -1130,10 +1206,15 @@ br_sk_ctl_connect(__unused kern_ctl_ref ref, struct sockaddr_ctl *sac, void **un
 	}
 	char who[32] = "?";
 	proc_selfname(who, sizeof(who));
+	if (!br_ctl_authorized()) {
+		printf("SWEET BTBR: skywalk control connect by %s (pid %d) refused: unauthorized\n",
+		    who, proc_selfpid());
+		return EPERM;
+	}
 	lck_mtx_lock(&br_lock);
-	br.b2h.head = br.b2h.tail = 0;
+	ring_reset_locked(&br.b2h);
 	if (br_kernel_mode) {
-		br.h2b.head = br.h2b.tail = 0;
+		ring_reset_locked(&br.h2b);
 	}
 	lck_mtx_unlock(&br_lock);
 	lck_mtx_lock(&br_sk_ctl_mtx);
@@ -1158,7 +1239,7 @@ br_sk_ctl_disconnect(__unused kern_ctl_ref ref, u_int32_t unit, __unused void *u
 }
 
 static errno_t
-br_sk_ctl_setopt(__unused kern_ctl_ref ref, __unused u_int32_t unit, __unused void *unitinfo,
+br_sk_ctl_setopt(__unused kern_ctl_ref ref, u_int32_t unit, __unused void *unitinfo,
     int opt, void *data, size_t len)
 {
 	uint32_t uopt = (uint32_t)opt;
@@ -1172,6 +1253,10 @@ br_sk_ctl_setopt(__unused kern_ctl_ref ref, __unused u_int32_t unit, __unused vo
 			tx_slots = cfg.tx_slots;
 		}
 		lck_mtx_lock(&br_sk_ctl_mtx);
+		if (br_sk.ctl_unit != unit) {
+			lck_mtx_unlock(&br_sk_ctl_mtx);
+			return EPERM;
+		}
 		errno_t err = br_sk_setup_locked(bufsz, rx_slots, tx_slots);
 		lck_mtx_unlock(&br_sk_ctl_mtx);
 		return err;
@@ -1187,7 +1272,7 @@ br_sk_ctl_setopt(__unused kern_ctl_ref ref, __unused u_int32_t unit, __unused vo
 }
 
 static errno_t
-br_sk_ctl_getopt(__unused kern_ctl_ref ref, __unused u_int32_t unit, __unused void *unitinfo,
+br_sk_ctl_getopt(__unused kern_ctl_ref ref, u_int32_t unit, __unused void *unitinfo,
     int opt, void *data, size_t *len)
 {
 	uint32_t uopt = (uint32_t)opt;
@@ -1196,6 +1281,10 @@ br_sk_ctl_getopt(__unused kern_ctl_ref ref, __unused u_int32_t unit, __unused vo
 			return EINVAL;
 		}
 		lck_mtx_lock(&br_sk_ctl_mtx);
+		if (br_sk.ctl_unit != unit) {
+			lck_mtx_unlock(&br_sk_ctl_mtx);
+			return EPERM;
+		}
 		errno_t err = 0;
 		if (uuid_is_null(br_sk.nx_uuid)) {
 			err = br_sk_setup_locked(1024, 63, 63);

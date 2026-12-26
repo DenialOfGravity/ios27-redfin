@@ -239,9 +239,10 @@ static int keep_sleep_stop = 1;                 /* kern.sweet_pdp_keep_sleep: 1 
 static uint32_t slp_n, slp_tx, slp_keep, slp_rx;
 static uint32_t keep_ip, keep_mux;              /* our address as iOS last used it, and its mux */
 static uint32_t gw_mux[256];
+static sweet_ipa_rev_rx_fn rev_rx_hook;         /* TEL-07: reverse-IP mux 18..21 RX hook */
 
 static struct {
-	uint64_t rx_pkts, rx_bytes, tx_pkts, tx_bytes;
+	uint64_t rx_pkts, rx_bytes, tx_pkts, tx_bytes, rx_pkts_v6, tx_pkts_v6;
 	uint32_t rx_evts, tx_evts, unk_evts, rx_err, tx_err, tx_drop_prejoin, tx_drop_full, tx_drop_af, tx_drop_size,
 	    rx_drop_nombuf, qmap_cmds, qmap_bad, status_msgs, keep_sent, keep_replies, qmi_in, qmi_dropped, early_cmds;
 } sx;
@@ -1392,6 +1393,18 @@ rx_packet(uint8_t mux, const uint8_t *ip, uint32_t n)
 		sx.rx_err++;
 		return;
 	}
+	if (mux >= 18 && mux <= 21) {
+		sweet_ipa_rev_rx_fn fn = __atomic_load_n(&rev_rx_hook, __ATOMIC_ACQUIRE);
+		if (fn != NULL) {
+			sx.rx_pkts++;
+			sx.rx_bytes += n;
+			if (v == 6) {
+				sx.rx_pkts_v6++;
+			}
+			fn(mux, ip, n);
+			return;
+		}
+	}
 	if (is_keep_reply(ip, n)) {
 		sx.keep_replies++;
 		return;
@@ -1410,6 +1423,9 @@ rx_packet(uint8_t mux, const uint8_t *ip, uint32_t n)
 	mbuf_pkthdr_setlen(m, n);
 	sx.rx_pkts++;
 	sx.rx_bytes += n;
+	if (v == 6) {
+		sx.rx_pkts_v6++;
+	}
 	(void)sweet_pdp_input(SWEET_PDP_BY_MUX(mux), m);       /* always consumes m */
 }
 
@@ -1463,7 +1479,7 @@ rx_event(const struct gsi_evt *e)
 	ch_doorbell(CH_MDM_RX);
 }
 
-/* one IPv4 packet (already in a TX buffer behind room for the 8-byte header) to ch 2 as QMAP v5 + csum header */
+/* one IPv4/IPv6 packet (already in a TX buffer behind room for the 8-byte header) to ch 2 as QMAP v5 + csum header */
 static void
 tx_post_frame(uint32_t idx, uint8_t mux, uint32_t len)
 {
@@ -1507,7 +1523,14 @@ tx_pump(void)
 			mbuf_freem(m);
 			continue;
 		}
-		if ((h[0] >> 4) != 4) {                 /* IPv4 only, as wland's tx_pump */
+		uint8_t ver = h[0] >> 4;
+		if (ver == 6) {
+			if (len < 40) {
+				sx.tx_drop_size++;
+				mbuf_freem(m);
+				continue;
+			}
+		} else if (ver != 4) {
 			sx.tx_drop_af++;
 			mbuf_freem(m);
 			continue;
@@ -1519,8 +1542,12 @@ tx_pump(void)
 			continue;
 		}
 		mbuf_freem(m);                          /* the hardware reads only our copy */
-		memcpy(&keep_ip, h + 12, 4);
-		keep_mux = mux & 0xff;
+		if (ver == 4) {
+			memcpy(&keep_ip, h + 12, 4);
+			keep_mux = mux & 0xff;
+		} else {
+			sx.tx_pkts_v6++;
+		}
 		last_ul_ms = sbb_ms();
 		keep_slept = false;
 		tx_post_frame(idx, (uint8_t)mux, (uint32_t)len);
@@ -1672,6 +1699,40 @@ ipa_output(__unused uint32_t unit, uint32_t mux, mbuf_t m)
 		mbuf_freem(m);
 	}
 	return e;
+}
+
+void
+sweet_ipa_set_rev_rx(sweet_ipa_rev_rx_fn fn)
+{
+	__atomic_store_n(&rev_rx_hook, fn, __ATOMIC_RELEASE);
+}
+
+int
+sweet_ipa_tx_raw(uint8_t mux, const uint8_t *ip, uint32_t len)
+{
+	if (!(sweet_bb & SBB_DATA) || ipa_state != 3) {
+		return ENETDOWN;
+	}
+	if (ip == NULL || len < 20 || len > TX_CAP - QMAP_HDR - QMAP5_CSUM_HDR) {
+		return EINVAL;
+	}
+	uint8_t ver = ip[0] >> 4;
+	if (!((ver == 4 && len >= 20) || (ver == 6 && len >= 40))) {
+		return EAFNOSUPPORT;
+	}
+	mbuf_t m = NULL;
+	if (mbuf_gethdr(MBUF_DONTWAIT, MBUF_TYPE_DATA, &m) != 0 ||
+	    mbuf_mclget(MBUF_DONTWAIT, MBUF_TYPE_DATA, &m) != 0 ||
+	    !(mbuf_flags(m) & MBUF_EXT) || mbuf_maxlen(m) < len) {
+		if (m != NULL) {
+			mbuf_freem(m);
+		}
+		return ENOBUFS;
+	}
+	memcpy(mbuf_data(m), ip, len);
+	mbuf_setlen(m, len);
+	mbuf_pkthdr_setlen(m, len);
+	return ipa_output(0, mux, m);
 }
 
 /* ---- the thread ---- */
@@ -2211,12 +2272,12 @@ sysctl_ipa_stats SYSCTL_HANDLER_ARGS
 	}
 	const uint8_t *k = (const uint8_t *)&keep_ip;
 	snprintf(s, cap, "state %d qstep %d drv %d early %u/5%s | modem 0x31/2 %s %u:%x reg %d cmplt %d ind %d dpm %d | dp stage %d "
-	    "| rx evts %u pkts %llu bytes %llu err %u nombuf %u status %u qmap cmds %u bad %u | tx posted %u done %u evts %u pkts %llu "
-	    "bytes %llu drops prejoin %u full %u af %u size %u err %u | unk evts %u | keep %us idle %us ip %u.%u.%u.%u mux %u sent %u "
+	    "| rx evts %u pkts %llu (v6 %llu) bytes %llu err %u nombuf %u status %u qmap cmds %u bad %u | tx posted %u done %u evts %u pkts %llu "
+	    "(v6 %llu) bytes %llu drops prejoin %u full %u af %u size %u err %u | unk evts %u | keep %us idle %us ip %u.%u.%u.%u mux %u sent %u "
 	    "replies %u | qmi in %u dropped %u | after sleep %u: rx %u keep %u tx only %u | mmio refused %u | arena %llu/%u B",
 	    ipa_state, qstep, ipa_drv, sx.early_cmds, early_failed ? " FAILED" : "", m_up ? "up" : "-", m_node, m_port, reg_up,
-	    cmplt_seen, ind_sent, dpm_res, dp_stage, sx.rx_evts, sx.rx_pkts, sx.rx_bytes, sx.rx_err, sx.rx_drop_nombuf,
-	    sx.status_msgs, sx.qmap_cmds, sx.qmap_bad, tx_wp, tx_done, sx.tx_evts, sx.tx_pkts, sx.tx_bytes, sx.tx_drop_prejoin,
+	    cmplt_seen, ind_sent, dpm_res, dp_stage, sx.rx_evts, sx.rx_pkts, sx.rx_pkts_v6, sx.rx_bytes, sx.rx_err, sx.rx_drop_nombuf,
+	    sx.status_msgs, sx.qmap_cmds, sx.qmap_bad, tx_wp, tx_done, sx.tx_evts, sx.tx_pkts, sx.tx_pkts_v6, sx.tx_bytes, sx.tx_drop_prejoin,
 	    sx.tx_drop_full, sx.tx_drop_af, sx.tx_drop_size, sx.tx_err, sx.unk_evts, keep_s, keepidle_s, k[0], k[1], k[2], k[3],
 	    keep_mux, sx.keep_sent, sx.keep_replies, sx.qmi_in, sx.qmi_dropped, slp_n, slp_rx, slp_keep, slp_tx, refused_mmio,
 	    arena_va ? arena_next - arena_pa : 0, ARENA_SIZE);
