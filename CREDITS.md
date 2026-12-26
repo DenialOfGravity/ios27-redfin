@@ -12,8 +12,8 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
   <https://github.com/apple-oss-distributions/xnu>.
 - **ios-redfin** (DenialOfGravity, <https://github.com/DenialOfGravity/ios-redfin>, MIT / APSL-2.0):
   Pixel 5 SM7250 hardware drivers, shim, tooling, `pa`/`ctx`/`state` agent workflow, `phone/fps/SweetFPS.m`, and the Adreno 620
-  `phone/hmetal/` port (`NativeAdreno` `0x4147` transport, `phone/hmetal/redfin/NativeAdrenoABI.h`,
-  modular `phone/hmetal/bench/plugin/` bundle, A620 `ChipInfo`/fixtures, and stage cache/YCbCr/rotation work).
+  `metal/` port (`NativeAdreno` `0x4147` transport, `metal/transport/NativeAdrenoABI.h`,
+  modular `metal/plugin/` bundle, A620 `ChipInfo`/fixtures, and stage cache/YCbCr/rotation work).
 - **ios-sweet** (dipa-studio, <https://github.com/dipa-studio/ios-sweet>, MIT) and **ios-flame**
   (NWylynko / Yofuness, <https://github.com/NWylynko/ios-flame>, MIT): foundational XNU-on-Qualcomm port,
   shim, `Sweet*` IOKit drivers, and Venus video stack.
@@ -23,9 +23,9 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
   in-kernel R/W APFS VFS module (`xnu/src/bsd/miscfs/apfs/`), `xnu/src/bsd/dev/sweet_exec_inject.c`
   (adapted from `kern.exec_inject` in `hakios-xnu-kernel`, APSL-2.0), `tools/mkapfs.py` (adapted from
   `tools/apfs/mkapfs.py`, MIT), `HakiosMetal` / `graphics/arcturus` (MIT)
-  core (`phone/hmetal/upstream/`), AIR-to-NIR frontend (`phone/hmetal/mesa/air/`), Mesa ir3/Darwin patches
-  (`phone/hmetal/mesa/*.patch`), iOS 27 Liquid Glass Metal SPI & reflection support
-  (`phone/hmetal/bench/plugin/HMPlugin*.m`, adapted from `graphics/arcturus/runtime/ArcturusEngineCA.m`, MIT),
+  core (`metal/core/`, `metal/include/`), AIR-to-NIR frontend (`metal/compiler/air/`), Mesa ir3/Darwin patches
+  (`metal/compiler/*.patch`), iOS 27 Liquid Glass Metal SPI & reflection support
+  (`metal/plugin/HMPlugin*.m`, adapted from `graphics/arcturus/runtime/ArcturusEngineCA.m`, MIT),
   Darwin 26/27 bring-up techniques (`root26-darwin.sh` launchd/plist/`/private/var` skeleton patterns),
   and the APSL-2.0 ObjC runtime shims in `phone/ios27-shims/`:
   - `phone/ios27-shims/sweet_backlight_shim.c` (adapted from `components/brightness/inject_backlight.c`, APSL-2.0)
@@ -41,4 +41,4 @@ Nothing from Apple's iOS, Google's images, or Qualcomm's firmware is included in
   bridge design (`tb24`, `spawnattr27`, `pac-emul`, `swap27`, `hid-abi26`, `rename-swap-purgeable`, `cpemul-vfs`,
   `apple80211-scan27`, `passcode`, `cell1`), `tools/launchd-fips-noverify.py`, and `tools/ios27root/` plists.
 - **Mesa / Freedreno / Turnip** (MIT): Mesa 25.0.7 NIR / ir3 shader compiler backend and Freedreno layout/ISA
-  libraries used by `phone/hmetal/` for Adreno 620.
+  libraries used by `metal/` for Adreno 620.

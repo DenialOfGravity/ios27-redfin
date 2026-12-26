@@ -1,74 +1,60 @@
-# SYS-10: Clean break and decoupling from `ios-sweet` (identity, board config, namespaces, and architecture)
+# SYS-10: NamiOS — clean break from `ios-sweet`, modular multi-device architecture, and standalone Adreno Metal driver
 
 | | |
 |---|---|
-| State | todo |
-| Owner | unassigned |
+| State | doing |
+| Owner | SYS-10/antigravity |
 | Branch | `task/SYS-10` (worktree `~/wt27/SYS-10`) |
 | Priority | tier 3 of 4 |
-| Value / complexity | 3/5 (gives `ios27-redfin` a clean, self-contained identity and architecture decoupled from legacy `ios-sweet` / `SWEET` naming and assumptions after far outgrowing the original baseline across XNU 12377, AMP/CLPC, Adreno 620 Metal, cellular, Touch ID, audio/haptics, and iOS 27.3 userland) / 4/5 |
-| Phone use | medium (staged verification boots after kernel/driver/userland identifier transitions to ensure zero ABI, plist, sysctl, or installer regressions) |
-| Owner needed | yes (sign-off on target naming scheme — e.g. `redfin` / `sm7250` vs. a new codename — and on which stable ABIs/sysctls to migrate vs. alias) |
-| Depends on | nothing (coordinate with `KRN-20` if changing `kernel.<cfg>.<machine>` filename and `tools/agent/localbuild/xnu.sh`) |
-| Related | `KRN-20`, `AGT-09`, `INS-01` |
-| Learnings | `build`, `tooling`, `userland` |
+| Value / complexity | 4/5 (establishes **NamiOS** as a modular, multi-device Qualcomm/Darwin OS with standalone `metal/` Adreno driver, clean `nami.*` sysctl hierarchy, and zero legacy `ios-sweet` dead weight) / 4/5 |
+| Phone use | medium (staged verification boots after kernel/driver/userland transitions to ensure zero ABI, plist, sysctl, or installer regressions) |
+| Owner needed | signed off (2026-12-26: **NamiOS** name, in-place repo reorganize + rename, structured top-level `nami.*` sysctls, coordinated per-phase cutover, Phase 1 approved) |
+| Depends on | nothing (Phase 3 coordinates with `KRN-20` for `kernel.<cfg>.nami` and `RELEASE`) |
+| Related | `KRN-20`, `GPU-47`, `GPU-48`, `GPU-49`, `GPU-50`, `GPU-51`, `AGT-09`, `INS-01` |
+| Learnings | `build`, `tooling`, `userland`, `hmetal` |
 | Visual check | no |
 | Kernel changes | commits on `task/SYS-10` in `xnu/src` (staged; keep `python3 tools/xnu-diff-audit.py --check` green at every step) |
 
-## Problem
+## Approved Design (Owner, 2026-12-26)
 
-`ios27-redfin` originally grew out of `ios-redfin` (iOS 16.7) which in turn inherited its XNU machine config, driver naming, sysctl prefixes, and daemon names from `ios-sweet` (`SWEET` / `Sweet*` / `sweet_*`). Since then, this repository has diverged massively and progressed far beyond `ios-sweet`:
-- Native `xnu-12377.121.6` (iOS 27.3 / `24C69`) port with R/W APFS, SM7250 AMP/CLPC scheduling, AOSS system sleep, full telephony/VoLTE/SMS/MMS, Touch ID, hardware GNSS, stereo ADSP audio/haptics, 90 Hz UBWC OLED scanout, Adreno 620 `HakiosMetal` (Liquid Glass, 3D wallpapers, packed shader archive), and App Store app decryption/execution.
-- Yet `sweet` / `Sweet` / `SWEET` remains wired through the entire stack as if this were still an `ios-sweet` fork:
-  - **335 tracked files** contain `sweet` in their path (`302` in `xnu/src`, `12` in `tools/agent`, `8` in `phone/sweetctl`, `4` in `phone/store`, `4` in `phone/ios27-shims`, `3` in `phone/tools`, `1` in `phone/haptics`, `1` in `phone/fps`).
-  - **397 files** reference `ARM64_BOARD_CONFIG_SWEET` or `kern.sweet_*` (**469 distinct `kern.sweet_*` sysctls**).
-  - **26 `Sweet*` IOKit classes** (`OSDefineMetaClassAndStructors(Sweet...)`), XNU machine config `MACHINE_CONFIG=SWEET` (`xnu/src/config/MASTER.arm64.sweet.MacOSX`, `kernel.development.sweet`), on-device binaries/daemons (`sweetctl`, `sweetlocd`, `sweetfpcd`, `SweetHaptics.dylib`, `SweetFPS.dylib`, `sweet_*_shim.dylib`), and log prefixes (`SWEET ...`, `SWEETLOG`).
-  - `tools/xnu-diff-audit.py` and `xnu/README.md` encode `ARM64_BOARD_CONFIG_SWEET` / `Sweet*` / `sweet_*` as the hygiene/guard classification rules.
+Full blueprint in [docs/namios-architecture.md](../docs/namios-architecture.md):
+- **Brand / prefix:** **NamiOS** (`namios`, prefix `nami` / `Nami` / `NAMI`), reorganized and renamed in place from `ios27-redfin` (keeping `~/ios-redfin` untouched and preserving `CREDITS.md` attribution to `ios-sweet`, `ios-flame`, `ios-redfin`, `HakiOS`, `Project Relish`, and `Mesa`).
+- **Sysctls:** Structured top-level **`nami.*`** (`nami.gpu.*`, `nami.display.*`, `nami.power.*`, `nami.sched.*`, `nami.ufs.*`, `nami.net.*`, `nami.cam.*`, `nami.audio.*`, `nami.debug.*`).
+- **Cutover:** Coordinated cutover per phase, with a brief read-only `pa27` sysctl fallback during Phase 3 so the existing flashed fallback kernel stays inspectable until the owner flashes the first NamiOS boot-slot image.
+- **Standalone Adreno Metal driver:** Break out `phone/hmetal/` → top-level **`metal/`** (`core/`, `include/`, `plugin/`, `transport/`, `compiler/`, `tests/`, `bench/`, `tools/`), preserving HakiOS + Mesa MIT attribution.
 
-Carrying legacy `sweet` naming everywhere confuses contributors/users about what originates from `ios-sweet` vs. what is original `ios27-redfin` work, couples board-config/tooling assumptions to an obsolete upstream lineage, and makes multi-device or standalone SM7250/Pixel 5 architecture harder to reason about. At the same time, a naive global find-and-replace would cause huge unnecessary churn, break `pa27` tooling, break on-device launchd plists/binaries (`installer/`, `state/redfin.toml`), break `xnu-diff-audit.py` rebaseability, or erase proper upstream attribution.
+## Phases
 
-## Goal
+1. **Phase 1 — Dead-code cleanup & standalone `metal/` breakout (this branch):**
+   - Strip genuinely dead legacy code:
+     - Remove `xnu/src/bsd/sweet_hfs/` (78 files) and `options SWEET_HFS` (iOS 27 runs natively on in-kernel R/W APFS; restores `bsd/conf/files` below 100-line audit target).
+     - Remove dead `SweetMetal` / `SweetMetal2` (`sweetmtl=1|2`) paths in `SweetAccelerator.cpp` (defaulting native driver for any `sweetmtl != 0`), dead `m2shim` dispatcher (`m2shim.m`, `m2shim.plist`, `m2shim_test.c`), dead `build_metal2()` in `tools/agent/localbuild/build.sh`, and dead HakiOS upstream stubs (`upstream/src/iokit_transport.cpp`, `upstream/plugin/`).
+     - Audit note: `bsd/dev/flame_wlan.c` + `bsd/dev/flame_sta.c` are **live** (`sweet_wlan.c` calls `flame_wlan_kern_*` directly for `en0`), so they stay intact for Phase 3 rename.
+   - Promote `phone/hmetal/` → top-level `metal/` via pure `git mv` (`core/`, `include/`, `plugin/`, `transport/`, `compiler/`, `tests/`, `bench/`, `tools/`), update all repo build/agent/prof/docs/credits references, keep runtime bundle name `HakiosMetal.bundle` in Phase 1 so the flashed fallback kernel stays 100% compatible until Phase 3.
+   - Verify: `tools/xnu-diff-audit.py --check`, `metal/` host tests (`a620` core + transport + e2e + env), `metal-mesa` / `hmetal-mesa` cross-build, `installer/` tests, and clean-config (`XNU_CLEAN=1`) RAM-booted kernel verification on device.
+2. **Phase 2 — Portability scaffolding & device packs:** `devices/redfin/device.toml`, FDT-backed SoC address/IRQ tables (graduating `tools/soc-args.py`), board defaults shrinking the 42-flag boot cmdline, device-agnostic `installer/`, `CONFIG_NAMI_BRINGUP_DEBUG`.
+3. **Phase 3 — XNU directory layout, `MASTER.arm64.nami.MacOSX`, `nami.*` sysctls & `Nami*` / `NamiMetal.bundle` cutover** (coordinated with `KRN-20`).
+4. **Phase 4 — Bench/repo polish, owner boot-slot flash, drop transitional fallback, rename GitHub repo to `NamiOS`.**
 
-1. Define and execute a **clean, phased decoupling from `ios-sweet`** with owner sign-off on the new canonical identity/namespace, while **preserving full, accurate upstream attribution in `CREDITS.md` and `LICENSE`** for every component genuinely derived from `ios-sweet`, `ios-flame`, `ios-redfin`, `HakiOS`, `Project Relish`, and `Mesa`.
-2. Separate **what should be cleanly migrated/re-architected** (board/machine config, new branding/namespaces, standalone docs, installer/packaging artifacts, dead `ios-sweet` compatibility shims/legacy code) from **what needs a deliberate transition/alias plan** (on-device binaries, `launchd` plists, `kern.*` sysctls used by `pa27` / `ctx27` / userland daemons, IOKit class names matched by userland drivers).
-3. Keep `xnu/src/` cleanly rebaseable against `xnu-12377.121.6-base` (`python3 tools/xnu-diff-audit.py --check` passing at every phase) and leave the phone 100% bootable and working throughout.
+## Done when (Phase 1)
 
-## Steps
-
-1. **Owner design decision (before touching code):**
-   - Propose and confirm with the owner:
-     - **Target canonical identifier(s):** e.g., machine/board config (`REDFIN` / `SM7250` or a dedicated project codename), sysctl prefix, kernel filename (`kernel.<cfg>.<name>`), IOKit driver prefix, and on-device tool/daemon naming.
-     - **Scope boundary:** decide which layers to migrate now vs. phase over time (Phase 1: dead `ios-sweet` legacy cleanup + docs/branding + machine config; Phase 2: host tooling, installer, and userland daemons/shims; Phase 3: kernel sysctls / IOKit classes / `xnu/src/` file prefixes).
-     - **Compatibility policy:** whether `pa27`/userland/installer support a short transition window (e.g. dual sysctl/filename lookup) or a clean flag-day cutover with a synchronized kernel + userland + installer release.
-2. **Audit & strip genuine `ios-sweet` legacy dead code:**
-   - Identify code, comments, config options, and build paths that exist only for historical `ios-sweet` hardware (e.g., non-SM7250 SoC stubs, unused `sweet_hfs` remnants if superseded by APFS, obsolete `ios-flame`/`ios-sweet` workarounds no longer needed on Pixel 5 iOS 27.3).
-   - Remove dead legacy code first in small, boot-verified commits so we don't rename dead weight.
-3. **Migrate XNU board/machine config & `xnu-diff-audit.py` hygiene rules:**
-   - Replace `MACHINE_CONFIG=SWEET` / `MASTER.arm64.sweet.MacOSX` / `ARM64_BOARD_CONFIG_SWEET` with the chosen canonical config/macro (coordinated with `KRN-20` if switching to `RELEASE` at the same time).
-   - Update `tools/xnu-diff-audit.py` guard classifier and `xnu/README.md` rules; verify `python3 tools/xnu-diff-audit.py --check` passes with 0 `other` files and clean `git apply --check` against `xnu-12377.121.6-base`.
-4. **Migrate userland tools, shims, `pa27` tooling, and `installer/`:**
-   - Update `phone/` daemons/tools/shims, `tools/ios27root/` plists, `tools/agent/` (`pa27`, `ctx27`, `mkimage.py`, `localbuild/`, `state.py`), `state/redfin.toml`, and `installer/` (`oss_pack.py`, `builder.py`, tests) to the new naming/ABI.
-   - Verify all host test suites pass (`installer/tests/`, `tools/agent/test_*.py`, `phone/*/test*`).
-5. **Migrate remaining kernel filenames, `Sweet*` IOKit classes, and `kern.sweet_*` sysctls (per approved scope):**
-   - Execute cleanly in logically grouped commits (keeping stock Apple file diffs minimal and verifying every phase compiles and boots cleanly via `pa27 cycle`).
-   - Update `README.md`, `AGENTS.md`, `docs/`, and `CREDITS.md` (keeping clear, honest historical credit to `ios-sweet` in `CREDITS.md` while documenting the standalone architecture).
-
-## Done when
-
-- **Owner sign-off:** Target naming/codename and phase scope explicitly approved by the owner.
 - **verified (driver):**
-  - Clean full build (`xnu`, `shim`, `userland`, `hmetal`, `installer`) passes with 0 legacy `sweet` build/config breakage; `python3 tools/xnu-diff-audit.py --check` and all host unit tests pass.
-  - RAM-booted image reaches `verified` state with >=10 min clean uptime (`panic 0`, `CRASH 0`), working `pa27` / `ctx27` / `sctl` / `netlog`.
+  - `python3 tools/xnu-diff-audit.py --check` passes (`bsd/conf/files` < 100 lines, 0 `other` files, clean `git apply --check`).
+  - `metal/` host test suite (`core` + `transport` + `e2e` + `hm_env_test`) and `hmetal-mesa` iOS arm64 build pass with 0 errors and unchanged `MESA_ID` stage-cache compatibility.
+  - `installer/` and `tools/agent/` host tests pass.
+  - Clean-config (`XNU_CLEAN=1`) kernel built from `task/SYS-10` (without `SWEET_HFS`) RAM-boots to `verified` state with clean uptime, working APFS root, Metal/Liquid Glass, Wi-Fi, display/touch.
 - **verified (userland):**
-  - All working subsystems (display/touch, Metal/Liquid Glass, Wi-Fi, cellular, Touch ID, audio/haptics, sensors, GPS, App Store, iOS 27 shims) verified functional post-cutover, and `CREDITS.md` retains accurate upstream licensing/attribution.
+  - Built `metal/` `HakiosMetal.bundle` (or unchanged ABI verification) and iOS subsystems remain healthy post-boot; `CREDITS.md` and `metal/LICENSE` / `metal/NOTICE` preserve accurate MIT attribution.
 
 ## Stop and report if
 
-- Any owner decision on naming/codename or ABI cutover strategy is missing — ask before renaming public/internal namespaces so we never rename twice.
-- Renaming an IOKit class or sysctl breaks an unmodified Apple binary or private framework expectation (check `~/redfin27-work/dsc27/` strings before renaming any IOKit service name that Apple userland matches directly).
-- `tools/xnu-diff-audit.py --check` shows broken patch application against `xnu-12377.121.6-base` or excessive stock-file churn.
+- Any live kernel or userland path depends on `SWEET_HFS` or `SweetMetal2` unexpectedly.
+- `tools/xnu-diff-audit.py --check` shows broken patch application against `xnu-12377.121.6-base`.
+- `MESA_ID` hash changes unexpectedly in a way that would invalidate `/var/local/hmetal/cache-seed`.
 
 ## Result log
 
 - 2026-12-26: Created to plan and execute the clean break/decoupling from legacy `ios-sweet` (`SWEET` / `Sweet*` / `sweet_*` — currently 335 files, 469 `kern.sweet_*` sysctls, 26 `Sweet*` IOKit classes, and `MASTER.arm64.sweet.MacOSX`) while preserving accurate attribution in `CREDITS.md`.
+- 2026-12-26: Owner approved **NamiOS** (`nami` / `Nami` / `NAMI`), in-place repo reorganize + rename, structured top-level `nami.*` sysctls, coordinated per-phase cutover, and Phase 1 kickoff. Blueprint written to `docs/namios-architecture.md`.
 - 2026-12-26 16:32 SYS-10/antigravity [r27-sys09-2 (A052FEF6)]: NamiOS blueprint locked in docs/namios-architecture.md & tasks/SYS-10.md; read build L1-L4, hmetal L1-L26/L89-L95, state L1/L6, tooling L40/L45/L47/L63 / next: Phase 1 dead code removal (SWEET_HFS, SweetMetal2/m2shim, dead HakiOS stubs) and promote phone/hmetal -> metal/
+- 2026-12-26: **Phase 1 complete & verified (driver + userland):** removed dead `xnu/src/bsd/sweet_hfs/` (78 files, `bsd/conf/files` 128 → 88 lines, `kernel.development.sweet.gz` 7.2 → 7.0 MB), retired `SweetMetal`/`SweetMetal2`/`m2shim`/`build_metal2`/dead HakiOS upstream stubs, promoted `phone/hmetal/` → standalone `metal/` (`core/`, `include/`, `plugin/`, `transport/`, `compiler/`, `tests/`, `bench/`, `tools/`). Verified `xnu-diff-audit.py --check` PASS, `metal-mesa` (`MESA=1`: 497 core + 18 transport + 249 e2e + `hm_env_test` pass, `cache-seed key ok: hm-stage-format 9 mesa 25.0.7+0e3dc9f0eacd`, `HakiosMetal` 9,836,624 B), `installer/` 15/15 + `tools/agent/test_*.py` pass, and clean-config RAM boot `r27-sys10-1` (`5BE4EE67`, `verified`, `panic 0, CRASH 0`, APFS root, 90 Hz display/Metal, Wi-Fi `en0` active). Ready for Phase 2.

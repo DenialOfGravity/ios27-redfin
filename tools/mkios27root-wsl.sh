@@ -517,8 +517,8 @@ inst_dir 0 0 1777 "$db/hakios-metal-cache"
 # HakiosMetal persistent cache (01777 so mobile/uid 501 backboardd can write), read-only seed, and env (GPU-08)
 inst_dir 0 0 0755 "$R/private/var/local/hmetal" "$R/private/var/local/hmetal/cache-seed"
 inst_dir 0 0 1777 "$R/private/var/local/hmetal/cache"
-if [ -f "$REPO/phone/hmetal/bench/hm-env.default" ]; then
-	inst_file 0 0 0644 "$REPO/phone/hmetal/bench/hm-env.default" "$R/private/var/local/hmetal/env"
+if [ -f "$REPO/metal/bench/hm-env.default" ]; then
+	inst_file 0 0 0644 "$REPO/metal/bench/hm-env.default" "$R/private/var/local/hmetal/env"
 fi
 if [ -n "$HMETAL_SEED_TGZ" ] && [ -f "$HMETAL_SEED_TGZ" ]; then
 	say "12a. Unpacking HakiosMetal cache-seed from $HMETAL_SEED_TGZ"

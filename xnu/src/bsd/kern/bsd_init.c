@@ -706,11 +706,6 @@ bsd_init(void)
 	sweet_amfi_policy_register();
 #endif
 
-#if SWEET_HFS
-	extern void sweet_hfs_register(void);
-	sweet_hfs_register();
-#endif
-
 #if SWEET_APFS
 	extern void sweet_apfs_register(void);
 	sweet_apfs_register();

@@ -77,7 +77,7 @@ As of 26 December 2026. Live work and priorities live in [tasks/INDEX.md](tasks/
   stock Apple source via `git diff xnu-12377.121.6-base -- xnu/src/`.
 - **PAC stripping (`tools/`):** Snapdragon 765G (Cortex-A76/A55) has no ARMv8.3 Pointer Authentication, so `pacstrip`
   rewrites `arm64e` PAC instructions to `arm64` ahead of time and updates code signatures/HMACs.
-- **Metal (`phone/hmetal/`):** HakiosMetal translates Apple AIR shaders to Adreno 620 `ir3` through Mesa 25.0.7.
+- **Metal (`metal/`):** Standalone Adreno Metal driver (forked from HakiOS, MIT) translating Apple AIR shaders to Adreno 620 `ir3` through Mesa 25.0.7.
 
 More technical detail is in [docs/ios27-bringup.md](docs/ios27-bringup.md).
 
@@ -87,7 +87,8 @@ More technical detail is in [docs/ios27-bringup.md](docs/ios27-bringup.md).
 |---|---|
 | [`xnu/`](xnu/README.md) | XNU kernel source and SM7250 drivers |
 | [`shim/`](shim) | Boot shim and boot splash |
-| [`phone/`](phone) | HakiosMetal, audio, Bluetooth, haptics, display/store shims, on-device tools |
+| [`metal/`](metal/README.md) | Standalone Adreno Metal driver (`core/`, `plugin/`, `compiler/`, `transport/`, `tests/`, `bench/`) |
+| [`phone/`](phone) | Audio, Bluetooth, haptics, display/store shims, on-device tools |
 | [`devices/redfin/`](devices/redfin) | Pixel 5 status (`device.conf`) and firmware pull scripts |
 | [`installer/`](installer/README.md) | Local installer (Web UI + CLI) to package TWRP-flashable ZIPs from your own IPSW/firmware |
 | [`tools/`](tools) | Rootfs builder, `pacstrip`, `pa27` phone automation, debug scripts |

@@ -198,8 +198,8 @@ def narrow(words, opts):
 
 
 def ref_rank(refs, path):
-    """refs in the order they own PATH: the installed Metal build owns phone/hmetal, else as given"""
-    return sorted(refs, key=lambda r: label(r) != 'hm') if path.startswith('phone/hmetal/') else refs
+    """refs in the order they own PATH: the installed Metal build owns metal/ (and legacy phone/hmetal/), else as given"""
+    return sorted(refs, key=lambda r: label(r) != 'hm') if path.startswith(('metal/', 'phone/hmetal/')) else refs
 
 
 def one_copy(res, refs):

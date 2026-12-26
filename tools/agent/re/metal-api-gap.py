@@ -9,7 +9,7 @@ nothing) and the frameworks that send it. A selector name is all that is matched
 import collections, glob, os, re, sys
 RE = os.path.expanduser('~/redfin27-work/re')
 HERE = os.path.dirname(os.path.abspath(__file__))
-PLUG = os.path.join(HERE, '../../../phone/hmetal/bench/plugin')
+PLUG = os.path.join(HERE, '../../../metal/plugin')
 USERS = ['quartzcore', 'renderbox', 'coreimage', 'vfx', 'corere', 'realitycorerenderer', 'scenekit', 'spritekit',
          'metalfx', 'metalkit', 'mpscore', 'mpsneuralnetwork', 'webgpu', 'libangle', 'applemetalglrenderer', 'shadergraph',
          'mtl3on4', 'shellscenekit']
