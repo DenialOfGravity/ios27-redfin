@@ -80,6 +80,8 @@ extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, u
 extern void ml_io_unmap(vm_offset_t addr, vm_size_t sz);
 extern kern_return_t thread_terminate(thread_t thread);
 extern kern_return_t kernel_thread_start(thread_continue_t, void *, thread_t *);
+extern kern_return_t kernel_thread_start_priority(thread_continue_t continuation, void *parameter,
+    integer_t priority, thread_t *new_thread);
 extern void thread_deallocate(thread_t);
 extern int sweet_gpu_pool_alloc(uint64_t bytes, uint64_t *pa);
 int sweet_sound_cmd(const char *s, const char *end);
@@ -709,8 +711,13 @@ static uint32_t map_handle, copp;
 static volatile uint32_t returned;              /* periods the DSP is done with (a bit each) */
 static volatile uint32_t written_done, underflows, write_errors;
 extern uint32_t sweet_pm_idle_flags;
+extern volatile int sweet_display_off;
 #define QUIET_BEFORE_OFF_US     2000000ull
-static volatile bool amps_on;
+static volatile uint32_t snd_period_frames = 256; /* SYS-08: 5.33 ms default (matches 256/512/1024 CA cycles; was 960) */
+static volatile uint32_t snd_periods = 3;         /* SYS-08: 3 in-flight = 16.0 ms (was 8 x 20 ms = 160 ms) */
+static volatile uint32_t snd_fade_ms = 0;         /* SYS-08: 0 = CS35L41 HW soft-ramp (was 5 x 8 ms = 68 ms SW fade) */
+static volatile uint32_t snd_quiet_ms = 5000;     /* SYS-08: 5 s display-on amp hold (2 s when display off) */
+static volatile bool amps_on, feeder_idle, speaker_io_active;
 static int feeder_wake, watch_wake;
 
 /* The DSP's events (on the link's thread): WRITE_DONE and underflows. */
@@ -836,26 +843,45 @@ stream_off(void)
 static int16_t ring[RING_FRAMES * 2];
 static volatile uint32_t ring_head, ring_tail;  /* frames: written by the sink, taken by the feeder */
 static volatile uint64_t last_sound_us;         /* when the latest write that was not silence came */
-static uint64_t ios_frames, fed_frames, ios_dropped;
+static uint64_t ios_frames, fed_frames, ios_dropped, ios_idle_skips, ios_ring_trims, ios_ring_short;
 static volatile uint32_t ios_peak;
 
 /* From the writer's thread, under sweet_audio.c's lock: never waits. */
 static uint32_t
 ios_sink(const int16_t *frames, uint32_t count)
 {
-	uint32_t head = ring_head, room = RING_FRAMES - (head - ring_tail), taken = count < room ? count : room;
 	bool sound = false;
+	uint32_t peak = 0;
 
-	for (uint32_t i = 0; i < taken; i++) {
+	for (uint32_t i = 0; i < count; i++) {
 		int16_t l = frames[2 * i], r = frames[2 * i + 1];
 		uint32_t al = l < 0 ? (uint32_t)-(int32_t)l : (uint32_t)l, ar = r < 0 ? (uint32_t)-(int32_t)r : (uint32_t)r;
 
-		ring[2 * ((head + i) % RING_FRAMES)] = l;
-		ring[2 * ((head + i) % RING_FRAMES) + 1] = r;
 		sound |= al > SILENCE || ar > SILENCE;
-		if (al > ios_peak || ar > ios_peak) {
-			ios_peak = al > ar ? al : ar;
+		if (al > peak) {
+			peak = al;
 		}
+		if (ar > peak) {
+			peak = ar;
+		}
+	}
+	if (peak > ios_peak) {
+		ios_peak = peak;
+	}
+	/*
+	 * SYS-08: while feeder_thread is asleep in idle_pause, do not pile up silent frames from
+	 * Speaker::doIO() into ring[] (which previously built up to 682 ms of silence backlog and
+	 * delayed or dropped the first real click).
+	 */
+	if (!sound && feeder_idle) {
+		ios_frames += count;
+		ios_idle_skips += count;
+		return count;
+	}
+	uint32_t head = ring_head, room = RING_FRAMES - (head - ring_tail), taken = count < room ? count : room;
+	for (uint32_t i = 0; i < taken; i++) {
+		ring[2 * ((head + i) % RING_FRAMES)] = frames[2 * i];
+		ring[2 * ((head + i) % RING_FRAMES) + 1] = frames[2 * i + 1];
 	}
 	OSMemoryBarrier();
 	ring_head = head + taken;
@@ -881,7 +907,7 @@ static uint32_t tone_at;
 static volatile uint64_t tone_until_us;          /* the tone plays until then */
 static volatile bool stopping, feeder_runs;
 static uint64_t sent_periods, failed_sends, tone_periods, silent_periods;
-static uint32_t guard_periods;
+static uint32_t guard_frames;
 
 /*
  * 1090: the call mode (redwood_sound_call_mode(), from sweet_vproxy.c while a call runs on the AFE proxy ports with
@@ -897,7 +923,7 @@ static bool call_primed;
 static int16_t call_ring[CALL_RING_FRAMES * 2];
 static volatile uint32_t call_head, call_tail;  /* frames: written by the proxy, taken by the feeder */
 static volatile uint32_t call_underruns, call_overruns, call_periods, queued_frames;
-static uint32_t period_frames_of[PERIODS], guard_half;
+static uint32_t period_frames_of[PERIODS];
 
 static int16_t
 mix16(int16_t a, int16_t b)
@@ -940,6 +966,9 @@ period_fill(unsigned period, uint32_t frames)
 	if (!toning && level >= 4) {
 		uint32_t tail = ring_tail, available = ring_head - tail;
 
+		if (speaker_io_active && available > 0 && available < frames) {
+			ios_ring_short++;
+		}
 		n = available < frames ? available : frames;
 		OSMemoryBarrier();
 		for (uint32_t i = 0; i < n; i++) {
@@ -969,9 +998,7 @@ period_fill(unsigned period, uint32_t frames)
 	if (level >= 3 && (guard_on || !sweet_amp_dsp_active())) {
 		/* every period, silence too: its filter and its averages go on (sweet_guard.c) */
 		redwood_guard_process(samples, frames);
-		if (frames == PERIOD_FRAMES || (++guard_half & 1) == 0) {
-			guard_periods++;        /* (1090: counted in 20 ms) */
-		}
+		guard_frames += frames;
 	}
 	__asm__ volatile ("dsb sy" ::: "memory");       /* (write-combining: out to memory before the DSP is told) */
 }
@@ -985,41 +1012,69 @@ period_write(unsigned period, uint32_t frames)
 	return redwood_adsp_apr(APR_SVC_ASM, STREAM_PORT, WRITE_TOKEN | period, ASM_DATA_CMD_WRITE_V2, write, sizeof(write), 0, NULL);
 }
 
+static uint64_t
+quiet_before_off_us(void)
+{
+	uint32_t ms = snd_quiet_ms;
+	if (sweet_display_off && ms > 2000u) {
+		ms = 2000u;
+	}
+	return (uint64_t)ms * 1000ull;
+}
+
 static void
 feeder_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	uint32_t done_before = written_done;
 	uint64_t began = now_us(), last_report = began;
 	bool said_none = false;
-	uint32_t inflight = 0, idle = 0;        /* 1090: periods at the DSP / given back and held (call mode) */
+	uint32_t inflight = 0, idle = (1u << PERIODS) - 1u;
+	uint32_t init_frames = snd_period_frames, init_most = snd_periods;
 
 	returned = 0;
-	for (unsigned p = 0; p < PERIODS; p++) {
-		period_fill(p, PERIOD_FRAMES);
-		if (period_write(p, PERIOD_FRAMES)) {
+	for (unsigned p = 0; p < init_most && p < PERIODS; p++) {
+		idle &= ~(1u << p);
+		period_fill(p, init_frames);
+		if (period_write(p, init_frames)) {
 			sent_periods++;
 			inflight |= 1u << p;
-			period_frames_of[p] = PERIOD_FRAMES;
+			period_frames_of[p] = init_frames;
 		} else {
+			idle |= 1u << p;
 			failed_sends++;
 		}
 	}
-	SAY("feeder: %u periods of 20 ms queued at the DSP\n", PERIODS);
+	SAY("feeder: %u periods of %u frames (%u ms) queued at the DSP\n",
+	    (uint32_t)__builtin_popcount(inflight), init_frames, init_frames * 1000u / RATE);
 	while (!stopping) {
 		uint32_t back = returned;
 		uint64_t now = now_us();
 		bool cm = call_mode;
-		uint32_t frames = cm ? CALL_PERIOD_FRAMES : PERIOD_FRAMES, most = cm ? CALL_QUEUED : PERIODS, q = 0;
+		uint32_t frames = cm ? CALL_PERIOD_FRAMES : snd_period_frames;
+		uint32_t most = cm ? CALL_QUEUED : snd_periods;
+		uint64_t quiet_us = quiet_before_off_us();
+		uint32_t q = 0;
 
 		if (back != 0) {
 			OSBitAndAtomic(~back, &returned);
 			inflight &= ~back;
 			idle |= back;
 		}
-		bool idle_pause = (sweet_pm_idle_flags & 0x20u) && level >= 4 && !cm && !amps_on &&
+		bool idle_pause = (sweet_pm_idle_flags & 0x20u) && level >= 4 && !cm && !amps_on && !speaker_io_active &&
 		    now >= tone_until_us && ring_head == ring_tail &&
-		    (last_sound_us == 0 || now - last_sound_us > QUIET_BEFORE_OFF_US + 500000ull);
-		/* (without the call mode every period given back is filled and written again at once, lowest first, as before) */
+		    (last_sound_us == 0 || now - last_sound_us > quiet_us + 500000ull);
+		if (!idle_pause) {
+			feeder_idle = false;
+			/* SYS-08: on wake from idle_pause (inflight==0), drop any stale ring backlog beyond 2 periods */
+			if (inflight == 0 && !cm) {
+				uint32_t avail = ring_head - ring_tail;
+				if (avail > frames * 2u) {
+					uint32_t drop = avail - frames;
+					ring_tail += drop;
+					ios_ring_trims += drop;
+				}
+			}
+		}
 		while (!idle_pause && idle != 0 && (uint32_t)__builtin_popcount(inflight) < most) {
 			unsigned p = (unsigned)__builtin_ctz(idle);
 
@@ -1030,6 +1085,7 @@ feeder_thread(__unused void *parameter, __unused wait_result_t result)
 				inflight |= 1u << p;
 				period_frames_of[p] = frames;
 			} else {
+				idle |= 1u << p;
 				failed_sends++;
 			}
 		}
@@ -1048,14 +1104,29 @@ feeder_thread(__unused void *parameter, __unused wait_result_t result)
 			    sent_periods, failed_sends, written_done, write_errors, underflows, tone_periods, silent_periods);
 		}
 		if (returned == 0 && !stopping) {
-			unsigned wait_ms = (idle_pause && inflight == 0) ? 2000u : (cm ? 5u : 40u);
+			bool pause_sleep = idle_pause && inflight == 0;
+			unsigned wait_ms = pause_sleep ? 2000u : (cm || frames <= 480u ? 5u : 40u);
+			if (pause_sleep) {
+				feeder_idle = true;
+				OSMemoryBarrier();
+			}
 			assert_wait_timeout((event_t)&feeder_wake, THREAD_UNINT, wait_ms, NSEC_PER_MSEC);
-			thread_block(THREAD_CONTINUE_NULL);
+			if (pause_sleep && (ring_head != ring_tail || speaker_io_active || now_us() < tone_until_us ||
+			    (last_sound_us != 0 && now_us() - last_sound_us <= quiet_us + 500000ull))) {
+				clear_wait(current_thread(), THREAD_AWAKENED);
+				feeder_idle = false;
+			} else if (returned != 0) {
+				clear_wait(current_thread(), THREAD_AWAKENED);
+			} else {
+				thread_block(THREAD_CONTINUE_NULL);
+			}
 		}
 	}
+	feeder_idle = false;
 	SAY("feeder stops: %llu periods sent (%llu failed), %u done (%u errors), %u underflows; %llu tone, %llu silent; "
-	    "from iOS %llu frames (%llu dropped), %llu fed\n", sent_periods, failed_sends, written_done, write_errors, underflows,
-	    tone_periods, silent_periods, ios_frames, ios_dropped, fed_frames);
+	    "from iOS %llu frames (%llu dropped, %llu idle-skip, %llu trim), %llu fed\n", sent_periods, failed_sends,
+	    written_done, write_errors, underflows, tone_periods, silent_periods, ios_frames, ios_dropped,
+	    ios_idle_skips, ios_ring_trims, fed_frames);
 	feeder_runs = false;
 	thread_terminate(current_thread());
 }
@@ -1147,7 +1218,7 @@ tone_for(uint32_t ms)
 	    " (AUDIBLE: the amplifiers follow)" : " (amplifiers off: nothing to hear)");
 	sleep_ms(ms + 200);
 	SAY("tone over: %u periods came back meanwhile (%u errors, %u underflows): the DSP took %u frames/s\n", written_done - done,
-	    write_errors, underflows, (written_done - done) * PERIOD_FRAMES * 1000 / (ms + 200));
+	    write_errors, underflows, (written_done - done) * snd_period_frames * 1000 / (ms + 200));
 }
 
 /* ---- the amplifiers: on while something plays, off after 2 s of silence ------------------------------------------ */
@@ -1211,9 +1282,10 @@ watch(void)
 	watcher_runs = true;
 	while (!stopping) {
 		uint64_t now = now_us(), until = tone_until_us, sounded = last_sound_us;
+		uint64_t quiet_us = quiet_before_off_us();
 		uint32_t vmask = voice_amps, vbelow = voice_below;
-		bool wanted = (now < until + QUIET_BEFORE_OFF_US && until != 0) ||
-		    (level >= 4 && !ios_muted && sounded != 0 && now - sounded < QUIET_BEFORE_OFF_US) || vmask != 0;
+		bool wanted = (now < until + quiet_us && until != 0) ||
+		    (level >= 4 && !ios_muted && sounded != 0 && now - sounded < quiet_us) || vmask != 0;
 		uint32_t b, g;
 		bool m;
 
@@ -1271,10 +1343,13 @@ watch(void)
 			} else {
 				amps_on = true;
 				amp_starts++;
-				/* faded in from 30 dB further down, 6 dB a step */
-				for (uint32_t extra = 240; extra > 0; extra -= 48) {
-					(void)sweet_amp_volume(at + extra);
-					sleep_ms(8);
+				/* SYS-08: CS35L41 has HW digital soft-ramp on AMP_DIG_VOL_CTRL; SW fade_ms defaults to 0 */
+				uint32_t fade = snd_fade_ms;
+				if (fade > 0) {
+					for (uint32_t extra = 240; extra > 0; extra -= 48) {
+						(void)sweet_amp_volume(at + extra);
+						sleep_ms(fade);
+					}
 				}
 				(void)sweet_amp_volume(at);
 				last_look = now_us();
@@ -1287,15 +1362,15 @@ watch(void)
 				SAY("what iOS wrote while they were on peaked at %u of 32768\n", ios_peak);
 			}
 			amps_off(amps_held_off ? "poke a off" : ios_muted ? "iOS muted" : vmask != voice_applied ? "the call ended" :
-			    "2 s of silence");
+			    "quiet timeout");
 		} else if (amps_on && now - last_look >= 200000) {
 			last_look = now;
 			if (!sweet_amp_healthy()) {
 				amps_on = false;
 				amps_given_up = true;
 				SAY("an amplifier reported an error: given up for this boot\n");
-			} else if (guard_periods >= 250) {
-				guard_periods = 0;
+			} else if (guard_frames >= 240000u) {
+				guard_frames = 0;
 				guard_say("(5 s)");
 			}
 		}
@@ -1384,7 +1459,7 @@ sound_thread(__unused void *parameter, __unused wait_result_t result)
 		goto out;
 	}
 	feeder_runs = true;
-	if (kernel_thread_start(feeder_thread, NULL, &feeder) != KERN_SUCCESS) {
+	if (kernel_thread_start_priority(feeder_thread, NULL, 92, &feeder) != KERN_SUCCESS) {
 		feeder_runs = false;
 		SAY("no feeder thread\n");
 		goto out;
@@ -1476,6 +1551,17 @@ redwood_sound_dsp_down(void)
 void
 redwood_sound_quiesce(void)
 {
+}
+
+void
+redwood_sound_speaker_io(bool active)
+{
+	speaker_io_active = active;
+	if (active && path_up && level >= 4) {
+		last_sound_us = now_us();
+		thread_wakeup(&feeder_wake);
+		thread_wakeup(&watch_wake);
+	}
 }
 
 /* ---- 1065: a call (bsd/dev/sweet_voice.c) ---------------------------------------------------------------------- */
@@ -1617,10 +1703,12 @@ sweet_sound_cmd(const char *s, const char *end)
 
 	if (len == 0 || is(w, len, "status")) {
 		SAY("status: sound=%u path %s, votes %d/%d, pins %s, port %s, stream %s; %llu periods sent, %u done (%u errors), "
-		    "%u underflows; amplifiers %s%s%s, %u starts\n", level, path_up ? "UP" : "down", voted[LPASS_HW_MACRO_BLOCK],
+		    "%u underflows; cfg %u fr x %u (queued %u, ring %u, drop %llu, skip %llu, trim %llu, short %llu, fade %u ms, quiet %u ms); "
+		    "amplifiers %s%s%s, %u starts\n", level, path_up ? "UP" : "down", voted[LPASS_HW_MACRO_BLOCK],
 		    voted[LPASS_HW_DCODEC_BLOCK], pins_taken ? "taken" : "-", port_on ? "on" : "off", stream_runs ? "running" : "-",
-		    sent_periods, written_done, write_errors, underflows, amps_on ? "ON" : "off", amps_held_off ? " (held off)" : "",
-		    amps_given_up ? " (GIVEN UP)" : "", amp_starts);
+		    sent_periods, written_done, write_errors, underflows, snd_period_frames, snd_periods, queued_frames,
+		    ring_head - ring_tail, ios_dropped, ios_idle_skips, ios_ring_trims, ios_ring_short, snd_fade_ms, snd_quiet_ms,
+		    amps_on ? "ON" : "off", amps_held_off ? " (held off)" : "", amps_given_up ? " (GIVEN UP)" : "", amp_starts);
 		smmu_faults("(status)");
 		if (level >= 3) {
 			sweet_amp_status();
@@ -1779,4 +1867,86 @@ sysctl_sweet_snd_guard SYSCTL_HANDLER_ARGS
 }
 SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_guard, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_guard, "I",
     "Software speaker guard (1=on, 0=bypass when CS35L41 Halo DSP is active)");
+
+static int
+sysctl_sweet_snd_frames SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = (int)snd_period_frames;
+	int err = sysctl_handle_int(oidp, &val, 0, req);
+
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		if (val != 240 && val != 256 && val != 480 && val != 512 && val != 960) {
+			return EINVAL;
+		}
+		snd_period_frames = (uint32_t)val;
+		thread_wakeup(&feeder_wake);
+		SAY("ADSP period size set to %u frames (%u.%u ms)\n", snd_period_frames,
+		    snd_period_frames * 1000u / RATE, (snd_period_frames * 10000u / RATE) % 10u);
+	}
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_frames, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_frames, "I",
+    "SYS-08: ADSP speaker period size in 48 kHz frames (240/256/480/512/960, default 256)");
+
+static int
+sysctl_sweet_snd_periods SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = (int)snd_periods;
+	int err = sysctl_handle_int(oidp, &val, 0, req);
+
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		if (val < 2 || val > PERIODS) {
+			return EINVAL;
+		}
+		snd_periods = (uint32_t)val;
+		thread_wakeup(&feeder_wake);
+		SAY("ADSP in-flight periods set to %u (%u.%u ms)\n", snd_periods,
+		    snd_periods * snd_period_frames * 1000u / RATE,
+		    (snd_periods * snd_period_frames * 10000u / RATE) % 10u);
+	}
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_periods, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_periods, "I",
+    "SYS-08: ADSP speaker in-flight periods (2..8, default 3)");
+
+static int
+sysctl_sweet_snd_fade_ms SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = (int)snd_fade_ms;
+	int err = sysctl_handle_int(oidp, &val, 0, req);
+
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		if (val < 0 || val > 20) {
+			return EINVAL;
+		}
+		snd_fade_ms = (uint32_t)val;
+		SAY("amp SW fade step set to %u ms (0 = CS35L41 HW soft-ramp)\n", snd_fade_ms);
+	}
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_fade_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_fade_ms, "I",
+    "SYS-08: CS35L41 SW fade-in step delay in ms (0..20, 0 = HW soft-ramp)");
+
+static int
+sysctl_sweet_snd_quiet_ms SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = (int)snd_quiet_ms;
+	int err = sysctl_handle_int(oidp, &val, 0, req);
+
+	if (err == 0 && req->newptr != USER_ADDR_NULL) {
+		if (val < 500 || val > 30000) {
+			return EINVAL;
+		}
+		snd_quiet_ms = (uint32_t)val;
+		thread_wakeup(&watch_wake);
+		SAY("amp quiet hold set to %u ms (display-off capped at 2000 ms)\n", snd_quiet_ms);
+	}
+	return err;
+}
+SYSCTL_PROC(_kern, OID_AUTO, sweet_snd_quiet_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, NULL, 0, sysctl_sweet_snd_quiet_ms, "I",
+    "SYS-08: silence hold before powering CS35L41 amps off in ms (500..30000, default 5000)");
 #endif /* ARM64_BOARD_CONFIG_SWEET */

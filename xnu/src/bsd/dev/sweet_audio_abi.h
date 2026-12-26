@@ -17,6 +17,7 @@ uint32_t sweet_audio_write_speaker(const int16_t *frames, uint32_t count);
 void     sweet_audio_write_haptic(const int16_t *samples, uint32_t count);
 void     sweet_audio_set_volume(uint32_t below_eighths_db, bool muted);
 int      sweet_audio_set_call_route(int route);
+void     sweet_audio_speaker_io(bool active);
 extern int sweet_haptic_mode;
 extern int sweet_ioaudio2_debug;
 

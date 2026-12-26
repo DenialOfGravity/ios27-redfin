@@ -125,6 +125,7 @@ void redwood_adsp_fw_free(const uint8_t *data, uint64_t size);
 void redwood_sound_dsp_up(void);        /* the DSP's audio services are up (adsp=1): boot-arg sound=N begins */
 void redwood_sound_dsp_down(void);      /* before the DSP is shut down at the run's end: everything of the sound's stopped */
 void redwood_sound_quiesce(void);       /* on a panic's way out: the amplifiers off, without sleeping */
+void redwood_sound_speaker_io(bool active); /* SYS-08: IOAudio2 Speaker StartIO/StopIO pre-warm hint */
 /* the microphones' part of the memory the DSP sees (redwood_sound.c): false if it cannot be had; given back with _put() */
 bool redwood_audio_dsp_memory(uintptr_t *memory, uint64_t *dsp_address, uint32_t *bytes);
 void redwood_audio_dsp_memory_put(void);

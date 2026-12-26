@@ -754,6 +754,7 @@ backboardd:HM_CLEAR_DCE=2
 backboardd:HM_CULL=3
 backboardd:HM_REUSE=1
 backboardd:CA_BACKDROP_SCALE=2
+backboardd:CA_DISABLE_THROTTLE=1
 
 # Safari / WebKit.GPU (never set HM_CA_B3A8=0 here)
 com.apple.WebKit.GPU:HM_RT_CACHE=24
