@@ -22,3 +22,7 @@ Evidence: GPU-32: first lean build still called recount_enter_user; clean build 
 ### L5 · 2026-12-26 16:47 · SYS-10/antigravity · r27-sys10-1 (5BE4EE67) · observed
 xnu/src/bsd/sweet_hfs (options SWEET_HFS, 78 files) is unused on iOS 27.3 APFS roots and can be omitted cleanly via XNU_CLEAN=1 (build L4); removing it shrinks kernel.development.sweet.gz from 7.2 MB to 7.0 MB and brings bsd/conf/files from 128 down to 88 modified lines under xnu-diff-audit.py.
 Evidence: task/SYS-10 62dc04f9; builds/xnu/task_SYS-10-3a8bcb725c booted verified as r27-sys10-1 (5BE4EE67, APFS root, panic 0, CRASH 0)
+
+### L6 · 2026-12-26 17:00 · SYS-10/antigravity · r27-sys10-2 (CBA65576) · observed
+options CONFIG_NAMI_BRINGUP_DEBUG (enabled in BSD_DEV/BSD_DEBUG, off in BSD_RELEASE) gates the bring-up debug servers sweet_files.c, sweet_poke.c, and sweet_pmem.c; sweet_mem.c must stay standard because it provides live GPU/IOSurface coherency switches (kern.sweet_surf_coh, sweet_ui90_on), not debug tools. Also pexpert/pexpert/arm64/nami_board_gen.h wraps C-only string and ULL macros in #ifndef ASSEMBLER because SWEET.h is included from assembly.
+Evidence: task/SYS-10 4c55fdf5; XNU_CLEAN=1 build builds/xnu/task_SYS-10-4c55fdf5d1 ok in 145s; xnu-diff-audit.py --check PASS
