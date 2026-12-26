@@ -126,3 +126,7 @@ Evidence: PWR-25: ~/redfin27-work/re/powerd, re/batteryui, re/thermalmonitord; p
 ### L30 · 2026-12-26 12:26 · KRN-18/antigravity · r27-staged-1 (F6541C6D) · observed
 In sweet_charger.c, bcl_tick() previously ran inside sweet_charger_tick() (every 5th 1 s tick, only after 20 s boot dump, and skipped when sweetchgpol=0); exporting sweet_bcl_tick() on a dedicated 1 s path with bcl_lock keeps brownout protection active at 1 s from boot regardless of sweetchgpol.
 Evidence: xnu/src/bsd/dev/sweet_charger.c + sweet_thermal.c verified live on r27-staged-1 (1d91c32)
+
+### L31 · 2026-12-26 12:26 · PWR-26/antigravity · r27-staged-1 (F6541C6D) · observed
+sweet_spmi.c SID-2 read allowlist omitted peripheral 0x17 (PM7250B PDPHY), causing kern.sweet_chg_state to print pdphy=00:00; adding peripheral==0x17 exposes real silicon ID pdphy=02:68 alongside DCIN_INT_RT_STS (0x1410).
+Evidence: r27-staged-1 (1d91c32): kern.sweet_chg_state reports pdphy=02:68 dcin=0(0mA)
