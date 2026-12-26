@@ -39,3 +39,7 @@ Evidence: r27-usb02-1 2026-12-24: en0 inactive after 1327.462 s, nettest HTTP 20
 ### L9 · 2026-12-26 12:26 · PWR-03/antigravity · r27-staged-1 (F6541C6D) · observed
 WCN3990 WMI_HW_DATA_FILTER_CMDID (0x3b001) explicitly exempts ARP and ICMPv6 ND packets in firmware; offloading them requires WMI_SET_ARP_NS_OFFLOAD_CMDID (0x17001, 232 B: TLV 0x7b + 2x 0x7d NS + 2x 0x7c ARP, gated on wmi_svc(36)), enabled via opt-in kern.sweet_wlan_sleep_filter bit 8.
 Evidence: Pixel 5 wlan.ko disassembly (~/redfin27-work/re/wlan-ko/ANALYSIS.md) + live toggle 7->15->7 on r27-staged-1 (1d91c32)
+
+### L10 · 2026-12-26 16:47 · SYS-10/antigravity · r27-sys10-1 (5BE4EE67) · observed
+xnu/src/bsd/dev/flame_wlan.c and flame_sta.c are live on iOS 27.3 despite their legacy ios-flame filenames: in-kernel sweet_wlan.c calls flame_wlan_kern_{hello,bss_begin,bss,scan_done,join_done,left,link,rssi,rx} directly to feed en0 and redwood_apple80211.c, so they must be renamed rather than deleted during namespace cleanups.
+Evidence: xnu/src/bsd/dev/sweet_wlan.c:57-66,5309-5342; verified en0 active (192.168.1.90) on r27-sys10-1
