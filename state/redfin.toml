@@ -102,6 +102,9 @@ firmware = [
   "/var/local/fw/*",
   "/var/local/hexagon",
   "/var/local/hexagon/*",
+  "/var/local/sapd/sapd-ios.real",
+  "/var/local/sapd/sapd-home",
+  "/var/local/sapd/sapd-home/*",
   "/dev/*",
 ]
 secret = [

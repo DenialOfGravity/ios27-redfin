@@ -295,13 +295,16 @@ build_ios27-userland() {
 	local U=$TW/out; rm -rf "$U"; mkdir -p "$U/var/local/bin" "$U/var/local/lib/ios27-shims" "$U/System/Library/xpc"
 	bash phone/ios27-shims/build.sh || return 1
 	cp phone/ios27-shims/out/*.dylib "$U/var/local/lib/ios27-shims/"
-	# SYS-03 / DSP-02: subsystem & 90 Hz CADisplayLink userland
-	bash phone/audio/build.sh && bash phone/bt/build.sh && bash phone/haptics/build.sh && bash phone/fps/build.sh || return 1
-	mkdir -p "$U/System/Library/Audio/Plug-Ins/HAL"
+	# SYS-03 / DSP-02 / USR-13: subsystem, 90 Hz CADisplayLink & store userland
+	bash phone/audio/build.sh && bash phone/bt/build.sh && bash phone/haptics/build.sh && bash phone/fps/build.sh && bash phone/store/build.sh || return 1
+	mkdir -p "$U/System/Library/Audio/Plug-Ins/HAL" "$U/var/local/sapd"
 	cp -R phone/audio/out/RedwoodAudio.driver "$U/System/Library/Audio/Plug-Ins/HAL/"
 	install -m755 phone/bt/out/bluetool "$U/var/local/bin/bluetool"
 	install -m755 phone/haptics/out/SweetHaptics.dylib "$U/var/local/lib/SweetHaptics.dylib"
 	install -m755 phone/fps/out/SweetFPS.dylib "$U/var/local/lib/SweetFPS.dylib"
+	install -m755 phone/store/out/sweet_mescal_shim.dylib "$U/var/local/lib/ios27-shims/sweet_mescal_shim.dylib"
+	install -m755 phone/store/out/appleid-construct "$U/var/local/bin/appleid-construct"
+	install -m755 phone/store/out/sapd-ios "$U/var/local/sapd/sapd-ios"
 	# SYS-03: the iOS 16 on-phone debugging tools (phone/tools: sweetmon, sweettrace, sweetctl, pvm, tsample, ...,
 	# toybox-full). A name that is also a pinned bootstrap import below keeps the pinned binary (it is overwritten).
 	bash phone/tools/build.sh || return 1

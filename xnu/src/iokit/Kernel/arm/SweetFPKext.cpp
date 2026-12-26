@@ -88,15 +88,11 @@ kern_return_t pmap_enter_options_addr(pmap_t pmap, vm_map_address_t v,
     boolean_t wired, unsigned int options, void *arg, uint8_t mapping_type);
 }
 
-/* Parse sweetfpkey=<32 hex> from the boot-args into sweet_fp_pik_key. */
-static void
-sweet_fp_parse_key(void)
+/* Parse 32 hex chars into sweet_fp_pik_key; returns true on valid 16-byte key. */
+static bool
+sweet_fp_parse_hex_key(const char *hex)
 {
-	char hex[33];
-	if (!PE_parse_boot_arg_str("sweetfpkey", hex, sizeof(hex))) {
-		return;
-	}
-	hex[32] = '\0';
+	uint8_t tmp[16];
 	for (int i = 0; i < 16; i++) {
 		unsigned b = 0;
 		for (int j = 0; j < 2; j++) {
@@ -105,13 +101,40 @@ sweet_fp_parse_key(void)
 			             (c >= 'a' && c <= 'f') ? (unsigned)(c - 'a' + 10) :
 			             (c >= 'A' && c <= 'F') ? (unsigned)(c - 'A' + 10) : 0xFFu;
 			if (d == 0xFFu) {
-				bzero(sweet_fp_pik_key, sizeof(sweet_fp_pik_key));
-				return;
+				return false;
 			}
 			b = (b << 4) | d;
 		}
-		sweet_fp_pik_key[i] = (uint8_t)b;
+		tmp[i] = (uint8_t)b;
 	}
+	memcpy(sweet_fp_pik_key, tmp, sizeof(sweet_fp_pik_key));
+	return true;
+}
+
+/* Load sweet_fp_pik_key from boot-arg sweetfpkey=<32 hex>, or fall back to
+ * /private/var/local/fw/fairplay.key (raw 16 B or 32-char ASCII hex). */
+static void
+sweet_fp_parse_key(void)
+{
+	char hex[33];
+	if (PE_parse_boot_arg_str("sweetfpkey", hex, sizeof(hex))) {
+		hex[32] = '\0';
+		if (sweet_fp_parse_hex_key(hex)) {
+			return;
+		}
+		bzero(sweet_fp_pik_key, sizeof(sweet_fp_pik_key));
+	}
+	uint64_t ksize = 0;
+	const uint8_t *kbuf = redwood_adsp_fw_file("fairplay.key", &ksize);
+	if (kbuf == NULL) {
+		return;
+	}
+	if (ksize == 16) {
+		memcpy(sweet_fp_pik_key, kbuf, 16);
+	} else if (ksize >= 32) {
+		sweet_fp_parse_hex_key((const char *)kbuf);
+	}
+	redwood_adsp_fw_free(kbuf, ksize);
 }
 
 /* Synthesised GID/UID for the SEP-less Pixel.  Stable per build; the iOS 16
@@ -476,8 +499,15 @@ sweet_fp_load(void)
 		return;
 	}
 	sweet_fp_parse_key();
-	IOLog("[FP-LOADER] pik=%02x%02x%02x%02x gid=%02x%02x%02x%02x aid=%02x%02x%02x%02x\n",
-	    sweet_fp_pik_key[0], sweet_fp_pik_key[1], sweet_fp_pik_key[2], sweet_fp_pik_key[3],
+	bool pik_set = false;
+	for (size_t i = 0; i < sizeof(sweet_fp_pik_key); i++) {
+		if (sweet_fp_pik_key[i] != 0) {
+			pik_set = true;
+			break;
+		}
+	}
+	IOLog("[FP-LOADER] pik=%s gid=%02x%02x%02x%02x aid=%02x%02x%02x%02x\n",
+	    pik_set ? "loaded" : "zero",
 	    gFPgid[0], gFPgid[1], gFPgid[2], gFPgid[3], gFpaid[0], gFpaid[1], gFpaid[2], gFpaid[3]);
 
 	for (uint32_t s = 0; s < FP_NSEGS; s++) {

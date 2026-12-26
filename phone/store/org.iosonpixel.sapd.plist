@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Persistent root LaunchDaemon for loopback sapd-ios (wrapped by sapd-wrap for 256 MB jetsam limit). -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.iosonpixel.sapd</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/var/local/sapd/sapd-ios</string>
+		<string>serve</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>SAPD_HOME</key>
+		<string>/var/local/sapd/sapd-home</string>
+		<key>SAP_HARDWARE_ID_HEX</key>
+		<string>021122334455</string>
+	</dict>
+	<key>KeepAlive</key>
+	<dict>
+		<key>PathState</key>
+		<dict>
+			<key>/var/local/sapd/sapd-ios.real</key>
+			<true/>
+		</dict>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>POSIXSpawnType</key>
+	<string>Adaptive</string>
+	<key>UserName</key>
+	<string>root</string>
+	<key>StandardOutPath</key>
+	<string>/var/local/sapd/sapd.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/local/sapd/sapd.log</string>
+</dict>
+</plist>
