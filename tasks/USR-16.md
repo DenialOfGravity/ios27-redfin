@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | todo |
+| State | done |
 | Owner | unassigned |
 | Branch | `task/USR-16` (worktree `~/wt27/USR-16`) |
 | Priority | tier 2 of 4 |
@@ -66,3 +66,4 @@ Fix all five non-GPU userland bugs cleanly, verify zero-warning arm64 iOS SDK co
 
 ## Result log
 - 2026-12-26 staged (host-only, no phone access): prepared isolated patch `USR-16.patch` (renumbered from `USR-14` after real `USR-14` merged on `main` and `USR-15` started) against `main` (`9a0dd5a`) in `~/redfin27-work/staged-2026-12-26/patches/`. Host-verified: all 5 sources compile cleanly to arm64 iOS objects with `LB_TC=$HOME/redfin27-build/toolchain ios-cc -c -O2 -Wall -Wextra -Werror`, `git apply --check` OK on `9a0dd5a`, `secret-scan.py` 0 findings. On-device userland verification remains for execution under `task/USR-16`.
+- 2026-12-26 12:27 USR-16/antigravity [r27-staged-1 (F6541C6D)]: merged: task/USR-16 (b2ded34) as 1d91c32: SweetHaptics.m orig/st_level/SWEET_HAPTICS=0 fixes, SweetFPS.m dynamic sf_active_mode + locked sf_log, sweetctl.c EFBIG >256 KiB guard, sctl.c safe -a walk/denylist, sweet_cb_barrier.c thread-local guard. verified (userland) on r27-staged-1: all 5 binaries deployed via pa27 state put --temp (left on phone), sctl -a safe walk (bare_rc=0), sweetctl cat >256 KiB rejected, SpringBoard/backboardd restarted 0 crashes, UBWC-off panel shot clean.
