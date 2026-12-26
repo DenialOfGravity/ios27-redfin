@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| State | doing |
+| State | done |
 | Owner | USR-14/gemini |
 | Branch | `task/USR-14` (worktree `~/wt27/USR-14`) |
 | Priority | tier 2 of 4 |
@@ -44,3 +44,4 @@ Restore HEIC image decoding across `@ui` apps (`AppStore`, `SpringBoard`, `Photo
 
 ## Result log
 - 2026-12-26 04:01 USR-14/gemini [rtr-0011 (44B61280)]: Starting USR-14 (HEIC decode via CMPhoto UseVTDecompression in SweetFPS.dylib). Read: shims L1, macho L1-L3, userland L63 L66 L70, tooling L45. Live phone reachable over Wi-Fi (192.168.1.90, rtr-0011); USR-13 live state confirmed intact. Next: verify 24C69 CMPhoto/ImageIO symbols and reproduce HEIC decode failure/fix on cached App Store ftypheic.
+- 2026-12-26 04:22 USR-14/gemini [rtr-0011 (44B61280)]: merged: task/USR-14 (c4724d2) as 922f346; verified (userland): rebuilt /var/local/lib/SweetFPS.dylib (sha a8b29c86f5c2df2f, builds/ios27-userland/task_USR-14-1eb743bfde) with CMPhoto __DATA,__interpose adding UseVTDecompression=true (arg 3 for image entry points, arg 4 after thumb/aux index for thumbnail/auxiliary entry points, weak-linked via CMPhoto.tbd, HakiOS credited in CREDITS.md). Programmatic ImageIO/CMPhoto probe across 15 App Store fsCachedData ftypheic files went from 7/15 blank (-12902 kVTParameterErr) to 15/15 full RGB+alpha (incl. pixel-perfect 316x684 T3 Code screenshot and 186x186 Gossip Harbor rounded-corner alpha icon); relaunched AppStore (PID 4752) loaded SweetFPS.dylib cleanly with 0 crash reports, 0 klog crashes/panics, and rendered HEIC icons/artwork on screen; SpringBoard healthy; USR-13 live state (kern.sweet_exec_inject, sapd, accountsd, appstored, itunesstored, amsaccountsd) untouched, no reboot. Left on phone: /var/local/lib/SweetFPS.dylib (pinned in state/redfin.toml, zero SweetFPS drift; undo: install prior GPU-22 SweetFPS.dylib). Open note: multi-tile >512px HEIC grids (e.g. 648x1408) show pre-existing AppleM2ScalerCSCDriver tile-blit distortion both before and after (separate scaler bug).

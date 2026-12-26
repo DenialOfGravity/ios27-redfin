@@ -7,11 +7,13 @@ CC="${IOS_CC:-$ROOT/work/userland/bin/ios-cc}"
 [ -x "$CC" ] || CC="$HOME/redfin-build/toolchain/lb-bin/ios-cc"
 [ -x "$CC" ] || CC="$HOME/redfin27-build/toolchain/lb-bin/ios-cc"
 LDID="${LDID:-$(command -v ldid || echo "$HOME/redfin-build/toolchain/bin/ldid")}"
+[ -x "$LDID" ] || LDID="$HOME/redfin27-build/toolchain/bin/ldid"
 mkdir -p out
 "$CC" -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-deprecated-declarations -fobjc-arc -dynamiclib \
 	-install_name /var/local/lib/SweetFPS.dylib \
-	-framework Foundation -framework QuartzCore \
-	-o out/SweetFPS.dylib SweetFPS.m 2>&1 | grep -v "was built for newer 'iOS' version" || true
+	-framework Foundation -framework QuartzCore -framework CoreFoundation \
+	-Wl,-weak_library,CMPhoto.tbd \
+	-o out/SweetFPS.dylib SweetFPS.m heic_vt.c 2>&1 | grep -v "was built for newer 'iOS' version" || true
 [ -f out/SweetFPS.dylib ]
 python3 - out/SweetFPS.dylib <<'PYEOF'
 import struct, sys
