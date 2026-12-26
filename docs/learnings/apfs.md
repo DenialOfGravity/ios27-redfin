@@ -43,3 +43,7 @@ Evidence: disassembly notes ~/redfin27-work/re/apfs/ANALYSIS.md; r27-cpu01-2 (3F
 ### L10 · 2026-12-23 13:41 · CPU-01/claude · r27-cpu01-2 (3F1DE764) · observed
 rw_push_cb walks every resident page of every file with a vnode at each age commit (about 245 ms a walk with ~17000 files); a file whose pages were all pushed and that is not mapped writable cannot have a dirty page until apfs_rw_write, a mapping or a page-in-for-write marks it, so skipping known-clean files (kern.apfs_push_mode 1) cuts a walk to about 78 ms. What is left is files mapped writable, which are always walked. Mode 2 walks all and counts what mode 1 would have missed.
 Evidence: r27-cpu01-1 (7EF4C4A8): mode 2 missed 0 of 57208 pushes over 83 walks; mode 0 245/244 ms, mode 1 77/79 ms a walk; pushck 60 files rewritten by pwrite and mmap after commits, intact after reset in mode 1 (cpu01-1) and in push 1 + fsync 1 (cpu01-2)
+
+### L11 · 2026-12-26 12:26 · FS-08/antigravity · r27-staged-1 (F6541C6D) · observed
+In xnu/src/bsd/miscfs/apfs/apfs_rw.c, per-vnode n_io_lock serializes concurrent VNOP_WRITE (O_APPEND) and size-changing VNOP_SETATTR (ubc_setsize + apfs_fs_truncate) using acyclic lock order n_io_lock -> UBC -> rm_lock; n_io_lock must never be acquired in pagein, pageout, blockmap, or rw_push_cb.
+Evidence: r27-staged-1 (1d91c32): 2x200 concurrent O_APPEND produced exact 400 lines / 4000 bytes, truncate 0, 0 APFS errors
